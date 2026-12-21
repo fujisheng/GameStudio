@@ -666,7 +666,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     );
     await user.clear(limitInput);
     await user.type(limitInput, "10");
-    await user.click(within(quotaCard).getByTestId("settings-quota-save-antigravity"));
+    limitInput.blur();
 
     await waitFor(() => {
       expect(putCalls.length).toBe(1);

@@ -18,6 +18,7 @@ import {
   normalizeTaskTypeRoutingConfig,
   parseModelDisplayMeta,
   parseRelayPairingString,
+  validateRelayUrl,
   type ModelFallbackPolicy,
   type OutputLanguage,
   type PreMergeReviewMode,
@@ -35,28 +36,32 @@ import {
   type TrustLevel,
 } from "../lib/api";
 import { ThemePickerSection } from "./settings/ThemePickerSection";
+import { FontPickerSelect } from "./settings/FontPickerSelect";
 import {
-  CHAT_FONT_PRESETS,
+  loadRuntimeSystemFonts,
+  type CatalogFontEntry,
+} from "../lib/font-catalog";
+import {
+  SETTINGS_AUTOSAVE_DEBOUNCE_MS,
+  SETTINGS_AUTOSAVE_SAVED_CLEAR_MS,
+  type AutoSaveState,
+} from "../lib/settings-autosave";
+import {
   CHAT_FONT_SIZE_OPTIONS,
   CHAT_LINE_HEIGHT_OPTIONS,
-  CODE_FONT_PRESETS,
   CODE_FONT_SIZE_OPTIONS,
   CODE_LINE_HEIGHT_OPTIONS,
+  DEFAULT_CHAT_FONT_FAMILY,
+  DEFAULT_CODE_FONT_FAMILY,
   DEFAULT_STUDIO_TYPOGRAPHY,
-  UI_FONT_PRESETS,
+  DEFAULT_UI_FONT_FAMILY,
   UI_FONT_SIZE_OPTIONS,
   applyStudioTypographyAttributes,
-  getChatFontPreset,
-  getCodeFontPreset,
-  getUiFontPreset,
   isDefaultStudioTypography,
   normalizeStudioTypography,
-  type ChatFontId,
   type ChatLineHeightId,
-  type CodeFontId,
   type CodeLineHeightId,
   type StudioTypographySettings,
-  type UiFontId,
   type UiFontSizeId,
 } from "../lib/typography";
 import {
@@ -85,12 +90,6 @@ import {
   searchSettingsCatalog,
 } from "../lib/settings-catalog";
 import {
-  DEFAULT_LEFT_SIDEBAR_WIDTH,
-  DEFAULT_RIGHT_PANEL_WIDTH,
-  MAX_LEFT_SIDEBAR_WIDTH,
-  MAX_RIGHT_PANEL_WIDTH,
-  MIN_LEFT_SIDEBAR_WIDTH,
-  MIN_RIGHT_PANEL_WIDTH,
   useStudio,
   type SendShortcutMode,
 } from "../lib/store";
@@ -152,12 +151,6 @@ export function StudioSettingsView() {
     setNotificationsEnabled,
     sendShortcut,
     setSendShortcut,
-    rightPanelWidth,
-    setRightPanelWidth,
-    resetRightPanelWidth,
-    leftSidebarWidth,
-    setLeftSidebarWidth,
-    resetLeftSidebarWidth,
     runtimeStatus,
     studioSettings,
     setStudioSettingsSnapshot,
@@ -225,6 +218,25 @@ export function StudioSettingsView() {
       applyStudioTypographyAttributes(document.documentElement, typography);
     }
   }, [studioTypography, typography]);
+
+  const [systemFonts, setSystemFonts] = useState<CatalogFontEntry[]>([]);
+  const [loadingSystemFonts, setLoadingSystemFonts] = useState(false);
+
+  useEffect(() => {
+    if (section !== "appearance") return;
+    let active = true;
+    setLoadingSystemFonts(true);
+    void loadRuntimeSystemFonts()
+      .then((list) => {
+        if (active) setSystemFonts(list);
+      })
+      .finally(() => {
+        if (active) setLoadingSystemFonts(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [section]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const searchMatches = useMemo(
@@ -298,18 +310,10 @@ export function StudioSettingsView() {
   const [fastPathEnabled, setFastPathEnabled] = useState(
     studioSettings?.fastPathEnabled ?? true,
   );
-  const [tierT1Model, setTierT1Model] = useState(
-    studioSettings?.tierT1Model ?? "",
+  const [dailyBudgetInput, setDailyBudgetInput] = useState(
+    String(studioSettings?.dailyBudgetUsd ?? 0),
   );
-  const [tierT2Model, setTierT2Model] = useState(
-    studioSettings?.tierT2Model ?? "",
-  );
-  const [tierT3Model, setTierT3Model] = useState(
-    studioSettings?.tierT3Model ?? "",
-  );
-  const [dailyBudgetUsd, setDailyBudgetUsd] = useState(
-    studioSettings?.dailyBudgetUsd ?? 0,
-  );
+  const [dailyBudgetError, setDailyBudgetError] = useState<string | null>(null);
   const [workerStallTimeoutSec, setWorkerStallTimeoutSec] = useState(
     studioSettings?.workerStallTimeoutSec ?? 900,
   );
@@ -333,43 +337,101 @@ export function StudioSettingsView() {
   const [newTasteCategory, setNewTasteCategory] =
     useState<TasteProfileCategory>("aesthetic");
   const [savingTasteItem, setSavingTasteItem] = useState(false);
-  const [isSettingsDirty, setIsSettingsDirty] = useState(false);
-  const isSettingsDirtyRef = useRef(false);
+  const [serverAutoSave, setServerAutoSave] = useState<AutoSaveState>({
+    status: "idle",
+    error: null,
+  });
+  const serverSaveSeqRef = useRef(0);
+  const serverSaveInFlightRef = useRef(0);
+  const serverSaveTimerRef = useRef<number | null>(null);
+  const serverSavedClearTimerRef = useRef<number | null>(null);
+  const serverSavePendingRef = useRef(false);
+  const lastFailedServerPayloadRef = useRef<Record<string, unknown> | null>(
+    null,
+  );
   const lastHydratedSettingsJsonRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const canManageRef = useRef(false);
 
-  const markSettingsDirty = useCallback(() => {
-    isSettingsDirtyRef.current = true;
-    setIsSettingsDirty(true);
-  }, []);
+  const serverDraftRef = useRef({
+    dispatcherAgent: studioSettings?.dispatcherAgent ?? "opencode2",
+    dispatcherModel: studioSettings?.dispatcherModel ?? "",
+    dispatcherEffort: studioSettings?.dispatcherEffort ?? "",
+    workerAgent: studioSettings?.workerAgent ?? "antigravity",
+    workerModel: studioSettings?.workerModel ?? "",
+    workerEffort: studioSettings?.workerEffort ?? "",
+    outputLanguage: normalizeOutputLanguage(studioSettings?.outputLanguage),
+    trustLevel: (studioSettings?.trustLevel ?? "key_decisions") as TrustLevel,
+    maxAutoHealRounds: studioSettings?.maxAutoHealRounds ?? 2,
+    maxConcurrentWorkers: studioSettings?.maxConcurrentWorkers ?? 3,
+    mergeAutoL0: studioSettings?.mergeAutoL0 ?? true,
+    mergeStrategy: (studioSettings?.mergeStrategy ?? "no_ff") as
+      | "no_ff"
+      | "squash",
+    fastPathEnabled: studioSettings?.fastPathEnabled ?? true,
+    tierT1Model: studioSettings?.tierT1Model ?? "",
+    tierT2Model: studioSettings?.tierT2Model ?? "",
+    tierT3Model: studioSettings?.tierT3Model ?? "",
+    dailyBudgetUsd: studioSettings?.dailyBudgetUsd ?? 0,
+    workerStallTimeoutSec: studioSettings?.workerStallTimeoutSec ?? 900,
+    evolutionMode: (studioSettings?.evolutionMode ?? "approval_required") as
+      | "off"
+      | "approval_required"
+      | "auto_project",
+    taskRouting: normalizeTaskTypeRoutingConfig(studioSettings?.taskRouting),
+    modelFallbackPolicy: normalizeModelFallbackPolicy(
+      studioSettings?.modelFallbackPolicy,
+    ),
+  });
 
   const hydrateFromStudioSettings = useCallback(
     (source: NonNullable<typeof studioSettings>) => {
-      setDispatcherAgent(source.dispatcherAgent);
-      setDispatcherModel(source.dispatcherModel);
-      setDispatcherEffort(source.dispatcherEffort ?? "");
-      setWorkerAgent(source.workerAgent);
-      setWorkerModel(source.workerModel);
-      setWorkerEffort(source.workerEffort ?? "");
-      setOutputLanguage(normalizeOutputLanguage(source.outputLanguage));
-      setTrustLevel(source.trustLevel);
-      setMaxAutoHealRounds(source.maxAutoHealRounds);
-      setMaxConcurrentWorkers(source.maxConcurrentWorkers ?? 3);
-      setMergeAutoL0(source.mergeAutoL0 ?? true);
-      setMergeStrategy(source.mergeStrategy ?? "no_ff");
-      setFastPathEnabled(source.fastPathEnabled ?? true);
-      setTierT1Model(source.tierT1Model ?? "");
-      setTierT2Model(source.tierT2Model ?? "");
-      setTierT3Model(source.tierT3Model ?? "");
-      setDailyBudgetUsd(source.dailyBudgetUsd ?? 0);
-      setWorkerStallTimeoutSec(source.workerStallTimeoutSec ?? 900);
-      setEvolutionMode(source.evolutionMode ?? "approval_required");
-      setTaskRouting(normalizeTaskTypeRoutingConfig(source.taskRouting));
-      setModelFallbackPolicy(
-        normalizeModelFallbackPolicy(source.modelFallbackPolicy),
-      );
+      const normalized = {
+        dispatcherAgent: source.dispatcherAgent,
+        dispatcherModel: source.dispatcherModel,
+        dispatcherEffort: source.dispatcherEffort ?? "",
+        workerAgent: source.workerAgent,
+        workerModel: source.workerModel,
+        workerEffort: source.workerEffort ?? "",
+        outputLanguage: normalizeOutputLanguage(source.outputLanguage),
+        trustLevel: source.trustLevel,
+        maxAutoHealRounds: source.maxAutoHealRounds,
+        maxConcurrentWorkers: source.maxConcurrentWorkers ?? 3,
+        mergeAutoL0: source.mergeAutoL0 ?? true,
+        mergeStrategy: source.mergeStrategy ?? "no_ff",
+        fastPathEnabled: source.fastPathEnabled ?? true,
+        tierT1Model: source.tierT1Model ?? "",
+        tierT2Model: source.tierT2Model ?? "",
+        tierT3Model: source.tierT3Model ?? "",
+        dailyBudgetUsd: source.dailyBudgetUsd ?? 0,
+        workerStallTimeoutSec: source.workerStallTimeoutSec ?? 900,
+        evolutionMode: source.evolutionMode ?? "approval_required",
+        taskRouting: normalizeTaskTypeRoutingConfig(source.taskRouting),
+        modelFallbackPolicy: normalizeModelFallbackPolicy(
+          source.modelFallbackPolicy,
+        ),
+      };
+      serverDraftRef.current = normalized;
+      setDispatcherAgent(normalized.dispatcherAgent);
+      setDispatcherModel(normalized.dispatcherModel);
+      setDispatcherEffort(normalized.dispatcherEffort);
+      setWorkerAgent(normalized.workerAgent);
+      setWorkerModel(normalized.workerModel);
+      setWorkerEffort(normalized.workerEffort);
+      setOutputLanguage(normalized.outputLanguage);
+      setTrustLevel(normalized.trustLevel);
+      setMaxAutoHealRounds(normalized.maxAutoHealRounds);
+      setMaxConcurrentWorkers(normalized.maxConcurrentWorkers);
+      setMergeAutoL0(normalized.mergeAutoL0);
+      setMergeStrategy(normalized.mergeStrategy);
+      setFastPathEnabled(normalized.fastPathEnabled);
+      setDailyBudgetInput(String(normalized.dailyBudgetUsd));
+      setDailyBudgetError(null);
+      setWorkerStallTimeoutSec(normalized.workerStallTimeoutSec);
+      setEvolutionMode(normalized.evolutionMode);
+      setTaskRouting(normalized.taskRouting);
+      setModelFallbackPolicy(normalized.modelFallbackPolicy);
       lastHydratedSettingsJsonRef.current = JSON.stringify(source);
-      isSettingsDirtyRef.current = false;
-      setIsSettingsDirty(false);
     },
     [],
   );
@@ -378,7 +440,6 @@ export function StudioSettingsView() {
     () => runtimeStatus?.providers ?? [],
   );
   const [refreshingProviders, setRefreshingProviders] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [connectInfo, setConnectInfo] = useState<ClientConnectInfo | null>(
     null,
   );
@@ -402,7 +463,34 @@ export function StudioSettingsView() {
   const [relayNodeNameInput, setRelayNodeNameInput] = useState("");
   const [relaySecretInput, setRelaySecretInput] = useState("");
   const [relayAllowLanInput, setRelayAllowLanInput] = useState(false);
-  const [savingRelay, setSavingRelay] = useState(false);
+  const [relayAutoSave, setRelayAutoSave] = useState<AutoSaveState>({
+    status: "idle",
+    error: null,
+  });
+  const [relayValidationHint, setRelayValidationHint] = useState<string | null>(
+    null,
+  );
+  const relayDraftRef = useRef({
+    enabled: false,
+    relayUrl: "",
+    nodeId: "",
+    nodeName: "",
+    relaySecret: "",
+    allowInsecureLan: false,
+  });
+  const relayConfigRef = useRef<RelayPublicConfig | null>(null);
+  const relaySaveTimerRef = useRef<number | null>(null);
+  const relaySavedClearTimerRef = useRef<number | null>(null);
+  const relaySeqRef = useRef(0);
+  const relayPendingRef = useRef(false);
+  const relayFailedPayloadRef = useRef<{
+    enabled: boolean;
+    relayUrl: string;
+    nodeId?: string;
+    nodeName: string;
+    relaySecret?: string;
+    allowInsecureLan: boolean;
+  } | null>(null);
   const [rotatingRelayToken, setRotatingRelayToken] = useState(false);
   const [reconnectingRelay, setReconnectingRelay] = useState(false);
   const [generatingPairing, setGeneratingPairing] = useState(false);
@@ -412,25 +500,33 @@ export function StudioSettingsView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lanActionBusyId, setLanActionBusyId] = useState<string | null>(null);
-  const [quotaDrafts, setQuotaDrafts] = useState<
-    Record<
-      string,
-      {
-        planLabel: string;
-        quotaUnit: "usd" | "tokens" | "requests" | "credits" | "percent" | "";
-        quotaLimit: string;
-        resetCycle:
-          | "hourly"
-          | "rolling_5h"
-          | "daily"
-          | "weekly"
-          | "monthly"
-          | "billing_cycle"
-          | "unknown";
-      }
-    >
+  type QuotaDraft = {
+    planLabel: string;
+    quotaUnit: "usd" | "tokens" | "requests" | "credits" | "percent" | "";
+    quotaLimit: string;
+    resetCycle:
+      | "hourly"
+      | "rolling_5h"
+      | "daily"
+      | "weekly"
+      | "monthly"
+      | "billing_cycle"
+      | "unknown";
+  };
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, QuotaDraft>>({});
+  const quotaDraftsRef = useRef<Record<string, QuotaDraft>>({});
+  const quotaTimersRef = useRef<Record<string, number>>({});
+  const quotaSavedTimersRef = useRef<Record<string, number>>({});
+  const quotaSeqRef = useRef<Record<string, number>>({});
+  const quotaPendingRef = useRef<Record<string, boolean>>({});
+  const quotaFailedRef = useRef<Record<string, boolean>>({});
+  const [quotaSaveStates, setQuotaSaveStates] = useState<
+    Record<string, AutoSaveState>
   >({});
-  const [savingQuotaProviderId, setSavingQuotaProviderId] = useState<
+  const [quotaValidationErrors, setQuotaValidationErrors] = useState<
+    Record<string, string | null>
+  >({});
+  const [clearingQuotaProviderId, setClearingQuotaProviderId] = useState<
     string | null
   >(null);
   const [expandedQuotaOverrides, setExpandedQuotaOverrides] = useState<
@@ -441,10 +537,11 @@ export function StudioSettingsView() {
     if (!subscriptionUsage) return;
     setQuotaDrafts((prev) => {
       const next = { ...prev };
+      let changed = false;
       for (const item of subscriptionUsage.items) {
         if (item.kind !== "provider") continue;
         if (!next[item.providerId]) {
-          next[item.providerId] = {
+          const initial: QuotaDraft = {
             planLabel: item.planLabel ?? "",
             quotaUnit: item.quota.unit ?? "usd",
             quotaLimit:
@@ -453,82 +550,238 @@ export function StudioSettingsView() {
                 : "",
             resetCycle: item.quota.resetCycle,
           };
+          next[item.providerId] = initial;
+          quotaDraftsRef.current[item.providerId] = initial;
+          changed = true;
         }
       }
-      return next;
+      return changed ? next : prev;
     });
   }, [subscriptionUsage]);
 
-  const handleSaveProviderQuota = async (providerId: string, clear = false) => {
-    setSavingQuotaProviderId(providerId);
-    setError(null);
-    setNotice(null);
-    try {
-      const draft = quotaDrafts[providerId];
-      const numericLimit =
-        !clear && draft && draft.quotaLimit.trim() !== ""
-          ? Number(draft.quotaLimit)
-          : null;
-      if (
-        !clear &&
-        numericLimit !== null &&
-        (!Number.isFinite(numericLimit) || numericLimit < 0)
-      ) {
-        setError("额度上限必须为非负数字");
-        return;
+  const buildQuotaPayload = (draft: QuotaDraft) => {
+    const trimmed = draft.quotaLimit.trim();
+    const numericLimit = trimmed !== "" ? Number(trimmed) : null;
+    if (
+      numericLimit !== null &&
+      (!Number.isFinite(numericLimit) || numericLimit < 0)
+    ) {
+      return { ok: false as const, error: "额度上限必须为非负数字" };
+    }
+    return {
+      ok: true as const,
+      payload: {
+        planLabel: draft.planLabel.trim() || null,
+        quotaUnit:
+          numericLimit && numericLimit > 0 && draft.quotaUnit
+            ? draft.quotaUnit
+            : null,
+        quotaLimit: numericLimit && numericLimit > 0 ? numericLimit : null,
+        resetCycle: draft.resetCycle ?? "unknown",
+      },
+    };
+  };
+
+  const commitProviderQuota = useCallback(
+    async (providerId: string, draft: QuotaDraft, clear = false) => {
+      if (!canManageRef.current) return;
+      if (clear) {
+        if (quotaTimersRef.current[providerId] !== undefined) {
+          window.clearTimeout(quotaTimersRef.current[providerId]);
+          delete quotaTimersRef.current[providerId];
+        }
+        quotaPendingRef.current[providerId] = false;
+        setClearingQuotaProviderId(providerId);
+      } else {
+        const built = buildQuotaPayload(draft);
+        if (!built.ok) {
+          setQuotaValidationErrors((prev) => ({
+            ...prev,
+            [providerId]: built.error,
+          }));
+          setQuotaSaveStates((prev) => ({
+            ...prev,
+            [providerId]: { status: "error", error: built.error },
+          }));
+          return;
+        }
+        setQuotaValidationErrors((prev) => ({ ...prev, [providerId]: null }));
       }
-      const res = await api.updateSubscriptionQuotaConfig(
-        providerId,
-        clear
+
+      const seq = (quotaSeqRef.current[providerId] ?? 0) + 1;
+      quotaSeqRef.current[providerId] = seq;
+      quotaPendingRef.current[providerId] = false;
+      if (quotaSavedTimersRef.current[providerId] !== undefined) {
+        window.clearTimeout(quotaSavedTimersRef.current[providerId]);
+        delete quotaSavedTimersRef.current[providerId];
+      }
+      if (mountedRef.current) {
+        setQuotaSaveStates((prev) => ({
+          ...prev,
+          [providerId]: { status: "saving", error: null },
+        }));
+      }
+      try {
+        const body = clear
           ? {
               planLabel: null,
               quotaUnit: null,
               quotaLimit: null,
-              resetCycle: "unknown",
+              resetCycle: "unknown" as const,
             }
-          : {
-              planLabel: draft?.planLabel.trim() || null,
-              quotaUnit:
-                numericLimit && numericLimit > 0 && draft?.quotaUnit
-                  ? draft.quotaUnit
-                  : null,
-              quotaLimit:
-                numericLimit && numericLimit > 0 ? numericLimit : null,
-              resetCycle: draft?.resetCycle ?? "unknown",
-            },
-      );
-      setSubscriptionUsageSnapshot(res.usage);
-      if (clear) {
-        setQuotaDrafts((prev) => ({
-          ...prev,
-          [providerId]: {
+          : (buildQuotaPayload(draft) as {
+              ok: true;
+              payload: {
+                planLabel: string | null;
+                quotaUnit: "usd" | "tokens" | "requests" | "credits" | "percent" | null;
+                quotaLimit: number | null;
+                resetCycle: QuotaDraft["resetCycle"];
+              };
+            }).payload;
+        const res = await api.updateSubscriptionQuotaConfig(providerId, body);
+        setSubscriptionUsageSnapshot(res.usage);
+        if (clear) {
+          const resetDraft: QuotaDraft = {
             planLabel: "",
             quotaUnit: "usd",
             quotaLimit: "",
             resetCycle: "unknown",
-          },
-        }));
+          };
+          quotaDraftsRef.current[providerId] = resetDraft;
+          if (mountedRef.current) {
+            setQuotaDrafts((prev) => ({ ...prev, [providerId]: resetDraft }));
+            setQuotaValidationErrors((prev) => ({
+              ...prev,
+              [providerId]: null,
+            }));
+          }
+        }
+        if (quotaSeqRef.current[providerId] === seq) {
+          delete quotaFailedRef.current[providerId];
+          if (mountedRef.current) {
+            setQuotaSaveStates((prev) => ({
+              ...prev,
+              [providerId]: { status: "saved", error: null },
+            }));
+            quotaSavedTimersRef.current[providerId] = window.setTimeout(() => {
+              if (mountedRef.current && quotaSeqRef.current[providerId] === seq) {
+                setQuotaSaveStates((prev) => ({
+                  ...prev,
+                  [providerId]: { status: "idle", error: null },
+                }));
+              }
+            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+          }
+        }
+      } catch (err) {
+        if (quotaSeqRef.current[providerId] === seq) {
+          quotaFailedRef.current[providerId] = true;
+          const msg =
+            err instanceof Error ? err.message : "保存订阅额度配置失败";
+          if (mountedRef.current) {
+            setQuotaSaveStates((prev) => ({
+              ...prev,
+              [providerId]: { status: "error", error: msg },
+            }));
+          }
+        }
+      } finally {
+        if (clear && mountedRef.current) {
+          setClearingQuotaProviderId(null);
+        }
       }
-      setNotice(
-        clear
-          ? `已清除 ${providerId} 的手动额度上限（恢复自动/未知状态）`
-          : `已保存 ${providerId} 的订阅额度配置`,
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "保存订阅额度配置失败",
-      );
-    } finally {
-      setSavingQuotaProviderId(null);
-    }
-  };
+    },
+    [setSubscriptionUsageSnapshot],
+  );
 
-  const applyRelayConfigToForm = (cfg: RelayPublicConfig) => {
+  const updateQuotaDraft = useCallback(
+    (
+      providerId: string,
+      fallbackDraft: QuotaDraft,
+      patch: Partial<QuotaDraft>,
+      mode: "immediate" | "debounced",
+    ) => {
+      const current = quotaDraftsRef.current[providerId] ?? fallbackDraft;
+      const nextDraft: QuotaDraft = { ...current, ...patch };
+      quotaDraftsRef.current[providerId] = nextDraft;
+      setQuotaDrafts((prev) => ({ ...prev, [providerId]: nextDraft }));
+
+      if (quotaTimersRef.current[providerId] !== undefined) {
+        window.clearTimeout(quotaTimersRef.current[providerId]);
+        delete quotaTimersRef.current[providerId];
+      }
+
+      if (mode === "immediate") {
+        void commitProviderQuota(providerId, nextDraft, false);
+      } else {
+        const check = buildQuotaPayload(nextDraft);
+        if (!check.ok) {
+          quotaPendingRef.current[providerId] = false;
+          setQuotaValidationErrors((prev) => ({
+            ...prev,
+            [providerId]: check.error,
+          }));
+          setQuotaSaveStates((prev) => ({
+            ...prev,
+            [providerId]: { status: "error", error: check.error },
+          }));
+          return;
+        }
+        setQuotaValidationErrors((prev) => ({ ...prev, [providerId]: null }));
+        quotaPendingRef.current[providerId] = true;
+        quotaTimersRef.current[providerId] = window.setTimeout(() => {
+          delete quotaTimersRef.current[providerId];
+          void commitProviderQuota(
+            providerId,
+            quotaDraftsRef.current[providerId] ?? nextDraft,
+            false,
+          );
+        }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
+      }
+    },
+    [commitProviderQuota],
+  );
+
+  const flushProviderQuota = useCallback(
+    (providerId: string) => {
+      if (quotaTimersRef.current[providerId] !== undefined) {
+        window.clearTimeout(quotaTimersRef.current[providerId]);
+        delete quotaTimersRef.current[providerId];
+      }
+      if (quotaPendingRef.current[providerId] && quotaDraftsRef.current[providerId]) {
+        void commitProviderQuota(
+          providerId,
+          quotaDraftsRef.current[providerId]!,
+          false,
+        );
+      }
+    },
+    [commitProviderQuota],
+  );
+
+  const applyRelayConfigToForm = (
+    cfg: RelayPublicConfig,
+    options?: { preserveSecretInput?: boolean },
+  ) => {
+    relayConfigRef.current = cfg;
     setRelayConfig(cfg);
+    relayDraftRef.current = {
+      enabled: cfg.enabled,
+      relayUrl: cfg.relayUrl,
+      nodeId: cfg.nodeId,
+      nodeName: cfg.nodeName,
+      relaySecret: options?.preserveSecretInput
+        ? relayDraftRef.current.relaySecret
+        : "",
+      allowInsecureLan: cfg.allowInsecureLan,
+    };
     setRelayEnabled(cfg.enabled);
     setRelayUrlInput(cfg.relayUrl);
     setRelayNodeIdInput(cfg.nodeId);
     setRelayNodeNameInput(cfg.nodeName);
+    if (!options?.preserveSecretInput) {
+      setRelaySecretInput("");
+    }
     setRelayAllowLanInput(cfg.allowInsecureLan);
   };
 
@@ -568,7 +821,12 @@ export function StudioSettingsView() {
     void api
       .getStudioSettings()
       .then((res) => {
-        if (res?.settings && !isSettingsDirtyRef.current) {
+        if (
+          res?.settings &&
+          serverSaveInFlightRef.current === 0 &&
+          !serverSavePendingRef.current &&
+          !lastFailedServerPayloadRef.current
+        ) {
           setStudioSettingsSnapshot(res.settings);
         }
       })
@@ -589,7 +847,9 @@ export function StudioSettingsView() {
     }
     const serialized = JSON.stringify(studioSettings);
     if (
-      isSettingsDirtyRef.current ||
+      serverSaveInFlightRef.current > 0 ||
+      serverSavePendingRef.current ||
+      lastFailedServerPayloadRef.current ||
       lastHydratedSettingsJsonRef.current === serialized
     ) {
       return;
@@ -738,95 +998,220 @@ export function StudioSettingsView() {
   const dispatcherModelOptions = getModelsForProvider(dispatcherAgent);
   const workerModelOptions = getModelsForProvider(workerAgent);
 
-  const saveServerSettings = async () => {
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await api.updateStudioSettings({
-        dispatcherAgent,
-        dispatcherModel,
-        dispatcherEffort,
-        workerAgent,
-        workerModel,
-        workerEffort,
-        outputLanguage,
-        trustLevel,
-        maxAutoHealRounds,
-        maxConcurrentWorkers,
-        mergeAutoL0,
-        mergeStrategy,
-        fastPathEnabled,
-        tierT1Model,
-        tierT2Model,
-        tierT3Model,
-        dailyBudgetUsd,
-        workerStallTimeoutSec,
-        evolutionMode,
-        taskRouting: normalizeTaskTypeRoutingConfig(taskRouting),
-        modelFallbackPolicy: normalizeModelFallbackPolicy(modelFallbackPolicy),
-      });
-      if (res?.settings) {
-        setStudioSettingsSnapshot(res.settings);
-        hydrateFromStudioSettings(res.settings);
-      } else {
-        isSettingsDirtyRef.current = false;
-        setIsSettingsDirty(false);
-      }
-      await refreshRuntimeAndDispatch();
-      if ((res?.pendingCoordinatorSwitches?.length ?? 0) > 0) {
-        setNotice(
-          "设置已保存；当前正在进行的总控轮次将继续使用原模型完成，新模型将从下一轮自动生效。",
-        );
-      } else {
-        setNotice("设置已保存并立即生效（总控与按任务类型调度配置已同步）。");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存设置失败");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const buildServerSettingsPayload = useCallback(
+    (draft: typeof serverDraftRef.current) => ({
+      dispatcherAgent: draft.dispatcherAgent,
+      dispatcherModel: draft.dispatcherModel,
+      dispatcherEffort: draft.dispatcherEffort,
+      workerAgent: draft.workerAgent,
+      workerModel: draft.workerModel,
+      workerEffort: draft.workerEffort,
+      outputLanguage: draft.outputLanguage,
+      trustLevel: draft.trustLevel,
+      maxAutoHealRounds: draft.maxAutoHealRounds,
+      maxConcurrentWorkers: draft.maxConcurrentWorkers,
+      mergeAutoL0: draft.mergeAutoL0,
+      mergeStrategy: draft.mergeStrategy,
+      fastPathEnabled: draft.fastPathEnabled,
+      tierT1Model: draft.tierT1Model,
+      tierT2Model: draft.tierT2Model,
+      tierT3Model: draft.tierT3Model,
+      dailyBudgetUsd: draft.dailyBudgetUsd,
+      workerStallTimeoutSec: draft.workerStallTimeoutSec,
+      evolutionMode: draft.evolutionMode,
+      taskRouting: normalizeTaskTypeRoutingConfig(draft.taskRouting),
+      modelFallbackPolicy: normalizeModelFallbackPolicy(
+        draft.modelFallbackPolicy,
+      ),
+    }),
+    [],
+  );
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await saveServerSettings();
-  };
+  const commitServerSettingsPayload = useCallback(
+    async (
+      payload: Record<string, unknown>,
+      options?: { noticeOnDeferredSwitchOnly?: boolean; customNotice?: string },
+    ) => {
+      if (!canManageRef.current) return;
+      const seq = ++serverSaveSeqRef.current;
+      serverSaveInFlightRef.current += 1;
+      serverSavePendingRef.current = false;
+      if (serverSavedClearTimerRef.current !== null) {
+        window.clearTimeout(serverSavedClearTimerRef.current);
+        serverSavedClearTimerRef.current = null;
+      }
+      if (mountedRef.current) {
+        setServerAutoSave({ status: "saving", error: null });
+      }
+      try {
+        const res = await api.updateStudioSettings(payload);
+        if (seq === serverSaveSeqRef.current) {
+          lastFailedServerPayloadRef.current = null;
+          if (res?.settings) {
+            setStudioSettingsSnapshot(res.settings);
+            lastHydratedSettingsJsonRef.current = JSON.stringify(res.settings);
+            const prevDraft = serverDraftRef.current;
+            const mergedTaskRouting = normalizeTaskTypeRoutingConfig(
+              res.settings.taskRouting,
+            );
+            for (const key of Object.keys(
+              mergedTaskRouting,
+            ) as SchedulingTaskType[]) {
+              const localDraftFallbacks = (
+                prevDraft.taskRouting[key]?.fallbacks ?? []
+              ).filter((entry) => !entry.modelId.trim());
+              if (localDraftFallbacks.length > 0) {
+                mergedTaskRouting[key] = {
+                  ...mergedTaskRouting[key],
+                  fallbacks: [
+                    ...(mergedTaskRouting[key].fallbacks ?? []),
+                    ...localDraftFallbacks,
+                  ],
+                };
+              }
+            }
+            const mergedFallbackPolicy = normalizeModelFallbackPolicy(
+              res.settings.modelFallbackPolicy,
+            );
+            const localGlobalDraftFallbacks =
+              prevDraft.modelFallbackPolicy.globalFallbacks.filter(
+                (entry) => !entry.modelId.trim(),
+              );
+            if (localGlobalDraftFallbacks.length > 0) {
+              mergedFallbackPolicy.globalFallbacks = [
+                ...mergedFallbackPolicy.globalFallbacks,
+                ...localGlobalDraftFallbacks,
+              ];
+            }
+            serverDraftRef.current = {
+              dispatcherAgent: res.settings.dispatcherAgent,
+              dispatcherModel: res.settings.dispatcherModel,
+              dispatcherEffort: res.settings.dispatcherEffort ?? "",
+              workerAgent: res.settings.workerAgent,
+              workerModel: res.settings.workerModel,
+              workerEffort: res.settings.workerEffort ?? "",
+              outputLanguage: normalizeOutputLanguage(res.settings.outputLanguage),
+              trustLevel: res.settings.trustLevel,
+              maxAutoHealRounds: res.settings.maxAutoHealRounds,
+              maxConcurrentWorkers: res.settings.maxConcurrentWorkers ?? 3,
+              mergeAutoL0: res.settings.mergeAutoL0 ?? true,
+              mergeStrategy: res.settings.mergeStrategy ?? "no_ff",
+              fastPathEnabled: res.settings.fastPathEnabled ?? true,
+              tierT1Model: res.settings.tierT1Model ?? "",
+              tierT2Model: res.settings.tierT2Model ?? "",
+              tierT3Model: res.settings.tierT3Model ?? "",
+              dailyBudgetUsd: res.settings.dailyBudgetUsd ?? 0,
+              workerStallTimeoutSec: res.settings.workerStallTimeoutSec ?? 900,
+              evolutionMode: res.settings.evolutionMode ?? "approval_required",
+              taskRouting: mergedTaskRouting,
+              modelFallbackPolicy: mergedFallbackPolicy,
+            };
+          }
+          if (mountedRef.current) {
+            setError(null);
+            setServerAutoSave({ status: "saved", error: null });
+            if ((res?.pendingCoordinatorSwitches?.length ?? 0) > 0) {
+              setNotice(
+                "设置已保存；当前正在进行的总控轮次将继续使用原模型完成，新模型将从下一轮自动生效。",
+              );
+            } else if (options?.customNotice) {
+              setNotice(options.customNotice);
+            }
+            serverSavedClearTimerRef.current = window.setTimeout(() => {
+              if (mountedRef.current && seq === serverSaveSeqRef.current) {
+                setServerAutoSave({ status: "idle", error: null });
+              }
+            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+          }
+        }
+        void refreshRuntimeAndDispatch();
+      } catch (err) {
+        if (seq === serverSaveSeqRef.current) {
+          lastFailedServerPayloadRef.current = payload;
+          const msg = err instanceof Error ? err.message : "保存设置失败";
+          if (mountedRef.current) {
+            setServerAutoSave({ status: "error", error: msg });
+          }
+        }
+      } finally {
+        serverSaveInFlightRef.current = Math.max(
+          0,
+          serverSaveInFlightRef.current - 1,
+        );
+      }
+    },
+    [refreshRuntimeAndDispatch, setStudioSettingsSnapshot],
+  );
+
+  const commitServerDraftPatch = useCallback(
+    (
+      patch: Partial<typeof serverDraftRef.current>,
+      mode: "immediate" | "debounced" = "immediate",
+    ) => {
+      if (!canManageRef.current) return;
+      const nextDraft = {
+        ...serverDraftRef.current,
+        ...patch,
+      };
+      serverDraftRef.current = nextDraft;
+
+      if (serverSaveTimerRef.current !== null) {
+        window.clearTimeout(serverSaveTimerRef.current);
+        serverSaveTimerRef.current = null;
+      }
+
+      if (mode === "immediate") {
+        void commitServerSettingsPayload(buildServerSettingsPayload(nextDraft));
+      } else {
+        serverSavePendingRef.current = true;
+        serverSaveTimerRef.current = window.setTimeout(() => {
+          serverSaveTimerRef.current = null;
+          if (serverSavePendingRef.current) {
+            void commitServerSettingsPayload(
+              buildServerSettingsPayload(serverDraftRef.current),
+            );
+          }
+        }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
+      }
+    },
+    [buildServerSettingsPayload, commitServerSettingsPayload],
+  );
+
+  const flushPendingServerSave = useCallback(() => {
+    if (serverSaveTimerRef.current !== null) {
+      window.clearTimeout(serverSaveTimerRef.current);
+      serverSaveTimerRef.current = null;
+    }
+    if (serverSavePendingRef.current) {
+      void commitServerSettingsPayload(
+        buildServerSettingsPayload(serverDraftRef.current),
+      );
+    }
+  }, [buildServerSettingsPayload, commitServerSettingsPayload]);
 
   const handleQuickSaveOutputLanguage = async (nextLanguage: OutputLanguage) => {
-    if (
-      !can("governance_manage") ||
-      savingOutputLanguage ||
-      nextLanguage === outputLanguage
-    ) {
+    if (!can("governance_manage") || nextLanguage === outputLanguage) {
       return;
     }
-    const previousLanguage = outputLanguage;
     setSavingOutputLanguage(true);
     setError(null);
     setNotice(null);
     setOutputLanguage(nextLanguage);
+    serverDraftRef.current = {
+      ...serverDraftRef.current,
+      outputLanguage: nextLanguage,
+    };
     try {
-      const res = await api.updateStudioSettings({
-        outputLanguage: nextLanguage,
-      });
-      if (res?.settings) {
-        setStudioSettingsSnapshot(res.settings);
-        if (!isSettingsDirtyRef.current) {
-          hydrateFromStudioSettings(res.settings);
-        } else {
-          setOutputLanguage(normalizeOutputLanguage(res.settings.outputLanguage));
-        }
-      }
-      void refreshRuntimeAndDispatch();
-      setNotice(
-        `输出语言已切换为「${getOutputLanguageMeta(nextLanguage).label}」，后续总控与所有 Worker 输出将按此语言执行。`,
+      await commitServerSettingsPayload(
+        { outputLanguage: nextLanguage },
+        {
+          customNotice: `输出语言已切换为「${getOutputLanguageMeta(nextLanguage).label}」，后续总控与所有 Worker 输出将按此语言执行。`,
+        },
       );
-    } catch (err) {
-      setOutputLanguage(previousLanguage);
-      setError(err instanceof Error ? err.message : "保存输出语言设置失败");
     } finally {
-      setSavingOutputLanguage(false);
+      if (mountedRef.current) {
+        setSavingOutputLanguage(false);
+      }
     }
   };
 
@@ -847,40 +1232,235 @@ export function StudioSettingsView() {
     }
   };
 
-  const handleSaveRelayConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingRelay(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await api.updateRelayConfig({
-        enabled: relayEnabled,
-        relayUrl: relayUrlInput.trim(),
-        nodeId: relayNodeIdInput.trim() || undefined,
-        nodeName: relayNodeNameInput.trim(),
-        ...(relaySecretInput.trim()
-          ? { relaySecret: relaySecretInput.trim() }
-          : {}),
-        allowInsecureLan: relayAllowLanInput,
-      });
-      applyRelayConfigToForm(res.config);
-      setRelaySecretInput("");
-      setPairingResult(null);
-      const info = await api.getClientConnectInfo().catch(() => null);
-      if (info) {
-        setConnectInfo(info);
+  const buildValidRelayPayload = useCallback(
+    (draft: typeof relayDraftRef.current) => {
+      const trimmedUrl = draft.relayUrl.trim();
+      const trimmedSecret = draft.relaySecret.trim();
+      const hasExistingSecret = Boolean(relayConfigRef.current?.hasRelaySecret);
+
+      if (trimmedUrl) {
+        const urlCheck = validateRelayUrl(trimmedUrl, {
+          allowInsecureLan: draft.allowInsecureLan,
+        });
+        if (!urlCheck.ok) {
+          return { ok: false as const, message: urlCheck.message };
+        }
       }
-      setNotice(
-        res.config.enabled
-          ? "中转服务器配置已保存并触发出站隧道连接。"
-          : "中转服务器配置已保存（已停用外网中转）。",
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存中转配置失败");
-    } finally {
-      setSavingRelay(false);
+
+      if (draft.enabled) {
+        if (!trimmedUrl) {
+          return {
+            ok: false as const,
+            message: "请填写有效的中转地址，填写完整后将自动保存并连接。",
+          };
+        }
+        if (!hasExistingSecret && trimmedSecret.length < 8) {
+          return {
+            ok: false as const,
+            message: "请填写至少 8 位共享密钥，填写完整后将自动保存并连接。",
+          };
+        }
+      }
+
+      if (trimmedSecret.length > 0 && trimmedSecret.length < 8) {
+        return {
+          ok: false as const,
+          message: "共享密钥至少需要 8 位字符。",
+        };
+      }
+
+      return {
+        ok: true as const,
+        payload: {
+          enabled: draft.enabled,
+          relayUrl: trimmedUrl,
+          nodeId: draft.nodeId.trim() || undefined,
+          nodeName: draft.nodeName.trim(),
+          ...(trimmedSecret ? { relaySecret: trimmedSecret } : {}),
+          allowInsecureLan: draft.allowInsecureLan,
+        },
+        committedSecret: draft.relaySecret,
+      };
+    },
+    [],
+  );
+
+  const commitRelayPayload = useCallback(
+    async (
+      payload: {
+        enabled: boolean;
+        relayUrl: string;
+        nodeId?: string;
+        nodeName: string;
+        relaySecret?: string;
+        allowInsecureLan: boolean;
+      },
+      committedSecret?: string,
+    ) => {
+      if (!canManageRef.current) return;
+      const seq = ++relaySeqRef.current;
+      relayPendingRef.current = false;
+      if (relaySavedClearTimerRef.current !== null) {
+        window.clearTimeout(relaySavedClearTimerRef.current);
+        relaySavedClearTimerRef.current = null;
+      }
+      if (mountedRef.current) {
+        setRelayValidationHint(null);
+        setRelayAutoSave({ status: "saving", error: null });
+      }
+      try {
+        const res = await api.updateRelayConfig(payload);
+        if (seq === relaySeqRef.current) {
+          relayFailedPayloadRef.current = null;
+          const keepTypingSecret =
+            committedSecret !== undefined &&
+            relayDraftRef.current.relaySecret !== committedSecret;
+          relayConfigRef.current = res.config;
+          if (mountedRef.current) {
+            setRelayConfig(res.config);
+            if (!keepTypingSecret) {
+              relayDraftRef.current.relaySecret = "";
+              setRelaySecretInput("");
+            }
+            setPairingResult(null);
+            setRelayAutoSave({ status: "saved", error: null });
+            relaySavedClearTimerRef.current = window.setTimeout(() => {
+              if (mountedRef.current && seq === relaySeqRef.current) {
+                setRelayAutoSave({ status: "idle", error: null });
+              }
+            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+          }
+          const info = await api.getClientConnectInfo().catch(() => null);
+          if (info && mountedRef.current) {
+            setConnectInfo(info);
+          }
+        }
+      } catch (err) {
+        if (seq === relaySeqRef.current) {
+          relayFailedPayloadRef.current = payload;
+          const msg = err instanceof Error ? err.message : "保存中转配置失败";
+          if (mountedRef.current) {
+            setRelayAutoSave({ status: "error", error: msg });
+          }
+        }
+      }
+    },
+    [],
+  );
+
+  const updateRelayDraft = useCallback(
+    (
+      patch: Partial<typeof relayDraftRef.current>,
+      mode: "immediate" | "debounced",
+    ) => {
+      if (!canManageRef.current) return;
+      const next = { ...relayDraftRef.current, ...patch };
+      relayDraftRef.current = next;
+
+      if (relaySaveTimerRef.current !== null) {
+        window.clearTimeout(relaySaveTimerRef.current);
+        relaySaveTimerRef.current = null;
+      }
+
+      const check = buildValidRelayPayload(next);
+      if (!check.ok) {
+        relayPendingRef.current = false;
+        setRelayValidationHint(check.message);
+        setRelayAutoSave({ status: "idle", error: null });
+        return;
+      }
+      setRelayValidationHint(null);
+
+      if (mode === "immediate") {
+        void commitRelayPayload(check.payload, check.committedSecret);
+      } else {
+        relayPendingRef.current = true;
+        relaySaveTimerRef.current = window.setTimeout(() => {
+          relaySaveTimerRef.current = null;
+          if (relayPendingRef.current) {
+            const latestCheck = buildValidRelayPayload(relayDraftRef.current);
+            if (latestCheck.ok) {
+              void commitRelayPayload(
+                latestCheck.payload,
+                latestCheck.committedSecret,
+              );
+            } else {
+              relayPendingRef.current = false;
+              setRelayValidationHint(latestCheck.message);
+            }
+          }
+        }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
+      }
+    },
+    [buildValidRelayPayload, commitRelayPayload],
+  );
+
+  const flushRelaySave = useCallback(() => {
+    if (relaySaveTimerRef.current !== null) {
+      window.clearTimeout(relaySaveTimerRef.current);
+      relaySaveTimerRef.current = null;
     }
-  };
+    if (!relayPendingRef.current) return;
+    const check = buildValidRelayPayload(relayDraftRef.current);
+    if (check.ok) {
+      void commitRelayPayload(check.payload, check.committedSecret);
+    } else {
+      relayPendingRef.current = false;
+      setRelayValidationHint(check.message);
+    }
+  }, [buildValidRelayPayload, commitRelayPayload]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      if (serverSaveTimerRef.current !== null) {
+        window.clearTimeout(serverSaveTimerRef.current);
+        serverSaveTimerRef.current = null;
+      }
+      if (serverSavePendingRef.current && canManageRef.current) {
+        serverSavePendingRef.current = false;
+        void api
+          .updateStudioSettings(buildServerSettingsPayload(serverDraftRef.current))
+          .catch(() => undefined);
+      }
+      if (serverSavedClearTimerRef.current !== null) {
+        window.clearTimeout(serverSavedClearTimerRef.current);
+      }
+
+      for (const [providerId, timerId] of Object.entries(quotaTimersRef.current)) {
+        window.clearTimeout(timerId);
+        if (quotaPendingRef.current[providerId] && canManageRef.current) {
+          const draft = quotaDraftsRef.current[providerId];
+          if (draft) {
+            const built = buildQuotaPayload(draft);
+            if (built.ok) {
+              void api
+                .updateSubscriptionQuotaConfig(providerId, built.payload)
+                .catch(() => undefined);
+            }
+          }
+        }
+      }
+      for (const timerId of Object.values(quotaSavedTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+
+      if (relaySaveTimerRef.current !== null) {
+        window.clearTimeout(relaySaveTimerRef.current);
+        relaySaveTimerRef.current = null;
+      }
+      if (relayPendingRef.current && canManageRef.current) {
+        const check = buildValidRelayPayload(relayDraftRef.current);
+        if (check.ok) {
+          void api.updateRelayConfig(check.payload).catch(() => undefined);
+        }
+      }
+      if (relaySavedClearTimerRef.current !== null) {
+        window.clearTimeout(relaySavedClearTimerRef.current);
+      }
+      mountedRef.current = false;
+    };
+  }, [buildServerSettingsPayload, buildValidRelayPayload]);
 
   const handleReconnectRelay = async () => {
     setReconnectingRelay(true);
@@ -977,6 +1557,7 @@ export function StudioSettingsView() {
   })();
 
   const canManage = can("governance_manage");
+  canManageRef.current = canManage;
   const displayInitial = (user?.displayName || user?.username || "创")
     .slice(0, 1)
     .toUpperCase();
@@ -991,42 +1572,47 @@ export function StudioSettingsView() {
   const activeGroupMeta = SETTINGS_GROUP_BY_ID[activeSectionMeta.groupId];
   const isSearchMode = searchQuery.trim().length > 0;
 
-  const renderServerSettingsSaveBar = () => {
+  const renderAutoSaveStatus = () => {
     if (!canManage) return null;
+    if (serverAutoSave.status === "idle") return null;
     return (
-      <div className="flex flex-wrap items-center gap-2.5">
-        <button
-          type="submit"
-          data-testid="save-studio-settings-button"
-          disabled={saving}
-          className="gs-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 transition"
-        >
-          {saving ? (
-            <StudioIcon name="loader" size="sm" spin />
-          ) : (
-            <StudioIcon name="save" size="sm" />
-          )}
-          <span>保存更改</span>
-        </button>
-        {isSettingsDirty && studioSettings && (
-          <>
+      <span
+        data-testid="settings-autosave-status"
+        aria-live="polite"
+        className="inline-flex items-center gap-1.5 text-[11px] shrink-0"
+      >
+        {serverAutoSave.status === "saving" && (
+          <span className="inline-flex items-center gap-1 gs-text-muted">
+            <StudioIcon name="loader" size="xs" spin />
+            <span>保存中…</span>
+          </span>
+        )}
+        {serverAutoSave.status === "saved" && (
+          <span className="inline-flex items-center gap-1 gs-text-muted">
+            <StudioIcon name="check" size="xs" />
+            <span>已自动保存</span>
+          </span>
+        )}
+        {serverAutoSave.status === "error" && (
+          <span className="inline-flex items-center gap-2 text-[var(--gs-danger)]">
+            <span>保存失败：{serverAutoSave.error}</span>
             <button
               type="button"
-              data-testid="discard-studio-settings-button"
-              onClick={() => hydrateFromStudioSettings(studioSettings)}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+              data-testid="settings-autosave-retry-button"
+              onClick={() => {
+                if (lastFailedServerPayloadRef.current) {
+                  void commitServerSettingsPayload(
+                    lastFailedServerPayloadRef.current,
+                  );
+                }
+              }}
+              className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
             >
-              <span>放弃</span>
+              重试
             </button>
-            <span
-              data-testid="settings-unsaved-indicator"
-              className="text-[11px] gs-text-muted"
-            >
-              未保存
-            </span>
-          </>
+          </span>
         )}
-      </div>
+      </span>
     );
   };
 
@@ -1216,60 +1802,26 @@ export function StudioSettingsView() {
                 data-testid="settings-section-header"
                 className="pb-2 lg:pb-3 space-y-1"
               >
-                <div className="hidden lg:block text-[11px] font-medium gs-text-muted">
-                  {activeGroupMeta.label}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="hidden lg:block text-[11px] font-medium gs-text-muted">
+                      {activeGroupMeta.label}
+                    </div>
+                    <h1
+                      data-testid="settings-section-title"
+                      className="hidden lg:block text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]"
+                    >
+                      {activeSectionMeta.label}
+                    </h1>
+                  </div>
+                  {(section === "general" ||
+                    SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+                    renderAutoSaveStatus()}
                 </div>
-                <h1
-                  data-testid="settings-section-title"
-                  className="hidden lg:block text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]"
-                >
-                  {activeSectionMeta.label}
-                </h1>
                 <p className="text-xs gs-text-muted">
                   {activeSectionMeta.description}
                 </p>
               </header>
-
-              {isSettingsDirty &&
-                canManage &&
-                !SERVER_CONFIG_SETTINGS_SECTIONS.has(section) && (
-                  <div
-                    data-testid="settings-unsaved-banner"
-                    className="gs-callout gs-callout-warning flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs"
-                  >
-                    <span className="font-medium text-[var(--gs-text)]">
-                      您在「AI 与调度」分类中有未保存的服务端配置更改
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {studioSettings && (
-                        <button
-                          type="button"
-                          data-testid="settings-unsaved-banner-discard"
-                          onClick={() =>
-                            hydrateFromStudioSettings(studioSettings)
-                          }
-                          className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                        >
-                          放弃
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        data-testid="settings-unsaved-banner-save"
-                        disabled={saving}
-                        onClick={() => void saveServerSettings()}
-                        className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
-                      >
-                        <StudioIcon
-                          name={saving ? "loader" : "save"}
-                          size="xs"
-                          spin={saving}
-                        />
-                        <span>{saving ? "保存中…" : "保存更改"}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
 
               {section === "general" && (
                 <>
@@ -1434,19 +1986,17 @@ export function StudioSettingsView() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 min-w-0 w-full sm:w-auto">
-                        <StudioSelect
+                        <FontPickerSelect
                           testId="settings-ui-font-select"
                           ariaLabel="界面字体"
+                          domain="ui"
                           value={typography.uiFont}
-                          onChange={(next) =>
-                            setTypography({ uiFont: next as UiFontId })
+                          defaultFontFamily={DEFAULT_UI_FONT_FAMILY}
+                          systemFonts={systemFonts}
+                          loadingSystemFonts={loadingSystemFonts}
+                          onChange={(nextFamily) =>
+                            setTypography({ uiFont: nextFamily })
                           }
-                          options={UI_FONT_PRESETS.map((p) => ({
-                            value: p.id,
-                            label: p.label,
-                            hint: p.hint,
-                            fontFamily: p.fontFamily,
-                          }))}
                           className="w-full sm:w-[216px] max-w-full min-w-0"
                         />
                         <StudioSelect
@@ -1479,19 +2029,17 @@ export function StudioSettingsView() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 min-w-0 w-full sm:w-auto">
-                        <StudioSelect
+                        <FontPickerSelect
                           testId="settings-chat-font-select"
                           ariaLabel="对话字体"
+                          domain="chat"
                           value={typography.chatFont}
-                          onChange={(next) =>
-                            setTypography({ chatFont: next as ChatFontId })
+                          defaultFontFamily={DEFAULT_CHAT_FONT_FAMILY}
+                          systemFonts={systemFonts}
+                          loadingSystemFonts={loadingSystemFonts}
+                          onChange={(nextFamily) =>
+                            setTypography({ chatFont: nextFamily })
                           }
-                          options={CHAT_FONT_PRESETS.map((p) => ({
-                            value: p.id,
-                            label: p.label,
-                            hint: p.hint,
-                            fontFamily: p.fontFamily,
-                          }))}
                           className="w-full sm:w-[216px] max-w-full min-w-0"
                         />
                         <NumberOptionSelect
@@ -1536,19 +2084,17 @@ export function StudioSettingsView() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 min-w-0 w-full sm:w-auto">
-                        <StudioSelect
+                        <FontPickerSelect
                           testId="settings-code-font-select"
                           ariaLabel="代码字体"
+                          domain="code"
                           value={typography.codeFont}
-                          onChange={(next) =>
-                            setTypography({ codeFont: next as CodeFontId })
+                          defaultFontFamily={DEFAULT_CODE_FONT_FAMILY}
+                          systemFonts={systemFonts}
+                          loadingSystemFonts={loadingSystemFonts}
+                          onChange={(nextFamily) =>
+                            setTypography({ codeFont: nextFamily })
                           }
-                          options={CODE_FONT_PRESETS.map((p) => ({
-                            value: p.id,
-                            label: p.label,
-                            hint: p.hint,
-                            fontFamily: p.fontFamily,
-                          }))}
                           className="w-full sm:w-[216px] max-w-full min-w-0"
                         />
                         <NumberOptionSelect
@@ -1589,9 +2135,8 @@ export function StudioSettingsView() {
                           实时排版预览
                         </span>
                         <span className="truncate tabular-nums">
-                          {getUiFontPreset(typography.uiFont).label} ·{" "}
-                          {getChatFontPreset(typography.chatFont).label} ·{" "}
-                          {getCodeFontPreset(typography.codeFont).label}
+                          {typography.uiFont} · {typography.chatFont} ·{" "}
+                          {typography.codeFont}
                         </span>
                       </div>
 
@@ -1637,83 +2182,6 @@ export function StudioSettingsView() {
                       </div>
                     </div>
                   </SettingsSection>
-
-                  <div className="hidden lg:block">
-                    <SettingsSection
-                      id="settings-layout-section"
-                      testId="settings-layout-card"
-                      title="侧栏默认宽度"
-                      highlighted={
-                        highlightedAnchor === "settings-layout-section"
-                      }
-                    >
-                      <SettingsRow
-                        label="左侧导航栏默认宽度"
-                        className="hidden lg:flex"
-                      >
-                        <input
-                          type="range"
-                          aria-label="左侧导航栏默认宽度"
-                          data-testid="settings-left-sidebar-width"
-                          min={MIN_LEFT_SIDEBAR_WIDTH}
-                          max={MAX_LEFT_SIDEBAR_WIDTH}
-                          step={4}
-                          value={leftSidebarWidth}
-                          onChange={(e) =>
-                            setLeftSidebarWidth(Number(e.target.value))
-                          }
-                          className="gs-range w-28"
-                        />
-                        <span className="w-11 text-right font-mono text-[11px] gs-text-muted tabular-nums">
-                          {leftSidebarWidth}px
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="settings-reset-left-sidebar-width-button"
-                          onClick={resetLeftSidebarWidth}
-                          disabled={
-                            leftSidebarWidth === DEFAULT_LEFT_SIDEBAR_WIDTH
-                          }
-                          className="gs-btn-ghost h-8 rounded-lg px-2.5 text-[11px] disabled:opacity-40 transition"
-                        >
-                          重置
-                        </button>
-                      </SettingsRow>
-
-                      <SettingsRow
-                        label="右侧详情栏默认宽度"
-                        className="hidden lg:flex"
-                      >
-                        <input
-                          type="range"
-                          aria-label="右侧详情栏默认宽度"
-                          data-testid="settings-right-panel-width"
-                          min={MIN_RIGHT_PANEL_WIDTH}
-                          max={MAX_RIGHT_PANEL_WIDTH}
-                          step={10}
-                          value={rightPanelWidth}
-                          onChange={(e) =>
-                            setRightPanelWidth(Number(e.target.value))
-                          }
-                          className="gs-range w-28"
-                        />
-                        <span className="w-11 text-right font-mono text-[11px] gs-text-muted tabular-nums">
-                          {rightPanelWidth}px
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="settings-reset-panel-width-button"
-                          onClick={resetRightPanelWidth}
-                          disabled={
-                            rightPanelWidth === DEFAULT_RIGHT_PANEL_WIDTH
-                          }
-                          className="gs-btn-ghost h-8 rounded-lg px-2.5 text-[11px] disabled:opacity-40 transition"
-                        >
-                          重置
-                        </button>
-                      </SettingsRow>
-                    </SettingsSection>
-                  </div>
                 </>
               )}
 
@@ -1799,7 +2267,7 @@ export function StudioSettingsView() {
                     )}
                   </SettingsSection>
 
-                  <form onSubmit={handleSave} className="space-y-6">
+                  <div className="space-y-6">
                     <SettingsSection
                       id="settings-default-models-section"
                       testId="settings-default-models-card"
@@ -1849,26 +2317,29 @@ export function StudioSettingsView() {
                                     value={dispatcherAgent}
                                     disabled={!canManage}
                                     onChange={(nextProvider) => {
-                                      markSettingsDirty();
-                                      if (
-                                        shouldClearIncompatibleModel(
-                                          dispView.displayModelId,
-                                          dispatcherAgent,
-                                          nextProvider,
-                                        )
-                                      ) {
-                                        setDispatcherModel("");
-                                        setDispatcherEffort("");
-                                      } else {
-                                        setDispatcherEffort((prev) =>
-                                          reconcileEffortForModel(
-                                            prev,
-                                            nextProvider,
-                                            dispView.displayModelId,
-                                          ),
-                                        );
-                                      }
+                                      const nextModel = shouldClearIncompatibleModel(
+                                        dispView.displayModelId,
+                                        dispatcherAgent,
+                                        nextProvider,
+                                      )
+                                        ? ""
+                                        : dispView.displayModelId;
+                                      const nextEffort =
+                                        nextModel === ""
+                                          ? ""
+                                          : reconcileEffortForModel(
+                                              dispView.displayEffort,
+                                              nextProvider,
+                                              nextModel,
+                                            );
                                       setDispatcherAgent(nextProvider);
+                                      setDispatcherModel(nextModel);
+                                      setDispatcherEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        dispatcherAgent: nextProvider,
+                                        dispatcherModel: nextModel,
+                                        dispatcherEffort: nextEffort,
+                                      });
                                     }}
                                     options={knownAgentIds.map((id) => ({
                                       value: id,
@@ -1888,15 +2359,17 @@ export function StudioSettingsView() {
                                     defaultModelHint={dispView.defaultModelHint}
                                     disabled={!canManage}
                                     onChange={(nextModel) => {
-                                      markSettingsDirty();
-                                      setDispatcherModel(nextModel);
-                                      setDispatcherEffort(
-                                        reconcileEffortForModel(
-                                          dispView.displayEffort,
-                                          dispatcherAgent,
-                                          nextModel,
-                                        ),
+                                      const nextEffort = reconcileEffortForModel(
+                                        dispView.displayEffort,
+                                        dispatcherAgent,
+                                        nextModel,
                                       );
+                                      setDispatcherModel(nextModel);
+                                      setDispatcherEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        dispatcherModel: nextModel,
+                                        dispatcherEffort: nextEffort,
+                                      });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -1915,16 +2388,18 @@ export function StudioSettingsView() {
                                     emptyLabel="默认"
                                     disabled={!canManage}
                                     onChange={(nextEffort) => {
-                                      markSettingsDirty();
-                                      if (
-                                        dispatcherModel !==
-                                        dispView.displayModelId
-                                      ) {
-                                        setDispatcherModel(
-                                          dispView.displayModelId,
-                                        );
+                                      const nextModel =
+                                        dispatcherModel !== dispView.displayModelId
+                                          ? dispView.displayModelId
+                                          : dispatcherModel;
+                                      if (nextModel !== dispatcherModel) {
+                                        setDispatcherModel(nextModel);
                                       }
                                       setDispatcherEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        dispatcherModel: nextModel,
+                                        dispatcherEffort: nextEffort,
+                                      });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -1950,26 +2425,29 @@ export function StudioSettingsView() {
                                     value={workerAgent}
                                     disabled={!canManage}
                                     onChange={(nextProvider) => {
-                                      markSettingsDirty();
-                                      if (
-                                        shouldClearIncompatibleModel(
-                                          workerView.displayModelId,
-                                          workerAgent,
-                                          nextProvider,
-                                        )
-                                      ) {
-                                        setWorkerModel("");
-                                        setWorkerEffort("");
-                                      } else {
-                                        setWorkerEffort((prev) =>
-                                          reconcileEffortForModel(
-                                            prev,
-                                            nextProvider,
-                                            workerView.displayModelId,
-                                          ),
-                                        );
-                                      }
+                                      const nextModel = shouldClearIncompatibleModel(
+                                        workerView.displayModelId,
+                                        workerAgent,
+                                        nextProvider,
+                                      )
+                                        ? ""
+                                        : workerView.displayModelId;
+                                      const nextEffort =
+                                        nextModel === ""
+                                          ? ""
+                                          : reconcileEffortForModel(
+                                              workerView.displayEffort,
+                                              nextProvider,
+                                              nextModel,
+                                            );
                                       setWorkerAgent(nextProvider);
+                                      setWorkerModel(nextModel);
+                                      setWorkerEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        workerAgent: nextProvider,
+                                        workerModel: nextModel,
+                                        workerEffort: nextEffort,
+                                      });
                                     }}
                                     options={knownAgentIds.map((id) => ({
                                       value: id,
@@ -1989,15 +2467,17 @@ export function StudioSettingsView() {
                                     defaultModelHint={workerView.defaultModelHint}
                                     disabled={!canManage}
                                     onChange={(nextModel) => {
-                                      markSettingsDirty();
-                                      setWorkerModel(nextModel);
-                                      setWorkerEffort(
-                                        reconcileEffortForModel(
-                                          workerView.displayEffort,
-                                          workerAgent,
-                                          nextModel,
-                                        ),
+                                      const nextEffort = reconcileEffortForModel(
+                                        workerView.displayEffort,
+                                        workerAgent,
+                                        nextModel,
                                       );
+                                      setWorkerModel(nextModel);
+                                      setWorkerEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        workerModel: nextModel,
+                                        workerEffort: nextEffort,
+                                      });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -2016,13 +2496,18 @@ export function StudioSettingsView() {
                                     emptyLabel="默认"
                                     disabled={!canManage}
                                     onChange={(nextEffort) => {
-                                      markSettingsDirty();
-                                      if (
+                                      const nextModel =
                                         workerModel !== workerView.displayModelId
-                                      ) {
-                                        setWorkerModel(workerView.displayModelId);
+                                          ? workerView.displayModelId
+                                          : workerModel;
+                                      if (nextModel !== workerModel) {
+                                        setWorkerModel(nextModel);
                                       }
                                       setWorkerEffort(nextEffort);
+                                      commitServerDraftPatch({
+                                        workerModel: nextModel,
+                                        workerEffort: nextEffort,
+                                      });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -2090,14 +2575,15 @@ export function StudioSettingsView() {
                                     checked={rule.enabled}
                                     disabled={!canManage}
                                     onChange={(checked) => {
-                                      markSettingsDirty();
-                                      setTaskRouting((prev) => ({
-                                        ...prev,
+                                      const next = {
+                                        ...serverDraftRef.current.taskRouting,
                                         [meta.id]: {
-                                          ...prev[meta.id],
+                                          ...serverDraftRef.current.taskRouting[meta.id],
                                           enabled: checked,
                                         },
-                                      }));
+                                      };
+                                      setTaskRouting(next);
+                                      commitServerDraftPatch({ taskRouting: next });
                                     }}
                                   />
                                   <span
@@ -2163,20 +2649,22 @@ export function StudioSettingsView() {
                                             nextEffective,
                                             nextModel,
                                           );
-                                      markSettingsDirty();
-                                      setTaskRouting((prev) => {
-                                        const cur = {
-                                          ...prev[meta.id],
-                                          providerId: nextProvider,
-                                          modelId: nextModel,
-                                        };
-                                        if (nextEffort) {
-                                          cur.effort = nextEffort;
-                                        } else {
-                                          delete cur.effort;
-                                        }
-                                        return { ...prev, [meta.id]: cur };
-                                      });
+                                      const cur = {
+                                        ...serverDraftRef.current.taskRouting[meta.id],
+                                        providerId: nextProvider,
+                                        modelId: nextModel,
+                                      };
+                                      if (nextEffort) {
+                                        cur.effort = nextEffort;
+                                      } else {
+                                        delete cur.effort;
+                                      }
+                                      const next = {
+                                        ...serverDraftRef.current.taskRouting,
+                                        [meta.id]: cur,
+                                      };
+                                      setTaskRouting(next);
+                                      commitServerDraftPatch({ taskRouting: next });
                                     }}
                                     options={[
                                       { value: "", label: "跟随默认" },
@@ -2205,19 +2693,21 @@ export function StudioSettingsView() {
                                         effectiveProviderForRow,
                                         val,
                                       );
-                                      markSettingsDirty();
-                                      setTaskRouting((prev) => {
-                                        const cur = {
-                                          ...prev[meta.id],
-                                          modelId: val,
-                                        };
-                                        if (nextEffort) {
-                                          cur.effort = nextEffort;
-                                        } else {
-                                          delete cur.effort;
-                                        }
-                                        return { ...prev, [meta.id]: cur };
-                                      });
+                                      const cur = {
+                                        ...serverDraftRef.current.taskRouting[meta.id],
+                                        modelId: val,
+                                      };
+                                      if (nextEffort) {
+                                        cur.effort = nextEffort;
+                                      } else {
+                                        delete cur.effort;
+                                      }
+                                      const next = {
+                                        ...serverDraftRef.current.taskRouting,
+                                        [meta.id]: cur,
+                                      };
+                                      setTaskRouting(next);
+                                      commitServerDraftPatch({ taskRouting: next });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -2237,19 +2727,21 @@ export function StudioSettingsView() {
                                     emptyLabel="跟随默认"
                                     disabled={!canManage || !rule.enabled}
                                     onChange={(nextEffort) => {
-                                      markSettingsDirty();
-                                      setTaskRouting((prev) => {
-                                        const cur = {
-                                          ...prev[meta.id],
-                                          modelId: rowView.displayModelId,
-                                        };
-                                        if (nextEffort) {
-                                          cur.effort = nextEffort;
-                                        } else {
-                                          delete cur.effort;
-                                        }
-                                        return { ...prev, [meta.id]: cur };
-                                      });
+                                      const cur = {
+                                        ...serverDraftRef.current.taskRouting[meta.id],
+                                        modelId: rowView.displayModelId,
+                                      };
+                                      if (nextEffort) {
+                                        cur.effort = nextEffort;
+                                      } else {
+                                        delete cur.effort;
+                                      }
+                                      const next = {
+                                        ...serverDraftRef.current.taskRouting,
+                                        [meta.id]: cur,
+                                      };
+                                      setTaskRouting(next);
+                                      commitServerDraftPatch({ taskRouting: next });
                                     }}
                                     className="w-full min-w-0"
                                   />
@@ -2346,31 +2838,45 @@ export function StudioSettingsView() {
                                                     nextProv,
                                                     nextModel,
                                                   );
-                                              markSettingsDirty();
-                                              setTaskRouting((prev) => {
-                                                const list = [
-                                                  ...(prev[meta.id]?.fallbacks ??
-                                                    []),
-                                                ];
-                                                const entry = {
-                                                  ...list[idx]!,
-                                                  providerId: nextProv,
-                                                  modelId: nextModel,
-                                                };
-                                                if (nextEffort) {
-                                                  entry.effort = nextEffort;
-                                                } else {
-                                                  delete entry.effort;
-                                                }
-                                                list[idx] = entry;
-                                                return {
-                                                  ...prev,
-                                                  [meta.id]: {
-                                                    ...prev[meta.id],
-                                                    fallbacks: list,
-                                                  },
-                                                };
-                                              });
+                                              const list = [
+                                                ...(serverDraftRef.current
+                                                  .taskRouting[meta.id]
+                                                  ?.fallbacks ??
+                                                  rule.fallbacks ??
+                                                  []),
+                                              ];
+                                              const base = list[idx] ?? fb;
+                                              const entry = {
+                                                ...base,
+                                                providerId: nextProv,
+                                                modelId: nextModel,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              list[idx] = entry;
+                                              const next = {
+                                                ...serverDraftRef.current.taskRouting,
+                                                [meta.id]: {
+                                                  ...serverDraftRef.current.taskRouting[meta.id],
+                                                  fallbacks: list,
+                                                },
+                                              };
+                                              serverDraftRef.current = {
+                                                ...serverDraftRef.current,
+                                                taskRouting: next,
+                                              };
+                                              setTaskRouting(next);
+                                              if (
+                                                nextModel.trim() !== "" ||
+                                                fb.modelId.trim() !== ""
+                                              ) {
+                                                commitServerDraftPatch({
+                                                  taskRouting: next,
+                                                });
+                                              }
                                             }}
                                             options={knownAgentIds.map((id) => ({
                                               value: id,
@@ -2401,30 +2907,47 @@ export function StudioSettingsView() {
                                                   fb.providerId,
                                                   val,
                                                 );
-                                              markSettingsDirty();
-                                              setTaskRouting((prev) => {
-                                                const list = [
-                                                  ...(prev[meta.id]?.fallbacks ??
-                                                    []),
-                                                ];
-                                                const entry = {
-                                                  ...list[idx]!,
-                                                  modelId: val,
-                                                };
-                                                if (nextEffort) {
-                                                  entry.effort = nextEffort;
-                                                } else {
-                                                  delete entry.effort;
-                                                }
-                                                list[idx] = entry;
-                                                return {
-                                                  ...prev,
-                                                  [meta.id]: {
-                                                    ...prev[meta.id],
-                                                    fallbacks: list,
-                                                  },
-                                                };
-                                              });
+                                              const list = [
+                                                ...(serverDraftRef.current
+                                                  .taskRouting[meta.id]
+                                                  ?.fallbacks ??
+                                                  rule.fallbacks ??
+                                                  []),
+                                              ];
+                                              const base = list[idx] ?? fb;
+                                              const entry = {
+                                                ...base,
+                                                providerId:
+                                                  base.providerId ||
+                                                  fb.providerId,
+                                                modelId: val,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              list[idx] = entry;
+                                              const next = {
+                                                ...serverDraftRef.current.taskRouting,
+                                                [meta.id]: {
+                                                  ...serverDraftRef.current.taskRouting[meta.id],
+                                                  fallbacks: list,
+                                                },
+                                              };
+                                              serverDraftRef.current = {
+                                                ...serverDraftRef.current,
+                                                taskRouting: next,
+                                              };
+                                              setTaskRouting(next);
+                                              if (
+                                                val.trim() !== "" ||
+                                                fb.modelId.trim() !== ""
+                                              ) {
+                                                commitServerDraftPatch({
+                                                  taskRouting: next,
+                                                });
+                                              }
                                             }}
                                             className="w-full min-w-0"
                                           />
@@ -2448,30 +2971,47 @@ export function StudioSettingsView() {
                                             disabled={!canManage || !rule.enabled}
                                             size="sm"
                                             onChange={(nextEffort) => {
-                                              markSettingsDirty();
-                                              setTaskRouting((prev) => {
-                                                const list = [
-                                                  ...(prev[meta.id]?.fallbacks ??
-                                                    []),
-                                                ];
-                                                const entry = {
-                                                  ...list[idx]!,
-                                                  modelId: fbView.displayModelId,
-                                                };
-                                                if (nextEffort) {
-                                                  entry.effort = nextEffort;
-                                                } else {
-                                                  delete entry.effort;
-                                                }
-                                                list[idx] = entry;
-                                                return {
-                                                  ...prev,
-                                                  [meta.id]: {
-                                                    ...prev[meta.id],
-                                                    fallbacks: list,
-                                                  },
-                                                };
-                                              });
+                                              const list = [
+                                                ...(serverDraftRef.current
+                                                  .taskRouting[meta.id]
+                                                  ?.fallbacks ??
+                                                  rule.fallbacks ??
+                                                  []),
+                                              ];
+                                              const base = list[idx] ?? fb;
+                                              const entry = {
+                                                ...base,
+                                                providerId:
+                                                  base.providerId ||
+                                                  fb.providerId,
+                                                modelId: fbView.displayModelId,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              list[idx] = entry;
+                                              const next = {
+                                                ...serverDraftRef.current.taskRouting,
+                                                [meta.id]: {
+                                                  ...serverDraftRef.current.taskRouting[meta.id],
+                                                  fallbacks: list,
+                                                },
+                                              };
+                                              serverDraftRef.current = {
+                                                ...serverDraftRef.current,
+                                                taskRouting: next,
+                                              };
+                                              setTaskRouting(next);
+                                              if (
+                                                fbView.displayModelId.trim() !==
+                                                ""
+                                              ) {
+                                                commitServerDraftPatch({
+                                                  taskRouting: next,
+                                                });
+                                              }
                                             }}
                                             className="w-full min-w-0"
                                           />
@@ -2491,22 +3031,33 @@ export function StudioSettingsView() {
                                             type="button"
                                             aria-label="删除备选模型"
                                             onClick={() => {
-                                              markSettingsDirty();
-                                              setTaskRouting((prev) => {
-                                                const nextList = (
-                                                  prev[meta.id]?.fallbacks ?? []
-                                                ).filter((_, j) => j !== idx);
-                                                return {
-                                                  ...prev,
-                                                  [meta.id]: {
-                                                    ...prev[meta.id],
-                                                    fallbacks:
-                                                      nextList.length > 0
-                                                        ? nextList
-                                                        : undefined,
-                                                  },
-                                                };
-                                              });
+                                              const nextList = (
+                                                serverDraftRef.current
+                                                  .taskRouting[meta.id]
+                                                  ?.fallbacks ??
+                                                rule.fallbacks ??
+                                                []
+                                              ).filter((_, j) => j !== idx);
+                                              const next = {
+                                                ...serverDraftRef.current.taskRouting,
+                                                [meta.id]: {
+                                                  ...serverDraftRef.current.taskRouting[meta.id],
+                                                  fallbacks:
+                                                    nextList.length > 0
+                                                      ? nextList
+                                                      : undefined,
+                                                },
+                                              };
+                                              serverDraftRef.current = {
+                                                ...serverDraftRef.current,
+                                                taskRouting: next,
+                                              };
+                                              setTaskRouting(next);
+                                              if (fb.modelId.trim() !== "") {
+                                                commitServerDraftPatch({
+                                                  taskRouting: next,
+                                                });
+                                              }
                                             }}
                                             className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                                           >
@@ -2530,28 +3081,31 @@ export function StudioSettingsView() {
                                           (id) =>
                                             id !== effectiveProviderForRow,
                                         ) ?? effectiveProviderForRow;
-                                      markSettingsDirty();
-                                      setTaskRouting((prev) => {
-                                        const cur = prev[meta.id] ?? {
+                                      const cur =
+                                        serverDraftRef.current.taskRouting[meta.id] ?? {
                                           enabled: true,
                                           providerId: "",
                                           modelId: "",
                                         };
-                                        const existing = cur.fallbacks ?? [];
-                                        return {
-                                          ...prev,
-                                          [meta.id]: {
-                                            ...cur,
-                                            fallbacks: [
-                                              ...existing,
-                                              {
-                                                providerId: defaultProv,
-                                                modelId: "",
-                                              },
-                                            ],
-                                          },
-                                        };
-                                      });
+                                      const existing = cur.fallbacks ?? [];
+                                      const next = {
+                                        ...serverDraftRef.current.taskRouting,
+                                        [meta.id]: {
+                                          ...cur,
+                                          fallbacks: [
+                                            ...existing,
+                                            {
+                                              providerId: defaultProv,
+                                              modelId: "",
+                                            },
+                                          ],
+                                        },
+                                      };
+                                      serverDraftRef.current = {
+                                        ...serverDraftRef.current,
+                                        taskRouting: next,
+                                      };
+                                      setTaskRouting(next);
                                     }}
                                     className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] disabled:opacity-40 transition"
                                   >
@@ -2564,14 +3118,12 @@ export function StudioSettingsView() {
                         );
                       })}
                     </SettingsSection>
-
-                    {renderServerSettingsSaveBar()}
-                  </form>
+                  </div>
                 </>
               )}
 
               {section === "dispatch" && (
-                <form onSubmit={handleSave} className="space-y-6">
+                <div className="space-y-6">
                   <SettingsSection
                     id="settings-execution-section"
                     testId="settings-execution-card"
@@ -2591,8 +3143,9 @@ export function StudioSettingsView() {
                         value={trustLevel}
                         disabled={!canManage}
                         onChange={(val) => {
-                          markSettingsDirty();
-                          setTrustLevel(val as TrustLevel);
+                          const next = val as TrustLevel;
+                          setTrustLevel(next);
+                          commitServerDraftPatch({ trustLevel: next });
                         }}
                         options={[
                           { value: "confirm_every_step", label: "步步确认" },
@@ -2617,8 +3170,8 @@ export function StudioSettingsView() {
                         checked={fastPathEnabled}
                         disabled={!canManage}
                         onChange={(checked) => {
-                          markSettingsDirty();
                           setFastPathEnabled(checked);
+                          commitServerDraftPatch({ fastPathEnabled: checked });
                         }}
                       />
                     </SettingsRow>
@@ -2631,10 +3184,9 @@ export function StudioSettingsView() {
                         disabled={!canManage}
                         options={WORKER_CONCURRENCY_OPTIONS}
                         onChange={(nextVal) => {
-                          markSettingsDirty();
-                          setMaxConcurrentWorkers(
-                            Math.min(16, Math.max(1, nextVal)),
-                          );
+                          const next = Math.min(16, Math.max(1, nextVal));
+                          setMaxConcurrentWorkers(next);
+                          commitServerDraftPatch({ maxConcurrentWorkers: next });
                         }}
                         className="w-[140px] max-w-full"
                       />
@@ -2647,10 +3199,9 @@ export function StudioSettingsView() {
                         disabled={!canManage}
                         options={AUTO_HEAL_ROUND_OPTIONS}
                         onChange={(nextVal) => {
-                          markSettingsDirty();
-                          setMaxAutoHealRounds(
-                            Math.min(10, Math.max(0, nextVal)),
-                          );
+                          const next = Math.min(10, Math.max(0, nextVal));
+                          setMaxAutoHealRounds(next);
+                          commitServerDraftPatch({ maxAutoHealRounds: next });
                         }}
                         className="w-[140px] max-w-full"
                       />
@@ -2666,10 +3217,9 @@ export function StudioSettingsView() {
                         disabled={!canManage}
                         options={STALL_TIMEOUT_OPTIONS}
                         onChange={(nextVal) => {
-                          markSettingsDirty();
-                          setWorkerStallTimeoutSec(
-                            Math.max(60, nextVal || 900),
-                          );
+                          const next = Math.max(60, nextVal || 900);
+                          setWorkerStallTimeoutSec(next);
+                          commitServerDraftPatch({ workerStallTimeoutSec: next });
                         }}
                         className="w-full sm:w-[170px] max-w-full min-w-0"
                       />
@@ -2695,11 +3245,12 @@ export function StudioSettingsView() {
                         checked={modelFallbackPolicy.crossCliConsultEnabled}
                         disabled={!canManage}
                         onChange={(checked) => {
-                          markSettingsDirty();
-                          setModelFallbackPolicy((prev) => ({
-                            ...prev,
+                          const next = {
+                            ...serverDraftRef.current.modelFallbackPolicy,
                             crossCliConsultEnabled: checked,
-                          }));
+                          };
+                          setModelFallbackPolicy(next);
+                          commitServerDraftPatch({ modelFallbackPolicy: next });
                         }}
                       />
                     </SettingsRow>
@@ -2714,11 +3265,12 @@ export function StudioSettingsView() {
                         checked={modelFallbackPolicy.crossCliDelegateEnabled}
                         disabled={!canManage}
                         onChange={(checked) => {
-                          markSettingsDirty();
-                          setModelFallbackPolicy((prev) => ({
-                            ...prev,
+                          const next = {
+                            ...serverDraftRef.current.modelFallbackPolicy,
                             crossCliDelegateEnabled: checked,
-                          }));
+                          };
+                          setModelFallbackPolicy(next);
+                          commitServerDraftPatch({ modelFallbackPolicy: next });
                         }}
                       />
                     </SettingsRow>
@@ -2733,14 +3285,15 @@ export function StudioSettingsView() {
                         value={modelFallbackPolicy.preMergeReviewMode ?? "graded"}
                         disabled={!canManage}
                         onChange={(val) => {
-                          markSettingsDirty();
                           const nextMode: PreMergeReviewMode =
                             val === "all" || val === "off" ? val : "graded";
-                          setModelFallbackPolicy((prev) => ({
-                            ...prev,
+                          const next = {
+                            ...serverDraftRef.current.modelFallbackPolicy,
                             preMergeReviewMode: nextMode,
                             autoPreMergeReviewEnabled: nextMode !== "off",
-                          }));
+                          };
+                          setModelFallbackPolicy(next);
+                          commitServerDraftPatch({ modelFallbackPolicy: next });
                         }}
                         options={[
                           { value: "graded", label: "分级智能盲审（推荐）" },
@@ -2768,8 +3321,10 @@ export function StudioSettingsView() {
                         value={mergeStrategy}
                         disabled={!canManage}
                         onChange={(val) => {
-                          markSettingsDirty();
-                          setMergeStrategy(val === "squash" ? "squash" : "no_ff");
+                          const next: "no_ff" | "squash" =
+                            val === "squash" ? "squash" : "no_ff";
+                          setMergeStrategy(next);
+                          commitServerDraftPatch({ mergeStrategy: next });
                         }}
                         options={[
                           { value: "no_ff", label: "保留分支历史（推荐）" },
@@ -2790,8 +3345,8 @@ export function StudioSettingsView() {
                         checked={mergeAutoL0}
                         disabled={!canManage}
                         onChange={(checked) => {
-                          markSettingsDirty();
                           setMergeAutoL0(checked);
+                          commitServerDraftPatch({ mergeAutoL0: checked });
                         }}
                       />
                     </SettingsRow>
@@ -2816,10 +3371,12 @@ export function StudioSettingsView() {
                         value={evolutionMode}
                         disabled={!canManage}
                         onChange={(val) => {
-                          markSettingsDirty();
-                          setEvolutionMode(
-                            val as "off" | "approval_required" | "auto_project",
-                          );
+                          const next = val as
+                            | "off"
+                            | "approval_required"
+                            | "auto_project";
+                          setEvolutionMode(next);
+                          commitServerDraftPatch({ evolutionMode: next });
                         }}
                         options={[
                           {
@@ -2975,9 +3532,7 @@ export function StudioSettingsView() {
                       )}
                     </div>
                   </SettingsSection>
-
-                  {renderServerSettingsSaveBar()}
-                </form>
+                </div>
               )}
 
               {section === "quotas" && (
@@ -3019,8 +3574,14 @@ export function StudioSettingsView() {
                               : "",
                           resetCycle: item.quota.resetCycle,
                         };
-                        const isSavingThis =
-                          savingQuotaProviderId === item.providerId;
+                        const quotaState = quotaSaveStates[item.providerId] ?? {
+                          status: "idle" as const,
+                          error: null,
+                        };
+                        const quotaValidationErr =
+                          quotaValidationErrors[item.providerId] ?? null;
+                        const isClearingThis =
+                          clearingQuotaProviderId === item.providerId;
                         const remainingPct = getRemainingPercent(item.quota);
                         const isAutoMetered =
                           item.quota.source === "provider_api" ||
@@ -3079,14 +3640,22 @@ export function StudioSettingsView() {
                                   placeholder="套餐"
                                   value={draft.planLabel}
                                   onChange={(e) =>
-                                    setQuotaDrafts((prev) => ({
-                                      ...prev,
-                                      [item.providerId]: {
-                                        ...draft,
-                                        planLabel: e.target.value,
-                                      },
-                                    }))
+                                    updateQuotaDraft(
+                                      item.providerId,
+                                      draft,
+                                      { planLabel: e.target.value },
+                                      "debounced",
+                                    )
                                   }
+                                  onBlur={() =>
+                                    flushProviderQuota(item.providerId)
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      flushProviderQuota(item.providerId);
+                                    }
+                                  }}
                                   className="gs-input h-7 w-28 rounded-lg border px-2 text-xs"
                                 />
                                 <input
@@ -3099,14 +3668,22 @@ export function StudioSettingsView() {
                                   placeholder="上限"
                                   value={draft.quotaLimit}
                                   onChange={(e) =>
-                                    setQuotaDrafts((prev) => ({
-                                      ...prev,
-                                      [item.providerId]: {
-                                        ...draft,
-                                        quotaLimit: e.target.value,
-                                      },
-                                    }))
+                                    updateQuotaDraft(
+                                      item.providerId,
+                                      draft,
+                                      { quotaLimit: e.target.value },
+                                      "debounced",
+                                    )
                                   }
+                                  onBlur={() =>
+                                    flushProviderQuota(item.providerId)
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      flushProviderQuota(item.providerId);
+                                    }
+                                  }}
                                   className="gs-input h-7 w-24 rounded-lg border px-2 text-xs tabular-nums"
                                 />
                                 <StudioSelect
@@ -3115,10 +3692,10 @@ export function StudioSettingsView() {
                                   value={draft.quotaUnit || "usd"}
                                   size="sm"
                                   onChange={(val) =>
-                                    setQuotaDrafts((prev) => ({
-                                      ...prev,
-                                      [item.providerId]: {
-                                        ...draft,
+                                    updateQuotaDraft(
+                                      item.providerId,
+                                      draft,
+                                      {
                                         quotaUnit: val as
                                           | "usd"
                                           | "tokens"
@@ -3126,7 +3703,8 @@ export function StudioSettingsView() {
                                           | "credits"
                                           | "percent",
                                       },
-                                    }))
+                                      "immediate",
+                                    )
                                   }
                                   options={[
                                     { value: "usd", label: "USD" },
@@ -3142,10 +3720,10 @@ export function StudioSettingsView() {
                                   value={draft.resetCycle}
                                   size="sm"
                                   onChange={(val) =>
-                                    setQuotaDrafts((prev) => ({
-                                      ...prev,
-                                      [item.providerId]: {
-                                        ...draft,
+                                    updateQuotaDraft(
+                                      item.providerId,
+                                      draft,
+                                      {
                                         resetCycle: val as
                                           | "hourly"
                                           | "rolling_5h"
@@ -3155,7 +3733,8 @@ export function StudioSettingsView() {
                                           | "billing_cycle"
                                           | "unknown",
                                       },
-                                    }))
+                                      "immediate",
+                                    )
                                   }
                                   options={[
                                     { value: "daily", label: "每日" },
@@ -3169,30 +3748,61 @@ export function StudioSettingsView() {
                                   className="w-28"
                                 />
                                 {canManage && (
-                                  <div className="flex items-center gap-1.5 ml-auto">
-                                    <button
-                                      type="button"
-                                      data-testid={`settings-quota-save-${item.providerId}`}
-                                      disabled={isSavingThis}
-                                      onClick={() =>
-                                        void handleSaveProviderQuota(
-                                          item.providerId,
-                                          false,
-                                        )
-                                      }
-                                      className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                                  <div className="flex items-center gap-2 ml-auto">
+                                    <span
+                                      data-testid={`settings-quota-status-${item.providerId}`}
+                                      aria-live="polite"
+                                      className="inline-flex items-center gap-1.5 text-[10.5px] gs-text-muted"
                                     >
-                                      <StudioIcon name="save" size="xs" />
-                                      <span>
-                                        {isSavingThis ? "保存中…" : "保存"}
-                                      </span>
-                                    </button>
+                                      {quotaState.status === "saving" && (
+                                        <>
+                                          <StudioIcon name="loader" size="xs" spin />
+                                          <span>保存中…</span>
+                                        </>
+                                      )}
+                                      {quotaState.status === "saved" && (
+                                        <>
+                                          <StudioIcon name="check" size="xs" />
+                                          <span>已自动保存</span>
+                                        </>
+                                      )}
+                                      {quotaState.status === "error" && (
+                                        <span className="inline-flex items-center gap-1.5 text-[var(--gs-danger)]">
+                                          <span>
+                                            {quotaValidationErr ??
+                                              `保存失败：${quotaState.error}`}
+                                          </span>
+                                          {!quotaValidationErr && (
+                                            <button
+                                              type="button"
+                                              data-testid={`settings-quota-retry-${item.providerId}`}
+                                              onClick={() =>
+                                                void commitProviderQuota(
+                                                  item.providerId,
+                                                  quotaDraftsRef.current[
+                                                    item.providerId
+                                                  ] ?? draft,
+                                                  false,
+                                                )
+                                              }
+                                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                            >
+                                              重试
+                                            </button>
+                                          )}
+                                        </span>
+                                      )}
+                                    </span>
                                     <button
                                       type="button"
-                                      disabled={isSavingThis}
+                                      disabled={
+                                        isClearingThis ||
+                                        quotaState.status === "saving"
+                                      }
                                       onClick={() =>
-                                        void handleSaveProviderQuota(
+                                        void commitProviderQuota(
                                           item.providerId,
+                                          draft,
                                           true,
                                         )
                                       }
@@ -3210,7 +3820,7 @@ export function StudioSettingsView() {
                     )}
                   </SettingsSection>
 
-                  <form onSubmit={handleSave} className="space-y-6">
+                  <div className="space-y-6">
                     <SettingsSection
                       id="settings-budget-section"
                       testId="settings-budget-card"
@@ -3222,6 +3832,16 @@ export function StudioSettingsView() {
                       <SettingsRow
                         label="每日预算 (USD)"
                         help={UI_HELP_COPY.dailyBudget}
+                        hint={
+                          dailyBudgetError ? (
+                            <span
+                              data-testid="settings-daily-budget-error"
+                              className="text-[var(--gs-danger)]"
+                            >
+                              {dailyBudgetError}
+                            </span>
+                          ) : undefined
+                        }
                       >
                         <input
                           type="number"
@@ -3231,10 +3851,41 @@ export function StudioSettingsView() {
                           min={0}
                           max={10000}
                           disabled={!canManage}
-                          value={dailyBudgetUsd}
+                          value={dailyBudgetInput}
                           onChange={(e) => {
-                            markSettingsDirty();
-                            setDailyBudgetUsd(Number(e.target.value) || 0);
+                            const raw = e.target.value;
+                            setDailyBudgetInput(raw);
+                            if (raw.trim() === "") {
+                              setDailyBudgetError(null);
+                              commitServerDraftPatch(
+                                { dailyBudgetUsd: 0 },
+                                "debounced",
+                              );
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (!Number.isFinite(num) || num < 0 || num > 10000) {
+                              setDailyBudgetError("请输入 0 ~ 10000 之间的数字");
+                              return;
+                            }
+                            setDailyBudgetError(null);
+                            commitServerDraftPatch(
+                              { dailyBudgetUsd: num },
+                              "debounced",
+                            );
+                          }}
+                          onBlur={() => {
+                            if (!dailyBudgetError) {
+                              flushPendingServerSave();
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (!dailyBudgetError) {
+                                flushPendingServerSave();
+                              }
+                            }
                           }}
                           className="gs-input h-8 w-28 rounded-lg border px-2.5 text-right text-xs tabular-nums"
                         />
@@ -3260,11 +3911,12 @@ export function StudioSettingsView() {
                           checked={modelFallbackPolicy.enabled}
                           disabled={!canManage}
                           onChange={(checked) => {
-                            markSettingsDirty();
-                            setModelFallbackPolicy((prev) => ({
-                              ...prev,
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
                               enabled: checked,
-                            }));
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
                           }}
                         />
                       </SettingsRow>
@@ -3281,11 +3933,12 @@ export function StudioSettingsView() {
                           }
                           disabled={!canManage || !modelFallbackPolicy.enabled}
                           onChange={(checked) => {
-                            markSettingsDirty();
-                            setModelFallbackPolicy((prev) => ({
-                              ...prev,
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
                               autoSameModelCrossProvider: checked,
-                            }));
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
                           }}
                         />
                       </SettingsRow>
@@ -3300,11 +3953,12 @@ export function StudioSettingsView() {
                           checked={modelFallbackPolicy.strictCapabilityFloor}
                           disabled={!canManage || !modelFallbackPolicy.enabled}
                           onChange={(checked) => {
-                            markSettingsDirty();
-                            setModelFallbackPolicy((prev) => ({
-                              ...prev,
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
                               strictCapabilityFloor: checked,
-                            }));
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
                           }}
                         />
                       </SettingsRow>
@@ -3322,11 +3976,12 @@ export function StudioSettingsView() {
                           disabled={!canManage || !modelFallbackPolicy.enabled}
                           tabularNums
                           onChange={(val) => {
-                            markSettingsDirty();
-                            setModelFallbackPolicy((prev) => ({
-                              ...prev,
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
                               safetyBufferPercent: Number(val),
-                            }));
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
                           }}
                           options={[
                             { value: "0", label: "0%（耗尽后切换）" },
@@ -3356,18 +4011,22 @@ export function StudioSettingsView() {
                                 modelFallbackPolicy.globalFallbacks.length >= 8
                               }
                               onClick={() => {
-                                markSettingsDirty();
-                                setModelFallbackPolicy((prev) => ({
-                                  ...prev,
+                                const next = {
+                                  ...serverDraftRef.current.modelFallbackPolicy,
                                   globalFallbacks: [
-                                    ...prev.globalFallbacks,
+                                    ...serverDraftRef.current.modelFallbackPolicy.globalFallbacks,
                                     {
                                       providerId:
                                         knownAgentIds[0] ?? "antigravity",
                                       modelId: "",
                                     },
                                   ],
-                                }));
+                                };
+                                serverDraftRef.current = {
+                                  ...serverDraftRef.current,
+                                  modelFallbackPolicy: next,
+                                };
+                                setModelFallbackPolicy(next);
                               }}
                               className="gs-btn-ghost rounded-lg px-2.5 py-0.5 text-[11px] font-medium disabled:opacity-40"
                             >
@@ -3427,27 +4086,42 @@ export function StudioSettingsView() {
                                                   nextProv,
                                                   nextModel,
                                                 );
-                                            markSettingsDirty();
-                                            setModelFallbackPolicy((prev) => {
-                                              const next = [
-                                                ...prev.globalFallbacks,
-                                              ];
-                                              const entry = {
-                                                ...next[idx]!,
-                                                providerId: nextProv,
-                                                modelId: nextModel,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              next[idx] = entry;
-                                              return {
-                                                ...prev,
-                                                globalFallbacks: next,
-                                              };
-                                            });
+                                            const list = [
+                                              ...(serverDraftRef.current
+                                                .modelFallbackPolicy
+                                                .globalFallbacks ??
+                                                modelFallbackPolicy.globalFallbacks ??
+                                                []),
+                                            ];
+                                            const base = list[idx] ?? fb;
+                                            const entry = {
+                                              ...base,
+                                              providerId: nextProv,
+                                              modelId: nextModel,
+                                            };
+                                            if (nextEffort) {
+                                              entry.effort = nextEffort;
+                                            } else {
+                                              delete entry.effort;
+                                            }
+                                            list[idx] = entry;
+                                            const nextPolicy = {
+                                              ...serverDraftRef.current.modelFallbackPolicy,
+                                              globalFallbacks: list,
+                                            };
+                                            serverDraftRef.current = {
+                                              ...serverDraftRef.current,
+                                              modelFallbackPolicy: nextPolicy,
+                                            };
+                                            setModelFallbackPolicy(nextPolicy);
+                                            if (
+                                              nextModel.trim() !== "" ||
+                                              fb.modelId.trim() !== ""
+                                            ) {
+                                              commitServerDraftPatch({
+                                                modelFallbackPolicy: nextPolicy,
+                                              });
+                                            }
                                           }}
                                           options={knownAgentIds.map((id) => ({
                                             value: id,
@@ -3481,26 +4155,44 @@ export function StudioSettingsView() {
                                                 fb.providerId,
                                                 val,
                                               );
-                                            markSettingsDirty();
-                                            setModelFallbackPolicy((prev) => {
-                                              const next = [
-                                                ...prev.globalFallbacks,
-                                              ];
-                                              const entry = {
-                                                ...next[idx]!,
-                                                modelId: val,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              next[idx] = entry;
-                                              return {
-                                                ...prev,
-                                                globalFallbacks: next,
-                                              };
-                                            });
+                                            const list = [
+                                              ...(serverDraftRef.current
+                                                .modelFallbackPolicy
+                                                .globalFallbacks ??
+                                                modelFallbackPolicy.globalFallbacks ??
+                                                []),
+                                            ];
+                                            const base = list[idx] ?? fb;
+                                            const entry = {
+                                              ...base,
+                                              providerId:
+                                                base.providerId ||
+                                                fb.providerId,
+                                              modelId: val,
+                                            };
+                                            if (nextEffort) {
+                                              entry.effort = nextEffort;
+                                            } else {
+                                              delete entry.effort;
+                                            }
+                                            list[idx] = entry;
+                                            const nextPolicy = {
+                                              ...serverDraftRef.current.modelFallbackPolicy,
+                                              globalFallbacks: list,
+                                            };
+                                            serverDraftRef.current = {
+                                              ...serverDraftRef.current,
+                                              modelFallbackPolicy: nextPolicy,
+                                            };
+                                            setModelFallbackPolicy(nextPolicy);
+                                            if (
+                                              val.trim() !== "" ||
+                                              fb.modelId.trim() !== ""
+                                            ) {
+                                              commitServerDraftPatch({
+                                                modelFallbackPolicy: nextPolicy,
+                                              });
+                                            }
                                           }}
                                           className="w-full min-w-0"
                                         />
@@ -3527,26 +4219,44 @@ export function StudioSettingsView() {
                                           }
                                           size="sm"
                                           onChange={(nextEffort) => {
-                                            markSettingsDirty();
-                                            setModelFallbackPolicy((prev) => {
-                                              const next = [
-                                                ...prev.globalFallbacks,
-                                              ];
-                                              const entry = {
-                                                ...next[idx]!,
-                                                modelId: fbView.displayModelId,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              next[idx] = entry;
-                                              return {
-                                                ...prev,
-                                                globalFallbacks: next,
-                                              };
-                                            });
+                                            const list = [
+                                              ...(serverDraftRef.current
+                                                .modelFallbackPolicy
+                                                .globalFallbacks ??
+                                                modelFallbackPolicy.globalFallbacks ??
+                                                []),
+                                            ];
+                                            const base = list[idx] ?? fb;
+                                            const entry = {
+                                              ...base,
+                                              providerId:
+                                                base.providerId ||
+                                                fb.providerId,
+                                              modelId: fbView.displayModelId,
+                                            };
+                                            if (nextEffort) {
+                                              entry.effort = nextEffort;
+                                            } else {
+                                              delete entry.effort;
+                                            }
+                                            list[idx] = entry;
+                                            const nextPolicy = {
+                                              ...serverDraftRef.current.modelFallbackPolicy,
+                                              globalFallbacks: list,
+                                            };
+                                            serverDraftRef.current = {
+                                              ...serverDraftRef.current,
+                                              modelFallbackPolicy: nextPolicy,
+                                            };
+                                            setModelFallbackPolicy(nextPolicy);
+                                            if (
+                                              fbView.displayModelId.trim() !==
+                                              ""
+                                            ) {
+                                              commitServerDraftPatch({
+                                                modelFallbackPolicy: nextPolicy,
+                                              });
+                                            }
                                           }}
                                           className="w-full min-w-0"
                                         />
@@ -3558,14 +4268,26 @@ export function StudioSettingsView() {
                                           type="button"
                                           aria-label="移除全局备选"
                                           onClick={() => {
-                                            markSettingsDirty();
-                                            setModelFallbackPolicy((prev) => ({
-                                              ...prev,
-                                              globalFallbacks:
-                                                prev.globalFallbacks.filter(
-                                                  (_, j) => j !== idx,
-                                                ),
-                                            }));
+                                            const nextPolicy = {
+                                              ...serverDraftRef.current.modelFallbackPolicy,
+                                              globalFallbacks: (
+                                                serverDraftRef.current
+                                                  .modelFallbackPolicy
+                                                  .globalFallbacks ??
+                                                modelFallbackPolicy.globalFallbacks ??
+                                                []
+                                              ).filter((_, j) => j !== idx),
+                                            };
+                                            serverDraftRef.current = {
+                                              ...serverDraftRef.current,
+                                              modelFallbackPolicy: nextPolicy,
+                                            };
+                                            setModelFallbackPolicy(nextPolicy);
+                                            if (fb.modelId.trim() !== "") {
+                                              commitServerDraftPatch({
+                                                modelFallbackPolicy: nextPolicy,
+                                              });
+                                            }
                                           }}
                                           className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                                         >
@@ -3581,9 +4303,7 @@ export function StudioSettingsView() {
                         )}
                       </div>
                     </SettingsSection>
-
-                    {renderServerSettingsSaveBar()}
-                  </form>
+                  </div>
                 </>
               )}
 
@@ -3877,7 +4597,7 @@ export function StudioSettingsView() {
                       ))}
                   </SettingsSection>
 
-                  <form onSubmit={handleSaveRelayConfig}>
+                  <div>
                     <SettingsSection
                       id="settings-relay-section"
                       testId="relay-settings-card"
@@ -3888,6 +4608,45 @@ export function StudioSettingsView() {
                       }
                       right={
                         <>
+                          {relayAutoSave.status !== "idle" && (
+                            <span
+                              data-testid="relay-autosave-status"
+                              aria-live="polite"
+                              className="inline-flex items-center gap-1.5 text-[11px] shrink-0"
+                            >
+                              {relayAutoSave.status === "saving" && (
+                                <span className="inline-flex items-center gap-1 gs-text-muted">
+                                  <StudioIcon name="loader" size="xs" spin />
+                                  <span>保存中…</span>
+                                </span>
+                              )}
+                              {relayAutoSave.status === "saved" && (
+                                <span className="inline-flex items-center gap-1 gs-text-muted">
+                                  <StudioIcon name="check" size="xs" />
+                                  <span>已自动保存</span>
+                                </span>
+                              )}
+                              {relayAutoSave.status === "error" && (
+                                <span className="inline-flex items-center gap-1.5 text-[var(--gs-danger)]">
+                                  <span>保存失败</span>
+                                  <button
+                                    type="button"
+                                    data-testid="relay-autosave-retry-button"
+                                    onClick={() => {
+                                      if (relayFailedPayloadRef.current) {
+                                        void commitRelayPayload(
+                                          relayFailedPayloadRef.current,
+                                        );
+                                      }
+                                    }}
+                                    className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                  >
+                                    重试
+                                  </button>
+                                </span>
+                              )}
+                            </span>
+                          )}
                           <span
                             data-testid="relay-status-badge"
                             className={`${relayStatusSignal.badgeClass} inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-medium`}
@@ -3921,13 +4680,34 @@ export function StudioSettingsView() {
                         </div>
                       )}
 
+                      {relayAutoSave.status === "error" && relayAutoSave.error && (
+                        <div
+                          data-testid="relay-autosave-error"
+                          className="gs-callout-danger px-4 py-2 text-[11px]"
+                        >
+                          {relayAutoSave.error}
+                        </div>
+                      )}
+
+                      {relayValidationHint && (
+                        <div
+                          data-testid="relay-inline-validation"
+                          className="gs-callout-warning px-4 py-2 text-[11px]"
+                        >
+                          {relayValidationHint}
+                        </div>
+                      )}
+
                       <SettingsRow label="启用外网中转">
                         <SettingsSwitch
                           testId="relay-enabled-toggle"
                           ariaLabel="启用外网中转"
                           checked={relayEnabled}
                           disabled={!canManage}
-                          onChange={(checked) => setRelayEnabled(checked)}
+                          onChange={(checked) => {
+                            setRelayEnabled(checked);
+                            updateRelayDraft({ enabled: checked }, "immediate");
+                          }}
                         />
                       </SettingsRow>
 
@@ -3939,7 +4719,18 @@ export function StudioSettingsView() {
                           data-testid="relay-url-input"
                           disabled={!canManage}
                           value={relayUrlInput}
-                          onChange={(e) => setRelayUrlInput(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRelayUrlInput(val);
+                            updateRelayDraft({ relayUrl: val }, "debounced");
+                          }}
+                          onBlur={flushRelaySave}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              flushRelaySave();
+                            }
+                          }}
                           placeholder="https://relay.your-domain.com"
                           className="gs-input h-8 w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono disabled:opacity-60"
                         />
@@ -3953,7 +4744,18 @@ export function StudioSettingsView() {
                           data-testid="relay-node-id-input"
                           disabled={!canManage}
                           value={relayNodeIdInput}
-                          onChange={(e) => setRelayNodeIdInput(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRelayNodeIdInput(val);
+                            updateRelayDraft({ nodeId: val }, "debounced");
+                          }}
+                          onBlur={flushRelaySave}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              flushRelaySave();
+                            }
+                          }}
                           placeholder="mac-mini-home"
                           className="gs-input h-8 w-48 max-w-full rounded-lg border px-2.5 text-xs font-mono disabled:opacity-60"
                         />
@@ -3967,9 +4769,18 @@ export function StudioSettingsView() {
                           data-testid="relay-node-name-input"
                           disabled={!canManage}
                           value={relayNodeNameInput}
-                          onChange={(e) =>
-                            setRelayNodeNameInput(e.target.value)
-                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRelayNodeNameInput(val);
+                            updateRelayDraft({ nodeName: val }, "debounced");
+                          }}
+                          onBlur={flushRelaySave}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              flushRelaySave();
+                            }
+                          }}
                           placeholder="工作室 Mac mini"
                           className="gs-input h-8 w-48 max-w-full rounded-lg border px-2.5 text-xs disabled:opacity-60"
                         />
@@ -3986,7 +4797,18 @@ export function StudioSettingsView() {
                           data-testid="relay-secret-input"
                           disabled={!canManage}
                           value={relaySecretInput}
-                          onChange={(e) => setRelaySecretInput(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRelaySecretInput(val);
+                            updateRelayDraft({ relaySecret: val }, "debounced");
+                          }}
+                          onBlur={flushRelaySave}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              flushRelaySave();
+                            }
+                          }}
                           placeholder={
                             relayConfig?.hasRelaySecret
                               ? "已保存（留空不变）"
@@ -4004,25 +4826,18 @@ export function StudioSettingsView() {
                           ariaLabel="允许局域网测试中转使用 HTTP"
                           checked={relayAllowLanInput}
                           disabled={!canManage}
-                          onChange={(checked) => setRelayAllowLanInput(checked)}
+                          onChange={(checked) => {
+                            setRelayAllowLanInput(checked);
+                            updateRelayDraft(
+                              { allowInsecureLan: checked },
+                              "immediate",
+                            );
+                          }}
                         />
                       </SettingsRow>
 
                       {canManage && (
                         <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs">
-                          <button
-                            type="submit"
-                            data-testid="relay-save-button"
-                            disabled={savingRelay}
-                            className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-50"
-                          >
-                            {savingRelay ? (
-                              <StudioIcon name="loader" size="xs" spin />
-                            ) : (
-                              <StudioIcon name="save" size="xs" />
-                            )}
-                            <span>保存</span>
-                          </button>
                           <button
                             type="button"
                             data-testid="relay-reconnect-button"
@@ -4185,7 +5000,7 @@ export function StudioSettingsView() {
                         </>
                       )}
                     </SettingsSection>
-                  </form>
+                  </div>
 
                   <SettingsSection
                     id="settings-connect-info-section"

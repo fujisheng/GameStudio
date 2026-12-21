@@ -453,11 +453,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     );
     await user.clear(subdirInput);
     await user.type(subdirInput, "Build/WebGL");
-    await user.click(
-      within(storeCard).getByTestId(
-        `plugin-store-config-save-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
-      ),
-    );
+    subdirInput.blur();
     await waitFor(() =>
       expect(
         patchPluginCalls.some(

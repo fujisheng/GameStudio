@@ -3623,9 +3623,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
       within(settingsView).getByTestId("settings-trust-level"),
       "full_auto",
     );
-    await user.click(
-      within(settingsView).getByTestId("save-studio-settings-button"),
-    );
     await waitFor(() => {
       const patchCall = state.calls.find(
         (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
@@ -4473,7 +4470,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
       within(evoCard).getByTestId("settings-evolution-mode"),
       "auto_project",
     );
-    await user.click(screen.getByTestId("save-studio-settings-button"));
     await waitFor(() => {
       const saveCall = state.calls.find(
         (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
@@ -4747,8 +4743,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(window.localStorage.getItem("gamestudio_send_shortcut")).toBe("mod_enter");
 
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
-    await user.click(within(settingsView).getByTestId("settings-reset-panel-width-button"));
-    expect(window.localStorage.getItem("gamestudio_right_panel_width")).toBe("420");
+    expect(within(settingsView).queryByTestId("settings-layout-card")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-reset-panel-width-button")).toBeNull();
 
     // 切到「账户与安全」分类确认退出与改密入口都在设置中
     await user.click(within(settingsView).getByTestId("settings-nav-account"));
@@ -5722,9 +5718,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
       user,
       coordModelSelect,
       "opencode-go/glm-5.3-flash",
-    );
-    await user.click(
-      within(settingsView).getByTestId("save-studio-settings-button"),
     );
 
     await waitFor(() => {

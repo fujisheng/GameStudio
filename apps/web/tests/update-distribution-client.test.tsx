@@ -298,7 +298,7 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
     const githubInput = within(card).getByTestId("update-github-repo-input");
     await user.clear(githubInput);
     await user.type(githubInput, "gamestudio/gamestudio");
-    await user.click(within(card).getByTestId("update-save-prefs-button"));
+    githubInput.blur();
 
     expect(loadUpdatePreferences().mirrorBaseUrl).toBe("https://updates.example.com");
     expect(loadUpdatePreferences().githubRepo).toBe("gamestudio/gamestudio");

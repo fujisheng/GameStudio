@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import type {
   ProjectEngineType,
   StudioPluginKind,
@@ -9,6 +9,11 @@ import {
   defaultStudioToolPluginRegistry,
   useStudioToolPlugins,
 } from "../lib/plugins";
+import {
+  SETTINGS_AUTOSAVE_DEBOUNCE_MS,
+  SETTINGS_AUTOSAVE_SAVED_CLEAR_MS,
+  type AutoSaveState,
+} from "../lib/settings-autosave";
 import { StudioIcon, type StudioIconName } from "./icons";
 import { api } from "../lib/api";
 import { SettingsSection, SettingsSwitch } from "./settings/SettingsControls";
@@ -80,6 +85,18 @@ export function PluginStoreSection({
   const [configDrafts, setConfigDrafts] = useState<
     Record<string, Record<string, unknown>>
   >({});
+  const configDraftsRef = useRef<Record<string, Record<string, unknown>>>({});
+  const configTimersRef = useRef<Record<string, number>>({});
+  const configSavedTimersRef = useRef<Record<string, number>>({});
+  const configSeqRef = useRef<Record<string, number>>({});
+  const configFailedRef = useRef<Record<string, Record<string, unknown>>>({});
+  const configPendingRef = useRef<Record<string, boolean>>({});
+  const [configSaveStates, setConfigSaveStates] = useState<
+    Record<string, AutoSaveState>
+  >({});
+  const mountedRef = useRef(true);
+  const pluginsRef = useRef(plugins);
+  pluginsRef.current = plugins;
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
   const [storeNotice, setStoreNotice] = useState<string | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
@@ -96,18 +113,25 @@ export function PluginStoreSection({
   useEffect(() => {
     setConfigDrafts((prev) => {
       const next = { ...prev };
+      let changed = false;
       for (const rec of plugins) {
-        if (!next[rec.manifest.id]) {
+        const id = rec.manifest.id;
+        if (configPendingRef.current[id] || configFailedRef.current[id]) {
+          continue;
+        }
+        if (!next[id]) {
           const initial: Record<string, unknown> = { ...rec.config };
           for (const field of rec.manifest.settingsSchema) {
             if (initial[field.key] === undefined && field.defaultValue !== undefined) {
               initial[field.key] = field.defaultValue;
             }
           }
-          next[rec.manifest.id] = initial;
+          next[id] = initial;
+          configDraftsRef.current[id] = initial;
+          changed = true;
         }
       }
-      return next;
+      return changed ? next : prev;
     });
   }, [plugins]);
 
@@ -139,15 +163,137 @@ export function PluginStoreSection({
     [plugins],
   );
 
-  const replaceRecord = (updated: StudioPluginRecord) => {
-    const exists = plugins.some((p) => p.manifest.id === updated.manifest.id);
-    const next = exists
-      ? plugins.map((p) =>
-          p.manifest.id === updated.manifest.id ? updated : p,
-        )
-      : [...plugins, updated];
-    onPluginsChange(next);
-  };
+  const replaceRecord = useCallback(
+    (updated: StudioPluginRecord) => {
+      const cur = pluginsRef.current;
+      const exists = cur.some((p) => p.manifest.id === updated.manifest.id);
+      const next = exists
+        ? cur.map((p) =>
+            p.manifest.id === updated.manifest.id ? updated : p,
+          )
+        : [...cur, updated];
+      onPluginsChange(next);
+    },
+    [onPluginsChange],
+  );
+
+  const commitPluginConfig = useCallback(
+    async (pluginId: string, configSnapshot: Record<string, unknown>) => {
+      if (!canManage) return;
+      const seq = (configSeqRef.current[pluginId] ?? 0) + 1;
+      configSeqRef.current[pluginId] = seq;
+      configPendingRef.current[pluginId] = false;
+      if (configSavedTimersRef.current[pluginId] !== undefined) {
+        window.clearTimeout(configSavedTimersRef.current[pluginId]);
+        delete configSavedTimersRef.current[pluginId];
+      }
+      if (mountedRef.current) {
+        setConfigSaveStates((prev) => ({
+          ...prev,
+          [pluginId]: { status: "saving", error: null },
+        }));
+      }
+      try {
+        const res = await api.updateStudioPlugin(pluginId, {
+          config: configSnapshot,
+        });
+        if (res?.plugin) {
+          replaceRecord(res.plugin);
+        }
+        if (configSeqRef.current[pluginId] === seq) {
+          delete configFailedRef.current[pluginId];
+          if (mountedRef.current) {
+            setConfigSaveStates((prev) => ({
+              ...prev,
+              [pluginId]: { status: "saved", error: null },
+            }));
+            configSavedTimersRef.current[pluginId] = window.setTimeout(() => {
+              if (mountedRef.current && configSeqRef.current[pluginId] === seq) {
+                setConfigSaveStates((prev) => ({
+                  ...prev,
+                  [pluginId]: { status: "idle", error: null },
+                }));
+              }
+            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+          }
+        }
+      } catch (err) {
+        if (configSeqRef.current[pluginId] === seq) {
+          configFailedRef.current[pluginId] = configSnapshot;
+          const msg = err instanceof Error ? err.message : "保存插件配置失败";
+          if (mountedRef.current) {
+            setConfigSaveStates((prev) => ({
+              ...prev,
+              [pluginId]: { status: "error", error: msg },
+            }));
+          }
+        }
+      }
+    },
+    [canManage, replaceRecord],
+  );
+
+  const updatePluginDraftField = useCallback(
+    (
+      pluginId: string,
+      key: string,
+      val: unknown,
+      mode: "immediate" | "debounced",
+    ) => {
+      if (!canManage) return;
+      const base = configDraftsRef.current[pluginId] ?? configDrafts[pluginId] ?? {};
+      const nextDraft = { ...base, [key]: val };
+      configDraftsRef.current[pluginId] = nextDraft;
+      setConfigDrafts((prev) => ({ ...prev, [pluginId]: nextDraft }));
+
+      if (configTimersRef.current[pluginId] !== undefined) {
+        window.clearTimeout(configTimersRef.current[pluginId]);
+        delete configTimersRef.current[pluginId];
+      }
+
+      if (mode === "immediate") {
+        void commitPluginConfig(pluginId, nextDraft);
+      } else {
+        configPendingRef.current[pluginId] = true;
+        configTimersRef.current[pluginId] = window.setTimeout(() => {
+          delete configTimersRef.current[pluginId];
+          void commitPluginConfig(pluginId, configDraftsRef.current[pluginId] ?? nextDraft);
+        }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
+      }
+    },
+    [canManage, commitPluginConfig, configDrafts],
+  );
+
+  const flushPluginConfig = useCallback(
+    (pluginId: string) => {
+      if (configTimersRef.current[pluginId] !== undefined) {
+        window.clearTimeout(configTimersRef.current[pluginId]);
+        delete configTimersRef.current[pluginId];
+      }
+      if (configPendingRef.current[pluginId]) {
+        const snapshot = configDraftsRef.current[pluginId] ?? {};
+        void commitPluginConfig(pluginId, snapshot);
+      }
+    },
+    [commitPluginConfig],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      for (const [pluginId, timerId] of Object.entries(configTimersRef.current)) {
+        window.clearTimeout(timerId);
+        if (configPendingRef.current[pluginId] && canManage) {
+          const snapshot = configDraftsRef.current[pluginId] ?? {};
+          void api.updateStudioPlugin(pluginId, { config: snapshot }).catch(() => undefined);
+        }
+      }
+      for (const timerId of Object.values(configSavedTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      mountedRef.current = false;
+    };
+  }, [canManage]);
 
   const handleToggleEnabled = async (rec: StudioPluginRecord) => {
     if (!canManage) return;
@@ -196,27 +342,6 @@ export function PluginStoreSection({
       setStoreError(
         err instanceof Error ? err.message : install ? "安装插件失败" : "卸载插件失败",
       );
-    } finally {
-      setBusyPluginId(null);
-    }
-  };
-
-  const handleSaveConfig = async (rec: StudioPluginRecord) => {
-    if (!canManage) return;
-    setBusyPluginId(rec.manifest.id);
-    setStoreError(null);
-    setStoreNotice(null);
-    try {
-      const draft = configDrafts[rec.manifest.id] ?? {};
-      const res = await api.updateStudioPlugin(rec.manifest.id, {
-        config: draft,
-      });
-      if (res?.plugin) {
-        replaceRecord(res.plugin);
-        setStoreNotice(`已保存「${res.plugin.manifest.name}」配置`);
-      }
-    } catch (err) {
-      setStoreError(err instanceof Error ? err.message : "保存插件配置失败");
     } finally {
       setBusyPluginId(null);
     }
@@ -664,7 +789,9 @@ export function PluginStoreSection({
 
               {isConfigOpen && hasSettings && (
                 <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-3 space-y-3">
-                  {hasSchemaSettings && (
+                  {hasSchemaSettings && (() => {
+                    const saveState = configSaveStates[id] ?? { status: "idle", error: null };
+                    return (
                     <div className="space-y-2.5">
                       {rec.manifest.settingsSchema.map((field) => {
                         const currentVal = draft[field.key];
@@ -692,10 +819,7 @@ export function PluginStoreSection({
                                 )}
                                 disabled={!canManage}
                                 onChange={(val) =>
-                                  setConfigDrafts((prev) => ({
-                                    ...prev,
-                                    [id]: { ...(prev[id] ?? {}), [field.key]: val },
-                                  }))
+                                  updatePluginDraftField(id, field.key, val, "immediate")
                                 }
                                 options={field.options}
                                 className="w-[170px]"
@@ -709,13 +833,7 @@ export function PluginStoreSection({
                                 )}
                                 disabled={!canManage}
                                 onChange={(checked) =>
-                                  setConfigDrafts((prev) => ({
-                                    ...prev,
-                                    [id]: {
-                                      ...(prev[id] ?? {}),
-                                      [field.key]: checked,
-                                    },
-                                  }))
+                                  updatePluginDraftField(id, field.key, checked, "immediate")
                                 }
                               />
                             ) : (
@@ -727,33 +845,66 @@ export function PluginStoreSection({
                                 placeholder={field.placeholder}
                                 value={String(currentVal ?? "")}
                                 onChange={(e) =>
-                                  setConfigDrafts((prev) => ({
-                                    ...prev,
-                                    [id]: {
-                                      ...(prev[id] ?? {}),
-                                      [field.key]: e.target.value,
-                                    },
-                                  }))
+                                  updatePluginDraftField(
+                                    id,
+                                    field.key,
+                                    e.target.value,
+                                    "debounced",
+                                  )
                                 }
+                                onBlur={() => flushPluginConfig(id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    flushPluginConfig(id);
+                                  }
+                                }}
                                 className="gs-input h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-xs font-mono"
                               />
                             )}
                           </div>
                         );
                       })}
-                      <div className="flex justify-end pt-1">
-                        <button
-                          type="button"
-                          data-testid={`plugin-store-config-save-${id}`}
-                          disabled={!canManage || isBusy}
-                          onClick={() => void handleSaveConfig(rec)}
-                          className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
-                        >
-                          <span>保存配置</span>
-                        </button>
+                      <div
+                        data-testid={`plugin-store-config-status-${id}`}
+                        aria-live="polite"
+                        className="flex items-center justify-end gap-2 pt-0.5 min-h-[18px] text-[10.5px]"
+                      >
+                        {saveState.status === "saving" && (
+                          <span className="inline-flex items-center gap-1 gs-text-muted">
+                            <StudioIcon name="loader" size="xs" spin />
+                            <span>保存中…</span>
+                          </span>
+                        )}
+                        {saveState.status === "saved" && (
+                          <span className="inline-flex items-center gap-1 gs-text-muted">
+                            <StudioIcon name="check" size="xs" />
+                            <span>已自动保存</span>
+                          </span>
+                        )}
+                        {saveState.status === "error" && (
+                          <span className="inline-flex items-center gap-2 text-[var(--gs-danger)]">
+                            <span>保存失败：{saveState.error}</span>
+                            <button
+                              type="button"
+                              data-testid={`plugin-store-config-retry-${id}`}
+                              onClick={() => {
+                                const failed =
+                                  configFailedRef.current[id] ??
+                                  configDraftsRef.current[id] ??
+                                  {};
+                                void commitPluginConfig(id, failed);
+                              }}
+                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                            >
+                              重试
+                            </button>
+                          </span>
+                        )}
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {hasCustomPanel && toolPlugin?.settingsPanel && (
                     <div

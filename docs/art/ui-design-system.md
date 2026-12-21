@@ -11,7 +11,7 @@ version: 3.1
 
 1. **桌面三栏 flex 布局与 Shell Card 浮岛框架（`AppShell.tsx`）**：
    - **桌面外框（`.gs-page`）**：桌面端（`>=1024px`）使用 `--gs-shell-frame` 作为统一外框底色（与左侧导航栏无缝融合，无竖向 `border-r` 割裂线）。
-   - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄或设置中心重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；激活态仅使用单一柔和填充（`--gs-sidebar-active`），移除左侧竖条、暗色内嵌描边与双色图标堆叠，图标保持冷静不透明度（空闲 `0.55` → 悬停 `0.85` → 激活 `1`）。
+   - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；设置中心不再冗余暴露「侧栏默认宽度」滑块；激活态仅使用单一柔和填充（`--gs-sidebar-active`），移除左侧竖条、暗色内嵌描边与双色图标堆叠，图标保持冷静不透明度（空闲 `0.55` → 悬停 `0.85` → 激活 `1`）。
    - **中间主工作区 Shell Card（`.gs-shell-card`）**：桌面端包裹在 `--gs-shell-inset: 6px` 内边距与 `--gs-shell-radius: 8px` 圆角、`border: none` 卡片内（侧栏展开时左内距为 `0`，收起时恢复 `6px`），完全依赖 `--gs-shell-frame` 与 `--gs-bg` 的柔和色阶区分区域，**不再绘制显眼外框线**；保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`）。顶部栏紧凑收束至 `36px`（`h-9`；macOS Tauri Overlay 为 `40px` / `h-10` 并保留 `pl-[78px]` 红绿灯避让区），移除底部分割线 `border-b`，工具触发按钮改为无边框幽灵图标按钮（`weight="regular"`）。
    - **右侧伴生停靠栏与极窄工具栏（`components/right-dock/RightDockHost.tsx`、`RightDockUtilityRail` 与 `lib/right-dock/` 注册表；旧 `ExecutionInspectorDrawer.tsx`、`TaskInspectorDrawer.tsx`、`PluginDockDrawerHost.tsx` 保留为兼容包装）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，统一通过 `registerRightDockPane` / `useRightDockPanes` / `rightDockReducer` 驱动多标签页（支持横向滚动、单项关闭、中键关闭、全部关闭、加宽切换、`Cmd+.` / `Esc` 折叠与跨视图/项目保留标签，`browser` 面板 `keepAlive` 保活；游戏试玩预览仍固定留在左/中主画布）。使用与主工作区对称的伴生无框 Shell Card 几何（`6px` 外/上/下间距、`8px` 圆角、`border: none`、`background-color: var(--gs-surface)`、`box-shadow: none`），将 `overflow-hidden rounded-[inherit]` 置于内层容器以避免裁切 `PanelResizeHandle`。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽调节范围 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`），浏览器式标签栏头部与主顶部条齐平（`h-10 lg:h-9 px-1.5`，无底部分割线，激活标签使用柔和底色填充而非 1px 描边）；最右侧常驻 `w-10` 无边框工具栏（融入 `--gs-shell-frame` 外框）仅暴露「内置浏览器」与「连接器」两个入口（`nav-ego-browser` 不再置于左侧栏）。
 2. **macOS 原生窗口拖拽区预留（`apps/desktop/src-tauri/tauri.conf.json`）**：
@@ -23,10 +23,10 @@ version: 3.1
    - 左侧栏左下角仅保留极简头像触发器（`data-testid="account-menu-trigger"`）及点击展开的悬浮菜单（`data-testid="account-menu-popover"`），以及经制作人拍板登记例外的「订阅额度使用范围指示器」（`data-testid="subscription-quota-trigger"`，点击一次展开紧凑浮动概览弹框 `subscription-quota-popover`）。
    - 禁止将主题切换、服务器连接状态、设置入口或登出按钮散落平铺在左下角侧栏底部。
 2. **独立设置中心（`StudioSettingsView.tsx` & `lib/settings-catalog.ts`）**：
-   - 通过头像菜单“设置”（`data-testid="nav-settings"`）进入统一设置中心，支持即时关键词搜索（`settings-search-input`）与按职责聚合的 **3 组 9 分类** 左侧导航（窄屏自动收敛为顶部胶囊横排）：
+   - 通过头像菜单“设置”（`data-testid="nav-settings"`）进入统一设置中心，支持即时关键词搜索（`settings-search-input`）与按职责聚合的 **3 组 9 分类** 左侧导航（窄屏自动收敛为顶部胶囊横排）；全部设置项即时生效/自动防抖保存，不设手动「保存」按钮（仅保留轻量的「保存中… / 已自动保存 / 保存失败·重试」状态提示）：
      - **工作台**：
        1. `常规`（`general`：Agent 输出语言、发送消息快捷键、专业工程视图、待我拍板桌面提醒）
-       2. `外观与排版`（`appearance`：32 套深浅主题可搜索下拉框与实时「切换预览」、三域字体与实时排版预览、左右两侧栏默认宽度）
+       2. `外观与排版`（`appearance`：32 套深浅主题可搜索下拉框与实时「切换预览」、三域真实名称字体与实时排版预览）
      - **AI 与调度**：
        3. `CLI 与模型`（`models`：本机订阅 CLI 探测、总控与默认 Worker 模型、按研发岗位分配及每岗位备选链）
        4. `调度与自动化`（`dispatch`：信任模式、快路径调度、最大并发/重试/卡死超时、跨 CLI 协作开关、代码合入策略、系统自进化）
@@ -120,16 +120,19 @@ version: 3.1
 
 ## 8. 三域字体体系与移动端光学排版规范（Typography System）
 
-1. **三域独立可控令牌（`apps/web/src/lib/typography.ts` & `apps/web/src/index.css`）**：
-   - **界面字体（`--gs-font-ui` / `--gs-ui-font-size`）**：作用于全局导航树、顶栏、设置、按钮、标签与卡片；支持 5 套预设（`Studio 默认` / `系统原生` / `几何人文` / `精密工程` / `柔和圆体`）及 3 档字号（`13px` / `14px` / `15px`），并桥接 Tailwind `--font-sans` 与 `--default-font-family`。
-   - **对话字体（`--gs-font-chat` / `--gs-chat-font-size` / `--gs-chat-line-height`）**：通过 `.gs-chat-prose` / `.gs-chat-prose-compact` / `.gs-chat-input` 专用于总控与任务会话流、用户气泡、Markdown `surface="chat"` 与输入框；支持 6 套预设（`现代清晰` / `系统原生` / `温润人文` / `书卷宋体` / `文雅楷体` / `精密工程`）、`13..18px` 字号与 `1.55 / 1.72 / 1.88` 行高。
-   - **代码字体（`--gs-font-mono` / `--gs-code-font-size` / `--gs-code-line-height`）**：通过 `code/pre/.font-mono/.gs-code-block-pre/.gs-diff-table` 作用于代码块、行内代码、Diff 对比与架构图等宽文本；支持 5 套预设（`JetBrains Mono` / `Fira Code` / `IBM Plex Mono` / `系统原生等宽` / `经典终端`）、`11..16px` 字号与 `1.48 / 1.62 / 1.78` 行高，并桥接 Tailwind `--font-mono`。
-2. **100% 离线自托管 WOFF2 与中西文光学对齐（`apps/web/src/styles/fonts.css`）**：
-   - `studio-sans` 与 `studio-reading` 预设默认以自托管可变字体 `"GS Geist"`（`@fontsource-variable/geist`，normal/italic WOFF2，`size-adjust: 99%`）领衔，后接 `"GS Inter"` 及其余 7 组离线 `@fontsource` 拉丁 WOFF2（`GS Inter` / `GS Plus Jakarta Sans` / `GS IBM Plex Sans` / `GS Source Serif 4` / `GS JetBrains Mono` / `GS Fira Code` / `GS IBM Plex Mono`），零外链请求；配置显式拉丁 `unicode-range`、`size-adjust` 与 `font-display: swap`，确保 CJK 立即回退至各平台原生优质中文字体（苹方 / 冬青黑体 / 鸿蒙 / MiSans / 思源黑体 / 微软雅黑 / 宋体 / 楷体）。
+1. **三域独立可控令牌（`apps/web/src/lib/typography.ts`、`apps/web/src/lib/font-catalog.ts` & `apps/web/src/index.css`）**：
+   - **界面字体（`--gs-font-ui` / `--gs-ui-font-size`）**：作用于全局导航树、顶栏、设置、按钮、标签与卡片；默认真实字体名 `Geist` 及 3 档字号（`13px` / `14px` / `15px`），并桥接 Tailwind `--font-sans` 与 `--default-font-family`。
+   - **对话字体（`--gs-font-chat` / `--gs-chat-font-size` / `--gs-chat-line-height`）**：通过 `.gs-chat-prose` / `.gs-chat-prose-compact` / `.gs-chat-input` 专用于总控与任务会话流、用户气泡、Markdown `surface="chat"` 与输入框；默认 `Geist`、`13..18px` 字号与 `1.55 / 1.72 / 1.88` 行高。
+   - **代码字体（`--gs-font-mono` / `--gs-code-font-size` / `--gs-code-line-height`）**：通过 `code/pre/.font-mono/.gs-code-block-pre/.gs-diff-table` 作用于代码块、行内代码、Diff 对比与架构图等宽文本；默认 `JetBrains Mono`、`11..16px` 字号与 `1.48 / 1.62 / 1.78` 行高，并桥接 Tailwind `--font-mono`。
+   - **零虚构别名**：UI 标签、存储值与 `@font-face` 一律使用字体真实族名（如 `Geist`、`Inter`、`JetBrains Mono`、`PingFang SC`、`Menlo`），严禁 `GS ...` 或 `Studio Sans` 等别名；内部仅自动拼接缺失字形与 CJK 回退栈，并兼容迁移历史存储 ID（`studio-sans` / `studio-reading` / `studio-mono` / `gs-*` 等）。
+2. **38 款离线自托管 OFL 开源字体 + 运行时 OS 系统字体枚举**：
+   - `apps/web/src/styles/fonts.css` 自托管 38 款 SIL OFL 开源字体（18 款无衬线 / 8 款衬线 / 1 款手写展示 / 11 款等宽），零外链 CDN、显式拉丁 `unicode-range` 与 `font-display: swap`，未选中的字体按需懒加载。
+   - 服务端 `GET /api/system/fonts`（`SystemFontsService`，10 分钟内存缓存）按平台枚举本机已安装字体（macOS `osascript` AppKit + SF 系统字体、Windows PowerShell `InstalledFontCollection`/注册表、Linux `fc-list`），并在离线/异常时平滑降级至跨平台精选系统字体列表。
+   - 前端 `FontPickerSelect.tsx` 提供可搜索、按「开源字体 / 系统字体」（代码域按「开源等宽字体 / 系统等宽字体 / 其他」）分组的扁平 Portal 下拉框，选项以自身字体实时预览、标注等宽徽章，并对大列表采用按组 60 项渐进展开。
 3. **移动端（`< 640px`）光学放大与防缩放**：
    - 移动端自动将有效界面与对话字号提升 `+1px`（默认 `15px`）、代码下限 `12px`，输入框强制 `max(16px, var(--gs-chat-font-size-effective))` 防止 WebView 聚焦自动缩放，并配合 `.gs-chat-prose` 柔和字距提升手机端可读性。
 4. **设置入口收口与持久化**：
-   - 统一收口于 `StudioSettingsView.tsx` 的「`外观与排版` -> `字体与排版`」（含实时三域预览与 `恢复默认`），以 JSON 持久化至 `localStorage` `gamestudio_typography_v1` 并于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
+   - 统一收口于 `StudioSettingsView.tsx` 的「`外观与排版` -> `字体与排版`」（含实时三域预览与 `恢复默认`），选择即刻生效并以真实字体名 JSON 持久化至 `localStorage` `gamestudio_typography_v1`，于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
 
 ## 9. 图标体系规范（`lucide-react` + Studio Craft 定制图形）
 

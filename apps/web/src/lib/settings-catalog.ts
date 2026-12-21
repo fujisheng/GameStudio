@@ -49,7 +49,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     groupId: "workspace",
     label: "外观与排版",
     icon: "palette",
-    description: "多套深浅主题、切换预览、三域字体与侧栏默认宽度",
+    description: "多套深浅主题、切换预览与三域字体排版",
   },
   {
     id: "models",
@@ -205,14 +205,6 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     sectionId: "appearance",
     anchorId: "settings-typography-section",
     keywords: ["字体", "排版", "字号", "行高", "等宽", "font", "typography", "mono"],
-  },
-  {
-    id: "layout-widths",
-    title: "侧栏默认宽度",
-    description: "左侧项目树导航栏与右侧详情检查栏的默认像素宽度",
-    sectionId: "appearance",
-    anchorId: "settings-layout-section",
-    keywords: ["侧栏", "宽度", "布局", "layout", "sidebar", "width", "面板"],
   },
   {
     id: "cli-providers",

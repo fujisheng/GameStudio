@@ -778,7 +778,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(restoredDrawer.style.getPropertyValue("--gs-right-panel-w")).toBe("510px");
   });
 
-  it("exposes left and right default width sliders & reset buttons in StudioSettingsView appearance tab", async () => {
+  it("removes default sidebar width sliders from StudioSettingsView appearance tab while keeping drag-resize persistence", async () => {
     installResizeMockBackend();
     const user = userEvent.setup();
     render(<App />);
@@ -789,20 +789,27 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
 
     const settingsView = await screen.findByTestId("studio-settings-view");
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
-    const leftSlider = within(settingsView).getByTestId("settings-left-sidebar-width");
-    const leftResetBtn = within(settingsView).getByTestId(
-      "settings-reset-left-sidebar-width-button",
-    );
-    expect(leftResetBtn).toBeDisabled();
+    expect(within(settingsView).queryByTestId("settings-layout-card")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-left-sidebar-width")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-right-panel-width")).toBeNull();
+    expect(
+      within(settingsView).queryByTestId("settings-reset-left-sidebar-width-button"),
+    ).toBeNull();
+    expect(
+      within(settingsView).queryByTestId("settings-reset-panel-width-button"),
+    ).toBeNull();
 
-    fireEvent.change(leftSlider, { target: { value: "320" } });
+    // Runtime drag handle & double-click reset still work directly on the sidebar
+    const leftHandle = screen.getByTestId("left-sidebar-resize-handle");
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 252 });
+    fireEvent.mouseMove(window, { clientX: 320 });
+    fireEvent.mouseUp(window);
     expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("320");
     expect(
       screen.getByTestId("desktop-sidebar").style.getPropertyValue("--gs-left-sidebar-w"),
     ).toBe("320px");
-    expect(leftResetBtn).not.toBeDisabled();
 
-    await user.click(leftResetBtn);
+    fireEvent.doubleClick(leftHandle);
     expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("252");
     expect(
       screen.getByTestId("desktop-sidebar").style.getPropertyValue("--gs-left-sidebar-w"),

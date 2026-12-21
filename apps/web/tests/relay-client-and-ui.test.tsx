@@ -438,11 +438,9 @@ describe("LoginView mobile relay pairing & StudioSettingsView network relay conf
       screen.getByTestId("relay-url-input"),
       "https://relay.example.com",
     );
-    await u.type(
-      screen.getByTestId("relay-secret-input"),
-      "super-secret-relay-key",
-    );
-    await u.click(screen.getByTestId("relay-save-button"));
+    const secretInput = screen.getByTestId("relay-secret-input");
+    await u.type(secretInput, "super-secret-relay-key");
+    secretInput.blur();
 
     await waitFor(() => {
       expect(screen.getByTestId("relay-status-badge")).toHaveTextContent("已连接");
