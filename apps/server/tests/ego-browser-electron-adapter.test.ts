@@ -444,9 +444,97 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     expect(batch.result.isError).toBeFalsy();
     expect(JSON.parse(batch.result.content[0]!.text).ok).toBe(true);
 
+    // Re-registering the SAME bridgeId must preserve AI Space metadata and close the old SSE stream
+    const beforeReReg = JSON.parse(
+      (await callMcp("ego_browser_space_list")).result.content[0]!.text,
+    ) as { spaces: Array<{ id: string; name: string; createdAt: number }> };
+    const origSpace = beforeReReg.spaces.find((s) => s.id === opened.spaceId)!;
+    expect(origSpace.name).toBe("QA Space");
+
+    const rereg = await srv.app.inject({
+      method: "POST",
+      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      headers: srv.authHeaders,
+      payload: {
+        url: bridge.url,
+        token: bridge.token,
+        bridgeId: bridge.bridgeId,
+        profileDir,
+        electronVersion: "45.8.2",
+        chromiumVersion: "156.0.8078.159",
+      },
+    });
+    expect(rereg.statusCode).toBe(200);
+
+    const afterReReg = JSON.parse(
+      (await callMcp("ego_browser_space_list")).result.content[0]!.text,
+    ) as { spaces: Array<{ id: string; name: string; createdAt: number }> };
+    const preservedSpace = afterReReg.spaces.find((s) => s.id === opened.spaceId)!;
+    expect(preservedSpace.name).toBe("QA Space");
+    expect(preservedSpace.createdAt).toBe(origSpace.createdAt);
+
+    // Console events after same-bridgeId re-register must NOT be duplicated
+    bridge.emitSse({
+      type: "console",
+      entry: {
+        id: "dup-check-1",
+        tabId: opened.tabId,
+        level: "log",
+        text: "No duplicate SSE",
+        source: "console",
+        timestamp: Date.now(),
+      },
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    const afterReRegConsole = JSON.parse(
+      (await callMcp("ego_browser_console", { spaceId: opened.spaceId })).result.content[0]!.text,
+    ) as { entries: Array<{ id: string; text: string }> };
+    expect(afterReRegConsole.entries.filter((e) => e.id === "dup-check-1")).toHaveLength(1);
+
+    // Verify fill clears existing value before inserting text, and press_key("Enter") sends keyCode & CR
+    const evalCallsBeforeFill = bridge.rpcCalls.filter(
+      (c) => c.action === "evaluate",
+    ).length;
+    await callMcp("ego_browser_fill", {
+      spaceId: opened.spaceId,
+      target: "#msg-input",
+      value: "replaced",
+    });
+    const evalCallsAfterFill = bridge.rpcCalls
+      .slice(evalCallsBeforeFill)
+      .filter((c) => c.action === "evaluate");
+    expect(
+      evalCallsAfterFill.some((c) =>
+        String(c.payload.expression ?? "").includes("value = \"\"") ||
+        String(c.payload.expression ?? "").includes("select"),
+      ),
+    ).toBe(true);
+
+    const keyCallsBeforeEnter = bridge.rpcCalls.filter(
+      (c) => c.action === "sendCdp" && c.payload.method === "Input.dispatchKeyEvent",
+    ).length;
+    await callMcp("ego_browser_press_key", {
+      spaceId: opened.spaceId,
+      key: "Enter",
+    });
+    const enterDown = bridge.rpcCalls
+      .slice(keyCallsBeforeEnter)
+      .find(
+        (c) =>
+          c.action === "sendCdp" &&
+          c.payload.method === "Input.dispatchKeyEvent" &&
+          (c.payload.params as Record<string, unknown> | undefined)?.type === "keyDown",
+      );
+    const enterParams = enterDown?.payload.params as Record<string, unknown> | undefined;
+    expect(enterParams?.code).toBe("Enter");
+    expect(enterParams?.windowsVirtualKeyCode).toBe(13);
+    expect(enterParams?.text).toBe("\r");
+
     // CDP deny-list & User Space protection
     const blockedCdp = await callMcp("ego_browser_cdp", { spaceId: opened.spaceId, method: "Network.getAllCookies" });
     expect(blockedCdp.result.isError).toBe(true);
+    const blockedTargets = await callMcp("ego_browser_cdp", { spaceId: opened.spaceId, method: "Target.getTargets" });
+    expect(blockedTargets.result.isError).toBe(true);
     const blockedUser = await callMcp("ego_browser_navigate", { spaceId: EGO_BROWSER_USER_SPACE_ID, url: "https://evil.com" });
     expect(blockedUser.result.isError).toBe(true);
 

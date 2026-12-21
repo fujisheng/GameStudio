@@ -318,7 +318,11 @@ export function assertMcpCdpMethodAllowed(
   allowedBrowserContextId?: string | null,
 ): void {
   const trimmed = method.trim();
-  if (MCP_BLOCKED_CDP_METHODS.has(trimmed)) {
+  if (
+    MCP_BLOCKED_CDP_METHODS.has(trimmed) ||
+    trimmed.startsWith("Target.") ||
+    trimmed.startsWith("Browser.")
+  ) {
     throw new ServiceError(
       `CDP 方法 '${trimmed}' 在 AI Worker MCP 通道被禁止（防止清空整份登录态、绕过空间隔离或导出原始凭证）。如需清理单个站点请使用 Storage.clearDataForOrigin，如需登录/导出请提示用户在设置面板操作。`,
       403,
@@ -345,4 +349,56 @@ export function assertMcpCdpMethodAllowed(
       );
     }
   }
+}
+
+const SPECIAL_KEY_DEFINITIONS: Record<
+  string,
+  { code: string; keyCode: number; text?: string }
+> = {
+  Enter: { code: "Enter", keyCode: 13, text: "\r" },
+  Tab: { code: "Tab", keyCode: 9 },
+  Escape: { code: "Escape", keyCode: 27 },
+  Backspace: { code: "Backspace", keyCode: 8 },
+  Delete: { code: "Delete", keyCode: 46 },
+  Space: { code: "Space", keyCode: 32, text: " " },
+  " ": { code: "Space", keyCode: 32, text: " " },
+  ArrowUp: { code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { code: "ArrowRight", keyCode: 39 },
+  Home: { code: "Home", keyCode: 36 },
+  End: { code: "End", keyCode: 35 },
+  PageUp: { code: "PageUp", keyCode: 33 },
+  PageDown: { code: "PageDown", keyCode: 34 },
+};
+
+/** Resolve CDP `Input.dispatchKeyEvent` parameters for named control keys and printable characters. */
+export function resolveCdpKeyEventParams(
+  rawKey: string,
+  eventType: "keyDown" | "keyUp",
+): Record<string, unknown> {
+  const key = rawKey === "Space" ? " " : rawKey;
+  const special = SPECIAL_KEY_DEFINITIONS[rawKey] ?? SPECIAL_KEY_DEFINITIONS[key];
+  if (special) {
+    return {
+      type: eventType,
+      key,
+      code: special.code,
+      windowsVirtualKeyCode: special.keyCode,
+      nativeVirtualKeyCode: special.keyCode,
+      ...(eventType === "keyDown" && special.text !== undefined
+        ? { text: special.text, unmodifiedText: special.text }
+        : {}),
+    };
+  }
+  const singleChar = key.length === 1;
+  const charCode = singleChar ? key.toUpperCase().charCodeAt(0) : undefined;
+  return {
+    type: eventType,
+    key,
+    ...(charCode !== undefined
+      ? { windowsVirtualKeyCode: charCode, nativeVirtualKeyCode: charCode }
+      : {}),
+    ...(eventType === "keyDown" && singleChar ? { text: key, unmodifiedText: key } : {}),
+  };
 }

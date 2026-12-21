@@ -70,6 +70,7 @@ import {
   buildSemanticSnapshotFromAxTree,
   normalizeCdpCookiesToStorageState,
   parseEgoLocator,
+  resolveCdpKeyEventParams,
 } from "./sdk-helpers.js";
 
 const VIEWPORT_PRESETS: Record<
@@ -515,7 +516,11 @@ export class EgoBrowserPluginService {
     const sync = await adapter.connect();
 
     const prevElectron = this.electronAdapter;
-    if (prevElectron && prevElectron.bridgeId !== adapter.bridgeId) {
+    const isSameBridge = prevElectron?.bridgeId === adapter.bridgeId;
+    const prevSpaces = isSameBridge
+      ? new Map(this.spaces)
+      : new Map<string, ManagedSpaceRuntime>();
+    if (prevElectron) {
       await prevElectron.close().catch(() => undefined);
     }
     if (this.standaloneAdapter.isRunning()) {
@@ -541,22 +546,33 @@ export class EgoBrowserPluginService {
       for (const tabState of sync.tabs ?? []) {
         this.registerTabRuntime(tabState);
         if (tabState.spaceId !== USER_SPACE_ID && !this.spaces.has(tabState.spaceId)) {
-          const now = Date.now();
-          this.spaces.set(tabState.spaceId, {
-            id: tabState.spaceId,
-            name: tabState.spaceId,
-            kind: "agent",
-            ownership: "agent",
-            status: "active",
-            isolated: Boolean(tabState.browserContextId),
-            browserContextId: tabState.browserContextId,
-            activeTabId: tabState.id,
-            handoffReason: null,
-            userTakeoverActive: false,
-            callerKey: null,
-            createdAt: now,
-            updatedAt: now,
-          });
+          const existingSpace = prevSpaces.get(tabState.spaceId);
+          if (existingSpace && existingSpace.kind === "agent") {
+            this.spaces.set(tabState.spaceId, {
+              ...existingSpace,
+              browserContextId:
+                tabState.browserContextId ?? existingSpace.browserContextId,
+              isolated: Boolean(tabState.browserContextId ?? existingSpace.browserContextId),
+              activeTabId: existingSpace.activeTabId ?? tabState.id,
+            });
+          } else {
+            const now = Date.now();
+            this.spaces.set(tabState.spaceId, {
+              id: tabState.spaceId,
+              name: tabState.spaceId,
+              kind: "agent",
+              ownership: "agent",
+              status: "active",
+              isolated: Boolean(tabState.browserContextId),
+              browserContextId: tabState.browserContextId,
+              activeTabId: tabState.id,
+              handoffReason: null,
+              userTakeoverActive: false,
+              callerKey: null,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
         }
       }
       if (sync.watchedSpaceId && this.spaces.has(sync.watchedSpaceId)) {
@@ -2125,12 +2141,14 @@ export class EgoBrowserPluginService {
 
     if (input.action === "press_key") {
       const key = input.key?.trim() || "Enter";
-      await adapter.dispatchKeyEvent(tab.targetId, {
-        type: "keyDown",
-        key,
-        text: key.length === 1 ? key : undefined,
-      });
-      await adapter.dispatchKeyEvent(tab.targetId, { type: "keyUp", key });
+      await adapter.dispatchKeyEvent(
+        tab.targetId,
+        resolveCdpKeyEventParams(key, "keyDown"),
+      );
+      await adapter.dispatchKeyEvent(
+        tab.targetId,
+        resolveCdpKeyEventParams(key, "keyUp"),
+      );
       return { ok: true, detail: `已发送按键 ${key}` };
     }
 
@@ -2199,6 +2217,36 @@ export class EgoBrowserPluginService {
           "SNAPSHOT_REF_NOT_FOUND",
         );
       }
+      await adapter
+        .evaluate(
+          tab.targetId,
+          `(() => {
+            const el = document.activeElement;
+            if (!el) return false;
+            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+              const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(el, "");
+              else el.value = "";
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              return true;
+            }
+            if (el instanceof HTMLElement && el.isContentEditable) {
+              const sel = window.getSelection();
+              if (sel) {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                sel.deleteFromDocument();
+              }
+              return true;
+            }
+            return false;
+          })()`,
+          { awaitPromise: false },
+        )
+        .catch(() => undefined);
       await adapter.insertText(tab.targetId, text);
       return { ok: true, detail: `已向 ${target} 填入 ${text.length} 个字符` };
     }
@@ -2375,6 +2423,9 @@ export class EgoBrowserPluginService {
   }
 
   private pushConsoleEntry(entry: EgoBrowserConsoleEntry): void {
+    if (entry.id && this.consoleEntries.some((existing) => existing.id === entry.id)) {
+      return;
+    }
     this.consoleEntries.push(entry);
     if (this.consoleEntries.length > MAX_CONSOLE_ENTRIES) {
       this.consoleEntries.splice(0, this.consoleEntries.length - MAX_CONSOLE_ENTRIES);
