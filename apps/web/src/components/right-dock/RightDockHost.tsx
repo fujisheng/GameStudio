@@ -709,7 +709,7 @@ export function RightDockHost() {
                   <RightDockPaneSlot
                     tab={tab}
                     def={def}
-                    isActive={isActive}
+                    isActive={isActive && resolvedOpen}
                     wide={rightDockWide}
                     isMobileViewport={isMobileViewport}
                     openRightDockPane={handleOpenPane}

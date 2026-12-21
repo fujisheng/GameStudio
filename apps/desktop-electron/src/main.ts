@@ -1,0 +1,382 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  Notification,
+  app,
+  ipcMain,
+  protocol,
+} from "electron";
+import { ElectronBrowserBridgeServer } from "./browser-bridge-server.js";
+import { ElectronBrowserManager } from "./browser-manager.js";
+import { IPC_INVOKE_CHANNEL } from "./contracts.js";
+import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
+import { createGracefulQuitCoordinator } from "./lifecycle.js";
+import {
+  resolveCurrentAppBundlePath,
+  resolveDataDir,
+  resolveStudioRoot,
+  resolveUserDataDir,
+  resolveWebDistDir,
+} from "./paths.js";
+import {
+  ServerManager,
+  clearPendingServerUpgradeMarker,
+  writePendingServerUpgradeMarker,
+} from "./server-manager.js";
+import {
+  acquireOrHandoffSingleInstance,
+  notifyExistingInstanceAt,
+  type DesktopInstanceGuard,
+} from "./single-instance.js";
+import { handleGameStudioProtocolRequest } from "./static-protocol.js";
+import { TrayController, installApplicationMenu } from "./tray-and-menu.js";
+import { UnityNativeSurfaceController } from "./unity-surface.js";
+import { checkDesktopUpdate, installDesktopUpdate } from "./updater.js";
+import { WindowController } from "./window-controller.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(__dirname, "..");
+
+function readAppVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(APP_DIR, "package.json"), "utf8"),
+    ) as { version?: unknown };
+    if (typeof pkg.version === "string" && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return app.getVersion() || "0.4.20";
+}
+
+// Configure isolated userData & plugin profile directory BEFORE app.whenReady()
+// (required by Electron 45 / Chromium 156 macOS NetworkService Seatbelt).
+const DATA_DIR = resolveDataDir(process.env);
+const USER_DATA_DIR = resolveUserDataDir(process.env, DATA_DIR);
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(USER_DATA_DIR, { recursive: true });
+fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", "gs.ego-browser", "profiles"), {
+  recursive: true,
+});
+app.setPath("userData", USER_DATA_DIR);
+app.setPath("crashDumps", path.join(USER_DATA_DIR, "crash-dumps"));
+
+// Critical flags for unthrottled background AI Spaces (Phase 2 ready)
+app.commandLine.appendSwitch("disable-background-timer-throttling");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "gamestudio",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+app.on("window-all-closed", () => {
+  // Keep detached desktop tray app running until user chooses Quit.
+});
+
+async function bootstrap(): Promise<void> {
+  const appVersion = readAppVersion();
+  const forceReplace = process.argv.includes("--replace-existing");
+  const startHidden = process.env.GAMESTUDIO_ELECTRON_START_HIDDEN === "1";
+
+  // Single-instance preflight before creating any window.
+  const preflight = await notifyExistingInstanceAt(DATA_DIR, appVersion, forceReplace);
+  if (preflight === "FocusExistingAndExit") {
+    app.exit(0);
+    return;
+  }
+
+  await app.whenReady();
+
+  const resourceDir = app.isPackaged ? process.resourcesPath : null;
+  const resolvedRoot = resolveStudioRoot({ resourceDir, env: process.env });
+  const webDevUrl = process.env.GAMESTUDIO_WEB_DEV_URL?.trim() || "";
+  const webDistDir = resolveWebDistDir({
+    explicitEnv: process.env.GAMESTUDIO_WEB_DIST_DIR ?? null,
+    resourceDir,
+    studioRoot: resolvedRoot?.root ?? null,
+    appDir: APP_DIR,
+  });
+
+  if (!webDevUrl && webDistDir) {
+    protocol.handle("gamestudio", (req) =>
+      handleGameStudioProtocolRequest(webDistDir, req.url),
+    );
+  }
+
+  const serverManager = new ServerManager({
+    appVersion,
+    resourceDir,
+    env: process.env,
+    execPath: process.execPath,
+    cwd: process.cwd(),
+  });
+  const unitySurface = new UnityNativeSurfaceController({
+    resourceDir,
+    appDir: APP_DIR,
+  });
+  const windowController = new WindowController({
+    unitySurface,
+    preloadPath: path.join(__dirname, "preload.cjs"),
+    startHidden,
+  });
+  const browserManager = new ElectronBrowserManager({
+    userDataDir: USER_DATA_DIR,
+    host: {
+      getMainWindow: () =>
+        windowController.getMainWindow() as unknown as ReturnType<
+          ConstructorParameters<typeof ElectronBrowserManager>[0]["host"]["getMainWindow"]
+        >,
+      getNativeWindowHandle: () => windowController.getNativeWindowHandle(),
+      bringUnitySurfaceToFront: (nativeHandle) =>
+        unitySurface.bringToFront(nativeHandle),
+      onUiEvent: (event) => {
+        windowController.emitEvent("ego-browser-event", event);
+      },
+    },
+  });
+  const browserBridgeServer = new ElectronBrowserBridgeServer(browserManager);
+  windowController.setLifecycleHooks({
+    onWindowHide: () => browserManager.setWindowHidden(true),
+    onWindowShow: () => browserManager.setWindowHidden(false),
+    onWindowMinimize: () => browserManager.setWindowHidden(true),
+    onWindowRestore: () => browserManager.setWindowHidden(false),
+  });
+  const bridgeInfo = await browserBridgeServer.start();
+  const bridgeInfoFile = process.env.GAMESTUDIO_ELECTRON_BRIDGE_INFO_FILE?.trim();
+  if (bridgeInfoFile) {
+    fs.mkdirSync(path.dirname(bridgeInfoFile), { recursive: true });
+    fs.writeFileSync(bridgeInfoFile, JSON.stringify(bridgeInfo, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+  }
+
+  let instanceGuard: DesktopInstanceGuard | null = null;
+  const releaseLock = async () => {
+    const g = instanceGuard;
+    instanceGuard = null;
+    if (g) await g.release();
+  };
+
+  const quitCoordinator = createGracefulQuitCoordinator({
+    timeoutMs: 4000,
+    onBeforeCleanup: () => {
+      windowController.setExiting(true);
+      serverManager.stopWatchdog();
+      unitySurface.detach();
+      trayController.destroy();
+    },
+    stopBrowserManager: () => browserManager.stopAll(),
+    flushMainCookies: () => windowController.flushCookies(),
+    stopBrowserBridge: () => browserBridgeServer.stop(),
+    releaseInstanceLock: releaseLock,
+    exitApp: (code) => app.exit(code),
+  });
+
+  const singleInstance = await acquireOrHandoffSingleInstance({
+    dataDir: DATA_DIR,
+    appVersion,
+    forceReplace,
+    onFocus: () => windowController.focus(),
+    onQuitForUpdate: () => {
+      windowController.hide();
+      void quitCoordinator.shutdownAndExit(0);
+    },
+  });
+  if (singleInstance.outcome === "handed_off") {
+    windowController.setExiting(true);
+    app.exit(0);
+    return;
+  }
+  instanceGuard = singleInstance.guard;
+
+  const quitKeepServer = () => {
+    windowController.setExiting(true);
+    app.quit();
+  };
+
+  const quitStopServer = () => {
+    windowController.setExiting(true);
+    serverManager.markUserStopped(true);
+    serverManager.stopWatchdog();
+    void (async () => {
+      await serverManager.tryBootoutLaunchAgent();
+      await serverManager.stopDaemonServerGracefully();
+      await releaseLock();
+      app.quit();
+    })();
+  };
+
+  const triggerRestartServer = async () => {
+    const info = await serverManager.restartLocalServer();
+    windowController.emitEvent("local-server-recovered", {
+      port: serverManager.getPort(),
+    });
+    return info;
+  };
+
+  const trayController = new TrayController({
+    onOpenWindow: () => windowController.focus(),
+    onReloadUi: () => {
+      windowController.focus();
+      try {
+        windowController.reloadClientUi();
+      } catch {
+        // ignore if window closed
+      }
+    },
+    onRestartServer: () => {
+      void triggerRestartServer().catch(() => undefined);
+    },
+    onQuitKeepServer: quitKeepServer,
+    onQuitStopServer: quitStopServer,
+  });
+
+  const dispatchCommand = createDesktopCommandDispatcher({
+    getRuntimeInfo: () => serverManager.buildRuntimeInfo(),
+    ensureLocalServer: async () => {
+      const res = await serverManager.ensureLocalServer();
+      if (res.started) {
+        windowController.emitEvent("local-server-recovered", {
+          port: serverManager.getPort(),
+        });
+      }
+      return res.runtimeInfo;
+    },
+    restartLocalServer: triggerRestartServer,
+    relaunchClientOnly: async () => {
+      await browserManager.flushCookies();
+      await windowController.relaunchInPlace({
+        dataDir: DATA_DIR,
+        releaseInstanceLock: releaseLock,
+      });
+    },
+    checkDesktopUpdate: (endpoints) =>
+      checkDesktopUpdate(endpoints, { currentVersion: appVersion }),
+    installDesktopUpdate: (args) =>
+      installDesktopUpdate(args, {
+        currentVersion: appVersion,
+        stagingDir: path.join(USER_DATA_DIR, "updater-staging"),
+        targetAppPath: resolveCurrentAppBundlePath(process.execPath),
+        onProgress: (ev) => windowController.emitEvent("desktop-update-progress", ev),
+        setUpdating: (val) => serverManager.setUpdating(val),
+        writeUpgradeMarker: (ver) => writePendingServerUpgradeMarker(DATA_DIR, ver),
+        clearUpgradeMarker: () => clearPendingServerUpgradeMarker(DATA_DIR),
+        stopLocalServerBeforeInstall: () => serverManager.stopDaemonServerGracefully(),
+        quitForExternalInstaller: () => {
+          void quitCoordinator.shutdownAndExit(0);
+        },
+        relaunch: () => {
+          void browserManager
+            .flushCookies()
+            .then(() =>
+              windowController.relaunchInPlace({
+                dataDir: DATA_DIR,
+                releaseInstanceLock: releaseLock,
+              }),
+            );
+        },
+      }),
+    setTrayBadge: (count) => trayController.setBadge(count),
+    sendNativeNotification: (title, body) => {
+      try {
+        if (Notification.isSupported()) {
+          new Notification({ title, body }).show();
+        }
+      } catch {
+        // ignore notification errors on headless/restricted sessions
+      }
+    },
+    reloadClientUi: async () => {
+      windowController.reloadClientUi();
+    },
+    setWindowAppearance: (theme, bgHex) => {
+      windowController.setWindowAppearance(theme, bgHex);
+    },
+    unityCapabilities: () => unitySurface.capabilities(),
+    unityAttach: (params) =>
+      unitySurface.attach(params, windowController.getNativeWindowHandle()),
+    unityUpdateRect: (rect) =>
+      unitySurface.updateRect(rect, windowController.getNativeWindowHandle()),
+    unityDetach: () => unitySurface.detach(),
+    egoBrowserGetBridgeInfo: () => browserBridgeServer.getBridgeInfo(),
+    egoBrowserSetSlotBounds: (bounds) => browserManager.setSlotBounds(bounds),
+    egoBrowserFreezeForOverlay: (seq) => browserManager.freezeForOverlay(seq),
+    egoBrowserRestoreFromOverlay: (seq, bounds) =>
+      browserManager.restoreFromOverlay(seq, bounds),
+    egoBrowserSetDevTools: (args) => browserManager.setDevTools(args),
+    egoBrowserDirectAction: (args) => browserManager.directAction(args),
+  });
+
+  ipcMain.handle(IPC_INVOKE_CHANNEL, (_event, command: unknown, args?: unknown) => {
+    return dispatchCommand(String(command ?? ""), args);
+  });
+
+  installApplicationMenu({
+    onOpenWindow: () => windowController.focus(),
+    onReloadUi: () => {
+      try {
+        windowController.reloadClientUi();
+      } catch {
+        // ignore
+      }
+    },
+    onRestartServer: () => {
+      void triggerRestartServer().catch(() => undefined);
+    },
+    onQuitKeepServer: quitKeepServer,
+    onQuitStopServer: quitStopServer,
+  });
+
+  trayController.init({ resourceDir, appDir: APP_DIR });
+
+  const initialUrl = webDevUrl || "gamestudio://localhost/";
+  windowController.createMainWindow(initialUrl);
+
+  // Kick off local server bootstrap and watchdog asynchronously without blocking window paint.
+  void serverManager
+    .ensureLocalServer()
+    .then((res) => {
+      if (res.started) {
+        windowController.emitEvent("local-server-recovered", {
+          port: serverManager.getPort(),
+        });
+      }
+    })
+    .catch(() => undefined);
+
+  serverManager.startWatchdog((port) => {
+    windowController.emitEvent("local-server-recovered", { port });
+  }, 5000);
+
+  app.on("activate", () => {
+    windowController.focus();
+  });
+
+  app.on("before-quit", (ev) => {
+    quitCoordinator.handleBeforeQuit(ev);
+  });
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      void quitCoordinator.shutdownAndExit(0);
+    });
+  }
+}
+
+void bootstrap().catch((err) => {
+  console.error("[gamestudio-electron] fatal bootstrap error:", err);
+  app.exit(1);
+});

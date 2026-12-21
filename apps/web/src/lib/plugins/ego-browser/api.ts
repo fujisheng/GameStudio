@@ -4,6 +4,7 @@ import {
   type EgoBrowserCdpBody,
   type EgoBrowserConsoleEntry,
   type EgoBrowserCreateTabBody,
+  type EgoBrowserElectronBridgeRegisterBody,
   type EgoBrowserEvaluateBody,
   type EgoBrowserInteractBody,
   type EgoBrowserLaunchBody,
@@ -38,6 +39,24 @@ export function resolveEgoBrowserMcpEndpoint(pathSuffix?: string): string {
 export const egoBrowserApi = {
   getStatus() {
     return requestJson<EgoBrowserStatusResponse>(`${EGO_BROWSER_API_PREFIX}/status`);
+  },
+  registerElectronBridge(payload: EgoBrowserElectronBridgeRegisterBody) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+  unregisterElectronBridge(bridgeId?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/electron-bridge/unregister`,
+      {
+        method: "POST",
+        body: JSON.stringify(bridgeId ? { bridgeId } : {}),
+      },
+    );
   },
   provisionRuntime(payload: EgoBrowserProvisionBody = { forceReinstall: false }) {
     return requestJson<EgoBrowserStatusResponse>(

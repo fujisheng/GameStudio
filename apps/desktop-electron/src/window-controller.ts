@@ -1,0 +1,307 @@
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  BaseWindow,
+  WebContentsView,
+  app,
+  nativeTheme,
+  session,
+} from "electron";
+import {
+  IPC_EVENT_CHANNEL_PREFIX,
+  type DesktopEventName,
+} from "./contracts.js";
+import {
+  desktopInstanceLockPath,
+  normalizeWindowsVerbatimPath,
+  resolveCurrentAppBundlePath,
+} from "./paths.js";
+import type { UnityNativeSurfaceController } from "./unity-surface.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export function normalizeHexBackgroundColor(
+  theme: string,
+  bgHex?: string | null,
+): string {
+  const isDark = theme !== "light";
+  const fallback = isDark ? "#161616" : "#fafafa";
+  if (!bgHex) return fallback;
+  const clean = bgHex.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return `#${clean.toLowerCase()}`;
+  }
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    const expanded = clean
+      .split("")
+      .map((ch) => ch + ch)
+      .join("");
+    return `#${expanded.toLowerCase()}`;
+  }
+  return fallback;
+}
+
+export function shouldHideInsteadOfClose(isExiting: boolean): boolean {
+  return !isExiting;
+}
+
+export interface WindowLifecycleHooks {
+  onWindowHide?: () => void;
+  onWindowShow?: () => void;
+  onWindowMinimize?: () => void;
+  onWindowRestore?: () => void;
+}
+
+export class WindowController {
+  private mainWindow: BaseWindow | null = null;
+  private uiView: WebContentsView | null = null;
+  private isExiting = false;
+  private readonly unitySurface: UnityNativeSurfaceController;
+  private readonly preloadPath: string;
+  private readonly startHidden: boolean;
+  private lifecycleHooks: WindowLifecycleHooks = {};
+
+  constructor(opts: {
+    unitySurface: UnityNativeSurfaceController;
+    preloadPath?: string;
+    startHidden?: boolean;
+  }) {
+    this.unitySurface = opts.unitySurface;
+    this.preloadPath = opts.preloadPath ?? path.join(__dirname, "preload.cjs");
+    this.startHidden = Boolean(opts.startHidden);
+  }
+
+  setLifecycleHooks(hooks: WindowLifecycleHooks): void {
+    this.lifecycleHooks = hooks;
+  }
+
+  getMainWindow(): BaseWindow | null {
+    return this.mainWindow;
+  }
+
+  getUiView(): WebContentsView | null {
+    return this.uiView;
+  }
+
+  getNativeWindowHandle(): Buffer | null {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return null;
+    return this.mainWindow.getNativeWindowHandle();
+  }
+
+  setExiting(val: boolean): void {
+    this.isExiting = val;
+  }
+
+  createMainWindow(initialUrl: string): BaseWindow {
+    const isMac = process.platform === "darwin";
+    const win = new BaseWindow({
+      width: 1320,
+      height: 860,
+      minWidth: 960,
+      minHeight: 640,
+      title: "GameStudio",
+      backgroundColor: "#181818",
+      show: false,
+      ...(isMac
+        ? {
+            titleBarStyle: "hiddenInset" as const,
+            trafficLightPosition: { x: 16, y: 14 },
+          }
+        : {}),
+    });
+
+    const uiView = new WebContentsView({
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    uiView.setBackgroundColor("#181818");
+    win.contentView.addChildView(uiView);
+
+    const syncBounds = () => {
+      if (win.isDestroyed()) return;
+      const [width, height] = win.getContentSize();
+      uiView.setBounds({ x: 0, y: 0, width, height });
+      this.unitySurface.syncOverlayWindow(win.getNativeWindowHandle());
+    };
+    syncBounds();
+
+    win.on("resize", syncBounds);
+    win.on("move", () => {
+      if (!win.isDestroyed()) {
+        this.unitySurface.syncOverlayWindow(win.getNativeWindowHandle());
+      }
+    });
+
+    if (process.platform !== "darwin") {
+      win.on("minimize", () => {
+        this.unitySurface.detach();
+        this.lifecycleHooks.onWindowMinimize?.();
+      });
+    } else {
+      win.on("minimize", () => {
+        this.lifecycleHooks.onWindowMinimize?.();
+      });
+    }
+
+    win.on("restore", () => {
+      this.lifecycleHooks.onWindowRestore?.();
+    });
+
+    win.on("hide", () => {
+      this.lifecycleHooks.onWindowHide?.();
+    });
+
+    win.on("show", () => {
+      this.lifecycleHooks.onWindowShow?.();
+    });
+
+    win.on("close", (ev) => {
+      this.unitySurface.detach();
+      if (shouldHideInsteadOfClose(this.isExiting)) {
+        ev.preventDefault();
+        win.hide();
+      }
+    });
+
+    win.on("closed", () => {
+      this.unitySurface.detach();
+      this.mainWindow = null;
+      this.uiView = null;
+    });
+
+    uiView.webContents.once("did-finish-load", () => {
+      if (!this.startHidden && !win.isDestroyed()) {
+        win.show();
+      }
+    });
+
+    this.mainWindow = win;
+    this.uiView = uiView;
+    void uiView.webContents.loadURL(initialUrl);
+    return win;
+  }
+
+  focus(): void {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+
+  hide(): void {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    this.unitySurface.detach();
+    win.hide();
+  }
+
+  reloadClientUi(): void {
+    const wc = this.uiView?.webContents;
+    if (!wc || wc.isDestroyed()) {
+      throw new Error("未找到主窗口");
+    }
+    wc.reload();
+  }
+
+  setWindowAppearance(theme: string, bgHex?: string | null): void {
+    const isDark = theme !== "light";
+    nativeTheme.themeSource = isDark ? "dark" : "light";
+    const bg = normalizeHexBackgroundColor(theme, bgHex);
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.setBackgroundColor(bg);
+    }
+    if (this.uiView && !this.uiView.webContents.isDestroyed()) {
+      this.uiView.setBackgroundColor(bg);
+    }
+  }
+
+  emitEvent(eventName: DesktopEventName, payload: unknown): void {
+    const wc = this.uiView?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    wc.send(`${IPC_EVENT_CHANNEL_PREFIX}${eventName}`, payload);
+  }
+
+  async flushCookies(): Promise<void> {
+    try {
+      await session.defaultSession.cookies.flushStore();
+    } catch {
+      // ignore flush errors during shutdown
+    }
+  }
+
+  async relaunchInPlace(opts: {
+    dataDir: string;
+    releaseInstanceLock: () => Promise<void>;
+  }): Promise<void> {
+    this.isExiting = true;
+    await opts.releaseInstanceLock();
+    this.unitySurface.detach();
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.hide();
+    }
+    await this.flushCookies();
+
+    const currentPid = process.pid;
+    const bundlePath = resolveCurrentAppBundlePath(process.execPath);
+
+    if (process.platform === "darwin" && bundlePath && bundlePath.endsWith(".app")) {
+      const child = spawn(
+        "/bin/sh",
+        [
+          "-c",
+          'pid="$1"; bundle="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; open "$bundle" --args --replace-existing',
+          "_",
+          String(currentPid),
+          bundlePath,
+        ],
+        {
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      child.unref();
+      app.exit(0);
+      return;
+    }
+
+    if (process.platform === "win32" && bundlePath && app.isPackaged) {
+      const exePath = normalizeWindowsVerbatimPath(process.execPath).replace(/'/g, "''");
+      const lockPath = normalizeWindowsVerbatimPath(desktopInstanceLockPath(opts.dataDir)).replace(
+        /'/g,
+        "''",
+      );
+      const script = [
+        `$oldPid=${currentPid}; $exe='${exePath}'; $lock='${lockPath}';`,
+        `for ($i=0; $i -lt 80; $i++) { if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 };`,
+        `Start-Sleep -Milliseconds 900;`,
+        `if (Test-Path $lock) { try { $j = Get-Content $lock -Raw | ConvertFrom-Json; if ($j.pid -and $j.pid -ne $oldPid -and (Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue)) { exit 0 } } catch {} };`,
+        `Start-Process -FilePath $exe -ArgumentList '--replace-existing'`,
+      ].join(" ");
+      const child = spawn(
+        "powershell",
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+        {
+          detached: true,
+          windowsHide: true,
+          stdio: "ignore",
+        },
+      );
+      child.unref();
+      app.exit(0);
+      return;
+    }
+
+    const args = process.argv
+      .slice(1)
+      .filter((a) => a !== "--replace-existing");
+    args.push("--replace-existing");
+    app.relaunch({ args });
+    app.exit(0);
+  }
+}

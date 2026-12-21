@@ -1,5 +1,5 @@
 import type { HealthzStatus } from "./api";
-import { isCapacitorRuntime, isTauriRuntime } from "./runtime";
+import { isCapacitorRuntime, isDesktopRuntime } from "./runtime";
 
 declare const __GS_WEB_BUILD_ID__: string | undefined;
 declare const __GS_APP_VERSION__: string | undefined;
@@ -182,8 +182,8 @@ export function registerStudioServiceWorker(): void {
     return;
   }
 
-  // 原生壳（Windows WebView2 / macOS WKWebView / Capacitor）加载自带离线资源包，禁止注册 SW 以免升级后命中旧缓存
-  if (isTauriRuntime() || isCapacitorRuntime()) {
+  // 原生壳（Electron / Windows WebView2 / macOS WKWebView / Capacitor）加载自带离线资源包，禁止注册 SW 以免升级后命中旧缓存
+  if (isDesktopRuntime() || isCapacitorRuntime()) {
     const cleanupNativeSw = () => {
       if (typeof navigator.serviceWorker.getRegistrations === "function") {
         void navigator.serviceWorker

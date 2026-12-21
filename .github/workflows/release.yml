@@ -1,4 +1,9 @@
-name: Release GameStudio (macOS + Windows + Android + Web OTA)
+name: Release GameStudio (Electron macOS + Windows + Android + Web OTA)
+
+# NOTE: Desktop release jobs now build & publish Electron artifacts signed with
+# our pure-Node Minisign Ed25519 signer (compatible with TAURI_SIGNING_PRIVATE_KEY).
+# Legacy Tauri 2.4 source under `apps/desktop/` remains untouched as a rollback
+# path (see docs/tech/electron-desktop-shell-migration-v1.md).
 
 on:
   push:
@@ -178,7 +183,7 @@ jobs:
           path: dist-release/*
 
   build-desktop-macos:
-    name: Build Signed macOS Desktop (${{ matrix.arch }})
+    name: Build Signed macOS Electron Desktop (${{ matrix.arch }})
     needs: plan
     if: ${{ needs.plan.outputs.release_mode == 'full' }}
     strategy:
@@ -187,9 +192,11 @@ jobs:
         include:
           - runner: macos-15
             arch: aarch64
+            node_arch: arm64
             target: aarch64-apple-darwin
           - runner: macos-15-intel
             arch: x64
+            node_arch: x64
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
@@ -198,62 +205,49 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "apps/desktop/src-tauri -> target"
-          key: macos-${{ matrix.arch }}
       - run: npm ci
+      - run: npm run desktop:electron:install
       - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
-      - name: Build Tauri macOS app (${{ matrix.arch }} / ${{ matrix.target }}) with strict HTTPS GitHub profile & Minisign
+      - name: Build Electron macOS app (${{ matrix.arch }} / ${{ matrix.target }}) with Minisign signature
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY Secret"
             exit 1
           fi
           [ -z "$APPLE_SIGNING_IDENTITY" ] && unset APPLE_SIGNING_IDENTITY
-          [ -z "$APPLE_ID" ] && unset APPLE_ID
-          [ -z "$APPLE_PASSWORD" ] && unset APPLE_PASSWORD
-          [ -z "$APPLE_TEAM_ID" ] && unset APPLE_TEAM_ID
-          cd apps/desktop
-          VERSION=$(node -p "require('./package.json').version")
           ARCH="${{ matrix.arch }}"
+          NODE_ARCH="${{ matrix.node_arch }}"
           TARGET="${{ matrix.target }}"
           OUT_DIR="$GITHUB_WORKSPACE/dist-desktop-macos-${ARCH}"
+          RUNTIME_DIR="$GITHUB_WORKSPACE/apps/desktop-electron/resources/server-runtime"
           mkdir -p "$OUT_DIR"
 
-          echo "=== Building macOS ${ARCH} (${TARGET}) natively ==="
-          node ../../scripts/build-unity-native-bridge.mjs --arch "${ARCH}"
-          node ../../scripts/stage-desktop-server.mjs --target "${TARGET}"
-          TMPDIR="$RUNNER_TEMP" node ../../scripts/verify-desktop-server-smoke.mjs --runtime-dir src-tauri/resources/server-runtime
-          cargo test --manifest-path src-tauri/Cargo.toml --lib
-          npx tauri build --config src-tauri/tauri.github.conf.json --target "${TARGET}" --bundles app
-          BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle/macos"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.app.tar.gz"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.app.tar.gz.sig"
-          DMG_STAGE="$RUNNER_TEMP/dmg-stage-${ARCH}"
-          rm -rf "$DMG_STAGE"
-          mkdir -p "$DMG_STAGE"
-          cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "GameStudio ${VERSION} (${ARCH})" -srcfolder "$DMG_STAGE" -ov -format UDZO "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.dmg"
-          rm -rf "$DMG_STAGE"
+          echo "=== Building Electron macOS ${ARCH} (${TARGET}) natively ==="
+          node scripts/build-unity-native-bridge.mjs --arch "${ARCH}"
+          npm run build -w @gamestudio/desktop-electron
+          node apps/desktop-electron/native/build-addon.mjs --arch "${NODE_ARCH}"
+          node scripts/stage-desktop-server.mjs --target "${TARGET}" --output "${RUNTIME_DIR}"
+          TMPDIR="$RUNNER_TEMP" node scripts/verify-desktop-server-smoke.mjs --runtime-dir "${RUNTIME_DIR}"
+          node apps/desktop-electron/scripts/package-mac.mjs \
+            --arch "${NODE_ARCH}" \
+            --server-runtime "${RUNTIME_DIR}" \
+            --output "${OUT_DIR}" \
+            --skip-build \
+            --dmg \
+            --tarball \
+            --sign
+          rm -rf "${OUT_DIR}/GameStudio.app"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos-${{ matrix.arch }}
           path: dist-desktop-macos-${{ matrix.arch }}/*
 
   build-desktop-windows:
-    name: Build Signed Windows Desktop (${{ matrix.arch }})
+    name: Build Signed Windows Electron Desktop (${{ matrix.arch }})
     needs: plan
     if: ${{ needs.plan.outputs.release_mode == 'full' }}
     strategy:
@@ -270,19 +264,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "apps/desktop/src-tauri -> target"
-          key: windows-${{ matrix.arch }}
       - run: npm ci
+      - run: npm run desktop:electron:install
       - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Build Tauri Windows NSIS installer (${{ matrix.target }}) with Minisign signature
+      - name: Ensure NSIS makensis is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build Electron Windows NSIS installer (${{ matrix.target }}) with Minisign signature
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -292,31 +286,22 @@ jobs:
             Write-Error "Missing TAURI_SIGNING_PRIVATE_KEY Secret"
             exit 1
           }
-          Set-Location apps/desktop
-          node ../../scripts/build-unity-native-bridge.mjs --arch "${{ matrix.arch }}"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ../../scripts/stage-desktop-server.mjs --target "${{ matrix.target }}"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:TMPDIR = $env:RUNNER_TEMP
-          node ../../scripts/verify-desktop-server-smoke.mjs --runtime-dir src-tauri/resources/server-runtime
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path src-tauri/Cargo.toml --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles nsis
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = (node -p "require('./package.json').version").Trim()
-          $nsisDir = "src-tauri/target/${{ matrix.target }}/release/bundle/nsis"
+          $runtimeDir = Join-Path $env:GITHUB_WORKSPACE "apps/desktop-electron/resources/server-runtime"
           $outDir = Join-Path $env:GITHUB_WORKSPACE "dist-desktop-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $exe = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
-          $sig = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
-          if (-not $exe -or -not $sig) {
-            Get-ChildItem -Path $nsisDir | Format-Table Name, Length
-            Write-Error "Expected Windows NSIS installer and .sig not found"
-            exit 1
-          }
-          Copy-Item $exe.FullName (Join-Path $outDir "GameStudio_${version}_${{ matrix.arch }}-setup.exe")
-          Copy-Item $sig.FullName (Join-Path $outDir "GameStudio_${version}_${{ matrix.arch }}-setup.exe.sig")
+          node scripts/build-unity-native-bridge.mjs --arch "${{ matrix.arch }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run desktop:electron:build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/stage-desktop-server.mjs --target "${{ matrix.target }}" --output $runtimeDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TMPDIR = $env:RUNNER_TEMP
+          node scripts/verify-desktop-server-smoke.mjs --runtime-dir $runtimeDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node apps/desktop-electron/scripts/package-win.mjs --server-runtime $runtimeDir --output $outDir --skip-build --sign
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force (Join-Path $outDir "win-unpacked") -ErrorAction SilentlyContinue
+          Remove-Item -Force (Join-Path $outDir "GameStudio.nsi") -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-${{ matrix.arch }}

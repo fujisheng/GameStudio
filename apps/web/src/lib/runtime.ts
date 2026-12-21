@@ -27,6 +27,27 @@ interface TauriInternalsGlobal {
   invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
+export interface GsDesktopEventEnvelope<T = unknown> {
+  event: string;
+  payload: T;
+}
+
+export interface GsDesktopBridge {
+  runtime: "electron" | string;
+  platform?: string;
+  arch?: string;
+  versions?: {
+    electron?: string;
+    chrome?: string;
+    node?: string;
+  };
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  listen?: <T = unknown>(
+    event: string,
+    handler: (ev: GsDesktopEventEnvelope<T> | T) => void,
+  ) => (() => void) | Promise<() => void>;
+}
+
 interface CapacitorPluginHandle {
   remove?: () => Promise<void> | void;
 }
@@ -99,6 +120,14 @@ function getCapacitorGlobal(): CapacitorGlobal | undefined {
   return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
 }
 
+export function isElectronRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const win = window as unknown as { gsDesktop?: GsDesktopBridge };
+  return Boolean(win.gsDesktop && typeof win.gsDesktop.invoke === "function");
+}
+
 export function isTauriRuntime(): boolean {
   if (typeof window === "undefined") {
     return false;
@@ -107,8 +136,21 @@ export function isTauriRuntime(): boolean {
   return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__);
 }
 
+export function isDesktopRuntime(): boolean {
+  return isTauriRuntime() || isElectronRuntime();
+}
+
 export function isMacDesktopPlatform(): boolean {
-  if (!isTauriRuntime() || typeof navigator === "undefined") {
+  if (!isDesktopRuntime()) {
+    return false;
+  }
+  if (isElectronRuntime()) {
+    const win = window as unknown as { gsDesktop?: GsDesktopBridge };
+    if (typeof win.gsDesktop?.platform === "string" && win.gsDesktop.platform.trim()) {
+      return win.gsDesktop.platform.toLowerCase() === "darwin";
+    }
+  }
+  if (typeof navigator === "undefined") {
     return false;
   }
   const platformHint = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
@@ -130,11 +172,11 @@ export function isCapacitorRuntime(): boolean {
 }
 
 export function isNativeAppRuntime(): boolean {
-  return isTauriRuntime() || isCapacitorRuntime();
+  return isDesktopRuntime() || isCapacitorRuntime();
 }
 
 export function getAppPlatformLabel(): "desktop" | "mobile" | "web" {
-  if (isTauriRuntime()) {
+  if (isDesktopRuntime()) {
     return "desktop";
   }
   if (isCapacitorRuntime()) {
@@ -166,7 +208,7 @@ export function getServerBaseUrl(): string {
   } catch {
     // 忽略存储读取失败
   }
-  return isTauriRuntime() ? DEFAULT_TAURI_SERVER_URL : "";
+  return isDesktopRuntime() ? DEFAULT_TAURI_SERVER_URL : "";
 }
 
 export function setServerBaseUrl(rawUrl: string): string {
@@ -415,20 +457,47 @@ function extractPortFromUrl(rawUrl: string): string | null {
   }
 }
 
-async function invokeTauriCommandResult<T>(
-  cmd: string,
-  args?: Record<string, unknown>,
-): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
-  if (typeof window === "undefined" || !isTauriRuntime()) {
-    return { ok: false, error: "当前不是桌面应用运行时" };
+function getDesktopInvoker():
+  | (<T>(cmd: string, args?: Record<string, unknown>) => Promise<T>)
+  | null {
+  if (typeof window === "undefined") {
+    return null;
   }
   const win = window as unknown as {
+    gsDesktop?: GsDesktopBridge;
     __TAURI__?: TauriInvokeGlobal;
     __TAURI_INTERNALS__?: TauriInternalsGlobal;
   };
-  const invoker = win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke;
+  if (win.gsDesktop && typeof win.gsDesktop.invoke === "function") {
+    return (cmd, args) => win.gsDesktop!.invoke(cmd, args);
+  }
+  return win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke ?? null;
+}
+
+export async function invokeDesktopCommandRaw<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (typeof window === "undefined" || !isDesktopRuntime()) {
+    throw new Error("当前不是桌面应用运行时");
+  }
+  const invoker = getDesktopInvoker();
   if (!invoker) {
-    return { ok: false, error: "Tauri IPC 调用通道不可用" };
+    throw new Error("桌面 IPC 调用通道不可用");
+  }
+  return invoker<T>(cmd, args);
+}
+
+async function invokeDesktopCommandResult<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  if (typeof window === "undefined" || !isDesktopRuntime()) {
+    return { ok: false, error: "当前不是桌面应用运行时" };
+  }
+  const invoker = getDesktopInvoker();
+  if (!invoker) {
+    return { ok: false, error: "桌面 IPC 调用通道不可用" };
   }
   try {
     const data = await invoker<T>(cmd, args);
@@ -441,20 +510,20 @@ async function invokeTauriCommandResult<T>(
   }
 }
 
-async function invokeTauriCommand<T>(
+async function invokeDesktopCommand<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T | null> {
-  const res = await invokeTauriCommandResult<T>(cmd, args);
+  const res = await invokeDesktopCommandResult<T>(cmd, args);
   return res.ok ? res.data : null;
 }
 
 export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | null> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     desktopLocalServerPort = "3900";
     return null;
   }
-  const info = await invokeTauriCommand<DesktopRuntimeInfo>(
+  const info = await invokeDesktopCommand<DesktopRuntimeInfo>(
     "get_desktop_runtime_info",
   );
   if (info?.serverUrl) {
@@ -487,7 +556,7 @@ export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | nu
 export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
   const raw = (rawUrl !== undefined ? rawUrl : getServerBaseUrl()).trim();
   if (!raw) {
-    return isTauriRuntime();
+    return isDesktopRuntime();
   }
   let parsed: URL;
   try {
@@ -508,17 +577,17 @@ export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
     parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   return (
     effectivePort === "3900" ||
-    (isTauriRuntime() && effectivePort === desktopLocalServerPort)
+    (isDesktopRuntime() && effectivePort === desktopLocalServerPort)
   );
 }
 
 /**
- * Returns true only when running inside the Tauri desktop shell connected to
+ * Returns true only when running inside the desktop shell (Tauri / Electron) connected to
  * the local loopback control-plane server (never LAN or Relay).
  */
 export function isConnectedToLocalDesktopServer(): boolean {
   return (
-    isTauriRuntime() &&
+    isDesktopRuntime() &&
     !getRelayAccessToken() &&
     isLocalLoopbackServerUrl()
   );
@@ -569,12 +638,12 @@ const UNSUPPORTED_NATIVE_SURFACE_CAPS: UnityNativeSurfaceCapabilities = {
   backend: "none",
 };
 
-/** Queries native zero-copy Unity surface host capabilities from Tauri desktop IPC. */
+/** Queries native zero-copy Unity surface host capabilities from desktop IPC. */
 export async function getUnityNativeSurfaceCapabilities(): Promise<UnityNativeSurfaceCapabilities> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     return UNSUPPORTED_NATIVE_SURFACE_CAPS;
   }
-  const caps = await invokeTauriCommand<UnityNativeSurfaceCapabilities>(
+  const caps = await invokeDesktopCommand<UnityNativeSurfaceCapabilities>(
     "unity_native_surface_capabilities",
   );
   if (!caps || typeof caps.supported !== "boolean") {
@@ -583,15 +652,15 @@ export async function getUnityNativeSurfaceCapabilities(): Promise<UnityNativeSu
   return caps;
 }
 
-/** Attaches or hot-updates the local native zero-copy Unity surface inside the Tauri window. */
+/** Attaches or hot-updates the local native zero-copy Unity surface inside the desktop window. */
 export async function attachUnityNativeSurface(
   surface: UnityNativeSurfaceInfo,
   rect: UnityNativeSurfaceRect,
 ): Promise<UnityNativeSurfaceAttachResult | null> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     return null;
   }
-  const res = await invokeTauriCommandResult<UnityNativeSurfaceAttachResult>(
+  const res = await invokeDesktopCommandResult<UnityNativeSurfaceAttachResult>(
     "unity_native_surface_attach",
     { params: { surface, rect } },
   );
@@ -611,10 +680,10 @@ export async function attachUnityNativeSurface(
 export async function updateUnityNativeSurfaceRect(
   rect: UnityNativeSurfaceRect,
 ): Promise<boolean> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     return false;
   }
-  const ok = await invokeTauriCommand<boolean>(
+  const ok = await invokeDesktopCommand<boolean>(
     "unity_native_surface_update_rect",
     { rect },
   );
@@ -623,10 +692,10 @@ export async function updateUnityNativeSurfaceRect(
 
 /** Detaches the local native zero-copy Unity surface if currently attached. */
 export async function detachUnityNativeSurface(): Promise<boolean> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     return false;
   }
-  const ok = await invokeTauriCommand<boolean>("unity_native_surface_detach");
+  const ok = await invokeDesktopCommand<boolean>("unity_native_surface_detach");
   return Boolean(ok);
 }
 
@@ -639,13 +708,13 @@ export async function ensureDesktopLocalServer(): Promise<{
   serverSource?: string | null;
 } | null> {
   if (
-    !isTauriRuntime() ||
+    !isDesktopRuntime() ||
     Boolean(getRelayAccessToken()) ||
     !isLocalLoopbackServerUrl()
   ) {
     return null;
   }
-  const invoked = await invokeTauriCommandResult<DesktopRuntimeInfo>(
+  const invoked = await invokeDesktopCommandResult<DesktopRuntimeInfo>(
     "ensure_local_server",
   );
   if (!invoked.ok) {
@@ -695,7 +764,7 @@ export async function restartDesktopLocalServer(): Promise<{
   error?: string;
 }> {
   if (
-    !isTauriRuntime() ||
+    !isDesktopRuntime() ||
     Boolean(getRelayAccessToken()) ||
     !isLocalLoopbackServerUrl()
   ) {
@@ -704,7 +773,7 @@ export async function restartDesktopLocalServer(): Promise<{
       error: "当前未连接本机桌面控制面服务",
     };
   }
-  const invoked = await invokeTauriCommandResult<DesktopRuntimeInfo>(
+  const invoked = await invokeDesktopCommandResult<DesktopRuntimeInfo>(
     "restart_local_server",
   );
   if (!invoked.ok) {
@@ -729,8 +798,8 @@ export async function reloadClientUiOnly(deps?: {
   serviceWorker?: ServiceWorkerContainer | null;
   reload?: () => void;
 }): Promise<void> {
-  if (isTauriRuntime()) {
-    const invoked = await invokeTauriCommandResult<void>("reload_client_ui");
+  if (isDesktopRuntime()) {
+    const invoked = await invokeDesktopCommandResult<void>("reload_client_ui");
     if (invoked.ok) {
       return;
     }
@@ -799,43 +868,51 @@ export async function relaunchDesktopClientOnly(): Promise<{
   ok: boolean;
   error?: string;
 }> {
-  if (!isTauriRuntime()) {
+  if (!isDesktopRuntime()) {
     return { ok: false, error: "当前不是桌面端运行环境" };
   }
-  const invoked = await invokeTauriCommandResult<void>("relaunch_client_only");
+  const invoked = await invokeDesktopCommandResult<void>("relaunch_client_only");
   if (!invoked.ok) {
     return { ok: false, error: invoked.error };
   }
   return { ok: true };
 }
 
-export function subscribeDesktopUpdateProgress(
-  onProgress: (payload: DesktopUpdateProgressPayload) => void,
+function subscribeDesktopEvent<T>(
+  eventName: string,
+  handler: (payload: T | undefined) => void,
 ): () => void {
-  if (typeof window === "undefined" || !isTauriRuntime()) {
+  if (typeof window === "undefined" || !isDesktopRuntime()) {
     return () => {};
   }
   const win = window as unknown as {
+    gsDesktop?: GsDesktopBridge;
     __TAURI__?: {
       event?: {
         listen?: (
           event: string,
-          handler: (ev: { payload?: DesktopUpdateProgressPayload }) => void,
+          cb: (ev: { payload?: T }) => void,
         ) => Promise<() => void> | (() => void);
       };
     };
   };
-  const listenFn = win.__TAURI__?.event?.listen;
+  const listenFn =
+    win.gsDesktop && typeof win.gsDesktop.listen === "function"
+      ? (name: string, cb: (ev: { payload?: T } | T) => void) =>
+          win.gsDesktop!.listen!<T>(name, cb)
+      : win.__TAURI__?.event?.listen;
   if (typeof listenFn !== "function") {
     return () => {};
   }
   let cancelled = false;
   let unlisten: (() => void) | null = null;
   try {
-    const maybePromise = listenFn("desktop-update-progress", (ev) => {
-      if (!cancelled && ev?.payload) {
-        onProgress(ev.payload);
-      }
+    const maybePromise = listenFn(eventName, (ev) => {
+      if (cancelled) return;
+      const isEnvelope =
+        ev && typeof ev === "object" && "payload" in (ev as Record<string, unknown>);
+      const payload = isEnvelope ? (ev as { payload?: T }).payload : (ev as T);
+      handler(payload);
     });
     if (typeof maybePromise === "function") {
       unlisten = maybePromise;
@@ -863,67 +940,32 @@ export function subscribeDesktopUpdateProgress(
       } catch {}
     }
   };
+}
+
+export function subscribeDesktopUpdateProgress(
+  onProgress: (payload: DesktopUpdateProgressPayload) => void,
+): () => void {
+  return subscribeDesktopEvent<DesktopUpdateProgressPayload>(
+    "desktop-update-progress",
+    (payload) => {
+      if (payload) {
+        onProgress(payload);
+      }
+    },
+  );
 }
 
 export function subscribeDesktopServerRecovered(
   onRecovered: () => void,
 ): () => void {
-  if (typeof window === "undefined" || !isTauriRuntime()) {
-    return () => {};
-  }
-  const win = window as unknown as {
-    __TAURI__?: {
-      event?: {
-        listen?: (
-          event: string,
-          handler: () => void,
-        ) => Promise<() => void> | (() => void);
-      };
-    };
-  };
-  const listenFn = win.__TAURI__?.event?.listen;
-  if (typeof listenFn !== "function") {
-    return () => {};
-  }
-  let cancelled = false;
-  let unlisten: (() => void) | null = null;
-  try {
-    const maybePromise = listenFn("local-server-recovered", () => {
-      if (!cancelled) {
-        onRecovered();
-      }
-    });
-    if (typeof maybePromise === "function") {
-      unlisten = maybePromise;
-    } else if (maybePromise && typeof maybePromise.then === "function") {
-      void maybePromise
-        .then((fn) => {
-          if (cancelled) {
-            try {
-              fn();
-            } catch {}
-          } else {
-            unlisten = fn;
-          }
-        })
-        .catch(() => undefined);
-    }
-  } catch {
-    return () => {};
-  }
-  return () => {
-    cancelled = true;
-    if (unlisten) {
-      try {
-        unlisten();
-      } catch {}
-    }
-  };
+  return subscribeDesktopEvent<unknown>("local-server-recovered", () => {
+    onRecovered();
+  });
 }
 
 export async function syncNativeBadge(count: number): Promise<void> {
-  if (isTauriRuntime()) {
-    await invokeTauriCommand("set_tray_badge", { count });
+  if (isDesktopRuntime()) {
+    await invokeDesktopCommand("set_tray_badge", { count });
   }
 }
 
@@ -955,8 +997,8 @@ export async function syncWindowAppearance(
   theme: "light" | "dark",
   bgHex?: string,
 ): Promise<void> {
-  if (isTauriRuntime()) {
-    await invokeTauriCommand(
+  if (isDesktopRuntime()) {
+    await invokeDesktopCommand(
       "set_window_appearance",
       bgHex ? { theme, bgHex } : { theme },
     );
@@ -1317,8 +1359,8 @@ export async function sendNativeNotification(
   title: string,
   body: string,
 ): Promise<void> {
-  if (isTauriRuntime()) {
-    await invokeTauriCommand("send_native_notification", { title, body });
+  if (isDesktopRuntime()) {
+    await invokeDesktopCommand("send_native_notification", { title, body });
     return;
   }
   if (isCapacitorRuntime()) {
@@ -1357,4 +1399,140 @@ export async function sendNativeNotification(
       // ignore browser notification failure
     }
   }
+}
+
+export interface ElectronBrowserBridgeInfo {
+  url: string;
+  token: string;
+  bridgeId: string;
+  profileDir: string;
+  electronVersion: string;
+  chromiumVersion: string;
+}
+
+export interface ElectronBrowserSlotBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  borderRadius?: number;
+  visible: boolean;
+}
+
+export interface ElectronBrowserFreezeResult {
+  ok: boolean;
+  dataUrl: string | null;
+  width: number;
+  height: number;
+  seq: number;
+}
+
+export interface ElectronBrowserDirectActionArgs {
+  action: "stop" | "focus" | "inspect_element" | "set_zoom";
+  x?: number;
+  y?: number;
+  zoomFactor?: number;
+}
+
+export interface ElectronBrowserUiEvent {
+  kind: "tab_updated" | "devtools_changed" | "bridge_ready" | "stopped";
+  payload?: Record<string, unknown>;
+}
+
+export async function getElectronBrowserBridgeInfo(): Promise<ElectronBrowserBridgeInfo | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronBrowserBridgeInfo>("ego_browser_get_bridge_info");
+}
+
+export async function setElectronBrowserSlotBounds(
+  bounds: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_set_slot_bounds", {
+    bounds,
+  });
+  return Boolean(res);
+}
+
+export async function freezeElectronBrowserForOverlay(
+  seq: number,
+): Promise<ElectronBrowserFreezeResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronBrowserFreezeResult>(
+    "ego_browser_freeze_for_overlay",
+    { seq },
+  );
+}
+
+export async function restoreElectronBrowserFromOverlay(
+  seq: number,
+  bounds?: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_restore_from_overlay", {
+    seq,
+    ...(bounds ? { bounds } : {}),
+  });
+  return Boolean(res);
+}
+
+export async function setElectronBrowserDevTools(
+  open: boolean,
+  bounds?: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_set_devtools", {
+    open,
+    ...(bounds ? { bounds } : {}),
+  });
+  return Boolean(res);
+}
+
+export async function sendElectronBrowserDirectAction(
+  args: ElectronBrowserDirectActionArgs,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ ok?: boolean }>(
+    "ego_browser_direct_action",
+    args as unknown as Record<string, unknown>,
+  );
+  return Boolean(res?.ok);
+}
+
+export function listenElectronBrowserEvents(
+  handler: (event: ElectronBrowserUiEvent) => void,
+): () => void {
+  if (typeof window === "undefined" || !isElectronRuntime()) {
+    return () => undefined;
+  }
+  const bridge = (window as unknown as { gsDesktop?: GsDesktopBridge }).gsDesktop;
+  if (!bridge?.listen) {
+    return () => undefined;
+  }
+  let unlisten: (() => void) | null = null;
+  let disposed = false;
+  const result = bridge.listen<ElectronBrowserUiEvent>("ego-browser-event", (ev) => {
+    const payload =
+      ev && typeof ev === "object" && "payload" in ev
+        ? (ev as GsDesktopEventEnvelope<ElectronBrowserUiEvent>).payload
+        : (ev as ElectronBrowserUiEvent);
+    if (payload && typeof payload.kind === "string") {
+      handler(payload);
+    }
+  });
+  if (typeof result === "function") {
+    unlisten = result;
+  } else if (result && typeof result.then === "function") {
+    void result.then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+  }
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
 }

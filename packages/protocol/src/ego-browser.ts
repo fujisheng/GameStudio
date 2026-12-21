@@ -27,12 +27,24 @@ export type EgoBrowserRuntimeStatus = z.infer<
   typeof EgoBrowserRuntimeStatusSchema
 >;
 
-/** 独立浏览器内核类型（默认使用完整 Chrome for Testing `chrome`） */
+/** 独立浏览器内核类型（默认使用完整 Chrome for Testing `chrome`，Electron 桌面端使用 `electron`） */
 export const EgoBrowserEngineKindSchema = z.enum([
   "chrome",
   "chrome-headless-shell",
+  "electron",
 ]);
 export type EgoBrowserEngineKind = z.infer<typeof EgoBrowserEngineKindSchema>;
+
+/** 浏览器画面渲染模式（串流画布 vs Electron 原生直渲 WebContentsView） */
+export const EgoBrowserRenderModeSchema = z.enum(["stream", "direct"]);
+export type EgoBrowserRenderMode = z.infer<typeof EgoBrowserRenderModeSchema>;
+
+/** 浏览器底层引擎模式（独立便携 Chromium vs Electron 原生桥接） */
+export const EgoBrowserEngineModeSchema = z.enum([
+  "standalone-chromium",
+  "electron-native",
+]);
+export type EgoBrowserEngineMode = z.infer<typeof EgoBrowserEngineModeSchema>;
 
 /** 独立浏览器启动模式（后台无头 / 可见登录窗口） */
 export const EgoBrowserLaunchModeSchema = z.enum(["headless", "headed"]);
@@ -218,10 +230,35 @@ export const EgoBrowserStatusResponseSchema = z.object({
   screencastActive: z.boolean(),
   connectedClients: z.number().int().nonnegative(),
   consoleCount: z.number().int().nonnegative(),
+  renderMode: EgoBrowserRenderModeSchema.optional(),
+  engineMode: EgoBrowserEngineModeSchema.optional(),
+  devToolsOpen: z.boolean().optional(),
+  bridgeConnected: z.boolean().optional(),
   mcp: EgoBrowserMcpInfoSchema,
 });
 export type EgoBrowserStatusResponse = z.infer<
   typeof EgoBrowserStatusResponseSchema
+>;
+
+/** Electron 原生浏览器 loopback 桥接注册请求体 */
+export const EgoBrowserElectronBridgeRegisterBodySchema = z.object({
+  url: z.string().trim().min(1).max(256),
+  token: z.string().trim().min(16).max(256),
+  bridgeId: z.string().trim().min(1).max(128),
+  profileDir: z.string().trim().min(1).max(1024),
+  electronVersion: z.string().trim().max(64).optional(),
+  chromiumVersion: z.string().trim().max(64).optional(),
+});
+export type EgoBrowserElectronBridgeRegisterBody = z.infer<
+  typeof EgoBrowserElectronBridgeRegisterBodySchema
+>;
+
+/** Electron 原生浏览器 loopback 桥接注销请求体 */
+export const EgoBrowserElectronBridgeUnregisterBodySchema = z.object({
+  bridgeId: z.string().trim().min(1).max(128).optional(),
+});
+export type EgoBrowserElectronBridgeUnregisterBody = z.infer<
+  typeof EgoBrowserElectronBridgeUnregisterBodySchema
 >;
 
 /** 重置独立浏览器 Profile 响应体 */

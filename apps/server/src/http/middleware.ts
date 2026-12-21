@@ -58,11 +58,12 @@ declare module "fastify" {
 export const SANDBOX_CSP_HEADER =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
-/** 原生桌面 / 手机壳（Tauri / Capacitor）与本地开发显式允许的跨源列表 */
+/** 原生桌面 / 手机壳（Tauri / Electron / Capacitor）与本地开发显式允许的跨源列表 */
 export const ALLOWED_NATIVE_APP_ORIGINS: ReadonlySet<string> = new Set([
   "tauri://localhost",
   "http://tauri.localhost",
   "https://tauri.localhost",
+  "gamestudio://localhost",
   "capacitor://localhost",
   "http://localhost",
   "https://localhost",

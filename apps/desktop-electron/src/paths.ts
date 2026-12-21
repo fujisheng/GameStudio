@@ -1,0 +1,727 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  DEFAULT_PORT,
+  LEGACY_LOCAL_DATA_DIR,
+  LEGACY_LOCAL_STUDIO_ROOT,
+} from "./contracts.js";
+
+export type SemverTuple = readonly [number, number, number];
+
+export interface ResolvedServerRoot {
+  root: string;
+  source: "env" | "cwd" | "bundled" | "exe_ancestor" | "legacy";
+}
+
+export interface BundledRuntimeFingerprint {
+  serverVersion: string | null;
+  webBuildId: string | null;
+  webBuiltAtMs: number | null;
+}
+
+export interface PreparedServerLaunchPaths {
+  root: string;
+  nodeBin: string;
+  entryJs: string;
+  webDist: string;
+  dataDir: string;
+}
+
+const WINDOWS_RESERVED_DEVICE_NAMES = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  "COM1",
+  "COM2",
+  "COM3",
+  "COM4",
+  "COM5",
+  "COM6",
+  "COM7",
+  "COM8",
+  "COM9",
+  "LPT1",
+  "LPT2",
+  "LPT3",
+  "LPT4",
+  "LPT5",
+  "LPT6",
+  "LPT7",
+  "LPT8",
+  "LPT9",
+]);
+
+function isWindowsReservedDeviceName(seg: string): boolean {
+  const stem = seg.split(".")[0] ?? seg;
+  return WINDOWS_RESERVED_DEVICE_NAMES.has(stem.toUpperCase());
+}
+
+/**
+ * Strip Windows verbatim/extended-length path prefixes (`\\?\C:\...` -> `C:\...`,
+ * `\\?\UNC\server\share\...` -> `\\server\share\...`) to avoid Node realpath/EISDIR failures.
+ */
+export function stripWindowsVerbatimPrefix(raw: string): string {
+  const isUncVerbatim =
+    raw.length >= 9 &&
+    raw.startsWith("\\\\?\\") &&
+    raw.slice(4, 7).toUpperCase() === "UNC" &&
+    (raw[7] === "\\" || raw[7] === "/");
+  const isDriveVerbatim =
+    raw.length >= 7 &&
+    raw.startsWith("\\\\?\\") &&
+    /^[A-Za-z]$/.test(raw[4] ?? "") &&
+    raw[5] === ":" &&
+    (raw[6] === "\\" || raw[6] === "/");
+
+  if (!isUncVerbatim && !isDriveVerbatim) {
+    return raw;
+  }
+
+  const candidate = isUncVerbatim
+    ? `\\\\${raw.slice(8).replace(/\//g, "\\")}`
+    : raw.slice(4).replace(/\//g, "\\");
+
+  if (candidate.length >= 248) {
+    return raw;
+  }
+
+  const segments = candidate.split("\\").filter((s) => s.length > 0);
+  for (let idx = 0; idx < segments.length; idx += 1) {
+    const seg = segments[idx]!;
+    if (idx === 0 && /^[A-Za-z]:$/.test(seg)) {
+      continue;
+    }
+    if (
+      seg === "." ||
+      seg === ".." ||
+      seg.endsWith(".") ||
+      seg.endsWith(" ") ||
+      isWindowsReservedDeviceName(seg)
+    ) {
+      return raw;
+    }
+  }
+  return candidate;
+}
+
+export function normalizeWindowsVerbatimPath(rawPath: string): string {
+  return stripWindowsVerbatimPrefix(rawPath);
+}
+
+export function parseNodeSemver(raw: string | null | undefined): SemverTuple | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim().replace(/^[vV]/, "");
+  if (!trimmed) return null;
+  const core = trimmed.split(/[-+]/)[0] ?? "";
+  const parts = core.split(".");
+  if (!parts[0] || !/^\d+$/.test(parts[0])) return null;
+  const major = Number.parseInt(parts[0], 10);
+  const minor =
+    parts[1] && /^\d+$/.test(parts[1]) ? Number.parseInt(parts[1], 10) : 0;
+  const patch =
+    parts[2] && /^\d+$/.test(parts[2]) ? Number.parseInt(parts[2], 10) : 0;
+  return [major, minor, patch];
+}
+
+export function compareSemverTuples(a: SemverTuple, b: SemverTuple): number {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) {
+      return a[i]! > b[i]! ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+export function compareSemverStrings(a: string, b: string): number {
+  const pa = parseNodeSemver(a);
+  const pb = parseNodeSemver(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+  return compareSemverTuples(pa, pb);
+}
+
+export function parseIso8601UtcMs(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?[Zz]$/.exec(s);
+  if (!match) return null;
+  const year = Number.parseInt(match[1]!, 10);
+  const month = Number.parseInt(match[2]!, 10);
+  const day = Number.parseInt(match[3]!, 10);
+  const hour = Number.parseInt(match[4]!, 10);
+  const minute = Number.parseInt(match[5]!, 10);
+  const second = Number.parseInt(match[6]!, 10);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 60
+  ) {
+    return null;
+  }
+  const fracRaw = match[7];
+  let millis = 0;
+  if (fracRaw !== undefined) {
+    const digits = fracRaw.slice(0, 3).padEnd(3, "0");
+    millis = Number.parseInt(digits, 10);
+  }
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor((y >= 0 ? y : y - 399) / 400);
+  const yoe = y - era * 400;
+  const doy = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  const days = era * 146_097 + doe - 719_468;
+  return days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1_000 + millis;
+}
+
+export function resolveServerPort(env: NodeJS.ProcessEnv = process.env): number {
+  for (const key of ["GAMESTUDIO_PORT", "STUDIO_PORT"]) {
+    const raw = env[key]?.trim();
+    if (!raw) continue;
+    const port = Number.parseInt(raw, 10);
+    if (Number.isInteger(port) && port > 0 && port <= 65535 && String(port) === raw) {
+      return port;
+    }
+  }
+  return DEFAULT_PORT;
+}
+
+export function resolveHomeDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const key of ["HOME", "USERPROFILE"]) {
+    const val = env[key]?.trim();
+    if (val) return val;
+  }
+  const drive = env.HOMEDRIVE?.trim();
+  const homePath = env.HOMEPATH?.trim();
+  if (drive && homePath) {
+    return `${drive}${homePath}`;
+  }
+  return null;
+}
+
+export function resolveDataDirWith(opts: {
+  explicitEnv?: string | null;
+  homeDir?: string | null;
+  legacyDirExists: boolean;
+}): string {
+  const explicit = opts.explicitEnv?.trim();
+  if (explicit) return explicit;
+  if (opts.legacyDirExists) return LEGACY_LOCAL_DATA_DIR;
+  if (opts.homeDir) return path.join(opts.homeDir, ".gamestudio");
+  return ".gamestudio";
+}
+
+export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveDataDirWith({
+    explicitEnv: env.STUDIO_DATA_DIR ?? null,
+    homeDir: resolveHomeDir(env),
+    legacyDirExists: fs.existsSync(LEGACY_LOCAL_DATA_DIR),
+  });
+}
+
+/**
+ * Keep Electron userData AND plugin browser profiles inside dataDir/desktop-electron
+ * (or explicit GAMESTUDIO_ELECTRON_USER_DATA_DIR) so Chromium 156 macOS NetworkService
+ * Seatbelt permits Cookie/Cache persistence.
+ */
+export function resolveUserDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  dataDir: string = resolveDataDir(env),
+): string {
+  const explicit = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
+  if (explicit) return path.resolve(explicit);
+  return path.join(dataDir, "desktop-electron");
+}
+
+export function resolveTmpDirWith(opts: {
+  explicitEnv?: string | null;
+  dataDir: string;
+  legacyDataDirExists: boolean;
+}): string | null {
+  const explicit = opts.explicitEnv?.trim();
+  if (explicit) return explicit;
+  if (opts.legacyDataDirExists) return path.join(opts.dataDir, "tmp");
+  return null;
+}
+
+function parentDirStr(raw: string, isWindows: boolean): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (isWindows) {
+    const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+    if (idx < 0) return null;
+    if (idx === 0) return trimmed.slice(0, 1);
+    if (idx === 2 && trimmed[1] === ":") return trimmed.slice(0, idx + 1);
+    return trimmed.slice(0, idx);
+  }
+  const parent = path.posix.dirname(trimmed);
+  return parent && parent !== trimmed ? parent : null;
+}
+
+function joinSubpath(base: string, segments: readonly string[], isWindows: boolean): string {
+  const sep = isWindows ? "\\" : "/";
+  let out = base.replace(/[\\/]+$/, "");
+  for (const seg of segments) {
+    out = out ? `${out}${sep}${seg}` : seg;
+  }
+  return out;
+}
+
+export function buildEnrichedPathWith(opts: {
+  nodeBin: string;
+  isWindows: boolean;
+  homeDir?: string | null;
+  appData?: string | null;
+  localAppData?: string | null;
+  existingPath?: string | null;
+}): string {
+  const parts: string[] = [];
+  const cleanNode = opts.isWindows
+    ? stripWindowsVerbatimPrefix(opts.nodeBin)
+    : opts.nodeBin;
+  const nodeParent = parentDirStr(cleanNode, opts.isWindows);
+  if (nodeParent) parts.push(nodeParent);
+
+  if (opts.isWindows) {
+    const home = opts.homeDir?.trim();
+    if (home) {
+      const cleanHome = stripWindowsVerbatimPrefix(home);
+      parts.push(joinSubpath(cleanHome, [".opencode", "bin"], true));
+      parts.push(joinSubpath(cleanHome, [".local", "bin"], true));
+      parts.push(joinSubpath(cleanHome, [".antigravity", "bin"], true));
+      parts.push(joinSubpath(cleanHome, [".bun", "bin"], true));
+      parts.push(joinSubpath(cleanHome, ["scoop", "shims"], true));
+    }
+    const ad = opts.appData?.trim();
+    if (ad) {
+      parts.push(joinSubpath(stripWindowsVerbatimPrefix(ad), ["npm"], true));
+    }
+    const lad = opts.localAppData?.trim();
+    if (lad) {
+      const cleanLad = stripWindowsVerbatimPrefix(lad);
+      parts.push(joinSubpath(cleanLad, ["Programs", "Antigravity", "bin"], true));
+      parts.push(joinSubpath(cleanLad, ["pnpm"], true));
+    }
+    if (opts.existingPath) {
+      for (const raw of opts.existingPath.split(";")) {
+        const clean = stripWindowsVerbatimPrefix(raw.trim().replace(/^"|"$/g, "").trim());
+        if (clean) parts.push(clean);
+      }
+    }
+  } else {
+    const home = opts.homeDir?.trim();
+    if (home) {
+      parts.push(joinSubpath(home, [".local", "bin"], false));
+    }
+    parts.push("/opt/homebrew/bin");
+    parts.push("/usr/local/bin");
+    if (opts.existingPath) {
+      for (const raw of opts.existingPath.split(":")) {
+        const clean = raw.trim();
+        if (clean) parts.push(clean);
+      }
+    }
+    for (const sys of ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
+      parts.push(sys);
+    }
+  }
+
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of parts) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = opts.isWindows ? clean.toLowerCase() : clean;
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(clean);
+    }
+  }
+
+  const joined = deduped.join(opts.isWindows ? ";" : ":");
+  return joined || opts.existingPath || "";
+}
+
+function isFileDefault(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findSemverNodeInDir(
+  versionsDir: string,
+  binRelPath: string,
+  isFile: (p: string) => boolean,
+): string | null {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(versionsDir);
+  } catch {
+    return null;
+  }
+  const candidates: Array<{ ver: SemverTuple; candidate: string }> = [];
+  for (const entry of entries) {
+    const ver = parseNodeSemver(entry);
+    if (!ver) continue;
+    const candidate = path.join(versionsDir, entry, binRelPath);
+    if (isFile(candidate)) {
+      candidates.push({ ver, candidate });
+    }
+  }
+  candidates.sort((a, b) => compareSemverTuples(b.ver, a.ver));
+  return candidates[0]?.candidate ?? null;
+}
+
+export function findNodeBinaryForRootWith(opts: {
+  studioRoot: string;
+  explicitNodeEnv?: string | null;
+  pathEnv?: string | null;
+  homeDir?: string | null;
+  staticCandidates?: readonly string[];
+  isWindows?: boolean;
+  env?: NodeJS.ProcessEnv;
+  isFile?: (p: string) => boolean;
+}): string | null {
+  const isWindows = opts.isWindows ?? process.platform === "win32";
+  const isFile = opts.isFile ?? isFileDefault;
+  const binName = isWindows ? "node.exe" : "node";
+
+  const explicit = opts.explicitNodeEnv?.trim();
+  if (explicit) {
+    const p = normalizeWindowsVerbatimPath(explicit);
+    if (isFile(p)) return p;
+  }
+
+  const cleanRoot = normalizeWindowsVerbatimPath(opts.studioRoot);
+  if (cleanRoot) {
+    const bundled = path.join(cleanRoot, "bin", binName);
+    if (isFile(bundled)) return bundled;
+  }
+
+  if (opts.pathEnv) {
+    const delim = isWindows ? ";" : ":";
+    for (const dir of opts.pathEnv.split(delim)) {
+      const trimmed = dir.trim();
+      if (!trimmed) continue;
+      const candidate = path.join(trimmed, binName);
+      if (isFile(candidate)) return candidate;
+    }
+  }
+
+  for (const staticCandidate of opts.staticCandidates ?? []) {
+    if (isFile(staticCandidate)) return staticCandidate;
+  }
+
+  if (opts.homeDir) {
+    for (const rel of [
+      ".volta/bin/node",
+      ".local/share/mise/shims/node",
+      ".asdf/shims/node",
+      ".nodenv/shims/node",
+    ]) {
+      const shim = path.join(opts.homeDir, rel);
+      if (isFile(shim)) return shim;
+    }
+
+    const nvmDir = path.join(opts.homeDir, ".nvm/versions/node");
+    const nvmBinRel = isWindows ? "node.exe" : "bin/node";
+    const nvmFound = findSemverNodeInDir(nvmDir, nvmBinRel, isFile);
+    if (nvmFound) return nvmFound;
+
+    for (const fnmRel of [
+      ".local/share/fnm/node-versions",
+      "Library/Application Support/fnm/node-versions",
+    ]) {
+      const fnmDir = path.join(opts.homeDir, fnmRel);
+      const found = findSemverNodeInDir(fnmDir, "installation/bin/node", isFile);
+      if (found) return found;
+    }
+  }
+
+  if (isWindows) {
+    const env = opts.env ?? process.env;
+    for (const key of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "NVM_SYMLINK"]) {
+      const base = env[key]?.trim();
+      if (!base) continue;
+      for (const candidate of [
+        path.join(base, "nodejs", "node.exe"),
+        path.join(base, "Programs", "nodejs", "node.exe"),
+        path.join(base, "node.exe"),
+      ]) {
+        if (isFile(candidate)) return candidate;
+      }
+    }
+    const defaultWin = "C:\\Program Files\\nodejs\\node.exe";
+    if (isFile(defaultWin)) return defaultWin;
+  }
+
+  return null;
+}
+
+export function findNodeBinaryForRoot(
+  studioRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const staticCandidates =
+    process.platform === "win32"
+      ? []
+      : ["/opt/homebrew/bin/node", "/usr/local/bin/node"];
+  return findNodeBinaryForRootWith({
+    studioRoot,
+    explicitNodeEnv: env.GAMESTUDIO_NODE_BIN ?? null,
+    pathEnv: env.PATH ?? null,
+    homeDir: resolveHomeDir(env),
+    staticCandidates,
+    env,
+  });
+}
+
+function collectAncestors(startPath: string, limit: number): string[] {
+  const result: string[] = [];
+  let cur = path.resolve(startPath);
+  for (let i = 0; i < limit; i += 1) {
+    result.push(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return result;
+}
+
+function hasServerEntry(dir: string, isFile: (p: string) => boolean): boolean {
+  const clean = normalizeWindowsVerbatimPath(dir);
+  return isFile(path.join(clean, "apps", "server", "dist", "index.js"));
+}
+
+export function resolveStudioRootWith(opts: {
+  explicitEnv?: string | null;
+  cwd?: string | null;
+  exePath?: string | null;
+  resourceDir?: string | null;
+  legacyRoot?: string | null;
+  isFile?: (p: string) => boolean;
+}): ResolvedServerRoot | null {
+  const isFile = opts.isFile ?? isFileDefault;
+
+  const explicit = opts.explicitEnv?.trim();
+  if (explicit) {
+    const p = normalizeWindowsVerbatimPath(explicit);
+    if (hasServerEntry(p, isFile)) {
+      return { root: p, source: "env" };
+    }
+  }
+
+  if (opts.cwd) {
+    const cleanCwd = normalizeWindowsVerbatimPath(opts.cwd);
+    for (const ancestor of collectAncestors(cleanCwd, 7)) {
+      if (hasServerEntry(ancestor, isFile)) {
+        return { root: ancestor, source: "cwd" };
+      }
+    }
+  }
+
+  if (opts.resourceDir) {
+    const cleanRes = normalizeWindowsVerbatimPath(opts.resourceDir);
+    for (const candidate of [
+      path.join(cleanRes, "server-runtime"),
+      path.join(cleanRes, "resources", "server-runtime"),
+    ]) {
+      if (hasServerEntry(candidate, isFile)) {
+        return { root: candidate, source: "bundled" };
+      }
+    }
+  }
+
+  if (opts.exePath) {
+    const cleanExe = normalizeWindowsVerbatimPath(opts.exePath);
+    const exeParent = path.dirname(cleanExe);
+    const contentsDir = path.dirname(exeParent);
+    const macBundled = path.join(contentsDir, "Resources", "server-runtime");
+    if (hasServerEntry(macBundled, isFile)) {
+      return { root: macBundled, source: "bundled" };
+    }
+    const siblingBundled = path.join(exeParent, "server-runtime");
+    if (hasServerEntry(siblingBundled, isFile)) {
+      return { root: siblingBundled, source: "bundled" };
+    }
+    for (const ancestor of collectAncestors(exeParent, 9)) {
+      if (hasServerEntry(ancestor, isFile)) {
+        return { root: ancestor, source: "exe_ancestor" };
+      }
+    }
+  }
+
+  if (opts.legacyRoot) {
+    const cleanLegacy = normalizeWindowsVerbatimPath(opts.legacyRoot);
+    if (hasServerEntry(cleanLegacy, isFile)) {
+      return { root: cleanLegacy, source: "legacy" };
+    }
+  }
+
+  return null;
+}
+
+export function resolveStudioRoot(opts: {
+  resourceDir?: string | null;
+  cwd?: string | null;
+  exePath?: string | null;
+  env?: NodeJS.ProcessEnv;
+} = {}): ResolvedServerRoot | null {
+  const env = opts.env ?? process.env;
+  const disableLegacy = env.GAMESTUDIO_DISABLE_LEGACY_ROOT === "1";
+  return resolveStudioRootWith({
+    explicitEnv: env.GAMESTUDIO_ROOT ?? null,
+    cwd: opts.cwd ?? process.cwd(),
+    exePath: opts.exePath ?? process.execPath,
+    resourceDir: opts.resourceDir ?? null,
+    legacyRoot: disableLegacy ? null : LEGACY_LOCAL_STUDIO_ROOT,
+  });
+}
+
+export function prepareServerLaunchPaths(opts: {
+  resolvedRoot: string;
+  nodeBin: string;
+  dataDir: string;
+  isWindows: boolean;
+}): PreparedServerLaunchPaths {
+  const rootStr = stripWindowsVerbatimPrefix(opts.resolvedRoot);
+  const nodeStr = stripWindowsVerbatimPrefix(opts.nodeBin);
+  const dataStr = stripWindowsVerbatimPrefix(opts.dataDir);
+  if (opts.isWindows) {
+    const rootWin = rootStr.replace(/\//g, "\\");
+    return {
+      root: rootWin,
+      nodeBin: nodeStr.replace(/\//g, "\\"),
+      entryJs: joinSubpath(rootWin, ["apps", "server", "dist", "index.js"], true),
+      webDist: joinSubpath(rootWin, ["apps", "web", "dist"], true),
+      dataDir: dataStr.replace(/\//g, "\\"),
+    };
+  }
+  return {
+    root: rootStr,
+    nodeBin: nodeStr,
+    entryJs: path.join(rootStr, "apps", "server", "dist", "index.js"),
+    webDist: path.join(rootStr, "apps", "web", "dist"),
+    dataDir: dataStr,
+  };
+}
+
+export function readBundledRuntimeFingerprint(studioRoot: string): BundledRuntimeFingerprint {
+  const cleanRoot = normalizeWindowsVerbatimPath(studioRoot);
+  let serverVersion: string | null = null;
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(path.join(cleanRoot, "apps", "server", "package.json"), "utf8"),
+    ) as { version?: unknown };
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      serverVersion = parsed.version.trim();
+    }
+  } catch {
+    // ignore
+  }
+
+  let webBuildId: string | null = null;
+  let webBuiltAtMs: number | null = null;
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(path.join(cleanRoot, "apps", "web", "dist", "build-meta.json"), "utf8"),
+    ) as { buildId?: unknown; builtAtMs?: unknown; builtAt?: unknown };
+    if (typeof parsed.buildId === "string" && parsed.buildId.trim()) {
+      webBuildId = parsed.buildId.trim();
+    }
+    if (typeof parsed.builtAtMs === "number" && Number.isFinite(parsed.builtAtMs)) {
+      webBuiltAtMs = parsed.builtAtMs;
+    } else if (typeof parsed.builtAt === "string") {
+      webBuiltAtMs = parseIso8601UtcMs(parsed.builtAt);
+    }
+  } catch {
+    // ignore
+  }
+
+  return { serverVersion, webBuildId, webBuiltAtMs };
+}
+
+export function resolveCurrentAppBundlePath(execPath: string = process.execPath): string | null {
+  const clean = normalizeWindowsVerbatimPath(execPath);
+  if (!clean) return null;
+  for (const ancestor of collectAncestors(clean, 12)) {
+    if (ancestor.endsWith(".app")) {
+      return ancestor;
+    }
+  }
+  return path.dirname(clean);
+}
+
+export function isInstallDirWritable(bundlePath: string | null = resolveCurrentAppBundlePath()): boolean {
+  if (!bundlePath) return true;
+  const parent = path.dirname(bundlePath) || bundlePath;
+  const probe = path.join(parent, `.gamestudio-write-probe-${process.pid}-${Date.now()}`);
+  try {
+    const fd = fs.openSync(probe, "wx");
+    fs.closeSync(fd);
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveWebDistDir(opts: {
+  explicitEnv?: string | null;
+  resourceDir?: string | null;
+  studioRoot?: string | null;
+  appDir?: string | null;
+  isFile?: (p: string) => boolean;
+}): string | null {
+  const isFile = opts.isFile ?? isFileDefault;
+  const candidates: string[] = [];
+  if (opts.explicitEnv?.trim()) candidates.push(opts.explicitEnv.trim());
+  if (opts.resourceDir) {
+    const cleanRes = normalizeWindowsVerbatimPath(opts.resourceDir);
+    candidates.push(path.join(cleanRes, "web-dist"));
+    candidates.push(path.join(cleanRes, "server-runtime", "apps", "web", "dist"));
+  }
+  if (opts.studioRoot) {
+    candidates.push(path.join(normalizeWindowsVerbatimPath(opts.studioRoot), "apps", "web", "dist"));
+  }
+  if (opts.appDir) {
+    candidates.push(path.resolve(opts.appDir, "../web/dist"));
+  }
+  for (const dir of candidates) {
+    if (isFile(path.join(dir, "index.html"))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+export function pidFilePath(dataDir: string): string {
+  return path.join(dataDir, "gamestudio-server.pid");
+}
+
+export function daemonLogPath(dataDir: string): string {
+  return path.join(dataDir, "server-daemon.log");
+}
+
+export function desktopLaunchLogPath(dataDir: string): string {
+  return path.join(dataDir, "desktop-launch.log");
+}
+
+export function desktopInstanceLockPath(dataDir: string): string {
+  return path.join(dataDir, "desktop-instance.json");
+}
+
+export function pendingServerUpgradeMarkerPath(dataDir: string): string {
+  return path.join(dataDir, "pending-server-upgrade.json");
+}

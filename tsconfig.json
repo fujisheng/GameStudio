@@ -5,6 +5,7 @@
     { "path": "packages/studio-mcp" },
     { "path": "apps/server" },
     { "path": "apps/runner" },
-    { "path": "apps/relay" }
+    { "path": "apps/relay" },
+    { "path": "apps/desktop-electron" }
   ]
 }

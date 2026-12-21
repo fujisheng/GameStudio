@@ -1,0 +1,108 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseMinisignPrivateKey, signFileWithMinisign } from "../scripts/sign-minisign.mjs";
+import { generateWindowsNsisScript } from "../scripts/package-win.mjs";
+import { verifyMinisignSignature } from "../src/updater.js";
+
+const tempDirs: string[] = [];
+const DESKTOP_TAURI_DIR = path.resolve(import.meta.dirname, "../../desktop");
+
+function createTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
+  it("decrypts and signs using an unencrypted tauri signer keypair and verifies with updater.ts", async () => {
+    const dir = createTempDir("gs-ms-unenc-");
+    const keyPath = path.join(dir, "test.key");
+    const payloadPath = path.join(dir, "GameStudio_0.4.20_aarch64.app.tar.gz");
+    fs.writeFileSync(payloadPath, Buffer.from("gamestudio-electron-archive-payload-v1"));
+
+    execFileSync("npx", ["tauri", "signer", "generate", "-w", keyPath, "--ci", "--force"], {
+      cwd: DESKTOP_TAURI_DIR,
+      env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
+      stdio: "pipe",
+    });
+
+    const pubB64 = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+    const res = await signFileWithMinisign(payloadPath, {
+      keyFile: keyPath,
+      password: "",
+      verifyPubkey: pubB64,
+    });
+
+    expect(fs.existsSync(res.sigPath)).toBe(true);
+    const verified = await verifyMinisignSignature(payloadPath, res.signature, pubB64);
+    expect(verified.valid).toBe(true);
+    expect(verified.algo).toBe("ED");
+
+    // Tampered payload must be rejected
+    const tamperedPath = path.join(dir, "tampered.tar.gz");
+    fs.writeFileSync(tamperedPath, Buffer.from("gamestudio-electron-archive-payload-v2"));
+    const tampered = await verifyMinisignSignature(tamperedPath, res.signature, pubB64);
+    expect(tampered.valid).toBe(false);
+  });
+
+  it("decrypts password-protected tauri signer keys and rejects wrong passwords without leaking key material", async () => {
+    const dir = createTempDir("gs-ms-enc-");
+    const keyPath = path.join(dir, "enc.key");
+    const payloadPath = path.join(dir, "GameStudio_0.4.20_x64-setup.exe");
+    const pw = "Phase3-Test-Passphrase!";
+    fs.writeFileSync(payloadPath, Buffer.from("MZ-fake-windows-installer"));
+
+    execFileSync(
+      "npx",
+      ["tauri", "signer", "generate", "-w", keyPath, "-p", pw, "--ci", "--force"],
+      {
+        cwd: DESKTOP_TAURI_DIR,
+        stdio: "pipe",
+      },
+    );
+
+    const keyContent = fs.readFileSync(keyPath, "utf8");
+    const pubB64 = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+
+    expect(() => parseMinisignPrivateKey(keyContent, "wrong-password")).toThrow(
+      /decryption failed/i,
+    );
+
+    const res = await signFileWithMinisign(payloadPath, {
+      privateKey: keyContent,
+      password: pw,
+      verifyPubkey: pubB64,
+    });
+    const verified = await verifyMinisignSignature(payloadPath, res.signature, pubB64);
+    expect(verified.valid).toBe(true);
+  });
+});
+
+describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
+  it("generates per-user Unicode NSIS installer script supporting silent /S upgrade & relaunch", () => {
+    const script = generateWindowsNsisScript({
+      version: "0.4.20",
+      archTag: "x64",
+      stageDir: "C:\\work\\win-unpacked",
+      outExe: "C:\\work\\GameStudio_0.4.20_x64-setup.exe",
+      iconPath: "C:\\work\\icon.ico",
+    });
+    expect(script).toContain("Unicode true");
+    expect(script).toContain("GameStudio_0.4.20_x64-setup.exe");
+    expect(script).toContain("$LOCALAPPDATA\\Programs\\GameStudio");
+    expect(script).toContain("GameStudio.exe");
+    expect(script).toContain("Uninstall.exe");
+    expect(script).toContain("IfSilent 0 skip_silent_launch");
+    expect(script).toContain("/NORUN");
+    expect(script).toContain("--replace-existing");
+  });
+});

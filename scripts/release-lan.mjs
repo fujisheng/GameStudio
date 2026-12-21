@@ -325,12 +325,14 @@ function parseCliArgs(argv) {
     skipBuild: false,
     skipDesktop: false,
     skipAndroid: false,
+    useTauri: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--web-only") opts.webOnly = true;
     else if (arg === "--full") opts.full = true;
+    else if (arg === "--tauri") opts.useTauri = true;
     else if (arg === "--channel" && argv[i + 1]) opts.channel = argv[++i];
     else if (arg === "--bump" && argv[i + 1]) opts.bump = argv[++i];
     else if (arg === "--notes" && argv[i + 1]) opts.notes = argv[++i];
@@ -370,6 +372,7 @@ function runCli() {
         "  --skip-build                  复用已构建产物（调试用）",
         "  --skip-desktop                全量道中跳过桌面端构建",
         "  --skip-android                全量道中跳过 Android 构建",
+        "  --tauri                       回滚开关：使用旧版 Tauri 桌面端打包（默认 Electron）",
       ].join("\n"),
     );
     return;
@@ -418,62 +421,121 @@ function runCli() {
   let androidApk = undefined;
 
   if (opts.full && !opts.skipDesktop) {
-    const tauriKeys = ensureTauriMinisignKeypair(signingDir);
-    const cargoTargetDir =
-      process.env.CARGO_TARGET_DIR ||
-      "/Volumes/FData/MacStorage/Caches/gamestudio-tauri-target";
-    const tauriEnv = {
-      ...envBase,
-      CARGO_HOME: process.env.CARGO_HOME || "/Volumes/FData/MacStorage/Toolchains/cargo",
-      RUSTUP_HOME:
-        process.env.RUSTUP_HOME || "/Volumes/FData/MacStorage/Toolchains/rustup",
-      CARGO_TARGET_DIR: cargoTargetDir,
-      PATH: `/Volumes/FData/MacStorage/Toolchains/cargo/bin:${process.env.PATH || ""}`,
-      TAURI_SIGNING_PRIVATE_KEY: fs.readFileSync(tauriKeys.privateKeyPath, "utf8"),
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
-        process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "",
-    };
-
-    if (!opts.skipBuild) {
-      execFileSync("npm", ["run", "build", "-w", "@gamestudio/protocol"], {
-        cwd: REPO_ROOT,
-        stdio: "inherit",
-        env: envBase,
-      });
-      execFileSync("npm", ["run", "build", "-w", "@gamestudio/server"], {
-        cwd: REPO_ROOT,
-        stdio: "inherit",
-        env: envBase,
-      });
-      execFileSync("npm", ["run", "build:mac", "-w", "@gamestudio/desktop"], {
-        cwd: REPO_ROOT,
-        stdio: "inherit",
-        env: tauriEnv,
-      });
-    }
-
-    const macosBundleDir = path.join(cargoTargetDir, "release/bundle/macos");
-    const tarPath = path.join(macosBundleDir, "GameStudio.app.tar.gz");
-    const sigPath = path.join(macosBundleDir, "GameStudio.app.tar.gz.sig");
-    const appPath = path.join(macosBundleDir, "GameStudio.app");
-    if (!fs.existsSync(tarPath) || !fs.existsSync(sigPath)) {
-      throw new Error(`未找到 Tauri 更新产物: ${tarPath} 或 ${sigPath}`);
-    }
-
+    const signingKeys = ensureTauriMinisignKeypair(signingDir);
+    const archTag = process.arch === "arm64" ? "aarch64" : "x64";
     const archKey = process.arch === "arm64" ? "darwin-aarch64" : "darwin-x86_64";
-    desktopArtifact = {
-      platformKey: archKey,
-      tarGzPath: tarPath,
-      signature: fs.readFileSync(sigPath, "utf8").trim(),
-    };
 
-    // 同步归档最新 GameStudio.app 至外置盘 releases 目录
-    const desktopArchiveApp = path.join(
-      "/Volumes/FData/GameStudio/artifacts/releases/GameStudio.app",
-    );
-    if (fs.existsSync(appPath) && fs.existsSync("/Volumes/FData/GameStudio")) {
-      fs.rmSync(desktopArchiveApp, { recursive: true, force: true });
-      fs.cpSync(appPath, desktopArchiveApp, { recursive: true });
+    if (opts.useTauri) {
+      const cargoTargetDir =
+        process.env.CARGO_TARGET_DIR ||
+        "/Volumes/FData/MacStorage/Caches/gamestudio-tauri-target";
+      const tauriEnv = {
+        ...envBase,
+        CARGO_HOME: process.env.CARGO_HOME || "/Volumes/FData/MacStorage/Toolchains/cargo",
+        RUSTUP_HOME:
+          process.env.RUSTUP_HOME || "/Volumes/FData/MacStorage/Toolchains/rustup",
+        CARGO_TARGET_DIR: cargoTargetDir,
+        PATH: `/Volumes/FData/MacStorage/Toolchains/cargo/bin:${process.env.PATH || ""}`,
+        TAURI_SIGNING_PRIVATE_KEY: fs.readFileSync(signingKeys.privateKeyPath, "utf8"),
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+          process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "",
+      };
+
+      if (!opts.skipBuild) {
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/protocol"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/server"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
+        execFileSync("npm", ["run", "build:mac", "-w", "@gamestudio/desktop"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: tauriEnv,
+        });
+      }
+
+      const macosBundleDir = path.join(cargoTargetDir, "release/bundle/macos");
+      const tarPath = path.join(macosBundleDir, "GameStudio.app.tar.gz");
+      const sigPath = path.join(macosBundleDir, "GameStudio.app.tar.gz.sig");
+      const appPath = path.join(macosBundleDir, "GameStudio.app");
+      if (!fs.existsSync(tarPath) || !fs.existsSync(sigPath)) {
+        throw new Error(`未找到 Tauri 更新产物: ${tarPath} 或 ${sigPath}`);
+      }
+
+      desktopArtifact = {
+        platformKey: archKey,
+        tarGzPath: tarPath,
+        signature: fs.readFileSync(sigPath, "utf8").trim(),
+      };
+
+      const desktopArchiveApp = path.join(
+        "/Volumes/FData/GameStudio/artifacts/releases/GameStudio.app",
+      );
+      if (fs.existsSync(appPath) && fs.existsSync("/Volumes/FData/GameStudio")) {
+        fs.rmSync(desktopArchiveApp, { recursive: true, force: true });
+        fs.cpSync(appPath, desktopArchiveApp, { recursive: true });
+      }
+    } else {
+      const electronOutDir = path.join(tmpDir, "desktop-electron-release");
+      const electronEnv = {
+        ...envBase,
+        TAURI_SIGNING_PRIVATE_KEY: fs.readFileSync(signingKeys.privateKeyPath, "utf8"),
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+          process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "",
+      };
+
+      if (!opts.skipBuild) {
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/protocol"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/server"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
+        execFileSync(
+          process.execPath,
+          [
+            path.join(REPO_ROOT, "apps/desktop-electron/scripts/package-mac.mjs"),
+            "--arch",
+            process.arch,
+            "--output",
+            electronOutDir,
+            "--dmg",
+            "--tarball",
+            "--sign",
+          ],
+          { cwd: REPO_ROOT, stdio: "inherit", env: electronEnv },
+        );
+      }
+
+      const tarPath = path.join(electronOutDir, `GameStudio_${version}_${archTag}.app.tar.gz`);
+      const sigPath = `${tarPath}.sig`;
+      const appPath = path.join(electronOutDir, "GameStudio.app");
+      if (!fs.existsSync(tarPath) || !fs.existsSync(sigPath)) {
+        throw new Error(`未找到 Electron 更新产物: ${tarPath} 或 ${sigPath}`);
+      }
+
+      desktopArtifact = {
+        platformKey: archKey,
+        tarGzPath: tarPath,
+        signature: fs.readFileSync(sigPath, "utf8").trim(),
+      };
+
+      const desktopArchiveApp = path.join(
+        "/Volumes/FData/GameStudio/artifacts/releases/GameStudio.app",
+      );
+      if (fs.existsSync(appPath) && fs.existsSync("/Volumes/FData/GameStudio")) {
+        fs.rmSync(desktopArchiveApp, { recursive: true, force: true });
+        fs.cpSync(appPath, desktopArchiveApp, { recursive: true });
+      }
     }
   }
 

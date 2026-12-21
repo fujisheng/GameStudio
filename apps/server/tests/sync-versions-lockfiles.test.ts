@@ -37,6 +37,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     write("apps/server/package.json", JSON.stringify({ name: "@gamestudio/server", version: "0.4.18" }, null, 2));
     write("apps/web/package.json", JSON.stringify({ name: "@gamestudio/web", version: "0.4.18" }, null, 2));
     write("apps/desktop/package.json", JSON.stringify({ name: "@gamestudio/desktop", version: "0.4.18" }, null, 2));
+    write("apps/desktop-electron/package.json", JSON.stringify({ name: "@gamestudio/desktop-electron", version: "0.4.11" }, null, 2));
     write(
       "apps/desktop/src-tauri/tauri.conf.json",
       JSON.stringify({ productName: "GameStudio", version: "0.4.18" }, null, 2),
@@ -71,6 +72,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
             "apps/server": { name: "@gamestudio/server", version: "0.4.11" },
             "apps/web": { name: "@gamestudio/web", version: "0.4.11" },
             "apps/desktop": { name: "@gamestudio/desktop", version: "0.4.11" },
+            "apps/desktop-electron": { name: "@gamestudio/desktop-electron", version: "0.4.11" },
             "apps/mobile": { name: "@gamestudio/mobile", version: "0.4.11" },
           },
         },
@@ -97,6 +99,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     const before = inspectRepoVersions(repo);
     expect(before.inSync).toBe(false);
     expect(before.versions.desktopCargoLock).toBe("0.4.11");
+    expect(before.versions.desktopElectronPackage).toBe("0.4.11");
     expect(before.versions.packageLockRoot).toBe("0.4.11");
 
     const synced = syncRepoVersions({
@@ -106,6 +109,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     });
     expect(synced.after.inSync).toBe(true);
     expect(synced.after.versions.desktopCargoLock).toBe("0.4.19");
+    expect(synced.after.versions.desktopElectronPackage).toBe("0.4.19");
     expect(synced.after.versions.packageLockRoot).toBe("0.4.19");
 
     const cargoLock = fs.readFileSync(
@@ -123,6 +127,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     expect(pkgLock.packages["apps/server"]?.version).toBe("0.4.19");
     expect(pkgLock.packages["apps/web"]?.version).toBe("0.4.19");
     expect(pkgLock.packages["apps/desktop"]?.version).toBe("0.4.19");
+    expect(pkgLock.packages["apps/desktop-electron"]?.version).toBe("0.4.19");
     expect(pkgLock.packages["apps/mobile"]?.version).toBe("0.4.19");
   });
 

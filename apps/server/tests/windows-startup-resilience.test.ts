@@ -127,25 +127,26 @@ describe("Windows desktop server startup resilience & CI verification closure (T
       "utf8",
     );
 
-    // CI must include a real windows-latest verification job covering staging, smoke launch, and Rust launcher tests
+    // CI must include a real windows-latest verification job covering Electron build, staging, smoke launch, and NSIS dry-run
     expect(ciYml).toContain("windows-latest");
+    expect(ciYml).toContain("npm run desktop:electron:build");
     expect(ciYml).toContain("stage-desktop-server.mjs");
     expect(ciYml).toContain("verify-desktop-server-smoke.mjs");
-    expect(ciYml).toContain("cargo test");
+    expect(ciYml).toContain("package-win.mjs --dry-run-nsi");
 
-    // Release build-desktop-windows must run Rust launcher tests and bundled server smoke BEFORE tauri build
+    // Release build-desktop-windows must run Electron build and bundled server smoke BEFORE package-win.mjs
     const winJobIdx = releaseYml.indexOf("build-desktop-windows:");
     expect(winJobIdx).toBeGreaterThan(-1);
     const winJobSection = releaseYml.slice(winJobIdx);
-    const cargoTestIdx = winJobSection.indexOf("cargo test");
+    const electronBuildIdx = winJobSection.indexOf("npm run desktop:electron:build");
     const smokeIdx = winJobSection.indexOf("verify-desktop-server-smoke.mjs");
-    const tauriBuildIdx = winJobSection.indexOf("npx tauri build");
+    const packageWinIdx = winJobSection.indexOf("apps/desktop-electron/scripts/package-win.mjs");
 
-    expect(cargoTestIdx).toBeGreaterThan(-1);
+    expect(electronBuildIdx).toBeGreaterThan(-1);
     expect(smokeIdx).toBeGreaterThan(-1);
-    expect(tauriBuildIdx).toBeGreaterThan(-1);
-    expect(cargoTestIdx).toBeLessThan(tauriBuildIdx);
-    expect(smokeIdx).toBeLessThan(tauriBuildIdx);
+    expect(packageWinIdx).toBeGreaterThan(-1);
+    expect(electronBuildIdx).toBeLessThan(packageWinIdx);
+    expect(smokeIdx).toBeLessThan(packageWinIdx);
   });
 
   it("runs scripts/verify-desktop-server-smoke.mjs successfully against a freshly staged standalone runtime", async () => {

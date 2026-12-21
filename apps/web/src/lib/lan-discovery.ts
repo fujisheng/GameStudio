@@ -11,7 +11,7 @@ import {
   getRelayConnectionMeta,
   getServerBaseUrl,
   isCapacitorRuntime,
-  isTauriRuntime,
+  isDesktopRuntime,
   normalizeServerUrl,
   setRelayConnectionConfig,
   setServerBaseUrl,
@@ -172,7 +172,7 @@ export async function getClientDeviceMetadata(): Promise<{
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const isAndroid = /android/i.test(ua);
   const isIos = /iphone|ipad|ipod/i.test(ua);
-  const devicePlatform: DevicePlatform = isTauriRuntime()
+  const devicePlatform: DevicePlatform = isDesktopRuntime()
     ? "desktop"
     : isAndroid
       ? "android"
@@ -183,7 +183,7 @@ export async function getClientDeviceMetadata(): Promise<{
     ? "Android 手机"
     : isIos
       ? "iPhone / iPad"
-      : isTauriRuntime()
+      : isDesktopRuntime()
         ? "GameStudio 桌面端"
         : "移动浏览器";
 
@@ -525,7 +525,7 @@ export async function discoverLanServers(options?: {
   // 纯网页 PWA 场景下，如果当前页面已运行在私有局域网地址，则也将当前 origin 列入候选
   if (
     !isCapacitorRuntime() &&
-    !isTauriRuntime() &&
+    !isDesktopRuntime() &&
     typeof window !== "undefined" &&
     window.location?.origin &&
     isSafeLanDiscoveryUrl(window.location.origin)

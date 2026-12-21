@@ -6,6 +6,8 @@ import {
   EgoBrowserCdpBodySchema,
   EgoBrowserClientWsMessageSchema,
   EgoBrowserCreateTabBodySchema,
+  EgoBrowserElectronBridgeRegisterBodySchema,
+  EgoBrowserElectronBridgeUnregisterBodySchema,
   EgoBrowserEvaluateBodySchema,
   EgoBrowserInteractBodySchema,
   EgoBrowserLaunchBodySchema,
@@ -83,6 +85,34 @@ export function createEgoBrowserServerPlugin(deps: {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         return service.getStatus();
       });
+
+      app.post(
+        `${base}/electron-bridge/register`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const body = validateInput(
+            EgoBrowserElectronBridgeRegisterBodySchema,
+            req.body ?? {},
+            "INVALID_ELECTRON_BRIDGE_INPUT",
+          );
+          return service.registerElectronBridge(body);
+        },
+      );
+
+      app.post(
+        `${base}/electron-bridge/unregister`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const body = validateInput(
+            EgoBrowserElectronBridgeUnregisterBodySchema,
+            req.body ?? {},
+            "INVALID_ELECTRON_BRIDGE_INPUT",
+          );
+          return service.unregisterElectronBridge(body.bridgeId);
+        },
+      );
 
       app.post(`${base}/runtime/provision`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");

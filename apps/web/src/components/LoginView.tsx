@@ -18,8 +18,8 @@ import {
   getRelayConnectionMeta,
   getServerBaseUrl,
   isCapacitorRuntime,
+  isDesktopRuntime,
   isNativeAppRuntime,
-  isTauriRuntime,
   setRelayConnectionConfig,
   setServerBaseUrl,
 } from "../lib/runtime";
@@ -399,7 +399,7 @@ export function LoginView() {
           </div>
         )}
 
-        {isTauriRuntime() && connectionMode === "direct" && desktopServerError && (
+        {isDesktopRuntime() && connectionMode === "direct" && desktopServerError && (
           <div
             data-testid="desktop-local-server-error"
             role="status"

@@ -79,6 +79,7 @@ export interface GamePreviewPlugin {
 
 export interface PluginDockPanelProps {
   variant: "docked" | "full";
+  active?: boolean;
   payload: Record<string, unknown> | null;
   record: StudioPluginRecord;
   onClose: () => void;

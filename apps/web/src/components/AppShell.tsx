@@ -29,15 +29,19 @@ import {
   bootstrapDesktopRuntime,
   getRelayAccessToken,
   isCapacitorRuntime,
+  isConnectedToLocalDesktopServer,
+  isElectronRuntime,
   isLocalLoopbackServerUrl,
+  isDesktopRuntime,
   isMacDesktopPlatform,
   isNativeAppRuntime,
-  isTauriRuntime,
   minimizeOrExitMobileApp,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
   triggerHapticFeedback,
+  type GsDesktopBridge,
 } from "../lib/runtime";
+import { syncElectronBrowserBridge } from "../lib/plugins/ego-browser/electron-bridge";
 import { compareSemver } from "@gamestudio/protocol";
 import {
   defaultStudioToolPluginRegistry,
@@ -381,7 +385,7 @@ export function AppShell() {
   const isMacDesktop = isMacDesktopPlatform();
   const isNativeApp = isNativeAppRuntime();
   const isLocalDesktopServer =
-    isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
+    isDesktopRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
   const frontendFreshness = evaluateFrontendFreshness({
     clientBuildId: getClientWebBuildId(),
     healthz,
@@ -444,17 +448,38 @@ export function AppShell() {
   };
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isDesktopRuntime()) return;
     let active = true;
     void bootstrapDesktopRuntime()
       .then((info) => {
         if (active && info?.appVersion) {
           setDesktopAppVersion(info.appVersion);
         }
+        if (active && isElectronRuntime() && isConnectedToLocalDesktopServer()) {
+          void syncElectronBrowserBridge();
+        }
       })
       .catch(() => undefined);
+    let unlistenRecovered: (() => void) | null = null;
+    if (isElectronRuntime() && typeof window !== "undefined") {
+      const bridge = (window as unknown as { gsDesktop?: GsDesktopBridge }).gsDesktop;
+      const res = bridge?.listen?.("local-server-recovered", () => {
+        if (active && isConnectedToLocalDesktopServer()) {
+          void syncElectronBrowserBridge();
+        }
+      });
+      if (typeof res === "function") {
+        unlistenRecovered = res;
+      } else if (res && typeof res.then === "function") {
+        void res.then((fn) => {
+          if (active) unlistenRecovered = fn;
+          else fn();
+        });
+      }
+    }
     return () => {
       active = false;
+      unlistenRecovered?.();
     };
   }, []);
   const accountMenuPresence = useAnimatedPresence(

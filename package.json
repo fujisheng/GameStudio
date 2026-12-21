@@ -9,6 +9,11 @@
   ],
   "scripts": {
     "build": "tsc -b && npm run copy-assets -w @gamestudio/server && npm run build -w @gamestudio/web",
+    "desktop:electron:build": "npm run build:all -w @gamestudio/desktop-electron",
+    "desktop:electron:dev": "npm run dev -w @gamestudio/desktop-electron",
+    "desktop:electron:install": "npm run ensure:electron -w @gamestudio/desktop-electron",
+    "desktop:electron:package:mac": "npm run package:mac -w @gamestudio/desktop-electron",
+    "desktop:electron:package:win": "npm run package:win -w @gamestudio/desktop-electron",
     "gs-cap": "node scripts/capabilities/gs-cap.mjs",
     "release:keys": "node scripts/init-release-keys.mjs",
     "release:lan": "node scripts/release-lan.mjs",
