@@ -1,0 +1,496 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ElectronBrowserManager,
+  stripElectronUserAgent,
+  type BrowserSessionLike,
+  type BrowserViewLike,
+  type BrowserWindowLike,
+  type ElectronBrowserRuntimeFactory,
+} from "../src/browser-manager.js";
+import { ElectronBrowserBridgeServer } from "../src/browser-bridge-server.js";
+
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : os.tmpdir());
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function createMockSession(label: string) {
+  let ua = "Mozilla/5.0 Chrome/156.0.0.0 Electron/45.8.2 GameStudio/0.4.20 Safari/537.36";
+  const cookies: Array<Record<string, unknown>> = [];
+  const flushStore = vi.fn(async () => undefined);
+  const clearStorageData = vi.fn(async () => undefined);
+  const clearCache = vi.fn(async () => undefined);
+  const setUserAgent = vi.fn((next: string) => {
+    ua = next;
+  });
+  const sess: BrowserSessionLike & { label: string; flushStore: typeof flushStore; clearStorageData: typeof clearStorageData; clearCache: typeof clearCache; setUserAgent: typeof setUserAgent } = {
+    label,
+    flushStore,
+    clearStorageData,
+    clearCache,
+    getUserAgent: () => ua,
+    setUserAgent,
+    cookies: {
+      get: vi.fn(async () => [...cookies]),
+      set: vi.fn(async (details) => {
+        cookies.push({ ...details });
+      }),
+      remove: vi.fn(async (_url, name) => {
+        const idx = cookies.findIndex((c) => c.name === name);
+        if (idx >= 0) cookies.splice(idx, 1);
+      }),
+      flushStore,
+    },
+    setPermissionRequestHandler: vi.fn(),
+    on: vi.fn(),
+  };
+  return sess;
+}
+
+function createMockWindow(name: string) {
+  const emitter = new EventEmitter();
+  const children: BrowserViewLike[] = [];
+  let destroyed = false;
+  const win: BrowserWindowLike & { name: string; children: BrowserViewLike[]; isDestroyed: () => boolean; emitEvent: (e: string) => void } = {
+    name,
+    children,
+    contentView: {
+      addChildView: vi.fn((v) => {
+        if (!children.includes(v)) children.push(v);
+      }),
+      removeChildView: vi.fn((v) => {
+        const idx = children.indexOf(v);
+        if (idx >= 0) children.splice(idx, 1);
+      }),
+    },
+    isDestroyed: () => destroyed,
+    setIgnoreMouseEvents: vi.fn(),
+    showInactive: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+    close: vi.fn(() => {
+      destroyed = true;
+      emitter.emit("closed");
+    }),
+    destroy: vi.fn(() => {
+      destroyed = true;
+      emitter.emit("closed");
+    }),
+    loadURL: vi.fn(async () => undefined),
+    on: (e, listener) => emitter.on(e, listener),
+    emitEvent: (e) => emitter.emit(e),
+  };
+  return win;
+}
+
+function createMockView() {
+  const wcEmitter = new EventEmitter();
+  const dbgEmitter = new EventEmitter();
+  const order: string[] = [];
+  let url = "";
+  let attached = false;
+  let destroyed = false;
+  let visible = true;
+  let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  let radius = 0;
+  let captureResolver: ((val: { toPNG: () => Buffer; getSize: () => { width: number; height: number } }) => void) | null = null;
+  let windowOpenHandler: ((details: { url: string }) => unknown) | null = null;
+  const sentCommands: Array<{ method: string; params: Record<string, unknown> }> = [];
+
+  const view: BrowserViewLike & {
+    order: string[];
+    sentCommands: typeof sentCommands;
+    isVisible: () => boolean;
+    getBorderRadius: () => number;
+    simulateDetach: () => void;
+    resolveCapture: (png: Buffer) => void;
+    invokeWindowOpen: (u: string) => unknown;
+    setDevToolsOpenSpy: ReturnType<typeof vi.fn>;
+  } = {
+    order,
+    sentCommands,
+    isVisible: () => visible,
+    getBorderRadius: () => radius,
+    simulateDetach: () => {
+      attached = false;
+      dbgEmitter.emit("detach", {}, "target closed");
+    },
+    resolveCapture: (png) => {
+      captureResolver?.({ toPNG: () => png, getSize: () => ({ width: 400, height: 300 }) });
+      captureResolver = null;
+    },
+    invokeWindowOpen: (u) => windowOpenHandler?.({ url: u }),
+    setDevToolsOpenSpy: vi.fn(),
+    webContents: {
+      loadURL: vi.fn(async (nextUrl: string) => {
+        order.push(`loadURL:${nextUrl}`);
+        url = nextUrl;
+      }),
+      getURL: () => url,
+      getTitle: () => (url ? `Title(${url})` : ""),
+      isDestroyed: () => destroyed,
+      isLoading: () => false,
+      reload: vi.fn(),
+      stop: vi.fn(),
+      focus: vi.fn(),
+      invalidate: vi.fn(() => {
+        order.push("invalidate");
+      }),
+      close: vi.fn(() => {
+        destroyed = true;
+      }),
+      setZoomFactor: vi.fn(),
+      executeJavaScript: vi.fn(async () => 1),
+      capturePage: vi.fn(() =>
+        new Promise((resolve) => {
+          captureResolver = resolve;
+          // Auto-resolve synchronously only when test does not override? Keep manual helper or default below.
+          queueMicrotask(() => {
+            if (captureResolver) {
+              const r = captureResolver;
+              captureResolver = null;
+              r({ toPNG: () => Buffer.from("PNG_DATA"), getSize: () => ({ width: 400, height: 300 }) });
+            }
+          });
+        }),
+      ),
+      setDevToolsWebContents: vi.fn(),
+      openDevTools: vi.fn(),
+      closeDevTools: vi.fn(),
+      inspectElement: vi.fn(),
+      setWindowOpenHandler: (handler) => {
+        windowOpenHandler = handler;
+      },
+      on: (e, listener) => wcEmitter.on(e, listener),
+      navigationHistory: {
+        canGoBack: () => true,
+        canGoForward: () => false,
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+      },
+      debugger: {
+        attach: vi.fn(() => {
+          order.push("debugger.attach");
+          attached = true;
+        }),
+        detach: vi.fn(() => {
+          attached = false;
+        }),
+        isAttached: () => attached,
+        sendCommand: vi.fn(async (method: string, params: Record<string, unknown> = {}) => {
+          order.push(`cdp:${method}`);
+          sentCommands.push({ method, params });
+          return { ok: true };
+        }),
+        on: (e, listener) => dbgEmitter.on(e, listener),
+      },
+    },
+    setBounds: vi.fn((next) => {
+      bounds = next;
+    }),
+    getBounds: () => bounds,
+    setBorderRadius: vi.fn((r) => {
+      radius = r;
+    }),
+    setVisible: vi.fn((v) => {
+      visible = v;
+    }),
+  };
+  return view;
+}
+
+function createHarness() {
+  fs.mkdirSync(TEMP_BASE, { recursive: true });
+  const userDataDir = fs.mkdtempSync(path.join(TEMP_BASE, "gs-ebm-"));
+  tempDirs.push(userDataDir);
+
+  const mainWindow = createMockWindow("main");
+  const sessions = new Map<string, ReturnType<typeof createMockSession>>();
+  const hostWindows: ReturnType<typeof createMockWindow>[] = [];
+  const hostOptsList: Array<Record<string, unknown>> = [];
+  const loginWindows: ReturnType<typeof createMockWindow>[] = [];
+  const views: ReturnType<typeof createMockView>[] = [];
+  const bringUnitySurfaceToFront = vi.fn(() => true);
+  const uiEvents: unknown[] = [];
+
+  const factory: ElectronBrowserRuntimeFactory = {
+    sessionFromPath: vi.fn((p: string) => {
+      if (!sessions.has(p)) sessions.set(p, createMockSession(`path:${p}`));
+      return sessions.get(p)!;
+    }),
+    sessionFromPartition: vi.fn((part: string) => {
+      if (!sessions.has(part)) sessions.set(part, createMockSession(`part:${part}`));
+      return sessions.get(part)!;
+    }),
+    createHostWindow: vi.fn((opts) => {
+      hostOptsList.push(opts as unknown as Record<string, unknown>);
+      const w = createMockWindow("ai-host");
+      hostWindows.push(w);
+      return w;
+    }),
+    createLoginWindow: vi.fn(() => {
+      const w = createMockWindow("login");
+      loginWindows.push(w);
+      return w;
+    }),
+    createWebContentsView: vi.fn(() => {
+      const v = createMockView();
+      views.push(v);
+      return v;
+    }),
+    showContextMenu: vi.fn(),
+  };
+
+  const manager = new ElectronBrowserManager({
+    userDataDir,
+    factory,
+    host: {
+      getMainWindow: () => mainWindow,
+      getNativeWindowHandle: () => Buffer.alloc(8, 1),
+      bringUnitySurfaceToFront,
+      onUiEvent: (ev) => uiEvents.push(ev),
+    },
+  });
+
+  return {
+    userDataDir,
+    manager,
+    factory,
+    mainWindow,
+    sessions,
+    hostWindows,
+    hostOptsList,
+    loginWindows,
+    views,
+    bringUnitySurfaceToFront,
+    uiEvents,
+  };
+}
+
+describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
+  it("strips Electron and GameStudio tokens from User-Agent", () => {
+    const cleaned = stripElectronUserAgent(
+      "Mozilla/5.0 Chrome/156.0.0.0 Electron/45.8.2 GameStudio/0.4.20 Safari/537.36",
+    );
+    expect(cleaned).not.toMatch(/Electron\//i);
+    expect(cleaned).not.toMatch(/GameStudio\//i);
+    expect(cleaned).toContain("Chrome/156.0.0.0");
+  });
+
+  it("places profile inside userData, creates opacity:0 AI host, prewarms about:blank before CDP attach, and supports ephemeral isolated sessions", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+
+    expect(h.manager.profileDir).toBe(
+      path.join(h.userDataDir, "plugins", "gs.ego-browser", "profiles", "default"),
+    );
+    const defaultSess = h.sessions.get(h.manager.profileDir)!;
+    expect(defaultSess.setUserAgent).toHaveBeenCalledTimes(1);
+    expect(defaultSess.getUserAgent()).not.toContain("Electron/");
+
+    expect(h.hostOptsList[0]).toMatchObject({
+      opacity: 0,
+      focusable: false,
+      skipTaskbar: true,
+      frame: false,
+      hasShadow: false,
+    });
+    expect(h.hostWindows[0]!.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(h.hostWindows[0]!.showInactive).toHaveBeenCalled();
+
+    const userTab = await h.manager.createTab({
+      spaceId: "space-user",
+      spaceKind: "user",
+      url: "https://example.com",
+      readOnly: false,
+    });
+    const userView = h.views[0]!;
+    const idxBlank = userView.order.indexOf("loadURL:about:blank");
+    const idxAttach = userView.order.indexOf("debugger.attach");
+    const idxPageEnable = userView.order.indexOf("cdp:Page.enable");
+    expect(idxBlank).toBeGreaterThanOrEqual(0);
+    expect(idxAttach).toBeGreaterThan(idxBlank);
+    expect(idxPageEnable).toBeGreaterThan(idxAttach);
+    expect(userView.invokeWindowOpen("https://accounts.example.com/oauth")).toMatchObject({
+      action: "allow",
+    });
+
+    const iso = await h.manager.createIsolatedContext("space-agent-1");
+    expect(iso.browserContextId.startsWith("persist:")).toBe(false);
+    const isoTab = await h.manager.createTab({
+      spaceId: "space-agent-1",
+      spaceKind: "agent",
+      browserContextId: iso.browserContextId,
+      readOnly: true,
+    });
+    const isoView = h.views[1]!;
+    expect(isoView.invokeWindowOpen("https://popup.example.com")).toEqual({ action: "deny" });
+    expect(isoTab.readOnly).toBe(true);
+    await h.manager.disposeIsolatedContext(iso.browserContextId);
+    expect(h.sessions.get(iso.browserContextId)!.clearStorageData).toHaveBeenCalled();
+    expect(userTab.spaceId).toBe("space-user");
+  });
+
+  it("reparents AI view into mainWindow on live watch, brings Unity surface to front, toggles read-only input, and manages explicit DevTools state + detach recovery", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, borderRadius: 12, visible: true });
+
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    const aiTab = await h.manager.createTab({ spaceId: "space-agent-1", spaceKind: "agent", readOnly: true });
+
+    // Parked background AI tab MUST NOT ignore input events so AI CDP clicks work.
+    expect(h.views[1]!.sentCommands).not.toContainEqual({
+      method: "Input.setIgnoreInputEvents",
+      params: { ignore: true },
+    });
+
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    expect(h.mainWindow.children).toContain(h.views[0]!);
+    expect(h.bringUnitySurfaceToFront).toHaveBeenCalled();
+
+    // Watch AI tab (read-only)
+    const watchRes = await h.manager.setWatchedTarget({
+      spaceId: "space-agent-1",
+      tabId: aiTab.id,
+      readOnly: true,
+    });
+    expect(typeof watchRes.reparentMs).toBe("number");
+    expect(h.mainWindow.children).toContain(h.views[1]!);
+    expect(h.hostWindows[0]!.children).toContain(h.views[0]!);
+    expect(h.views[1]!.getBorderRadius()).toBe(12);
+    expect(h.views[1]!.order).toContain("invalidate");
+    expect(h.views[1]!.sentCommands).toContainEqual({
+      method: "Input.setIgnoreInputEvents",
+      params: { ignore: true },
+    });
+
+    // AI CDP mouse click while user watches read-only temporarily lifts & restores ignore flag
+    h.views[1]!.sentCommands.length = 0;
+    await h.manager.sendCdp(aiTab.id, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: 10,
+      y: 10,
+    });
+    expect(h.views[1]!.sentCommands.map((c) => [c.method, c.params])).toEqual([
+      ["Input.setIgnoreInputEvents", { ignore: false }],
+      ["Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10 }],
+      ["Input.setIgnoreInputEvents", { ignore: true }],
+    ]);
+
+    // Takeover unlocks input, handback locks again
+    await h.manager.setTabReadOnly(aiTab.id, false);
+    expect(h.views[1]!.sentCommands).toContainEqual({
+      method: "Input.setIgnoreInputEvents",
+      params: { ignore: false },
+    });
+    await h.manager.setTabReadOnly(aiTab.id, true);
+
+    // Parking AI tab back clears Input.setIgnoreInputEvents so background AI clicks continue working
+    h.views[1]!.sentCommands.length = 0;
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    expect(h.views[1]!.sentCommands).toContainEqual({
+      method: "Input.setIgnoreInputEvents",
+      params: { ignore: false },
+    });
+    await h.manager.setWatchedTarget({ spaceId: "space-agent-1", tabId: aiTab.id, readOnly: true });
+
+    // Embedded DevTools tracks open state explicitly and re-attaches debugger if detached
+    expect(h.manager.setDevTools({ open: true, bounds: { x: 800, y: 500, width: 420, height: 240, visible: true } })).toBe(true);
+    expect(h.manager.isDevToolsOpen()).toBe(true);
+    expect(h.views[1]!.webContents.setDevToolsWebContents).toHaveBeenCalled();
+    h.views[1]!.simulateDetach();
+    expect(h.manager.setDevTools({ open: false })).toBe(true);
+    expect(h.manager.isDevToolsOpen()).toBe(false);
+    await h.manager.sendCdp(aiTab.id, "Runtime.evaluate", { expression: "1+1" });
+    expect(h.views[1]!.webContents.debugger.isAttached()).toBe(true);
+  });
+
+  it("handles overlay freeze/restore with monotonic seq race protection and cleans only plugin resources on stopAll", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    const frozen = await h.manager.freezeForOverlay(10);
+    expect(frozen.ok).toBe(true);
+    expect(frozen.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(h.views[0]!.isVisible()).toBe(false);
+
+    // Stale restore ignored
+    expect(h.manager.restoreFromOverlay(9)).toBe(false);
+    expect(h.views[0]!.isVisible()).toBe(false);
+
+    // Valid restore makes view visible again
+    expect(h.manager.restoreFromOverlay(11)).toBe(true);
+    expect(h.views[0]!.isVisible()).toBe(true);
+
+    // Login window opens without restarting browser
+    await h.manager.openLoginWindow("https://github.com/login");
+    expect(h.loginWindows).toHaveLength(1);
+    expect(h.manager.isRunning()).toBe(true);
+
+    await h.manager.stopAll();
+    expect(h.manager.isRunning()).toBe(false);
+    expect(h.mainWindow.isDestroyed()).toBe(false);
+    expect(h.hostWindows[0]!.isDestroyed()).toBe(true);
+    expect(h.loginWindows[0]!.isDestroyed()).toBe(true);
+    expect(h.sessions.get(h.manager.profileDir)!.flushStore).toHaveBeenCalled();
+
+    // Clean re-enable works
+    await h.manager.launch();
+    expect(h.manager.isRunning()).toBe(true);
+  });
+
+  it("authenticates loopback bridge requests and streams SSE events", async () => {
+    const h = createHarness();
+    const bridge = new ElectronBrowserBridgeServer(h.manager);
+    const info = await bridge.start();
+    try {
+      const unauth = await fetch(`${info.url}/bridge/health`);
+      expect(unauth.status).toBe(401);
+
+      const badToken = await fetch(`${info.url}/bridge/health`, {
+        headers: { Authorization: "Bearer wrong-token" },
+      });
+      expect(badToken.status).toBe(401);
+
+      const health = await fetch(`${info.url}/bridge/health`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      expect(health.status).toBe(200);
+      const healthJson = (await health.json()) as { ok: boolean; bridgeId: string };
+      expect(healthJson.ok).toBe(true);
+      expect(healthJson.bridgeId).toBe(info.bridgeId);
+
+      const rpcRes = await fetch(`${info.url}/bridge/rpc`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${info.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "launch", payload: {} }),
+      });
+      expect(rpcRes.status).toBe(200);
+      const rpcJson = (await rpcRes.json()) as { ok: boolean; data: { instanceId: string } };
+      expect(rpcJson.ok).toBe(true);
+      expect(rpcJson.data.instanceId).toMatch(/^electron-/);
+    } finally {
+      await bridge.stop();
+    }
+  });
+});

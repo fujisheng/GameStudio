@@ -46,6 +46,13 @@ export function shouldHideInsteadOfClose(isExiting: boolean): boolean {
   return !isExiting;
 }
 
+export interface WindowLifecycleHooks {
+  onWindowHide?: () => void;
+  onWindowShow?: () => void;
+  onWindowMinimize?: () => void;
+  onWindowRestore?: () => void;
+}
+
 export class WindowController {
   private mainWindow: BaseWindow | null = null;
   private uiView: WebContentsView | null = null;
@@ -53,6 +60,7 @@ export class WindowController {
   private readonly unitySurface: UnityNativeSurfaceController;
   private readonly preloadPath: string;
   private readonly startHidden: boolean;
+  private lifecycleHooks: WindowLifecycleHooks = {};
 
   constructor(opts: {
     unitySurface: UnityNativeSurfaceController;
@@ -62,6 +70,10 @@ export class WindowController {
     this.unitySurface = opts.unitySurface;
     this.preloadPath = opts.preloadPath ?? path.join(__dirname, "preload.cjs");
     this.startHidden = Boolean(opts.startHidden);
+  }
+
+  setLifecycleHooks(hooks: WindowLifecycleHooks): void {
+    this.lifecycleHooks = hooks;
   }
 
   getMainWindow(): BaseWindow | null {
@@ -128,8 +140,25 @@ export class WindowController {
     if (process.platform !== "darwin") {
       win.on("minimize", () => {
         this.unitySurface.detach();
+        this.lifecycleHooks.onWindowMinimize?.();
+      });
+    } else {
+      win.on("minimize", () => {
+        this.lifecycleHooks.onWindowMinimize?.();
       });
     }
+
+    win.on("restore", () => {
+      this.lifecycleHooks.onWindowRestore?.();
+    });
+
+    win.on("hide", () => {
+      this.lifecycleHooks.onWindowHide?.();
+    });
+
+    win.on("show", () => {
+      this.lifecycleHooks.onWindowShow?.();
+    });
 
     win.on("close", (ev) => {
       this.unitySurface.detach();

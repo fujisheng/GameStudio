@@ -20,11 +20,18 @@ const ALLOWED_COMMANDS = new Set([
   "unity_native_surface_attach",
   "unity_native_surface_update_rect",
   "unity_native_surface_detach",
+  "ego_browser_get_bridge_info",
+  "ego_browser_set_slot_bounds",
+  "ego_browser_freeze_for_overlay",
+  "ego_browser_restore_from_overlay",
+  "ego_browser_set_devtools",
+  "ego_browser_direct_action",
 ]);
 
 const ALLOWED_EVENTS = new Set([
   "desktop-update-progress",
   "local-server-recovered",
+  "ego-browser-event",
 ]);
 
 contextBridge.exposeInMainWorld("gsDesktop", {

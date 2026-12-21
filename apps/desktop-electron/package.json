@@ -14,7 +14,8 @@
     "dev": "node scripts/run-dev.mjs",
     "stage:server": "node ../../scripts/stage-desktop-server.mjs --output resources/server-runtime",
     "package:mac": "node scripts/package-mac.mjs",
-    "verify:real": "node scripts/verify-electron-real.mjs"
+    "verify:real": "node scripts/verify-electron-real.mjs",
+    "verify:phase2-real": "node scripts/verify-phase2-browser-real.mjs"
   },
   "dependencies": {},
   "devDependencies": {

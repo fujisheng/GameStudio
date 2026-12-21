@@ -7,6 +7,8 @@ import {
   ipcMain,
   protocol,
 } from "electron";
+import { ElectronBrowserBridgeServer } from "./browser-bridge-server.js";
+import { ElectronBrowserManager } from "./browser-manager.js";
 import { IPC_INVOKE_CHANNEL } from "./contracts.js";
 import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
 import {
@@ -129,6 +131,37 @@ async function bootstrap(): Promise<void> {
     preloadPath: path.join(__dirname, "preload.cjs"),
     startHidden,
   });
+  const browserManager = new ElectronBrowserManager({
+    userDataDir: USER_DATA_DIR,
+    host: {
+      getMainWindow: () =>
+        windowController.getMainWindow() as unknown as ReturnType<
+          ConstructorParameters<typeof ElectronBrowserManager>[0]["host"]["getMainWindow"]
+        >,
+      getNativeWindowHandle: () => windowController.getNativeWindowHandle(),
+      bringUnitySurfaceToFront: (nativeHandle) =>
+        unitySurface.bringToFront(nativeHandle),
+      onUiEvent: (event) => {
+        windowController.emitEvent("ego-browser-event", event);
+      },
+    },
+  });
+  const browserBridgeServer = new ElectronBrowserBridgeServer(browserManager);
+  windowController.setLifecycleHooks({
+    onWindowHide: () => browserManager.setWindowHidden(true),
+    onWindowShow: () => browserManager.setWindowHidden(false),
+    onWindowMinimize: () => browserManager.setWindowHidden(true),
+    onWindowRestore: () => browserManager.setWindowHidden(false),
+  });
+  const bridgeInfo = await browserBridgeServer.start();
+  const bridgeInfoFile = process.env.GAMESTUDIO_ELECTRON_BRIDGE_INFO_FILE?.trim();
+  if (bridgeInfoFile) {
+    fs.mkdirSync(path.dirname(bridgeInfoFile), { recursive: true });
+    fs.writeFileSync(bridgeInfoFile, JSON.stringify(bridgeInfo, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+  }
 
   let instanceGuard: DesktopInstanceGuard | null = null;
   const releaseLock = async () => {
@@ -255,6 +288,13 @@ async function bootstrap(): Promise<void> {
     unityUpdateRect: (rect) =>
       unitySurface.updateRect(rect, windowController.getNativeWindowHandle()),
     unityDetach: () => unitySurface.detach(),
+    egoBrowserGetBridgeInfo: () => browserBridgeServer.getBridgeInfo(),
+    egoBrowserSetSlotBounds: (bounds) => browserManager.setSlotBounds(bounds),
+    egoBrowserFreezeForOverlay: (seq) => browserManager.freezeForOverlay(seq),
+    egoBrowserRestoreFromOverlay: (seq, bounds) =>
+      browserManager.restoreFromOverlay(seq, bounds),
+    egoBrowserSetDevTools: (args) => browserManager.setDevTools(args),
+    egoBrowserDirectAction: (args) => browserManager.directAction(args),
   });
 
   ipcMain.handle(IPC_INVOKE_CHANNEL, (_event, command: unknown, args?: unknown) => {
@@ -307,6 +347,7 @@ async function bootstrap(): Promise<void> {
     serverManager.stopWatchdog();
     unitySurface.detach();
     trayController.destroy();
+    void browserManager.stopAll().finally(() => browserBridgeServer.stop());
     void windowController.flushCookies();
     void releaseLock();
   });

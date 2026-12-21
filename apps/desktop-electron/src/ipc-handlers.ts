@@ -3,6 +3,11 @@ import {
   type AttachNativeSurfaceParams,
   type DesktopRuntimeInfo,
   type DesktopUpdateCheckResult,
+  type ElectronBrowserBridgeInfo,
+  type ElectronBrowserDevToolsArgs,
+  type ElectronBrowserDirectActionArgs,
+  type ElectronBrowserFreezeResult,
+  type ElectronBrowserSlotBounds,
   type NativeSurfaceAttachResult,
   type NativeSurfaceCapabilities,
   type NativeSurfaceRect,
@@ -28,6 +33,17 @@ export interface DesktopCommandHandlers {
   unityAttach: (params: AttachNativeSurfaceParams) => NativeSurfaceAttachResult;
   unityUpdateRect: (rect: NativeSurfaceRect) => boolean;
   unityDetach: () => boolean;
+  egoBrowserGetBridgeInfo?: () => ElectronBrowserBridgeInfo | null;
+  egoBrowserSetSlotBounds?: (bounds: ElectronBrowserSlotBounds) => boolean;
+  egoBrowserFreezeForOverlay?: (seq: number) => Promise<ElectronBrowserFreezeResult>;
+  egoBrowserRestoreFromOverlay?: (
+    seq: number,
+    bounds?: ElectronBrowserSlotBounds,
+  ) => boolean;
+  egoBrowserSetDevTools?: (args: ElectronBrowserDevToolsArgs) => boolean;
+  egoBrowserDirectAction?: (
+    args: ElectronBrowserDirectActionArgs,
+  ) => Promise<{ ok: boolean }>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -133,6 +149,73 @@ export function createDesktopCommandDispatcher(
 
       case "unity_native_surface_detach":
         return handlers.unityDetach();
+
+      case "ego_browser_get_bridge_info":
+        return handlers.egoBrowserGetBridgeInfo ? handlers.egoBrowserGetBridgeInfo() : null;
+
+      case "ego_browser_set_slot_bounds": {
+        const bounds =
+          args.bounds && typeof args.bounds === "object"
+            ? (args.bounds as ElectronBrowserSlotBounds)
+            : (rawArgs as ElectronBrowserSlotBounds);
+        if (!bounds || typeof bounds.x !== "number" || typeof bounds.y !== "number") {
+          throw new Error("ego_browser_set_slot_bounds requires valid bounds");
+        }
+        return handlers.egoBrowserSetSlotBounds
+          ? handlers.egoBrowserSetSlotBounds(bounds)
+          : false;
+      }
+
+      case "ego_browser_freeze_for_overlay": {
+        const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
+        return handlers.egoBrowserFreezeForOverlay
+          ? handlers.egoBrowserFreezeForOverlay(seq)
+          : { ok: false, dataUrl: null, width: 0, height: 0, seq };
+      }
+
+      case "ego_browser_restore_from_overlay": {
+        const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
+        const bounds =
+          args.bounds && typeof args.bounds === "object"
+            ? (args.bounds as ElectronBrowserSlotBounds)
+            : undefined;
+        return handlers.egoBrowserRestoreFromOverlay
+          ? handlers.egoBrowserRestoreFromOverlay(seq, bounds)
+          : false;
+      }
+
+      case "ego_browser_set_devtools": {
+        const dtArgs: ElectronBrowserDevToolsArgs = {
+          open: Boolean(args.open),
+          ...(args.bounds && typeof args.bounds === "object"
+            ? { bounds: args.bounds as ElectronBrowserSlotBounds }
+            : {}),
+        };
+        return handlers.egoBrowserSetDevTools
+          ? handlers.egoBrowserSetDevTools(dtArgs)
+          : false;
+      }
+
+      case "ego_browser_direct_action": {
+        const actionRaw = String(args.action ?? "");
+        if (
+          actionRaw !== "stop" &&
+          actionRaw !== "focus" &&
+          actionRaw !== "inspect_element" &&
+          actionRaw !== "set_zoom"
+        ) {
+          throw new Error(`Invalid ego_browser_direct_action: ${actionRaw}`);
+        }
+        const actionArgs: ElectronBrowserDirectActionArgs = {
+          action: actionRaw,
+          ...(typeof args.x === "number" ? { x: args.x } : {}),
+          ...(typeof args.y === "number" ? { y: args.y } : {}),
+          ...(typeof args.zoomFactor === "number" ? { zoomFactor: args.zoomFactor } : {}),
+        };
+        return handlers.egoBrowserDirectAction
+          ? handlers.egoBrowserDirectAction(actionArgs)
+          : { ok: false };
+      }
 
       default:
         throw new Error(`Unhandled desktop command: ${command}`);
