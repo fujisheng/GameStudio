@@ -10,7 +10,7 @@
 用一次自然语言指令调度多角色 AI 并行推进，在隔离分支、确定性门禁与全端自动热更的守护下，安静把想法变成可玩的游戏。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-v0.4.20-111827?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-v0.5.0-111827?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web-2563EB?style=flat-square" />
   <img alt="Runtime" src="https://img.shields.io/badge/Multi--CLI-ACP%20%2B%20MCP-059669?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/badge/Release-Auto%20Build%20%26%20Hot--Update-7C3AED?style=flat-square" />
@@ -81,12 +81,14 @@ flowchart LR
 - **八类任务报告分型与内联划词批注/引用**：针对功能架构、缺陷修复、界面交互、美术视听、玩法策划、调研评估、QA 验收与发布运维提供专属版式渲染；支持在任务报告、Wiki 文档与会话流中进行卡片右键引用或划词内联批注锚定，并一键忠实编译直达总控拆单执行。
 - **任务前置依赖调度与快照锁集屏障**：支持多工单前置依赖（`dependsOn`）编排、快照锁集屏障阻塞校验与异常决策卡审批放行，防止未就绪前置任务串联导致的主干污染。
 - **极简输入与统一返回导航**：收口精简 `Composer` 附件与模式控制区、优化会话流与产物列表展开体验，并引入 `BackOverlayRegistry` 统一管理全端返回栈与面包屑导航。
-- **多 CLI 订阅额度无感容灾、分层推理档位与热切换**：支持自发现本地订阅制 CLI（如 `opencode acp`、`agy acp`），设置中心按 CLI / 模型 / 推理档位（`model_effort`）清晰分层配置并持久化；单模型额度受限时按冷却池自动切换同等级备选模型，并支持运行中无缝切换总控模型与任务目标保真（Mandate Fidelity）原文透传。
+- **Electron 桌面壳迁移（原生直渲与 Minisign 热更）**：采用 Electron 桌面主壳，内置原生直渲浏览器视图、不受后台节流限制的 AI 后台 Space、N-API Unity 零拷贝预览表面（macOS IOSurface / Windows DXGI）以及兼容 Ed25519 验签的纯 Node Minisign 自动更新器（保留旧版 Tauri 源码作回滚参考）。
+- **能力 / 档位 / 活动模型调度与容灾热切换**：支持自发现本地订阅制 CLI（如 `opencode acp`、`agy acp`），设置中心按能力 / 档位 / 活动维度（含 Phase 4 生图能力 Provider 与视觉附件路由，已移除旧版「岗位」措辞）及 CLI / 模型 / 推理档位（`model_effort`）分层配置并自动保存；单模型额度受限时按冷却池自动切换同等级备选模型，并支持运行中无缝切换总控模型与任务目标保真（Mandate Fidelity）原文透传。
 - **全链路零回退性能优化**：涵盖 SQLite WAL/索引调优与队列语句缓存（Migration 032）、RBAC/WS 广播鉴权剪枝、非阻塞异步门禁与 Worktree 准备钩子、流存储 SQL LIMIT 下推与 ACP 游标流解析、知识库/任务报告 Diff 缓存与 N+1 消除，以及前端 WS 感知轮询退避、局部 1s 耗时时钟、O(N) 批注索引与 Vite 18-chunk 按需分包（首包主入口缩减约 40%）。
 - **Unity 静默后台实时预览与高分设备遮罩**：默认自动拉起 Unity Play 预览并支持后台静默托管 Editor（`-batchmode` + 模式 3 隐身），支持打包模式切换、原生零拷贝表面宿主（macOS IOSurface / Windows DXGI）与硬件 H.264 串流（WebCodecs/MSE + Relay GSRB v2），以及高分辨率分组设备预设与刘海/安全区叠加层。
-- **Orca 风格极简界面与 32 套实时预览主题**：采用 Geist 字体、Lucide 图标引擎、克制三栏卡片壳与扁平边框/分割线，内置 32 套 Orca 灵感主题预设与实时预览下拉选择器。
+- **Orca 风格极简界面、32 套主题与跨平台字体目录**：采用 Geist 字体、Lucide 图标引擎、克制三栏卡片壳与扁平边框/分割线，内置 32 套实时预览主题预设、系统/移动端平台字体目录与自动保存设置体验。
 - **可扩展多标签右侧停靠栏与引用路由解耦**：右侧停靠栏升级为可扩展自适应多标签容器（统一承载 Worker 会话、任务报告、Diff、Trace、DAG、插件、浏览器与图片查看器），并彻底解耦列表选中态与右侧内容引用。
 - **内置浏览器插件（`gs.browser`）**：独立完整 Chromium 运行时（Electron 原生直渲 / Chrome for Testing 双模），极简 `36px` 单行工具栏 + Portal 溢出菜单，支持用户空间延迟挂载 CDP（防反自动化拦截）、智能标签与递归 OAuth 弹窗、HTTP Basic/Digest/Proxy 认证弹窗、Electron 主进程加密密码库（`safeStorage` + AES-256-GCM + Touch ID 查看保护 + 用户空间隔离 Preload 保存/填充）、Chrome/Edge/Arc 同内核本地数据导入（含 CSV/HTML 兜底）、AI 空间共享登录态开关、`storageState` 导入导出、隔离的 AI 后台 Space / 只读监看 / 人工接管（handoff），并通过零 MCP 税的 `gs-browser` CLI（`gs-browser run` / `gs-browser skill` + `/agent/browser/rpc`）仅向 `worker`/`integrator` 提供受控脚本化自动化（严禁注入总控与无 Shell 的 `explorer` 角色）。
+- **移动端 Capacitor 架构适配与原生修复**：适配移动端平台字体目录、焦点与弹层交互、桌面专属能力与 `gs.browser` 门控，启用 Android 15 edge-to-edge 并接入 iOS `LanDiscoveryPlugin`，同时将 OTA 最低原生壳 / 服务端 API 版本门禁动态对齐发版版本（Migrations 036/037）。
 - **内置游戏研发能力包（Capability Packs v2）**：开箱附带 GDD 规格、数值/经济/抽卡/心流仿真、2D 切图、3D glTF/Blender、Unity Bridge 与 L0–L4 独立盲审工具链。
 - **工作区一键接入与多语种输出**：新建或接入项目支持本地目录浏览与三层产物隔离（`.gamestudio/` 中间态 + 正式目录固化），全局可配置 Worker 输出语言。
 - **自有可控，零第三方穿透**：局域网通过 UDP / mDNS 自动发现配对；离开办公室时通过轻量自建中转 `@gamestudio/relay`（出站 WSS 隧道 + 双层鉴权）用手机安全直连本地工作室。
@@ -132,9 +134,9 @@ flowchart LR
 
 | 平台 | 架构 / 变体 | 自动化产出物 | 热更新通道 |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64` / `aarch64`) | `GameStudio_<ver>_aarch64.dmg`<br/>`GameStudio_<ver>_aarch64.app.tar.gz` + `.sig` | Tauri v2 Updater（`darwin-aarch64` · Minisign Ed25519 验签，重启不断开后台服务） |
-| **macOS** | Intel (`x64` / `x86_64`) | `GameStudio_<ver>_x64.dmg`<br/>`GameStudio_<ver>_x64.app.tar.gz` + `.sig` | Tauri v2 Updater（`darwin-x86_64` · Minisign Ed25519 验签） |
-| **Windows** | 64 位 (`x64` / `x86_64`) | `GameStudio_<ver>_x64-setup.exe` + `.sig` | Tauri v2 Updater（`windows-x86_64` · NSIS 安装器 + Minisign 验签） |
+| **macOS** | Apple Silicon (`arm64` / `aarch64`) | `GameStudio_<ver>_aarch64.dmg`<br/>`GameStudio_<ver>_aarch64.app.tar.gz` + `.sig` | Electron Minisign Updater（`darwin-aarch64` · Ed25519 验签，重启不断开后台服务） |
+| **macOS** | Intel (`x64` / `x86_64`) | `GameStudio_<ver>_x64.dmg`<br/>`GameStudio_<ver>_x64.app.tar.gz` + `.sig` | Electron Minisign Updater（`darwin-x86_64` · Ed25519 验签，重启不断开后台服务） |
+| **Windows** | 64 位 (`x64` / `x86_64`) | `GameStudio_<ver>_x64-setup.exe` + `.sig` | Electron Minisign Updater（`windows-x86_64` · NSIS 安装器 + Ed25519 验签） |
 | **Android** | Universal（全架构直装）+ 分 ABI (`arm64-v8a` / `armeabi-v7a` / `x86_64`) + `play` 商店版 | `GameStudio-android-v<ver>-b<code>.apk`<br/>`GameStudio-android-v<ver>-b<code>-<abi>.apk`<br/>`GameStudio-android-play-v<ver>-b<code>.apk` | **L1 Web OTA**（2 秒静默热切 + 10 秒看门狗回滚）<br/>**L2 原生壳**（`FileProvider` 应用内校验 SHA-256 一键覆盖升级） |
 | **Web OTA** | 跨端前端资源包 | `gamestudio-web-<ver>-<buildId>.zip` | 同构签名清单 `mobile-manifest.json` + `latest.json` + `SHA256SUMS.txt` |
 
@@ -144,14 +146,14 @@ flowchart LR
   ```bash
   # 1. 一键递增并校验全仓库跨端版本号（根包 / Server / Web / Desktop / Android / iOS）
   node scripts/sync-versions.mjs --bump patch
-  git add -A && git commit -m "chore(release): bump to v0.4.20"
+  git add -A && git commit -m "chore(release): bump to v0.5.0"
 
   # 2. 推送版本 Tag，自动触发多平台打包与 GitHub Release 发布
-  git tag -a v0.4.20 -m "GameStudio v0.4.20"
-  git push origin main && git push origin v0.4.20
+  git tag -a v0.5.0 -m "GameStudio v0.5.0"
+  git push origin main && git push origin v0.5.0
   ```
 - **纯前端极速热更（`web-only` 快车道，仅 Linux Runner 约 2 分钟，零 macOS 配额消耗）**：
-  - 推送 `ota-*` Tag（如 `git tag ota-0.4.20-1 && git push origin ota-0.4.20-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
+  - 推送 `ota-*` Tag（如 `git tag ota-0.5.0-1 && git push origin ota-0.5.0-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
   - 流水线自动继承上一版 Release 的 `androidApk` 元数据并签发新版 `mobile-manifest.json`。
 - **主干 CI 质量守卫（`.github/workflows/ci.yml`）**：每次推送 `main` 或发起 PR 自动运行迁移唯一性校验、版本号一致性校验、全仓构建、TypeScript 类型检查与全量自动化测试。
 - **局域网手工发包（完全保留兼容）**：日常开发仍可随时运行 `npm run release:web`（5 秒 Web OTA 热更）或 `npm run release:lan -- --full`（本地全量出包至局域网槽位）。

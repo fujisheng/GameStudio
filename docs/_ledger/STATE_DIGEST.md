@@ -1,10 +1,11 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Unity 静默后台实时预览、Orca 风格 32 主题与可扩展多标签右侧停靠栏、独立内置浏览器插件（`gs.browser` + `gs-browser` CLI，零浏览器 MCP）以及多端自动发包热更（v0.4.20）与仓库/文档同步一致性。
-- **最新进展**: v0.4.20 (b26) 已完成跨端版本同步与全量基线验证（228 个测试文件 / 1286 个用例全绿、`build` / `typecheck` / `check-migrations` 全绿），涵盖 Unity Play 后台静默托管 Editor 与原生 IOSurface/DXGI 零拷贝实时预览 + 高分设备预设与安全区遮罩、Orca 风格界面重设计与 32 套实时预览主题、可扩展多标签右侧停靠栏与引用路由解耦，以及 `gs.browser` 内置浏览器插件全三期（Phase A 极简 `36px` 工具栏与 Migration 037 无损重命名、Phase B 零 MCP 的 `gs-browser` CLI + `/agent/browser/rpc`、Phase C 用户空间延迟挂载 CDP/递归 OAuth/HTTP Basic Auth、Electron 主进程 AES-256-GCM 加密密码库 + Touch ID 查看保护 + 隔离 Preload 保存/填充、Chrome/Edge/Arc 共享导入器 + CSV/HTML 兜底与 AI 会话共享开关）。
+- **当前主线目标**: 发布多端正式版 v0.5.0 (b27) —— 涵盖 Electron 桌面壳迁移（直渲浏览器 / AI 后台 Space / N-API Unity IOSurface/DXGI / Minisign 更新器）、32 套主题与平台字体自动保存设置、能力/档位/活动模型调度（含 Phase 4 生图能力并移除旧版「岗位」措辞）、`gs.browser` 极简 UI 与零 MCP 的 `gs-browser` CLI / Chrome·Edge·Arc 导入 / 加密密码库，以及移动端 Capacitor 适配与 Android 15 / iOS 修复。
+- **最新进展**: v0.5.0 (b27) 完成跨端版本号同步、OTA 最低版本门禁对齐（`minNativeVersion` / `minServerApiVersion` 默认动态跟随发版版本 `0.5.0`，匹配 Migrations 001..037 与原生修复）及全量基线验证（254 个测试文件 / 1428 个用例全绿、Tauri `cargo test --lib` 32/32、`build` / `typecheck` / `desktop:electron:build` / `check-migrations` / `verify:ui-real` 全绿）；Electron 桌面端正式替代旧 Tauri 发包主路径（旧 Tauri 源码与本地备份保留待制作人验收后处理），并完成移动端 Android 15 edge-to-edge 与 iOS `LanDiscoveryPlugin` 修复及 Windows/macOS CI 验证加固。
 
 ## 近期任务记录
+- [Release & Git Operations Engineer] 发布多端正式版 v0.5.0 (b27)：同步全仓版本与 OTA 门禁，通过 254/254 测试文件（1428 用例）与实机 UI 验收，汇总 Electron 桌面壳迁移、能力/档位/活动模型调度（Phase 1–4）、32 主题与字体自动保存设置、`gs.browser` 三期重构与移动端 Capacitor 适配及 Android 15/iOS 修复 (done, T1)
 - [Release & Git Operations Engineer] 完成 v0.4.20 (b26) 跨端版本同步与文档对齐（228/228 测试文件、1286/1286 用例全绿），汇总 Unity 实时预览、Orca 32 主题界面重设计、可扩展多标签右侧停靠栏与独立内置浏览器插件 Phase 1/2 发布 GitHub Release v0.4.20 并更新本地环境 (done, T1)
 - [Release & Performance Optimization Engineer] 合并分层 CLI/模型/推理档位（Migration 031）与全链路零回退性能优化（Migration 032），完成 198/198 测试文件与实机 UI 验收，发布 v0.4.18 (b24) 并同步本地服务 (done, T1)
 - [Settings & Model Effort Engineer] 优化设置中心模型选择界面：按 CLI / 模型名 / 推理档位分层展示并持久化（Migration 031），修正模型档位如实展示 (done, T2)
