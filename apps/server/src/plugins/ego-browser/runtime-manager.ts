@@ -542,6 +542,8 @@ export class ManagedChromiumRuntimeManager {
         // 旧版 chrome-headless-shell 清单视为未就绪，触发自动升级到完整版 Chrome for Testing
         const isFullChrome =
           raw.engine === "chrome" &&
+          typeof raw.executableRelPath === "string" &&
+          raw.executableRelPath.trim().length > 0 &&
           !raw.executableRelPath.includes("chrome-headless-shell");
         if (isFullChrome) {
           const candidate = assertPathInsideRoot(
@@ -876,6 +878,7 @@ export class ManagedChromiumRuntimeManager {
             JSON.stringify(manifest, null, 2),
             "utf8",
           );
+          this.cleanupSupersededRuntimeDirs(targetVersionDir);
 
           this.transientState = null;
           const finalInfo = this.inspect();
@@ -925,6 +928,32 @@ export class ManagedChromiumRuntimeManager {
 
   cancelProvision(): void {
     this.activeAbortController?.abort();
+  }
+
+  private cleanupSupersededRuntimeDirs(activeVersionDir: string): void {
+    const keepDirName = path.basename(activeVersionDir);
+    const manifestFileName = path.basename(this.manifestPath);
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.runtimeDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === keepDirName || entry.name === manifestFileName) {
+        continue;
+      }
+      if (!entry.isDirectory()) continue;
+      try {
+        const candidate = assertPathInsideRoot(
+          this.runtimeDir,
+          path.join(this.runtimeDir, entry.name),
+        );
+        fs.rmSync(candidate, { recursive: true, force: true });
+      } catch {
+        // 清理历史目录失败不阻断已成功安装的内核
+      }
+    }
   }
 
   /** 启动插件自有独立隔离浏览器子进程（支持 headless=new 后台无头 与 headed 可见登录窗口） */

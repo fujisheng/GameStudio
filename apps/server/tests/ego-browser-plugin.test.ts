@@ -665,6 +665,93 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(() => assertMcpCdpMethodAllowed("Storage.clearDataForOrigin", { origin: "https://example.com" })).not.toThrow();
   });
 
+  it("cleans up legacy chrome-headless-shell and superseded Chrome directories after successful upgrade", async () => {
+    const pluginDataDir = createTempDir("gs-runtime-cleanup-");
+    const goodZip = buildStoredZipBuffer([
+      {
+        name: "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        content: "#!/bin/sh\necho mock-chrome\n",
+      },
+    ]);
+    const manager = new ManagedChromiumRuntimeManager({
+      pluginDataDir,
+      platform: "darwin",
+      arch: "arm64",
+      fetchFn: async (url) => {
+        if (String(url).endsWith(".json")) {
+          return new Response(
+            JSON.stringify({
+              channels: {
+                Stable: {
+                  version: "159.0.8154.112",
+                  downloads: {
+                    chrome: [
+                      {
+                        platform: "mac-arm64",
+                        url: "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-mac-arm64.zip",
+                      },
+                    ],
+                  },
+                },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(new Uint8Array(goodZip), {
+          status: 200,
+          headers: { "Content-Length": String(goodZip.length) },
+        });
+      },
+      extractZipFn: async (_zipPath, destDir) => {
+        const binDir = path.join(
+          destDir,
+          "chrome-mac-arm64",
+          "Google Chrome for Testing.app",
+          "Contents",
+          "MacOS",
+        );
+        fs.mkdirSync(binDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(binDir, "Google Chrome for Testing"),
+          "#!/bin/sh\necho isolated-full-chrome\n",
+          { mode: 0o755 },
+        );
+      },
+    });
+
+    const legacyDir = path.join(manager.runtimeDir, "mac-arm64-159.0.8154.112");
+    const staleChromeDir = path.join(manager.runtimeDir, "chrome-mac-arm64-158.0.0.1");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.mkdirSync(staleChromeDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, "chrome-headless-shell"), "legacy", "utf8");
+    fs.writeFileSync(path.join(staleChromeDir, "placeholder"), "stale", "utf8");
+    fs.writeFileSync(
+      manager.manifestPath,
+      JSON.stringify({
+        version: "159.0.8154.112",
+        platform: "mac-arm64",
+        channel: "Stable",
+        source: "official",
+        executableRelPath: "mac-arm64-159.0.8154.112/chrome-headless-shell",
+        installedAt: 1797745178220,
+      }),
+      "utf8",
+    );
+
+    const before = manager.inspect();
+    expect(before.ready).toBe(false);
+    expect(before.status).toBe("not_installed");
+
+    const provisioned = await manager.provision({ mirror: "npmmirror" });
+    expect(provisioned.ready).toBe(true);
+    expect(provisioned.engine).toBe("chrome");
+    expect(fs.existsSync(path.join(manager.runtimeDir, "chrome-mac-arm64-159.0.8154.112"))).toBe(true);
+    expect(fs.existsSync(manager.manifestPath)).toBe(true);
+    expect(fs.existsSync(legacyDir)).toBe(false);
+    expect(fs.existsSync(staleChromeDir)).toBe(false);
+  });
+
   it("defaults to installed+enabled local plugin, auto-launches, switches login window mode, supports storageState roundtrip, blocks destructive MCP CDP & gates on toggle off", async () => {
     const mockCdp = await startMockCdpServer();
     let launchCalls = 0;
