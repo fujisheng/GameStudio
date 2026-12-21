@@ -43,7 +43,7 @@ function makeBrowserPluginRecord(
       "embedded_browser",
       "managed_isolated_runtime",
       "cdp_screencast",
-      "mcp_browser_tools",
+      "cli_browser_tools",
       "dom_snapshot",
     ],
     tags: ["内置浏览器", "独立内核", "CDP", "AI 空间"],
@@ -70,7 +70,6 @@ function makeBrowserPluginRecord(
       },
       previewToolbarAction: true,
       wsChannels: ["stream"],
-      mcpServerName: "gs-browser",
       managedRuntime: true,
     },
     settingsSchema: [
@@ -105,8 +104,14 @@ function makeBrowserPluginRecord(
         defaultValue: "about:blank",
       },
       {
-        key: "autoMountWorkerMcp",
-        label: "自动为 AI Worker 提供浏览器工具",
+        key: "autoInjectWorkerCli",
+        label: "自动为 AI Worker 注入 gs-browser CLI",
+        type: "boolean",
+        defaultValue: true,
+      },
+      {
+        key: "shareUserSessionByDefault",
+        label: "AI 空间默认共享用户登录态",
         type: "boolean",
         defaultValue: true,
       },
@@ -131,7 +136,8 @@ function makeBrowserPluginRecord(
     config: {
       runtimeMirror: "auto",
       autoProvisionOnLaunch: true,
-      autoMountWorkerMcp: true,
+      autoInjectWorkerCli: true,
+      shareUserSessionByDefault: true,
     },
     installedAt: null,
     updatedAt: 1,
@@ -181,17 +187,12 @@ function makeStatus(
     screencastActive: false,
     connectedClients: 0,
     consoleCount: 0,
-    mcp: {
+    cli: {
       enabled: true,
-      autoMountWorkerMcp: true,
-      serverName: "gs-browser",
-      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
-      toolCount: 16,
-      tools: [
-        { name: "browser_status", description: "status" },
-        { name: "browser_navigate", description: "navigate" },
-        { name: "browser_snapshot", description: "snapshot" },
-      ],
+      autoInjectWorkerCli: true,
+      commandName: "gs-browser",
+      agentEndpointPath: "/agent/browser/rpc",
+      shareUserSessionByDefault: true,
     },
     ...overrides,
   };

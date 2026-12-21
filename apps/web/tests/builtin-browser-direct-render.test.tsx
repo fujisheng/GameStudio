@@ -96,13 +96,12 @@ function makeDirectStatus(
     screencastActive: false,
     connectedClients: 1,
     consoleCount: 0,
-    mcp: {
+    cli: {
       enabled: true,
-      autoMountWorkerMcp: true,
-      serverName: "gs-browser",
-      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
-      toolCount: 16,
-      tools: [],
+      autoInjectWorkerCli: true,
+      commandName: "gs-browser",
+      agentEndpointPath: "/agent/browser/rpc",
+      shareUserSessionByDefault: true,
     },
     ...overrides,
   };

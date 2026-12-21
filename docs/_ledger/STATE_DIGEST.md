@@ -1,7 +1,7 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Unity 静默后台实时预览、Orca 风格 32 主题与可扩展多标签右侧停靠栏、独立内置浏览器插件（Spaces/Handoff/run_steps）以及多端自动发包热更（v0.4.20）与仓库/文档同步一致性。
+- **当前主线目标**: 持续推进 Unity 静默后台实时预览、Orca 风格 32 主题与可扩展多标签右侧停靠栏、独立内置浏览器插件（`gs.browser` + `gs-browser` CLI，零浏览器 MCP）以及多端自动发包热更（v0.4.20）与仓库/文档同步一致性。
 - **最新进展**: v0.4.20 (b26) 已完成跨端版本同步与全量基线验证（228 个测试文件 / 1286 个用例全绿、`build` / `typecheck` / `check-migrations` 全绿），涵盖 Unity Play 后台静默托管 Editor 与原生 IOSurface/DXGI 零拷贝实时预览 + 高分设备预设与安全区遮罩、Orca 风格界面重设计与 32 套实时预览主题、可扩展多标签右侧停靠栏与引用路由解耦，以及 `gs.browser` 内置浏览器插件（独立完整 Chrome for Testing / Electron 原生直渲、极简 `36px` 工具栏与 Portal 溢出菜单、Migration 037 无损重命名迁移、AI 后台 Space / 只读监看 / handoff / `run_steps`），同步推送至 GitHub 并发布 v0.4.20。
 
 ## 近期任务记录

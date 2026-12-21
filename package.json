@@ -14,6 +14,7 @@
     "desktop:electron:install": "npm run ensure:electron -w @gamestudio/desktop-electron",
     "desktop:electron:package:mac": "npm run package:mac -w @gamestudio/desktop-electron",
     "desktop:electron:package:win": "npm run package:win -w @gamestudio/desktop-electron",
+    "gs-browser": "node packages/browser-cli/dist/cli.js",
     "gs-cap": "node scripts/capabilities/gs-cap.mjs",
     "release:keys": "node scripts/init-release-keys.mjs",
     "release:lan": "node scripts/release-lan.mjs",

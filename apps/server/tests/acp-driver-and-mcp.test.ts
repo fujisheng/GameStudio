@@ -26,7 +26,9 @@ import { MergeQueueService } from "../src/scheduling/merge-queue-service.js";
 import { WorkerActivityTracker } from "../src/scheduling/worker-activity-tracker.js";
 import {
   COORDINATOR_SANDBOX_POLICY,
+  EXPLORER_SANDBOX_POLICY,
   GLOBAL_COORDINATOR_SANDBOX_POLICY,
+  INTEGRATOR_SANDBOX_POLICY,
   WORKER_SANDBOX_POLICY,
   resolveMcpServerName,
 } from "../src/scheduling/runtime-driver.js";
@@ -1549,5 +1551,168 @@ process.stdin.on("data", (chunk) => {
     const persistedTicket = engine.getTicket(artTicketId);
     expect(persistedTicket?.latestReport?.taskReport?.reportType).toBe("art_asset");
     expect(persistedTicket?.latestReport?.taskReport?.typedData?.artAudio?.assetSpecs[0]?.name).toBe("BossSlashVFX");
+  });
+
+  it("injects gs-browser CLI env/PATH/prompt hint strictly for worker and integrator, revokes on close, and strips from coordinator/global_coordinator/explorer", async () => {
+    expect(EXPLORER_SANDBOX_POLICY.allowShell).toBe(false);
+    const fakeBinDir = path.join(tmpRoot, "fake-browser-bin");
+    fs.mkdirSync(fakeBinDir, { recursive: true });
+    gateway.registerAgentCliProvider({
+      pluginId: "gs.browser",
+      routeName: "browser",
+      commandName: "gs-browser",
+      allowedRoles: new Set(["worker", "integrator"]),
+      isPluginActive: () => true,
+      isEnabled: () => true,
+      handleAgentRpc: async () => ({ ok: true, data: {} }),
+      getPromptHint: () => "### 内置浏览器 CLI（gs-browser）\n- 使用 gs-browser run 执行网页操作。",
+      resolveBinDir: () => fakeBinDir,
+      buildEnv: ({ endpoint, socketPath, token }) => ({
+        GS_BROWSER_ENDPOINT: endpoint,
+        GS_BROWSER_TOKEN: token,
+        ...(socketPath ? { GS_BROWSER_SOCKET: socketPath } : {}),
+      }),
+    });
+
+    const probeBin = path.join(tmpRoot, "probe-acp-env.mjs");
+    fs.writeFileSync(
+      probeBin,
+      `
+let buf = "";
+function send(o) { process.stdout.write(JSON.stringify(o) + "\\n"); }
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString();
+  for (;;) {
+    const idx = buf.indexOf("\\n");
+    if (idx === -1) break;
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
+    } else if (msg.method === "session/new") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "probe-sess-" + Math.random().toString(36).slice(2, 6), configOptions: [] } });
+    } else if (msg.method === "session/prompt") {
+      const promptText = msg.params.prompt?.[0]?.text || "";
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: msg.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: JSON.stringify({
+                endpoint: process.env.GS_BROWSER_ENDPOINT || null,
+                token: process.env.GS_BROWSER_TOKEN || null,
+                hasBinInPath: (process.env.PATH || "").split(${JSON.stringify(path.delimiter)}).includes(${JSON.stringify(fakeBinDir)}),
+                hasHint: promptText.includes("gs-browser run"),
+              }),
+            },
+          },
+        },
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    } else if (msg.method === "session/close") {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  }
+});
+`,
+      { mode: 0o644 },
+    );
+
+    const prevEndpoint = process.env.GS_BROWSER_ENDPOINT;
+    const prevToken = process.env.GS_BROWSER_TOKEN;
+    process.env.GS_BROWSER_ENDPOINT = "http://127.0.0.1:9999/should-strip";
+    process.env.GS_BROWSER_TOKEN = "host-secret-should-strip";
+    try {
+      const reg = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+      reg.registerProvider({
+        id: "probe-env",
+        displayName: "Probe Env",
+        command: process.execPath,
+        args: [probeBin],
+        preferredMcpTransport: "http",
+      });
+      const driver = new AcpRuntimeDriver({
+        dataDir: path.join(tmpRoot, "data"),
+        registry: reg,
+        mcpGateway: gateway,
+      });
+
+      const runRole = async (role: "worker" | "integrator" | "explorer" | "coordinator" | "global_coordinator") => {
+        const chunks: string[] = [];
+        const policy =
+          role === "worker"
+            ? { ...WORKER_SANDBOX_POLICY, allowedWorkspaceRoot: tmpRoot }
+            : role === "integrator"
+              ? { ...INTEGRATOR_SANDBOX_POLICY, allowedWorkspaceRoot: tmpRoot }
+              : role === "explorer"
+                ? { ...EXPLORER_SANDBOX_POLICY, allowedWorkspaceRoot: tmpRoot }
+                : role === "global_coordinator"
+                  ? GLOBAL_COORDINATOR_SANDBOX_POLICY
+                  : COORDINATOR_SANDBOX_POLICY;
+        const handle = await driver.startSession({
+          projectId,
+          role,
+          providerId: "probe-env",
+          cwd: tmpRoot,
+          initialPrompt: "BASE_PROMPT",
+          sandboxPolicy: policy,
+          onUpdate: (ev) => {
+            if (ev.text) chunks.push(ev.text);
+          },
+        });
+        await handle.resultPromise;
+        const payload = JSON.parse(chunks.join("")) as {
+          endpoint: string | null;
+          token: string | null;
+          hasBinInPath: boolean;
+          hasHint: boolean;
+        };
+        await driver.stopSession(handle.sessionId);
+        return payload;
+      };
+
+      const workerEnv = await runRole("worker");
+      expect(workerEnv.endpoint).toBe(gateway.getAgentCliEndpoint("browser"));
+      expect(workerEnv.token).toBeTruthy();
+      expect(workerEnv.hasBinInPath).toBe(true);
+      expect(workerEnv.hasHint).toBe(true);
+      // After session close, worker token must be revoked (401)
+      const revokedProbe = await fetch(gateway.getAgentCliEndpoint("browser"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${workerEnv.token}`,
+        },
+        body: JSON.stringify({ op: "status" }),
+      });
+      expect(revokedProbe.status).toBe(401);
+
+      const integratorEnv = await runRole("integrator");
+      expect(integratorEnv.endpoint).toBe(gateway.getAgentCliEndpoint("browser"));
+      expect(integratorEnv.token).toBeTruthy();
+      expect(integratorEnv.hasBinInPath).toBe(true);
+      expect(integratorEnv.hasHint).toBe(true);
+
+      for (const blockedRole of ["explorer", "coordinator", "global_coordinator"] as const) {
+        const deniedEnv = await runRole(blockedRole);
+        expect(deniedEnv.endpoint).toBeNull();
+        expect(deniedEnv.token).toBeNull();
+        expect(deniedEnv.hasBinInPath).toBe(false);
+        expect(deniedEnv.hasHint).toBe(false);
+      }
+
+      await driver.close();
+    } finally {
+      if (prevEndpoint === undefined) delete process.env.GS_BROWSER_ENDPOINT;
+      else process.env.GS_BROWSER_ENDPOINT = prevEndpoint;
+      if (prevToken === undefined) delete process.env.GS_BROWSER_TOKEN;
+      else process.env.GS_BROWSER_TOKEN = prevToken;
+    }
   });
 });

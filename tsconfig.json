@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/protocol" },
     { "path": "packages/studio-mcp" },
+    { "path": "packages/browser-cli" },
     { "path": "apps/server" },
     { "path": "apps/runner" },
     { "path": "apps/relay" },

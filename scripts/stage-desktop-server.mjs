@@ -182,6 +182,8 @@ export function stageDesktopServerRuntime(options = {}) {
     path.join(repoRoot, "apps/web/dist/index.html"),
     path.join(repoRoot, "packages/protocol/dist/index.js"),
     path.join(repoRoot, "packages/protocol/package.json"),
+    path.join(repoRoot, "packages/browser-cli/dist/cli.js"),
+    path.join(repoRoot, "packages/browser-cli/package.json"),
   ];
   for (const required of requiredFiles) {
     if (!fs.existsSync(required)) {
@@ -273,6 +275,54 @@ export function stageDesktopServerRuntime(options = {}) {
     });
   }
 
+  // 5b. Copy @gamestudio/browser-cli (gs-browser) and materialize executable wrappers in bin/
+  const destBrowserCliDir = path.join(outputDir, "packages/browser-cli");
+  fs.mkdirSync(destBrowserCliDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(repoRoot, "packages/browser-cli/package.json"),
+    path.join(destBrowserCliDir, "package.json"),
+  );
+  fs.cpSync(
+    path.join(repoRoot, "packages/browser-cli/dist"),
+    path.join(destBrowserCliDir, "dist"),
+    { recursive: true, dereference: true },
+  );
+  const binDir = path.join(outputDir, "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  const posixBrowserBin = path.join(binDir, "gs-browser");
+  fs.writeFileSync(
+    posixBrowserBin,
+    [
+      "#!/bin/sh",
+      'DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+      'if [ -x "$DIR/node" ]; then',
+      '  NODE_BIN="$DIR/node"',
+      "else",
+      '  NODE_BIN="node"',
+      "fi",
+      'exec "$NODE_BIN" "$DIR/../packages/browser-cli/dist/cli.js" "$@"',
+      "",
+    ].join("\n"),
+    { encoding: "utf8", mode: 0o755 },
+  );
+  if (process.platform !== "win32") {
+    fs.chmodSync(posixBrowserBin, 0o755);
+  }
+  fs.writeFileSync(
+    path.join(binDir, "gs-browser.cmd"),
+    [
+      "@echo off",
+      'set "GS_BIN=%~dp0"',
+      'if exist "%GS_BIN%node.exe" (',
+      '  "%GS_BIN%node.exe" "%GS_BIN%..\\packages\\browser-cli\\dist\\cli.js" %*',
+      ") else (",
+      '  node "%GS_BIN%..\\packages\\browser-cli\\dist\\cli.js" %*',
+      ")",
+      "",
+    ].join("\r\n"),
+    "utf8",
+  );
+
   // 6. Bundle Node runtime binary when requested and host arch matches target arch
   const includeNode = options.includeNode !== false && targetArch === process.arch;
   let bundledNodePath = null;
@@ -293,6 +343,7 @@ export function stageDesktopServerRuntime(options = {}) {
     arch: targetArch,
     nodeVersion: process.version,
     bundledNode: includeNode,
+    browserCliStaged: true,
     nativePluginsStaged,
     packageCount: runtimePackages.length,
   };

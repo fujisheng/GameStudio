@@ -142,7 +142,7 @@ function makeBrowserPluginRecord(enabled: boolean): StudioPluginRecord {
       kind: "tool",
       source: "local",
       engineTypes: [],
-      capabilities: ["embedded_browser", "mcp_browser_tools"],
+      capabilities: ["embedded_browser", "cli_browser_tools"],
       tags: ["浏览器"],
       priority: 220,
       defaultInstalled: false,
@@ -167,7 +167,6 @@ function makeBrowserPluginRecord(enabled: boolean): StudioPluginRecord {
         },
         previewToolbarAction: true,
         wsChannels: ["stream"],
-        mcpServerName: "gs-browser",
         managedRuntime: true,
       },
       settingsSchema: [],
@@ -608,13 +607,12 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           screencastActive: false,
           connectedClients: 1,
           consoleCount: 0,
-          mcp: {
+          cli: {
             enabled: true,
-            autoMountWorkerMcp: true,
-            serverName: "gs-browser",
-            httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
-            toolCount: 11,
-            tools: [],
+            autoInjectWorkerCli: true,
+            commandName: "gs-browser",
+            agentEndpointPath: "/agent/browser/rpc",
+            shareUserSessionByDefault: true,
           },
         });
       }
@@ -673,13 +671,12 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           screencastActive: false,
           connectedClients: 1,
           consoleCount: 0,
-          mcp: {
+          cli: {
             enabled: true,
-            autoMountWorkerMcp: true,
-            serverName: "gs-browser",
-            httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
-            toolCount: 11,
-            tools: [],
+            autoInjectWorkerCli: true,
+            commandName: "gs-browser",
+            agentEndpointPath: "/agent/browser/rpc",
+            shareUserSessionByDefault: true,
           },
         });
       }
@@ -1686,7 +1683,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(await screen.findByTestId("right-dock-rail-connectors"));
     const connPane = await screen.findByTestId("right-dock-connectors-pane");
     expect(within(connPane).getByTestId("connectors-section-plugins")).toHaveTextContent(
-      "gs-browser",
+      "内置浏览器",
     );
     expect(within(connPane).getByTestId("connectors-section-acp")).toHaveTextContent(
       "OpenCode ACP",

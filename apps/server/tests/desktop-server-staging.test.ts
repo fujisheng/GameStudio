@@ -105,6 +105,12 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
 
     expect(fs.existsSync(path.join(stageDir, "scripts/capabilities/gs-cap.mjs"))).toBe(true);
     expect(fs.existsSync(path.join(stageDir, ".agents/skills"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "packages/browser-cli/dist/cli.js"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "bin/gs-browser"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "bin/gs-browser.cmd"))).toBe(true);
+    if (process.platform !== "win32") {
+      expect((fs.statSync(path.join(stageDir, "bin/gs-browser")).mode & 0o111) !== 0).toBe(true);
+    }
 
     const nodeBinName = process.platform === "win32" ? "node.exe" : "node";
     const bundledNode = path.join(stageDir, "bin", nodeBinName);
@@ -115,8 +121,9 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(stageDir, "runtime-manifest.json"), "utf8"),
-    ) as { bundledNode: boolean; nodeVersion: string; arch: string };
+    ) as { bundledNode: boolean; browserCliStaged: boolean; nodeVersion: string; arch: string };
     expect(manifest.bundledNode).toBe(true);
+    expect(manifest.browserCliStaged).toBe(true);
     expect(manifest.nodeVersion).toBe(process.version);
     expect(manifest.arch).toBe(process.arch);
   });

@@ -21,14 +21,14 @@ import {
 } from "../src/plugins/browser/runtime-manager.js";
 import { loadBuiltinBrowserManifest } from "../src/plugins/browser/manifest.js";
 import {
-  assertMcpCdpMethodAllowed,
+  assertAgentCdpMethodAllowed,
   normalizeCdpCookiesToStorageState,
   normalizeStorageStateCookiesForCdp,
   parseBrowserLocator,
 } from "../src/plugins/browser/sdk-helpers.js";
 import {
   SchedulingMcpGateway,
-  appendPluginMcpPromptHints,
+  appendPluginAgentPromptHints,
 } from "../src/scheduling/scheduling-mcp-gateway.js";
 
 const tempDirs: string[] = [];
@@ -318,6 +318,10 @@ async function startMockCdpServer() {
         case "Runtime.evaluate": {
           const expr = String(msg.params?.expression ?? "");
           const t = findTargetBySession(msg.sessionId);
+          if (expr.includes("document.readyState")) {
+            sendRes({ result: { type: "boolean", value: true } });
+            return;
+          }
           if (expr.includes("window.localStorage.length")) {
             let origin = "";
             try {
@@ -358,7 +362,7 @@ async function startMockCdpServer() {
             if (expr.includes("#missing-el")) {
               sendRes({ result: { type: "object", value: null } });
             } else {
-              sendRes({ result: { type: "object", value: { x: 120, y: 210 } } });
+              sendRes({ result: { type: "object", value: { matched: true, x: 120, y: 210 } } });
             }
             return;
           }
@@ -659,14 +663,14 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     ]);
     expect(normalizedCookies[0]?.expires).toBeUndefined();
     expect(normalizeStorageStateCookiesForCdp(normalizedCookies)[0]?.name).toBe("sid");
-    expect(() => assertMcpCdpMethodAllowed("Network.clearBrowserCookies")).toThrow(/禁止/);
-    expect(() => assertMcpCdpMethodAllowed("Target.getTargets")).toThrow(/禁止/);
-    expect(() => assertMcpCdpMethodAllowed("Target.createTarget", { url: "https://example.com" })).toThrow(/禁止/);
-    expect(() => assertMcpCdpMethodAllowed("Target.setDiscoverTargets", { discover: true })).toThrow(/禁止/);
-    expect(() => assertMcpCdpMethodAllowed("Target.createBrowserContext")).toThrow(/禁止/);
-    expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", {})).toThrow(/browserContextId/);
-    expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", { browserContextId: "ctx-1" })).not.toThrow();
-    expect(() => assertMcpCdpMethodAllowed("Storage.clearDataForOrigin", { origin: "https://example.com" })).not.toThrow();
+    expect(() => assertAgentCdpMethodAllowed("Network.clearBrowserCookies")).toThrow(/禁止/);
+    expect(() => assertAgentCdpMethodAllowed("Target.getTargets")).toThrow(/禁止/);
+    expect(() => assertAgentCdpMethodAllowed("Target.createTarget", { url: "https://example.com" })).toThrow(/禁止/);
+    expect(() => assertAgentCdpMethodAllowed("Target.setDiscoverTargets", { discover: true })).toThrow(/禁止/);
+    expect(() => assertAgentCdpMethodAllowed("Target.createBrowserContext")).toThrow(/禁止/);
+    expect(() => assertAgentCdpMethodAllowed("Storage.clearCookies", {})).toThrow(/browserContextId/);
+    expect(() => assertAgentCdpMethodAllowed("Storage.clearCookies", { browserContextId: "ctx-1" })).not.toThrow();
+    expect(() => assertAgentCdpMethodAllowed("Storage.clearDataForOrigin", { origin: "https://example.com" })).not.toThrow();
   });
 
   it("cleans up legacy chrome-headless-shell and superseded Chrome directories after successful upgrade", async () => {
@@ -756,7 +760,7 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(fs.existsSync(staleChromeDir)).toBe(false);
   });
 
-  it("defaults to installed+enabled local plugin, auto-launches, switches login window mode, supports storageState roundtrip, blocks destructive MCP CDP & gates on toggle off", async () => {
+  it("defaults to installed+enabled local plugin, auto-launches, switches login window mode, supports storageState roundtrip, blocks destructive Agent CDP & removes browser MCP", async () => {
     const mockCdp = await startMockCdpServer();
     let launchCalls = 0;
     let stopCalls = 0;
@@ -828,15 +832,26 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(rec?.status).toBe("active");
 
     const mcpGateway = server.ctx.schedulingOrchestrator.mcpGateway as SchedulingMcpGateway;
+    for (const role of ["worker", "integrator", "explorer", "coordinator", "global_coordinator"] as const) {
+      expect(
+        mcpGateway
+          .listAvailablePluginMcpServersForRole(role)
+          .some((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID),
+      ).toBe(false);
+    }
     expect(
       mcpGateway
-        .listAvailablePluginMcpServersForRole("worker")
+        .listAvailableAgentCliForRole("worker")
         .some((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID),
     ).toBe(true);
-    expect(mcpGateway.listAvailablePluginMcpServersForRole("coordinator")).toHaveLength(0);
     expect(
-      mcpGateway.listAvailablePluginMcpServersForRole("global_coordinator"),
-    ).toHaveLength(0);
+      mcpGateway
+        .listAvailableAgentCliForRole("integrator")
+        .some((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID),
+    ).toBe(true);
+    expect(mcpGateway.listAvailableAgentCliForRole("explorer")).toHaveLength(0);
+    expect(mcpGateway.listAvailableAgentCliForRole("coordinator")).toHaveLength(0);
+    expect(mcpGateway.listAvailableAgentCliForRole("global_coordinator")).toHaveLength(0);
 
     // 2. 无需先调用 /launch，直接 /navigate 自动拉起独立完整版 Chrome
     const autoNavRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/navigate`, {
@@ -967,37 +982,47 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(shot.savedPath).toBeTruthy();
     expect(shot.savedPath!.startsWith(path.join(dataDir, "plugins", BUILTIN_BROWSER_PLUGIN_ID))).toBe(true);
 
-    // 7. MCP 安全守卫验证（拦截危险 CDP 命令；总控 403 拦截；无 storageState 导出工具）
+    // 7. Agent RPC 安全守卫验证 & 确认浏览器 MCP 已彻底移除（404）
     if (mcpGateway.getPort() === null) {
       await mcpGateway.start();
     }
     const workerToken = mcpGateway.issueToken({ role: "worker", projectId: "p1" });
     const coordToken = mcpGateway.issueToken({ role: "coordinator", projectId: "p1" });
-    const workerMcpUrl = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, workerToken);
-    const coordMcpUrl = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, coordToken);
+    const explorerToken = mcpGateway.issueToken({ role: "explorer", projectId: "p1" });
 
-    const coordAttempt = await fetch(coordMcpUrl, {
+    const removedHttpMcp = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(removedHttpMcp.status).toBe(404);
+    const removedGwMcp = await fetch(mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, workerToken), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
-    expect(coordAttempt.status).toBe(403);
-    await coordAttempt.text();
+    expect(removedGwMcp.status).toBe(404);
 
-    const workerToolsRes = await fetch(workerMcpUrl, {
+    const agentEndpoint = mcpGateway.getAgentCliEndpoint("browser");
+    for (const deniedTok of [coordToken, explorerToken]) {
+      const deniedAttempt = await fetch(agentEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${deniedTok}` },
+        body: JSON.stringify({ op: "status" }),
+      });
+      expect(deniedAttempt.status).toBe(403);
+      await deniedAttempt.text();
+    }
+
+    const workerStatusRes = await fetch(agentEndpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerToken}` },
+      body: JSON.stringify({ op: "status" }),
     });
-    expect(workerToolsRes.status).toBe(200);
-    const workerTools = (await workerToolsRes.json()) as {
-      result: { tools: Array<{ name: string }> };
-    };
-    const toolNames = workerTools.result.tools.map((t) => t.name);
-    expect(toolNames).toContain("browser_navigate");
-    expect(toolNames).toContain("browser_snapshot");
-    expect(toolNames).not.toContain("browser_local_spaces");
-    expect(toolNames).not.toContain("browser_export_storage");
+    expect(workerStatusRes.status).toBe(200);
+    const workerStatusJson = (await workerStatusRes.json()) as { ok: boolean; data: Record<string, unknown> };
+    expect(workerStatusJson.ok).toBe(true);
+    expect("mcp" in workerStatusJson.data).toBe(false);
 
     for (const blockedMethod of [
       "Network.clearBrowserCookies",
@@ -1006,23 +1031,15 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
       "Storage.clearCookies",
       "Browser.close",
     ]) {
-      const blockedRes = await fetch(workerMcpUrl, {
+      const blockedRes = await fetch(agentEndpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: {
-            name: "browser_cdp",
-            arguments: { method: blockedMethod },
-          },
-        }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${workerToken}` },
+        body: JSON.stringify({ op: "page.cdp", params: { method: blockedMethod } }),
       });
-      const blockedJson = (await blockedRes.json()) as {
-        result: { isError?: boolean; content: Array<{ text: string }> };
-      };
-      expect(blockedJson.result.isError).toBe(true);
+      expect(blockedRes.status).toBe(403);
+      const blockedJson = (await blockedRes.json()) as { ok: boolean; error?: { code: string } };
+      expect(blockedJson.ok).toBe(false);
+      expect(blockedJson.error?.code).toBe("AGENT_CDP_METHOD_BLOCKED");
     }
 
     // 8. 禁用插件：仅停止插件自有实例、关闭活跃 WS、HTTP/WS/MCP 一律 403；重新启用后立即恢复
@@ -1242,24 +1259,25 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
       await mcpGateway.start();
     }
 
-    // 1. Prompt hint discoverability: allowed roles get hint idempotently; coordinators never do
-    for (const role of ["worker", "explorer", "integrator"] as const) {
-      const servers = mcpGateway.listAvailablePluginMcpServersForRole(role);
-      const browserEntry = servers.find((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID);
+    // 1. Prompt hint discoverability: ONLY worker/integrator get CLI hint idempotently; explorer/coordinators never do
+    for (const role of ["worker", "integrator"] as const) {
+      const cliProviders = mcpGateway.listAvailableAgentCliForRole(role);
+      const browserEntry = cliProviders.find((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID);
       expect(browserEntry).toBeDefined();
-      expect(browserEntry?.promptHint).toContain("browser_run_steps");
-      expect(browserEntry?.promptHint).toContain("browser_space_handoff");
-      const once = appendPluginMcpPromptHints("BASE", role, servers);
-      const twice = appendPluginMcpPromptHints(once, role, servers);
+      const hint = browserEntry?.getPromptHint?.(role) ?? "";
+      expect(hint).toContain("gs-browser run");
+      expect(hint).toContain("handOff");
+      const once = appendPluginAgentPromptHints("BASE", role, [hint]);
+      const twice = appendPluginAgentPromptHints(once, role, [hint]);
       expect(once).toContain("gs-browser");
       expect(twice).toBe(once);
     }
-    for (const coordRole of ["coordinator", "global_coordinator"] as const) {
-      expect(mcpGateway.listAvailablePluginMcpServersForRole(coordRole)).toEqual([]);
-      const untouched = appendPluginMcpPromptHints("COORD_BASE", coordRole, [
-        { serverName: "gs-browser", promptHint: "should never leak" },
+    for (const blockedRole of ["explorer", "coordinator", "global_coordinator"] as const) {
+      expect(mcpGateway.listAvailableAgentCliForRole(blockedRole)).toEqual([]);
+      const untouched = appendPluginAgentPromptHints("BLOCKED_BASE", blockedRole, [
+        "should never leak",
       ]);
-      expect(untouched).toBe("COORD_BASE");
+      expect(untouched).toBe("BLOCKED_BASE");
     }
 
     // 2. 用户打开我的空间页面 A
@@ -1307,7 +1325,7 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(mockCdp.cdpCalls.some((c) => c.method === "Page.startScreencast")).toBe(true);
 
-    // 5. Worker 1 / Worker 2 MCP 自动创建与隔离各自后台空间，绝不修改用户空间
+    // 5. Worker 1 / Worker 2 Agent RPC 自动创建与隔离各自后台空间，绝不修改用户空间
     const worker1Token = mcpGateway.issueToken({
       role: "worker",
       projectId: "proj-1",
@@ -1320,30 +1338,26 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
       ticketId: "ticket-2",
       assignmentId: "asg-2",
     });
-    const callMcp = async (token: string, name: string, args: Record<string, unknown> = {}) => {
-      const url = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, token);
-      const res = await fetch(url, {
+    const agentEndpoint = mcpGateway.getAgentCliEndpoint("browser");
+    const callRpc = async (token: string, op: string, params: Record<string, unknown> = {}) => {
+      const res = await fetch(agentEndpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ op, params }),
       });
       const json = (await res.json()) as {
-        result: { isError?: boolean; content: Array<{ text: string }> };
+        ok: boolean;
+        data?: Record<string, unknown>;
+        error?: { code: string; message: string };
       };
-      const text = json.result.content[0]?.text ?? "";
       return {
-        isError: Boolean(json.result.isError),
-        text,
-        data: json.result.isError ? null : (JSON.parse(text) as Record<string, unknown>),
+        isError: !json.ok || res.status >= 400,
+        text: json.error?.message ?? "",
+        data: json.ok ? (json.data ?? null) : null,
       };
     };
 
-    const nav1 = await callMcp(worker1Token, "browser_navigate", {
+    const nav1 = await callRpc(worker1Token, "page.goto", {
       url: "https://agent-1.example.com",
     });
     expect(nav1.isError).toBe(false);
@@ -1351,13 +1365,13 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(space1Id).not.toBe(BUILTIN_BROWSER_USER_SPACE_ID);
 
     // 同一 worker 再次调用复用同一空间
-    const nav1Again = await callMcp(worker1Token, "browser_navigate", {
+    const nav1Again = await callRpc(worker1Token, "page.goto", {
       url: "https://agent-1-b.example.com",
     });
     expect(nav1Again.data?.spaceId).toBe(space1Id);
 
     // Worker 2 自动分配独立空间
-    const nav2 = await callMcp(worker2Token, "browser_navigate", {
+    const nav2 = await callRpc(worker2Token, "page.goto", {
       url: "https://agent-2.example.com",
     });
     const space2Id = String(nav2.data?.spaceId);
@@ -1376,20 +1390,19 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(statusAfterAgent.spaces?.some((s) => s.id === space1Id)).toBe(true);
     expect(statusAfterAgent.spaces?.some((s) => s.id === space2Id)).toBe(true);
 
-    // 6. 保护用户空间 + 强化 MCP CDP deny-list + 隔离 BrowserContext
-    const forbidNavUser = await callMcp(worker1Token, "browser_navigate", {
+    // 6. 保护用户空间 + 强化 Agent CDP deny-list + 隔离 BrowserContext
+    const forbidNavUser = await callRpc(worker1Token, "page.goto", {
       url: "https://evil.example.com",
       spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
     });
     expect(forbidNavUser.isError).toBe(true);
 
-    const forbidCloseUserTab = await callMcp(worker1Token, "browser_tabs", {
-      action: "close",
+    const forbidCloseUserTab = await callRpc(worker1Token, "pages.close", {
       tabId: userTabA,
     });
     expect(forbidCloseUserTab.isError).toBe(true);
 
-    const forbidFinishUser = await callMcp(worker1Token, "browser_space_finish", {
+    const forbidFinishUser = await callRpc(worker1Token, "spaces.finish", {
       spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
     });
     expect(forbidFinishUser.isError).toBe(true);
@@ -1404,13 +1417,13 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
       "Network.getCookies",
       "Storage.getCookies",
     ]) {
-      const blockedRes = await callMcp(worker1Token, "browser_cdp", {
+      const blockedRes = await callRpc(worker1Token, "page.cdp", {
         method: blocked,
       });
       expect(blockedRes.isError).toBe(true);
     }
 
-    const isoSpace = await callMcp(worker1Token, "browser_space_open", {
+    const isoSpace = await callRpc(worker1Token, "spaces.open", {
       name: "IsolatedTemp",
       url: "https://isolated.example.com",
       isolated: true,
@@ -1420,37 +1433,50 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     const isoSpaceId = String(isoSpace.data?.spaceId);
     expect(mockCdp.cdpCalls.some((c) => c.method === "Target.createBrowserContext")).toBe(true);
 
-    // 7. 批处理 run_steps：成功路径 & 部分失败路径
-    const batchOk = await callMcp(worker1Token, "browser_run_steps", {
-      spaceId: space1Id,
-      steps: [
-        { action: "goto", url: "https://batch.example.com" },
-        { action: "waitForSelector", selector: "#start-btn", timeoutMs: 1000 },
-        { action: "fill", target: "#name-input", value: "Alice" },
-        { action: "click", target: "#start-btn" },
-        { action: "evaluate", expression: "document.title" },
-        { action: "snapshot", scope: "interactive_only" },
-        { action: "screenshot" },
-      ],
+    // 7. 用户 HTTP run-steps 批处理接口保持可用
+    const batchOkRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/run-steps`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
+        steps: [
+          { action: "goto", url: "https://batch.example.com" },
+          { action: "waitForSelector", selector: "#start-btn", timeoutMs: 1000 },
+          { action: "fill", target: "#name-input", value: "Alice" },
+          { action: "click", target: "#start-btn" },
+          { action: "evaluate", expression: "document.title" },
+          { action: "snapshot", scope: "interactive_only" },
+          { action: "screenshot" },
+        ],
+      }),
     });
-    expect(batchOk.isError).toBe(false);
-    expect(batchOk.data?.ok).toBe(true);
-    expect(batchOk.data?.completedSteps).toBe(7);
+    const batchOk = (await batchOkRes.json()) as { ok: boolean; completedSteps: number };
+    expect(batchOk.ok).toBe(true);
+    expect(batchOk.completedSteps).toBe(7);
 
-    const batchPartial = await callMcp(worker1Token, "browser_run_steps", {
-      spaceId: space1Id,
-      stopOnError: true,
-      steps: [
-        { action: "evaluate", expression: "throw new Error('boom')" },
-        { action: "click", target: "#start-btn" },
-      ],
+    const batchPartialRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/run-steps`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
+        stopOnError: true,
+        steps: [
+          { action: "evaluate", expression: "throw new Error('boom')" },
+          { action: "click", target: "#start-btn" },
+        ],
+      }),
     });
-    expect(batchPartial.data?.ok).toBe(false);
-    expect(batchPartial.data?.stoppedEarly).toBe(true);
-    expect(batchPartial.data?.completedSteps).toBe(1);
+    const batchPartial = (await batchPartialRes.json()) as {
+      ok: boolean;
+      stoppedEarly: boolean;
+      completedSteps: number;
+    };
+    expect(batchPartial.ok).toBe(false);
+    expect(batchPartial.stoppedEarly).toBe(true);
+    expect(batchPartial.completedSteps).toBe(1);
 
     // 8. Handoff -> 只读观摩输入拦截 -> Takeover 解锁输入 -> Handback 恢复 AI
-    const handoffRes = await callMcp(worker1Token, "browser_space_handoff", {
+    const handoffRes = await callRpc(worker1Token, "spaces.handoff", {
       spaceId: space1Id,
       reason: "需要人工完成验证码验证",
     });
@@ -1462,13 +1488,13 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
     expect(eventsReceived.some((e) => e.type === "frame")).toBe(false);
 
     // AI 在已移交状态下写入被拦截，但列表仍可用
-    const blockedWriteWhileDelegated = await callMcp(worker1Token, "browser_navigate", {
+    const blockedWriteWhileDelegated = await callRpc(worker1Token, "page.goto", {
       spaceId: space1Id,
       url: "https://blocked.example.com",
     });
     expect(blockedWriteWhileDelegated.isError).toBe(true);
     expect(blockedWriteWhileDelegated.text).toContain("交回 AI");
-    const listWhileDelegated = await callMcp(worker1Token, "browser_space_list");
+    const listWhileDelegated = await callRpc(worker1Token, "spaces.list");
     expect(listWhileDelegated.isError).toBe(false);
 
     // 用户观摩 space1（未点击接管前输入被拦截）
@@ -1524,20 +1550,20 @@ describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 ·
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
     });
-    const resumeNav = await callMcp(worker1Token, "browser_navigate", {
+    const resumeNav = await callRpc(worker1Token, "page.goto", {
       spaceId: space1Id,
       url: "https://resumed.example.com",
     });
     expect(resumeNav.isError).toBe(false);
 
     // 9. Finish 关闭 AI 空间与隔离 BrowserContext，用户标签页 A 完好无损
-    const finishIso = await callMcp(worker1Token, "browser_space_finish", {
+    const finishIso = await callRpc(worker1Token, "spaces.finish", {
       spaceId: isoSpaceId,
     });
     expect(finishIso.isError).toBe(false);
     expect(mockCdp.cdpCalls.some((c) => c.method === "Target.disposeBrowserContext")).toBe(true);
 
-    const finish1 = await callMcp(worker1Token, "browser_space_finish", {
+    const finish1 = await callRpc(worker1Token, "spaces.finish", {
       spaceId: space1Id,
     });
     expect(finish1.isError).toBe(false);

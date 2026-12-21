@@ -86,7 +86,7 @@ flowchart LR
 - **Unity 静默后台实时预览与高分设备遮罩**：默认自动拉起 Unity Play 预览并支持后台静默托管 Editor（`-batchmode` + 模式 3 隐身），支持打包模式切换、原生零拷贝表面宿主（macOS IOSurface / Windows DXGI）与硬件 H.264 串流（WebCodecs/MSE + Relay GSRB v2），以及高分辨率分组设备预设与刘海/安全区叠加层。
 - **Orca 风格极简界面与 32 套实时预览主题**：采用 Geist 字体、Lucide 图标引擎、克制三栏卡片壳与扁平边框/分割线，内置 32 套 Orca 灵感主题预设与实时预览下拉选择器。
 - **可扩展多标签右侧停靠栏与引用路由解耦**：右侧停靠栏升级为可扩展自适应多标签容器（统一承载 Worker 会话、任务报告、Diff、Trace、DAG、插件、浏览器与图片查看器），并彻底解耦列表选中态与右侧内容引用。
-- **内置浏览器插件（`gs.browser`）**：独立完整 Chromium 运行时（Electron 原生直渲 / Chrome for Testing 双模），极简 `36px` 单行工具栏 + Portal 溢出菜单，支持自动拉起工作区、独立登录窗口、`storageState` 导入导出、插件化右侧工具栏/链接接管与实时开关，以及隔离的 AI 后台 Space、只读监看与人工接管（handoff）。
+- **内置浏览器插件（`gs.browser`）**：独立完整 Chromium 运行时（Electron 原生直渲 / Chrome for Testing 双模），极简 `36px` 单行工具栏 + Portal 溢出菜单，支持自动拉起工作区、独立登录窗口、`storageState` 导入导出、隔离的 AI 后台 Space / 只读监看 / 人工接管（handoff），并通过零 MCP 税的 `gs-browser` CLI（`gs-browser run` / `gs-browser skill` + `/agent/browser/rpc`）仅向 `worker`/`integrator` 提供受控脚本化自动化（严禁注入总控与无 Shell 的 `explorer` 角色）。
 - **内置游戏研发能力包（Capability Packs v2）**：开箱附带 GDD 规格、数值/经济/抽卡/心流仿真、2D 切图、3D glTF/Blender、Unity Bridge 与 L0–L4 独立盲审工具链。
 - **工作区一键接入与多语种输出**：新建或接入项目支持本地目录浏览与三层产物隔离（`.gamestudio/` 中间态 + 正式目录固化），全局可配置 Worker 输出语言。
 - **自有可控，零第三方穿透**：局域网通过 UDP / mDNS 自动发现配对；离开办公室时通过轻量自建中转 `@gamestudio/relay`（出站 WSS 隧道 + 双层鉴权）用手机安全直连本地工作室。
@@ -252,7 +252,8 @@ node apps/server/dist/index.js
 GameStudio/
 ├── packages/
 │   ├── protocol/               # 共享领域模型、状态机、更新清单 Schema 与总控边界审计
-│   └── studio-mcp/             # Stdio MCP 服务与 studio-cli 桥接
+│   ├── studio-mcp/             # Stdio MCP 服务与 studio-cli 桥接
+│   └── browser-cli/            # 内置浏览器本地 CLI（gs-browser，零 MCP 上下文税）
 ├── apps/
 │   ├── server/                 # Fastify 控制面、SQLite 迁移 (001..030)、ACP 调度与热更分发服务
 │   ├── web/                    # React 19 极简三栏前端工作台

@@ -436,20 +436,24 @@ async function main() {
       return { status: r.status, json, text };
     };
 
-    const callMcp = async (name, args = {}) => {
-      const res = await apiJson("/api/plugins/gs.browser/mcp", "POST", {
-        jsonrpc: "2.0",
-        id: Math.floor(Math.random() * 100000),
-        method: "tools/call",
-        params: { name, arguments: args },
+    const callAgentRpc = async (op, params = {}) => {
+      const cfgPath = path.join(dataDir, "run", "browser-cli.json");
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+      const r = await fetch(cfg.endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.token}`,
+        },
+        body: JSON.stringify({ op, params }),
       });
-      const result = res.json?.result;
-      const text = result?.content?.[0]?.text ?? "";
-      let parsed = null;
-      try {
-        parsed = text ? JSON.parse(text) : null;
-      } catch {}
-      return { status: res.status, isError: Boolean(result?.isError), text, parsed };
+      const json = await r.json().catch(() => null);
+      return {
+        status: r.status,
+        isError: !json?.ok || r.status >= 400,
+        text: json?.error?.message ?? "",
+        parsed: json?.data ?? null,
+      };
     };
 
     // 2. Launch real Electron 45.8.2 shell pointed at isolated test server
@@ -676,41 +680,36 @@ async function main() {
       clicksAfterRestore,
     };
 
-    // 7. Background AI Space via MCP RPC + zero focus steal + CDP deny-list + User Space protection
+    // 7. Background AI Space via Agent Browser RPC + zero focus steal + CDP deny-list + User Space protection
     const frontBeforeAi = getFrontmostApp();
-    const openedAi = await callMcp("browser_space_open", {
+    const openedAi = await callAgentRpc("spaces.open", {
       name: "P2 AI Verify",
       url: fixture.baseUrl,
     });
     const aiSpaceId = openedAi.parsed?.spaceId;
-    const aiBatch = await callMcp("browser_run_steps", {
-      spaceId: aiSpaceId,
-      steps: [
-        { action: "waitForSelector", selector: "#action-btn", timeoutMs: 5000 },
-        { action: "fill", target: "#note-input", value: "AI_OK" },
-        { action: "click", target: "#action-btn" },
-        { action: "evaluate", expression: "({ cookie: document.cookie, ls: localStorage.getItem('gs_p2_user'), input: document.getElementById('note-input').value, clicks: window.__clicks })" },
-        { action: "snapshot" },
-        { action: "screenshot" },
-      ],
-    });
+    const waitRes = await callAgentRpc("page.waitForSelector", { spaceId: aiSpaceId, target: "#action-btn", timeoutMs: 5000 });
+    const fillRes = await callAgentRpc("page.fill", { spaceId: aiSpaceId, target: "#note-input", value: "AI_OK" });
+    const clickRes = await callAgentRpc("page.click", { spaceId: aiSpaceId, target: "#action-btn" });
+    const evalRes = await callAgentRpc("page.evaluate", { spaceId: aiSpaceId, expression: "({ cookie: document.cookie, ls: localStorage.getItem('gs_p2_user'), input: document.getElementById('note-input').value, clicks: window.__clicks })" });
+    const snapRes = await callAgentRpc("page.snapshot", { spaceId: aiSpaceId });
+    const shotRes = await callAgentRpc("page.screenshot", { spaceId: aiSpaceId });
     const frontAfterAi = getFrontmostApp();
-    const aiEval = aiBatch.parsed?.steps?.[3]?.result?.value ?? {};
-    const aiConsole = await callMcp("browser_console", { spaceId: aiSpaceId });
-    const blockedCdp = await callMcp("browser_cdp", {
+    const aiBatchOk = !waitRes.isError && !fillRes.isError && !clickRes.isError && !evalRes.isError && !snapRes.isError && !shotRes.isError;
+    const aiEval = evalRes.parsed?.value ?? {};
+    const aiConsole = await callAgentRpc("page.console", { spaceId: aiSpaceId });
+    const blockedCdp = await callAgentRpc("page.cdp", {
       spaceId: aiSpaceId,
       method: "Network.getAllCookies",
     });
-    const blockedUser = await callMcp("browser_navigate", {
+    const blockedUser = await callAgentRpc("page.goto", {
       spaceId: "space-user",
       url: "https://example.com",
     });
-    summary.checks.aiSpaceMcp = {
+    summary.checks.aiSpaceCli = {
       ok:
         !openedAi.isError &&
         Boolean(aiSpaceId) &&
-        !aiBatch.isError &&
-        aiBatch.parsed?.ok === true &&
+        aiBatchOk &&
         String(aiEval.cookie || "").includes("gs_p2_auth=ok_token_v2") &&
         aiEval.ls === "electron_tester" &&
         aiEval.input === "AI_OK" &&
@@ -720,7 +719,7 @@ async function main() {
         blockedUser.isError &&
         (aiConsole.parsed?.entries?.length ?? 0) >= 1,
       aiSpaceId,
-      aiBatchOk: aiBatch.parsed?.ok,
+      aiBatchOk,
       aiEval,
       consoleEntriesCount: aiConsole.parsed?.entries?.length ?? 0,
       frontBeforeAi,
