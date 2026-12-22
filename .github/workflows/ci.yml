@@ -58,12 +58,16 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: node scripts/verify-desktop-server-smoke.mjs --runtime-dir apps/desktop-electron/resources/server-runtime
+      - name: Smoke test Electron ServerManager detached launch, Unicode data dir, CORS & graceful stop
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/verify-desktop-electron-server-manager-smoke.mjs --runtime-dir apps/desktop-electron/resources/server-runtime
       - name: Render Windows Electron NSIS installer script (dry-run)
         run: node apps/desktop-electron/scripts/package-win.mjs --dry-run-nsi --output artifacts/ci-win-nsi
       - name: Run Windows cross-platform Vitest suites
         env:
           TMPDIR: ${{ runner.temp }}
-        run: npx vitest run --maxWorkers=2 apps/server/tests/windows-startup-resilience.test.ts apps/server/tests/windows-acp-detection.test.ts apps/server/tests/desktop-server-staging.test.ts apps/desktop-electron/tests/
+        run: npx vitest run --maxWorkers=2 apps/server/tests/windows-startup-resilience.test.ts apps/server/tests/windows-acp-detection.test.ts apps/server/tests/windows-silent-spawn-and-acp.test.ts apps/server/tests/desktop-server-staging.test.ts apps/desktop-electron/tests/
       - name: Clean staged desktop runtime
         if: always()
         shell: pwsh
