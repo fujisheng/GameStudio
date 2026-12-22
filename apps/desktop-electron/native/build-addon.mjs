@@ -194,6 +194,7 @@ async function buildWindows(opts) {
         "d3d11.lib",
         "dxgi.lib",
         "ole32.lib",
+        "kernel32.lib",
       ],
       { stdio: "inherit" },
     );

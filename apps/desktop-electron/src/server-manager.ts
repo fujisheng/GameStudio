@@ -35,6 +35,10 @@ import {
   type ResolvedServerRoot,
 } from "./paths.js";
 import { isPidAlive } from "./single-instance.js";
+import {
+  tryLoadWindowsProcessSpawner,
+  type WindowsHiddenProcessSpawner,
+} from "./unity-surface.js";
 
 export type LocalServerProbe = "down" | "healthy" | "port_occupied_by_other";
 
@@ -55,6 +59,7 @@ export interface LocalServerProbeInfo {
 export interface LocalServerSpawnOptions {
   detached: boolean;
   windowsHide: boolean;
+  preferNativeHiddenSpawn: boolean;
   env: NodeJS.ProcessEnv;
 }
 
@@ -101,12 +106,14 @@ export function resolveLocalServerSpawnOptions(opts: {
   }
 
   return {
-    // On Windows, libuv turns `detached: true` into DETACHED_PROCESS which causes Win32
-    // CreateProcessW to ignore CREATE_NO_WINDOW (flashing visible console windows for every
-    // child spawned by the server, e.g. opencode/git). Keeping `detached: false` + `windowsHide: true`
-    // + `child.unref()` preserves hidden console inheritance.
-    detached: !isWindows,
+    // Prefer the native Win32 CreateProcessW(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+    // spawner on Windows (gs_unity_surface.node) so the server both survives Electron exit
+    // (outside libuv's kill-on-job-close job object) and keeps a hidden console inherited by
+    // descendants (opencode/git/node). Keep detached: true for the Node spawn fallback so the
+    // server always survives parent exit even if the native addon is unavailable.
+    detached: true,
     windowsHide: true,
+    preferNativeHiddenSpawn: isWindows,
     env: mergeEnvCaseInsensitive(opts.env, overrides, isWindows),
   };
 }
@@ -683,6 +690,7 @@ export interface ServerManagerOptions {
   cwd?: string;
   startupTimeoutMs?: number;
   probeFn?: (port: number) => Promise<LocalServerProbeInfo>;
+  nativeProcessSpawner?: WindowsHiddenProcessSpawner | null;
 }
 
 export class ServerManager {
@@ -693,6 +701,7 @@ export class ServerManager {
   private readonly cwd: string;
   private readonly startupTimeoutMs: number;
   private readonly probeFn: (port: number) => Promise<LocalServerProbeInfo>;
+  private readonly nativeProcessSpawner: WindowsHiddenProcessSpawner | null | undefined;
 
   private daemonPid: number | null = null;
   private managedServer = false;
@@ -717,6 +726,7 @@ export class ServerManager {
     this.startupTimeoutMs =
       opts.startupTimeoutMs ?? (process.platform === "win32" ? 30_000 : 15_000);
     this.probeFn = opts.probeFn ?? probeLocalServerInfo;
+    this.nativeProcessSpawner = opts.nativeProcessSpawner;
   }
 
   getPort(): number {
@@ -931,13 +941,6 @@ export class ServerManager {
       logStartOffset = 0;
     }
 
-    let logFd: number | "ignore" = "ignore";
-    try {
-      logFd = fs.openSync(logPath, "a");
-    } catch {
-      logFd = "ignore";
-    }
-
     const spawnOpts = resolveLocalServerSpawnOptions({
       env: this.env,
       launch,
@@ -945,36 +948,99 @@ export class ServerManager {
       isWindows: process.platform === "win32",
     });
 
-    appendDesktopLaunchLog(
-      launch.dataDir,
-      `spawning local server on :${port} (source=${resolved.source}, node=${launch.nodeBin}, entry=${launch.entryJs}, cwd=${launch.root}, detached=${spawnOpts.detached})`,
-    );
+    let nativeSpawner: WindowsHiddenProcessSpawner | null = null;
+    if (typeof this.nativeProcessSpawner === "function") {
+      nativeSpawner = this.nativeProcessSpawner;
+    } else if (this.nativeProcessSpawner !== null && process.platform === "win32") {
+      const loaded = tryLoadWindowsProcessSpawner({
+        resourceDir: this.resourceDir,
+        exePath: this.execPath,
+      });
+      nativeSpawner = loaded.spawner;
+      if (!nativeSpawner && loaded.error) {
+        appendDesktopLaunchLog(
+          launch.dataDir,
+          `native hidden process spawner unavailable: ${loaded.error}`,
+        );
+      }
+    }
 
+    let child: ReturnType<typeof spawn> | null = null;
+    let spawnedPid: number | null = null;
+    let spawnMode = "node_spawn_detached";
     let exitInfo: { code: number | null; signal: string | null } | null = null;
     let spawnError: Error | null = null;
 
-    const child = spawn(launch.nodeBin, [launch.entryJs], {
-      cwd: launch.root,
-      env: spawnOpts.env,
-      detached: spawnOpts.detached,
-      windowsHide: spawnOpts.windowsHide,
-      stdio: ["ignore", logFd, logFd],
-    });
-    child.on("error", (err) => {
-      spawnError = err;
-    });
-    child.on("exit", (code, signal) => {
-      exitInfo = { code, signal };
-    });
-    child.unref();
-
-    if (typeof logFd === "number") {
+    if (nativeSpawner) {
+      let nativeRes: { ok: boolean; pid?: number; err?: string };
       try {
-        fs.closeSync(logFd);
-      } catch {}
+        nativeRes = nativeSpawner({
+          exePath: launch.nodeBin,
+          args: [launch.entryJs],
+          cwd: launch.root,
+          env: spawnOpts.env,
+          logPath,
+        });
+      } catch (err) {
+        nativeRes = { ok: false, err: err instanceof Error ? err.message : String(err) };
+      }
+      if (
+        nativeRes.ok &&
+        typeof nativeRes.pid === "number" &&
+        Number.isInteger(nativeRes.pid) &&
+        nativeRes.pid > 0
+      ) {
+        spawnedPid = nativeRes.pid;
+        spawnMode = "win32_native_create_no_window";
+        appendDesktopLaunchLog(
+          launch.dataDir,
+          `spawning local server on :${port} (source=${resolved.source}, spawnMode=${spawnMode}, pid=${spawnedPid}, node=${launch.nodeBin}, entry=${launch.entryJs}, cwd=${launch.root})`,
+        );
+      } else {
+        appendDesktopLaunchLog(
+          launch.dataDir,
+          `native hidden spawn failed (${nativeRes.err ?? "unknown"}), falling back to node_spawn_detached`,
+        );
+      }
     }
 
-    this.daemonPid = child.pid ?? null;
+    if (spawnedPid === null) {
+      let logFd: number | "ignore" = "ignore";
+      try {
+        logFd = fs.openSync(logPath, "a");
+      } catch {
+        logFd = "ignore";
+      }
+
+      appendDesktopLaunchLog(
+        launch.dataDir,
+        `spawning local server on :${port} (source=${resolved.source}, spawnMode=${spawnMode}, node=${launch.nodeBin}, entry=${launch.entryJs}, cwd=${launch.root}, detached=${spawnOpts.detached})`,
+      );
+
+      child = spawn(launch.nodeBin, [launch.entryJs], {
+        cwd: launch.root,
+        env: spawnOpts.env,
+        detached: spawnOpts.detached,
+        windowsHide: spawnOpts.windowsHide,
+        stdio: ["ignore", logFd, logFd],
+      });
+      child.on("error", (err) => {
+        spawnError = err;
+      });
+      child.on("exit", (code, signal) => {
+        exitInfo = { code, signal };
+      });
+      child.unref();
+
+      if (typeof logFd === "number") {
+        try {
+          fs.closeSync(logFd);
+        } catch {}
+      }
+      spawnedPid = child.pid ?? null;
+    }
+
+    this.daemonPid = spawnedPid;
     this.managedServer = true;
     this.serverSource = resolved.source;
 
@@ -991,10 +1057,17 @@ export class ServerManager {
         return true;
       }
       if (probe.probe === "port_occupied_by_other") {
-        if (child.pid) {
-          try {
-            process.kill(child.pid, "SIGTERM");
-          } catch {}
+        if (spawnedPid) {
+          if (process.platform === "win32") {
+            spawnSync("taskkill", ["/PID", String(spawnedPid), "/T", "/F"], {
+              stdio: "ignore",
+              windowsHide: true,
+            });
+          } else {
+            try {
+              process.kill(spawnedPid, "SIGTERM");
+            } catch {}
+          }
         }
         this.daemonPid = null;
         this.managedServer = false;
@@ -1011,6 +1084,24 @@ export class ServerManager {
             : `本机服务端启动后立即退出（${statusDesc}），请查看日志: ${logPath} / ${launchLog}`,
         );
       }
+      if (!child && spawnedPid && !isPidAlive(spawnedPid)) {
+        if ((await this.probeFn(port)).probe === "healthy") {
+          this.lastServerError = null;
+          return true;
+        }
+        let tail = readLaunchFailureExcerpt(logPath, logStartOffset, 10);
+        if (!tail) {
+          await sleep(50);
+          tail = readLaunchFailureExcerpt(logPath, logStartOffset, 10);
+        }
+        this.daemonPid = null;
+        this.managedServer = false;
+        throw new Error(
+          tail
+            ? `本机服务端启动后立即退出（pid=${spawnedPid}）：${tail}（日志: ${logPath}）`
+            : `本机服务端启动后立即退出（pid=${spawnedPid}），请查看日志: ${logPath} / ${launchLog}`,
+        );
+      }
       await sleep(120);
     }
 
@@ -1019,15 +1110,15 @@ export class ServerManager {
       return true;
     }
 
-    if (child.pid && !exitInfo) {
+    if (spawnedPid && !exitInfo) {
       if (process.platform === "win32") {
-        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        spawnSync("taskkill", ["/PID", String(spawnedPid), "/T", "/F"], {
           stdio: "ignore",
           windowsHide: true,
         });
       } else {
         try {
-          process.kill(child.pid, "SIGTERM");
+          process.kill(spawnedPid, "SIGTERM");
         } catch {}
       }
       this.daemonPid = null;

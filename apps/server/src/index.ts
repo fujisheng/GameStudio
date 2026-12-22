@@ -82,8 +82,10 @@ async function startMain(): Promise<void> {
               setTimeout(waitAndStart, 120);
               return;
             }
+            // Keep detached: true (with windowsHide: true) so libuv's kill-on-job-close
+            // job object does not terminate the self-respawn helper when the old server exits on Windows.
             const child = spawn(nodeBin, [entry], {
-              detached: process.platform !== "win32",
+              detached: true,
               stdio: "ignore",
               windowsHide: true,
               env: process.env,
@@ -98,7 +100,7 @@ async function startMain(): Promise<void> {
             process.execPath,
             ["-e", helperCode, String(process.pid), process.execPath, entryPath],
             {
-              detached: process.platform !== "win32",
+              detached: true,
               stdio: "ignore",
               windowsHide: true,
               env: process.env,

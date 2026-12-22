@@ -11,11 +11,14 @@
 #include <delayimp.h>
 #endif
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 extern "C" {
 struct GsWindowsSurfaceHost;
@@ -240,12 +243,359 @@ napi_value DetachSurface(napi_env env, napi_callback_info info) {
     return MakeBool(env, host != nullptr);
 }
 
+std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    const int needed = MultiByteToWideChar(
+        CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(
+        CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::wstring QuoteWinArg(const std::wstring& arg) {
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        return arg;
+    }
+    std::wstring out;
+    out.push_back(L'"');
+    size_t backslashes = 0;
+    for (wchar_t ch : arg) {
+        if (ch == L'\\') {
+            backslashes += 1;
+            continue;
+        }
+        if (ch == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+            backslashes = 0;
+            continue;
+        }
+        out.append(backslashes, L'\\');
+        out.push_back(ch);
+        backslashes = 0;
+    }
+    out.append(backslashes * 2, L'\\');
+    out.push_back(L'"');
+    return out;
+}
+
+bool GetNamedProp(napi_env env, napi_value obj, const char* name, napi_value* out) {
+    bool has = false;
+    if (napi_has_named_property(env, obj, name, &has) != napi_ok || !has) return false;
+    return napi_get_named_property(env, obj, name, out) == napi_ok;
+}
+
+bool ReadEnvBlock(napi_env env, napi_value envVal, std::vector<wchar_t>& outBlock) {
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, envVal, &type) != napi_ok || type != napi_object) {
+        return false;
+    }
+    bool isArray = false;
+    if (napi_is_array(env, envVal, &isArray) == napi_ok && isArray) {
+        return false;
+    }
+    napi_value names = nullptr;
+    if (napi_get_property_names(env, envVal, &names) != napi_ok) {
+        return false;
+    }
+    uint32_t count = 0;
+    if (napi_get_array_length(env, names, &count) != napi_ok) {
+        return false;
+    }
+
+    std::vector<std::pair<std::wstring, std::wstring>> entries;
+    entries.reserve(count);
+    for (uint32_t i = 0; i < count; i += 1) {
+        napi_value keyVal = nullptr;
+        if (napi_get_element(env, names, i, &keyVal) != napi_ok) continue;
+        const std::string keyUtf8 = GetStringArg(env, keyVal);
+        if (keyUtf8.empty() || keyUtf8.find('=') != std::string::npos ||
+            keyUtf8.find('\0') != std::string::npos) {
+            continue;
+        }
+        napi_value valVal = nullptr;
+        if (napi_get_property(env, envVal, keyVal, &valVal) != napi_ok) continue;
+        napi_valuetype valType = napi_undefined;
+        if (napi_typeof(env, valVal, &valType) != napi_ok ||
+            valType == napi_undefined || valType == napi_null) {
+            continue;
+        }
+        if (valType != napi_string) {
+            if (napi_coerce_to_string(env, valVal, &valVal) != napi_ok) continue;
+        }
+        const std::string valUtf8 = GetStringArg(env, valVal);
+        if (valUtf8.find('\0') != std::string::npos) continue;
+
+        std::wstring keyW = Utf8ToWide(keyUtf8);
+        if (keyW.empty()) continue;
+        std::wstring valW = Utf8ToWide(valUtf8);
+
+        bool replaced = false;
+        for (auto& existing : entries) {
+            if (CompareStringOrdinal(existing.first.c_str(), -1, keyW.c_str(), -1, TRUE) == CSTR_EQUAL) {
+                existing.first = keyW;
+                existing.second = valW;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            entries.emplace_back(std::move(keyW), std::move(valW));
+        }
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        return CompareStringOrdinal(a.first.c_str(), -1, b.first.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    });
+
+    outBlock.clear();
+    for (const auto& entry : entries) {
+        outBlock.insert(outBlock.end(), entry.first.begin(), entry.first.end());
+        outBlock.push_back(L'=');
+        outBlock.insert(outBlock.end(), entry.second.begin(), entry.second.end());
+        outBlock.push_back(L'\0');
+    }
+    if (outBlock.empty()) {
+        outBlock.push_back(L'\0');
+    }
+    outBlock.push_back(L'\0');
+    return true;
+}
+
+napi_value MakeSpawnError(napi_env env, const std::string& msg) {
+    napi_value out;
+    napi_create_object(env, &out);
+    napi_set_named_property(env, out, "ok", MakeBool(env, false));
+    napi_set_named_property(env, out, "err", MakeString(env, msg.c_str()));
+    return out;
+}
+
+napi_value SpawnHiddenDetachedProcess(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) {
+        return MakeSpawnError(env, "expected options object");
+    }
+    napi_valuetype optsType = napi_undefined;
+    if (napi_typeof(env, args[0], &optsType) != napi_ok || optsType != napi_object) {
+        return MakeSpawnError(env, "options must be an object");
+    }
+
+    napi_value exeVal = nullptr;
+    if (!GetNamedProp(env, args[0], "exePath", &exeVal)) {
+        return MakeSpawnError(env, "exePath is required");
+    }
+    const std::string exeUtf8 = GetStringArg(env, exeVal);
+    if (exeUtf8.empty()) {
+        return MakeSpawnError(env, "exePath must be a non-empty string");
+    }
+    const std::wstring exeW = Utf8ToWide(exeUtf8);
+    if (exeW.empty()) {
+        return MakeSpawnError(env, "failed to convert exePath to UTF-16");
+    }
+
+    std::wstring cmdLine = QuoteWinArg(exeW);
+    napi_value argvVal = nullptr;
+    if (GetNamedProp(env, args[0], "args", &argvVal)) {
+        bool isArr = false;
+        if (napi_is_array(env, argvVal, &isArr) == napi_ok && isArr) {
+            uint32_t argvLen = 0;
+            napi_get_array_length(env, argvVal, &argvLen);
+            for (uint32_t i = 0; i < argvLen; i += 1) {
+                napi_value item = nullptr;
+                if (napi_get_element(env, argvVal, i, &item) != napi_ok) continue;
+                napi_valuetype itemType = napi_undefined;
+                if (napi_typeof(env, item, &itemType) == napi_ok && itemType != napi_string) {
+                    if (napi_coerce_to_string(env, item, &item) != napi_ok) continue;
+                }
+                cmdLine.push_back(L' ');
+                cmdLine.append(QuoteWinArg(Utf8ToWide(GetStringArg(env, item))));
+            }
+        }
+    }
+
+    std::wstring cwdW;
+    napi_value cwdVal = nullptr;
+    if (GetNamedProp(env, args[0], "cwd", &cwdVal)) {
+        napi_valuetype cwdType = napi_undefined;
+        if (napi_typeof(env, cwdVal, &cwdType) == napi_ok && cwdType == napi_string) {
+            cwdW = Utf8ToWide(GetStringArg(env, cwdVal));
+        }
+    }
+
+    std::wstring logPathW;
+    napi_value logVal = nullptr;
+    if (GetNamedProp(env, args[0], "logPath", &logVal)) {
+        napi_valuetype logType = napi_undefined;
+        if (napi_typeof(env, logVal, &logType) == napi_ok && logType == napi_string) {
+            logPathW = Utf8ToWide(GetStringArg(env, logVal));
+        }
+    }
+
+    std::vector<wchar_t> envBlock;
+    bool hasEnvBlock = false;
+    napi_value envVal = nullptr;
+    if (GetNamedProp(env, args[0], "env", &envVal)) {
+        hasEnvBlock = ReadEnvBlock(env, envVal, envBlock);
+    }
+
+    SECURITY_ATTRIBUTES sa = {};
+    sa.nLength = sizeof(SECURITY_ATTRIBUTES);
+    sa.lpSecurityDescriptor = nullptr;
+    sa.bInheritHandle = TRUE;
+
+    HANDLE hIn = CreateFileW(
+        L"NUL",
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hIn == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        return MakeSpawnError(env, "CreateFileW(NUL stdin) failed (win32 error " + std::to_string(err) + ")");
+    }
+
+    HANDLE hOut = INVALID_HANDLE_VALUE;
+    if (!logPathW.empty()) {
+        hOut = CreateFileW(
+            logPathW.c_str(),
+            FILE_APPEND_DATA | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &sa,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+    } else {
+        hOut = CreateFileW(
+            L"NUL",
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &sa,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+    }
+    if (hOut == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        CloseHandle(hIn);
+        return MakeSpawnError(env, "CreateFileW(stdout/stderr) failed (win32 error " + std::to_string(err) + ")");
+    }
+
+    std::vector<HANDLE> inheritHandles;
+    inheritHandles.push_back(hIn);
+    if (hOut != hIn) {
+        inheritHandles.push_back(hOut);
+    }
+
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<uint8_t> attrBuf(attrSize);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrList =
+        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    if (!InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize)) {
+        const DWORD err = GetLastError();
+        CloseHandle(hOut);
+        CloseHandle(hIn);
+        return MakeSpawnError(env, "InitializeProcThreadAttributeList failed (win32 error " + std::to_string(err) + ")");
+    }
+    if (!UpdateProcThreadAttribute(
+            attrList,
+            0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            inheritHandles.data(),
+            inheritHandles.size() * sizeof(HANDLE),
+            nullptr,
+            nullptr)) {
+        const DWORD err = GetLastError();
+        DeleteProcThreadAttributeList(attrList);
+        CloseHandle(hOut);
+        CloseHandle(hIn);
+        return MakeSpawnError(env, "UpdateProcThreadAttribute failed (win32 error " + std::to_string(err) + ")");
+    }
+
+    STARTUPINFOEXW si = {};
+    si.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.StartupInfo.wShowWindow = SW_HIDE;
+    si.StartupInfo.hStdInput = hIn;
+    si.StartupInfo.hStdOutput = hOut;
+    si.StartupInfo.hStdError = hOut;
+    si.lpAttributeList = attrList;
+
+    const DWORD baseFlags =
+        CREATE_NO_WINDOW |
+        CREATE_NEW_PROCESS_GROUP |
+        CREATE_UNICODE_ENVIRONMENT |
+        EXTENDED_STARTUPINFO_PRESENT;
+    LPVOID envPtr = hasEnvBlock ? static_cast<LPVOID>(envBlock.data()) : nullptr;
+    LPCWSTR cwdPtr = cwdW.empty() ? nullptr : cwdW.c_str();
+
+    std::vector<wchar_t> cmdBuf1(cmdLine.begin(), cmdLine.end());
+    cmdBuf1.push_back(L'\0');
+    PROCESS_INFORMATION pi = {};
+    BOOL created = CreateProcessW(
+        exeW.c_str(),
+        cmdBuf1.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        baseFlags | CREATE_BREAKAWAY_FROM_JOB,
+        envPtr,
+        cwdPtr,
+        &si.StartupInfo,
+        &pi);
+    DWORD createErr = created ? 0 : GetLastError();
+
+    if (!created && createErr == ERROR_ACCESS_DENIED) {
+        std::vector<wchar_t> cmdBuf2(cmdLine.begin(), cmdLine.end());
+        cmdBuf2.push_back(L'\0');
+        pi = {};
+        created = CreateProcessW(
+            exeW.c_str(),
+            cmdBuf2.data(),
+            nullptr,
+            nullptr,
+            TRUE,
+            baseFlags,
+            envPtr,
+            cwdPtr,
+            &si.StartupInfo,
+            &pi);
+        createErr = created ? 0 : GetLastError();
+    }
+
+    DeleteProcThreadAttributeList(attrList);
+    CloseHandle(hOut);
+    CloseHandle(hIn);
+
+    if (!created) {
+        return MakeSpawnError(env, "CreateProcessW failed (win32 error " + std::to_string(createErr) + ")");
+    }
+
+    const DWORD pid = pi.dwProcessId;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    napi_value out;
+    napi_create_object(env, &out);
+    napi_set_named_property(env, out, "ok", MakeBool(env, true));
+    napi_set_named_property(env, out, "pid", MakeDouble(env, static_cast<double>(pid)));
+    napi_set_named_property(env, out, "err", MakeString(env, ""));
+    return out;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor descs[] = {
         {"attachSurface", nullptr, AttachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateSurface", nullptr, UpdateSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateRect", nullptr, UpdateRect, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"detachSurface", nullptr, DetachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"spawnHiddenDetachedProcess", nullptr, SpawnHiddenDetachedProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(descs) / sizeof(descs[0]), descs);
     return exports;

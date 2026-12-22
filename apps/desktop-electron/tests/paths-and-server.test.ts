@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -499,7 +500,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       ),
     );
 
-    // resolveLocalServerSpawnOptions disables detached on Windows so CREATE_NO_WINDOW works
+    // resolveLocalServerSpawnOptions prefers native Win32 hidden spawn and keeps detached fallback true
     const winSpawn = resolveLocalServerSpawnOptions({
       env: {
         Path: "C:\\Windows\\System32",
@@ -516,7 +517,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       port: 3900,
       isWindows: true,
     });
-    expect(winSpawn.detached).toBe(false);
+    expect(winSpawn.detached).toBe(true);
+    expect(winSpawn.preferNativeHiddenSpawn).toBe(true);
     expect(winSpawn.windowsHide).toBe(true);
     expect(winSpawn.env.Path).toBeUndefined();
     expect(winSpawn.env.PATH).toContain("C:\\GS\\resources\\server-runtime\\bin");
@@ -535,6 +537,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       isWindows: false,
     });
     expect(macSpawn.detached).toBe(true);
+    expect(macSpawn.preferNativeHiddenSpawn).toBe(false);
     expect(macSpawn.windowsHide).toBe(true);
   });
 
@@ -633,10 +636,24 @@ setTimeout(() => {
     const port = (probeSrv.address() as { port: number }).port;
     await new Promise<void>((r) => probeSrv.close(() => r()));
 
+    const winSysEnv: NodeJS.ProcessEnv = {};
+    for (const key of [
+      "SystemRoot",
+      "SYSTEMROOT",
+      "WINDIR",
+      "ComSpec",
+      "TEMP",
+      "TMP",
+      "PATHEXT",
+    ]) {
+      if (process.env[key]) winSysEnv[key] = process.env[key];
+    }
+
     const mgr = new ServerManager({
       appVersion: "0.5.0",
       cwd: dir,
       env: {
+        ...winSysEnv,
         GAMESTUDIO_PORT: String(port),
         STUDIO_DATA_DIR: dataDir,
         GAMESTUDIO_ROOT: dir,
@@ -688,5 +705,196 @@ setTimeout(() => {
     expect(staleRes.started).toBe(false);
     expect(staleRes.runtimeInfo.lastServerError).toContain("0.4.20");
     expect(staleRes.runtimeInfo.lastServerError).toContain("server-daemon.log");
+  }, 20_000);
+
+  it("uses native hidden process spawner when available, catches early exit, and falls back cleanly on error", async () => {
+    const winSysEnv: NodeJS.ProcessEnv = {};
+    for (const key of [
+      "SystemRoot",
+      "SYSTEMROOT",
+      "WINDIR",
+      "ComSpec",
+      "TEMP",
+      "TMP",
+      "PATHEXT",
+    ]) {
+      if (process.env[key]) winSysEnv[key] = process.env[key];
+    }
+
+    const allocatePort = async () => {
+      const probeSrv = http.createServer();
+      await new Promise<void>((r) => probeSrv.listen(0, "127.0.0.1", r));
+      const port = (probeSrv.address() as { port: number }).port;
+      await new Promise<void>((r) => probeSrv.close(() => r()));
+      return port;
+    };
+
+    const spawnViaNativeMock = (opts: {
+      exePath: string;
+      args?: string[];
+      cwd?: string;
+      env?: NodeJS.ProcessEnv;
+      logPath?: string;
+    }) => {
+      const fd = opts.logPath ? fs.openSync(opts.logPath, "a") : "ignore";
+      const child = spawn(opts.exePath, opts.args ?? [], {
+        cwd: opts.cwd,
+        env: opts.env,
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", fd, fd],
+      });
+      child.unref();
+      if (typeof fd === "number") fs.closeSync(fd);
+      return child.pid ? { ok: true, pid: child.pid } : { ok: false, err: "no pid" };
+    };
+
+    // 1. Success path via injected native spawner
+    const dir = mkTempDir("gs-mgr-native-ok-");
+    const dataDir = path.join(dir, "data");
+    const entryDir = path.join(dir, "apps", "server", "dist");
+    fs.mkdirSync(entryDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(entryDir, "index.js"),
+      `import http from "node:http";
+const port = Number(process.env.STUDIO_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.5.0", pid: process.pid }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+    const port1 = await allocatePort();
+    let seenOpts: {
+      exePath: string;
+      args?: string[];
+      cwd?: string;
+      logPath?: string;
+    } | null = null;
+
+    const okMgr = new ServerManager({
+      appVersion: "0.5.0",
+      cwd: dir,
+      env: {
+        ...winSysEnv,
+        GAMESTUDIO_PORT: String(port1),
+        STUDIO_DATA_DIR: dataDir,
+        GAMESTUDIO_ROOT: dir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 5000,
+      nativeProcessSpawner: (opts) => {
+        seenOpts = opts;
+        return spawnViaNativeMock(opts);
+      },
+    });
+    try {
+      const res = await okMgr.ensureLocalServer();
+      expect(res.started).toBe(true);
+      expect(res.runtimeInfo.localServerRunning).toBe(true);
+      expect(seenOpts).not.toBeNull();
+      expect(seenOpts!.exePath).toBe(process.execPath);
+      expect(seenOpts!.args).toEqual([path.join(entryDir, "index.js")]);
+      expect(seenOpts!.cwd).toBe(dir);
+      expect(seenOpts!.logPath).toBe(path.join(dataDir, "server-daemon.log"));
+      const launchLog = fs.readFileSync(path.join(dataDir, "desktop-launch.log"), "utf8");
+      expect(launchLog).toContain("spawnMode=win32_native_create_no_window");
+    } finally {
+      await okMgr.stopDaemonServerGracefully();
+    }
+
+    // 2. Early exit detection when native spawner returns a PID that dies before /healthz
+    const crashDir = mkTempDir("gs-mgr-native-crash-");
+    const crashData = path.join(crashDir, "data");
+    const crashEntry = path.join(crashDir, "apps", "server", "dist");
+    fs.mkdirSync(crashEntry, { recursive: true });
+    fs.writeFileSync(
+      path.join(crashEntry, "index.js"),
+      `console.error("NATIVE_BOOM_EARLY_EXIT"); process.exit(42);`,
+      "utf8",
+    );
+    const port2 = await allocatePort();
+    const crashMgr = new ServerManager({
+      appVersion: "0.5.0",
+      cwd: crashDir,
+      env: {
+        ...winSysEnv,
+        GAMESTUDIO_PORT: String(port2),
+        STUDIO_DATA_DIR: crashData,
+        GAMESTUDIO_ROOT: crashDir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 4000,
+      nativeProcessSpawner: spawnViaNativeMock,
+    });
+    const crashRes = await crashMgr.ensureLocalServer();
+    expect(crashRes.started).toBe(false);
+    expect(crashRes.runtimeInfo.lastServerError).toContain("NATIVE_BOOM_EARLY_EXIT");
+
+    // 3. Fallback to node_spawn_detached when native spawner reports an error
+    const fbDir = mkTempDir("gs-mgr-native-fb-");
+    const fbData = path.join(fbDir, "data");
+    const fbEntry = path.join(fbDir, "apps", "server", "dist");
+    fs.mkdirSync(fbEntry, { recursive: true });
+    fs.writeFileSync(
+      path.join(fbEntry, "index.js"),
+      `import http from "node:http";
+const port = Number(process.env.STUDIO_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.5.0", pid: process.pid }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+    const port3 = await allocatePort();
+    const fbMgr = new ServerManager({
+      appVersion: "0.5.0",
+      cwd: fbDir,
+      env: {
+        ...winSysEnv,
+        GAMESTUDIO_PORT: String(port3),
+        STUDIO_DATA_DIR: fbData,
+        GAMESTUDIO_ROOT: fbDir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 5000,
+      nativeProcessSpawner: () => ({ ok: false, err: "simulated native failure" }),
+    });
+    try {
+      const fbRes = await fbMgr.ensureLocalServer();
+      expect(fbRes.started).toBe(true);
+      expect(fbRes.runtimeInfo.localServerRunning).toBe(true);
+      const fbLog = fs.readFileSync(path.join(fbData, "desktop-launch.log"), "utf8");
+      expect(fbLog).toContain("simulated native failure");
+      expect(fbLog).toContain("spawnMode=node_spawn_detached");
+    } finally {
+      await fbMgr.stopDaemonServerGracefully();
+    }
   }, 20_000);
 });

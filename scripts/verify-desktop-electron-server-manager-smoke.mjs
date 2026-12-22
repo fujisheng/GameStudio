@@ -12,8 +12,10 @@
  *    resolution and mixed-case Windows `Path` handling), prints metadata, and exits 0;
  * 3. After the launcher exits, asserts the server is STILL alive and responds to
  *    `GET /healthz` with `Origin: gamestudio://localhost` and matching
- *    `Access-Control-Allow-Origin: gamestudio://localhost` (proving Win32
- *    `detached: false` + `windowsHide: true` + `unref()` survives parent exit);
+ *    `Access-Control-Allow-Origin: gamestudio://localhost` (on Windows, exercising
+ *    native Win32 `CreateProcessW(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)`
+ *    via `gs_unity_surface.node` so the server survives parent exit without a
+ *    visible console);
  * 4. Asserts `desktop-launch.log` and `server-daemon.log` exist and are non-empty,
  *    and `POST /api/auth/login` succeeds with `Origin: gamestudio://localhost`;
  * 5. Calls `ServerManager.stopDaemonServerGracefully()` and asserts `/healthz` stops.
@@ -48,6 +50,16 @@ async function getFreePort() {
       srv.close((err) => (err ? reject(err) : resolve(port)));
     });
   });
+}
+
+function readFileTail(filePath, maxLines = 40) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const lines = raw.split(/\r?\n/);
+    return lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
+  } catch {
+    return "(missing or unreadable)";
+  }
 }
 
 function normalizeEntryComparePath(rawPath) {
@@ -94,6 +106,20 @@ export async function runServerManagerSmoke(options = {}) {
   fs.mkdirSync(unicodeDataDir, { recursive: true });
   fs.mkdirSync(runtimeTmpDir, { recursive: true });
   fs.writeFileSync(mockExePath, "mock-exe", "utf8");
+
+  const addonSrc = path.join(
+    repoRoot,
+    "apps/desktop-electron/native/gs_unity_surface.node",
+  );
+  if (fs.existsSync(addonSrc)) {
+    const mockAddonDir = path.join(mockResourcesDir, "app", "native");
+    fs.mkdirSync(mockAddonDir, { recursive: true });
+    fs.copyFileSync(addonSrc, path.join(mockAddonDir, "gs_unity_surface.node"));
+  } else if (process.platform === "win32") {
+    throw new Error(
+      `Missing compiled Windows native addon at ${addonSrc}. Run 'npm run desktop:electron:build' first.`,
+    );
+  }
 
   if (options.runtimeDir) {
     fs.cpSync(path.resolve(options.runtimeDir), mockRuntimeDir, {
@@ -225,6 +251,17 @@ process.exit(0);
     if (!fs.existsSync(serverLogPath) || fs.statSync(serverLogPath).size === 0) {
       throw new Error(`Missing or empty server-daemon.log at ${serverLogPath}`);
     }
+    const launchLogText = fs.readFileSync(launchLogPath, "utf8");
+    const spawnModeMatch = launchLogText.match(/spawnMode=([A-Za-z0-9_]+)/);
+    const spawnMode = spawnModeMatch ? spawnModeMatch[1] : null;
+    if (
+      process.platform === "win32" &&
+      !launchLogText.includes("spawnMode=win32_native_create_no_window")
+    ) {
+      throw new Error(
+        `Expected Windows smoke test to use native CREATE_NO_WINDOW spawner (spawnMode=win32_native_create_no_window), got spawnMode=${String(spawnMode)}`,
+      );
+    }
 
     const loginRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
       method: "POST",
@@ -271,12 +308,20 @@ process.exit(0);
       platform: process.platform,
       arch: process.arch,
       port,
+      spawnMode,
       survivedParentExit: true,
       corsAllowOrigin: allowOrigin,
       serverPid: healthBody.pid ?? launchMeta.pid ?? null,
       stoppedCleanly: stopped,
       logsNonEmpty: true,
     };
+  } catch (err) {
+    const serverLogPath = path.join(unicodeDataDir, "server-daemon.log");
+    const launchLogPath = path.join(unicodeDataDir, "desktop-launch.log");
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${msg}\n--- desktop-launch.log tail ---\n${readFileTail(launchLogPath, 40)}\n--- server-daemon.log tail ---\n${readFileTail(serverLogPath, 40)}`,
+    );
   } finally {
     await cleanupMgr.stopDaemonServerGracefully().catch(() => undefined);
     if (ownedWorkDir) {

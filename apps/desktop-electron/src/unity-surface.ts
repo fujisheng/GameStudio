@@ -31,6 +31,24 @@ export interface WindowsPhysicalRect {
   height: number;
 }
 
+export interface WindowsHiddenProcessSpawnOptions {
+  exePath: string;
+  args?: string[];
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  logPath?: string;
+}
+
+export interface WindowsHiddenProcessSpawnResult {
+  ok: boolean;
+  pid?: number;
+  err?: string;
+}
+
+export type WindowsHiddenProcessSpawner = (
+  opts: WindowsHiddenProcessSpawnOptions,
+) => WindowsHiddenProcessSpawnResult;
+
 export interface UnityNativeSurfaceAddon {
   attachSurface: (
     nativeHandle: Buffer,
@@ -64,6 +82,7 @@ export interface UnityNativeSurfaceAddon {
   };
   getProducerStats?: (handle: number) => Record<string, unknown> | null;
   destroyTestProducer?: (handle: number) => boolean;
+  spawnHiddenDetachedProcess?: WindowsHiddenProcessSpawner;
 }
 
 function sanitizeFinite(value: number): number {
@@ -257,22 +276,58 @@ function toAddonOverlay(overlay?: NativeSurfaceOverlay): Record<string, number> 
 export function resolveUnityAddonCandidates(opts: {
   resourceDir?: string | null;
   appDir?: string | null;
+  exePath?: string | null;
 } = {}): string[] {
   const candidates: string[] = [];
   if (opts.appDir) {
     candidates.push(path.join(opts.appDir, "native", "gs_unity_surface.node"));
   }
-  candidates.push(path.resolve(__dirname, "../native/gs_unity_surface.node"));
+  if (opts.exePath) {
+    const exeDir = path.dirname(opts.exePath);
+    candidates.push(path.join(exeDir, "resources", "app", "native", "gs_unity_surface.node"));
+    candidates.push(path.join(exeDir, "resources", "native", "gs_unity_surface.node"));
+  }
   if (opts.resourceDir) {
     candidates.push(path.join(opts.resourceDir, "app", "native", "gs_unity_surface.node"));
     candidates.push(path.join(opts.resourceDir, "native", "gs_unity_surface.node"));
   }
+  candidates.push(path.resolve(__dirname, "../native/gs_unity_surface.node"));
   return Array.from(new Set(candidates));
+}
+
+export function tryLoadWindowsProcessSpawner(opts: {
+  resourceDir?: string | null;
+  appDir?: string | null;
+  exePath?: string | null;
+} = {}): {
+  spawner: WindowsHiddenProcessSpawner | null;
+  addonPath: string | null;
+  error: string | null;
+} {
+  let lastError: string | null = null;
+  for (const candidate of resolveUnityAddonCandidates(opts)) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const mod = require(candidate) as UnityNativeSurfaceAddon | null;
+      if (mod && typeof mod.spawnHiddenDetachedProcess === "function") {
+        return {
+          spawner: mod.spawnHiddenDetachedProcess,
+          addonPath: candidate,
+          error: null,
+        };
+      }
+      lastError = `addon at ${candidate} does not export spawnHiddenDetachedProcess`;
+    } catch (err) {
+      lastError = `failed to load ${candidate}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  return { spawner: null, addonPath: null, error: lastError };
 }
 
 export function loadUnityNativeSurfaceAddon(opts: {
   resourceDir?: string | null;
   appDir?: string | null;
+  exePath?: string | null;
 } = {}): UnityNativeSurfaceAddon | null {
   for (const candidate of resolveUnityAddonCandidates(opts)) {
     if (fs.existsSync(candidate)) {

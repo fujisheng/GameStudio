@@ -311,7 +311,8 @@ process.exit(1);
 
     expect(violations).toEqual([]);
 
-    // Ensure neither desktop-electron server-manager nor server self-restart uses unconditional detached mode on Windows
+    // Ensure desktop-electron server-manager prefers the native Win32 CREATE_NO_WINDOW detached spawner
+    // (avoiding libuv's kill-on-job-close limit and detached-console popup flags).
     const stripComments = (src: string) =>
       src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const serverManagerSrc = stripComments(
@@ -320,14 +321,20 @@ process.exit(1);
         "utf8",
       ),
     );
-    expect(serverManagerSrc).not.toMatch(/detached\s*:\s*true/);
-    const serverIndexSrc = stripComments(
+    expect(serverManagerSrc).toContain("tryLoadWindowsProcessSpawner");
+    expect(serverManagerSrc).toContain("win32_native_create_no_window");
+
+    const winAddonSrc = stripComments(
       fs.readFileSync(
-        path.join(repoRoot, "apps/server/src/index.ts"),
+        path.join(repoRoot, "apps/desktop-electron/native/gs_unity_surface_win_napi.cpp"),
         "utf8",
       ),
     );
-    expect(serverIndexSrc).not.toMatch(/detached\s*:\s*true/);
+    expect(winAddonSrc).toContain("SpawnHiddenDetachedProcess");
+    expect(winAddonSrc).toContain('"spawnHiddenDetachedProcess"');
+    expect(winAddonSrc).toContain("CREATE_NO_WINDOW");
+    expect(winAddonSrc).toContain("CREATE_NEW_PROCESS_GROUP");
+    expect(winAddonSrc).not.toContain("DETACHED_PROCESS");
   });
 
   it("unwraps npm opencode.cmd and Scoop CUI shims directly to native .exe, and rejects GUI/start shims and 0-byte aliases", () => {
