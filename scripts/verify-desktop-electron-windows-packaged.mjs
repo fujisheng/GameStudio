@@ -520,6 +520,7 @@ async function main() {
 
   let lastDataDirForLogs = unicodeDataDir;
   let lastElectronHandle = null;
+  let userDataKeepMarker = null;
 
   try {
     // Phase A: Silent NSIS clean install to Unicode + space directory
@@ -934,6 +935,114 @@ async function main() {
       fakeRuntimeKilled: runtimeKilled,
     };
 
+    // Phase C3: Legacy Tauri 0.4.16 install dir & HKCU Uninstall registry cleanup
+    const legacy0416Dir = path.join(workDir, "legacy-tauri-0416", "GameStudio");
+    fs.mkdirSync(path.join(legacy0416Dir, "server-runtime", "apps", "server", "dist"), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(legacy0416Dir, "gamestudio-desktop.exe"), "legacy-tauri", "utf8");
+    fs.writeFileSync(path.join(legacy0416Dir, "uninstall.exe"), "legacy-uninst", "utf8");
+    fs.writeFileSync(
+      path.join(legacy0416Dir, "server-runtime", "apps", "server", "dist", "index.js"),
+      "// legacy\n",
+      "utf8",
+    );
+
+    const homeDir = process.env.USERPROFILE || os.homedir();
+    const userDotGsDir = path.join(homeDir, ".gamestudio");
+    fs.mkdirSync(userDotGsDir, { recursive: true });
+    userDataKeepMarker = path.join(userDotGsDir, ".gs-win-e2e-keep");
+    fs.writeFileSync(userDataKeepMarker, "keep-me", "utf8");
+
+    const seedRes = spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        [
+          "$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameStudio';",
+          "New-Item -Path $k -Force | Out-Null;",
+          "Set-ItemProperty -Path $k -Name InstallLocation -Value $env:GS_LEGACY_DIR -Type String;",
+          "Set-ItemProperty -Path $k -Name MainBinaryName -Value 'gamestudio-desktop.exe' -Type String;",
+          "Set-ItemProperty -Path $k -Name EstimatedSize -Value 1234 -Type DWord;",
+          "Set-ItemProperty -Path $k -Name DisplayVersion -Value '0.4.16' -Type String",
+        ].join(" "),
+      ],
+      {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 15_000,
+        env: { ...process.env, GS_LEGACY_DIR: legacy0416Dir },
+      },
+    );
+    if (seedRes.status !== 0) {
+      throw new Error(`Phase C3 failed to seed HKCU Uninstall\\GameStudio (status=${seedRes.status})`);
+    }
+
+    const upgradeC3Res = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
+    if (upgradeC3Res.status !== 0) {
+      throw new Error(
+        `Phase C3 NSIS silent upgrade failed (status=${upgradeC3Res.status}): error=${upgradeC3Res.error?.message || ""}`,
+      );
+    }
+    if (fs.existsSync(legacy0416Dir)) {
+      throw new Error(`Phase C3 legacy Tauri 0.4.16 dir was not cleaned: ${legacy0416Dir}`);
+    }
+    assertFileExists(path.join(installDir, "GameStudio.exe"), "Phase C3 GameStudio.exe");
+    assertFileExists(path.join(installDir, "Uninstall.exe"), "Phase C3 Uninstall.exe");
+    if (!fs.existsSync(userDataKeepMarker)) {
+      throw new Error(`Phase C3 deleted user data marker: ${userDataKeepMarker}`);
+    }
+
+    const regReadRes = spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        "$p = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameStudio' -ErrorAction Stop; @{ InstallLocation = $p.InstallLocation; MainBinaryName = $p.MainBinaryName; EstimatedSize = $p.EstimatedSize; DisplayVersion = $p.DisplayVersion } | ConvertTo-Json -Compress",
+      ],
+      { encoding: "utf8", windowsHide: true, timeout: 15_000 },
+    );
+    if (regReadRes.status !== 0) {
+      throw new Error(
+        `Phase C3 failed reading HKCU Uninstall\\GameStudio (status=${regReadRes.status}): ${regReadRes.stderr}`,
+      );
+    }
+    const regInfo = JSON.parse((regReadRes.stdout || "{}").trim());
+    const estimatedSizeKb = Number(regInfo.EstimatedSize || 0);
+    if (regInfo.InstallLocation !== installDir) {
+      throw new Error(
+        `Phase C3 HKCU InstallLocation mismatch: expected ${installDir}, got ${String(regInfo.InstallLocation)}`,
+      );
+    }
+    if (regInfo.MainBinaryName !== null && regInfo.MainBinaryName !== undefined) {
+      throw new Error(
+        `Phase C3 stale HKCU MainBinaryName still present: ${String(regInfo.MainBinaryName)}`,
+      );
+    }
+    if (!(estimatedSizeKb > 50_000)) {
+      throw new Error(
+        `Phase C3 expected EstimatedSize > 50000 KB, got ${String(regInfo.EstimatedSize)}`,
+      );
+    }
+    if (regInfo.DisplayVersion === "0.4.16") {
+      throw new Error(`Phase C3 DisplayVersion stayed at 0.4.16`);
+    }
+    report.phases.phaseC3_legacyTauriCleanup = {
+      ok: true,
+      legacyDirRemoved: true,
+      registryCleaned: true,
+      estimatedSizeKb,
+      displayVersion: regInfo.DisplayVersion,
+      userDataPreserved: true,
+    };
+
     // Phase D: Port-3900 occupied by non-GameStudio service -> ServerManager falls back
     if (await isPortFree(3900)) {
       const dummy3900 = http.createServer((req, res) => {
@@ -1051,6 +1160,13 @@ async function main() {
       console.error(`[win-e2e ${new Date().toISOString()}] finally: running best-effort silent uninstall`);
       try {
         await runSilentUninstallBestEffort(uninstaller, installDir, 15_000);
+      } catch {
+        // ignore
+      }
+    }
+    if (userDataKeepMarker && fs.existsSync(userDataKeepMarker)) {
+      try {
+        fs.unlinkSync(userDataKeepMarker);
       } catch {
         // ignore
       }

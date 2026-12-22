@@ -55,6 +55,7 @@ function buildWindowsCleanupStaleServersNsisLine(productName) {
   ].join(" ");
   return [
     `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'`,
+    `nsExec::ExecToLog 'taskkill /IM "gamestudio-desktop.exe" /F /T'`,
     `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPathAndCmd}"\``,
     `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPidFiles}"\``,
   ].join("\n  ");
@@ -90,6 +91,56 @@ ${iconLines}
 
 !define APP_EXE "${escapeNsis(productName)}.exe"
 !define UNINSTALL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${escapeNsis(productName)}"
+Var LEGACY_TAURI_DIR
+
+!macro CleanupLegacyTauriDir LEGACY_DIR UID
+  Push $R4
+  Push $R5
+  Push $R6
+  StrCpy $R4 "$\{LEGACY_DIR}"
+  ; Strip optional surrounding quotes
+  StrLen $R5 $R4
+  IntCmp $R5 2 legacy_strip_done_$\{UID} legacy_strip_done_$\{UID} 0
+  StrCpy $R6 $R4 1
+  StrCmp $R6 '"' 0 legacy_strip_done_$\{UID}
+  StrCpy $R4 $R4 "" 1
+  StrCpy $R6 $R4 1 -1
+  StrCmp $R6 '"' 0 legacy_strip_done_$\{UID}
+  StrCpy $R4 $R4 -1
+  legacy_strip_done_$\{UID}:
+  ; Normalize trailing backslashes
+  StrLen $R5 $R4
+  IntCmp $R5 0 legacy_skip_$\{UID} legacy_skip_$\{UID}
+  legacy_trim_$\{UID}:
+    StrCpy $R6 $R4 1 -1
+    StrCmp $R6 "\\" 0 legacy_trimmed_$\{UID}
+    StrCpy $R4 $R4 -1
+    StrLen $R5 $R4
+    IntCmp $R5 0 legacy_skip_$\{UID} legacy_skip_$\{UID} legacy_trim_$\{UID}
+  legacy_trimmed_$\{UID}:
+  ; Only remove legacy dir AFTER new install succeeds and both marker checks pass
+  IfFileExists "$INSTDIR\\$\{APP_EXE}" 0 legacy_skip_$\{UID}
+  IfFileExists "$INSTDIR\\Uninstall.exe" 0 legacy_skip_$\{UID}
+  IfFileExists "$R4\\gamestudio-desktop.exe" 0 legacy_skip_$\{UID}
+  IfFileExists "$R4\\$\{APP_EXE}" legacy_skip_$\{UID} 0
+  ; Guard against deleting new $INSTDIR, user data, profile root, localappdata root, or ancestor of $INSTDIR
+  StrCmp $R4 "$INSTDIR" legacy_skip_$\{UID}
+  StrCmp $R4 "$PROFILE\\.gamestudio" legacy_skip_$\{UID}
+  StrCmp $R4 "$PROFILE" legacy_skip_$\{UID}
+  StrCmp $R4 "$LOCALAPPDATA" legacy_skip_$\{UID}
+  StrLen $R5 $R4
+  IntCmp $R5 3 legacy_skip_$\{UID} legacy_skip_$\{UID} 0
+  StrCpy $R6 "$INSTDIR" $R5
+  StrCmp $R6 "$R4" 0 legacy_safe_$\{UID}
+    StrCpy $R6 "$INSTDIR" 1 $R5
+    StrCmp $R6 "\\" legacy_skip_$\{UID}
+  legacy_safe_$\{UID}:
+  RMDir /r "$R4"
+  legacy_skip_$\{UID}:
+  Pop $R6
+  Pop $R5
+  Pop $R4
+!macroend
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -103,7 +154,10 @@ ${iconLines}
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Section "Install"
-  ; Ensure any running GameStudio.exe, bundled node.exe, and legacy Tauri/server-runtime node.exe exit before overwriting files.
+  ; Capture legacy Tauri 0.4.x InstallLocation BEFORE overwriting HKCU Uninstall keys.
+  ReadRegStr $LEGACY_TAURI_DIR HKCU "$\{UNINSTALL_KEY}" "InstallLocation"
+
+  ; Ensure any running GameStudio.exe, legacy gamestudio-desktop.exe, bundled node.exe, and legacy Tauri/server-runtime node.exe exit before overwriting files.
   ${cleanupLines}
   Sleep 800
 
@@ -117,12 +171,22 @@ Section "Install"
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "Publisher" "${escapeNsis(productName)}"
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\\Uninstall.exe"'
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\\$\{APP_EXE}"'
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  DeleteRegValue HKCU "$\{UNINSTALL_KEY}" "MainBinaryName"
+  $\{GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "EstimatedSize" $0
   WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoRepair" 1
 
   CreateDirectory "$SMPROGRAMS\\${escapeNsis(productName)}"
   CreateShortcut "$SMPROGRAMS\\${escapeNsis(productName)}\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
   CreateShortcut "$DESKTOP\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
+
+  ; Clean legacy Tauri 0.4.x install directory only after the new install & uninstaller exist.
+  !insertmacro CleanupLegacyTauriDir "$LOCALAPPDATA\\${escapeNsis(productName)}" "default"
+  !insertmacro CleanupLegacyTauriDir "$LEGACY_TAURI_DIR" "reg"
+  IfFileExists "$INSTDIR\\$\{APP_EXE}" 0 +2
+    Delete "$INSTDIR\\gamestudio-desktop.exe"
 
   ; In passive silent upgrade (/S), relaunch the updated app automatically unless /NORUN was passed.
   IfSilent 0 skip_silent_launch

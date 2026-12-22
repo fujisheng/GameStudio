@@ -129,6 +129,7 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     );
     const uninstallSection = script.slice(script.indexOf('Section "Uninstall"'));
     for (const sec of [installSection, uninstallSection]) {
+      expect(sec).toContain('taskkill /IM "gamestudio-desktop.exe" /F /T');
       expect(sec).toContain("-WindowStyle Hidden");
       expect(sec).toContain("$$_.Name");
       expect(sec).toContain("node.exe");
@@ -148,5 +149,44 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
         expect(line).not.toContain('$$\\"');
       }
     }
+
+    // Legacy Tauri 0.4.x directory & HKCU Uninstall registry cleanup with safety guards
+    expect(script).toContain("Var LEGACY_TAURI_DIR");
+    expect(script).toContain("!macro CleanupLegacyTauriDir LEGACY_DIR UID");
+    expect(script).toContain('IfFileExists "$INSTDIR\\${APP_EXE}"');
+    expect(script).toContain('IfFileExists "$INSTDIR\\Uninstall.exe"');
+    expect(script).toContain('IfFileExists "$R4\\gamestudio-desktop.exe"');
+    expect(script).toContain('IfFileExists "$R4\\${APP_EXE}"');
+    expect(script).toContain("$PROFILE\\.gamestudio");
+    expect(script).toContain("$LOCALAPPDATA");
+    expect(script).toContain('RMDir /r "$R4"');
+
+    const readLegacyIdx = installSection.indexOf(
+      'ReadRegStr $LEGACY_TAURI_DIR HKCU "${UNINSTALL_KEY}" "InstallLocation"',
+    );
+    const writeInstallLocIdx = installSection.indexOf(
+      'WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"',
+    );
+    const deleteMainBinIdx = installSection.indexOf(
+      'DeleteRegValue HKCU "${UNINSTALL_KEY}" "MainBinaryName"',
+    );
+    const getSizeIdx = installSection.indexOf('${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2');
+    const writeEstSizeIdx = installSection.indexOf(
+      'WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0',
+    );
+    const writeUninstIdx = installSection.indexOf('WriteUninstaller "$INSTDIR\\Uninstall.exe"');
+    const cleanupDefaultIdx = installSection.indexOf(
+      '!insertmacro CleanupLegacyTauriDir "$LOCALAPPDATA\\GameStudio" "default"',
+    );
+    const cleanupRegIdx = installSection.indexOf(
+      '!insertmacro CleanupLegacyTauriDir "$LEGACY_TAURI_DIR" "reg"',
+    );
+    expect(readLegacyIdx).toBeGreaterThan(-1);
+    expect(writeInstallLocIdx).toBeGreaterThan(readLegacyIdx);
+    expect(deleteMainBinIdx).toBeGreaterThan(writeUninstIdx);
+    expect(getSizeIdx).toBeGreaterThan(writeUninstIdx);
+    expect(writeEstSizeIdx).toBeGreaterThan(getSizeIdx);
+    expect(cleanupDefaultIdx).toBeGreaterThan(writeUninstIdx);
+    expect(cleanupRegIdx).toBeGreaterThan(cleanupDefaultIdx);
   });
 });
