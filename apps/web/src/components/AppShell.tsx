@@ -1195,7 +1195,7 @@ export function AppShell() {
         <div
           data-testid="windows-titlebar"
           data-tauri-drag-region
-          className="gs-win-titlebar gs-chrome flex h-9 shrink-0 items-center justify-between gap-2 pl-3 pr-[var(--gs-win-caption-w,138px)] overflow-hidden"
+          className="gs-win-titlebar gs-chrome flex h-[var(--gs-win-caption-h,36px)] shrink-0 items-center justify-between gap-2 pl-3 pr-[var(--gs-win-caption-w,138px)] overflow-hidden"
         >
           <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0 shrink-0">
             <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">

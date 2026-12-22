@@ -487,7 +487,9 @@ export function LoginView() {
       <div
         data-testid="login-drag-region"
         data-tauri-drag-region
-        className={`fixed top-0 inset-x-0 ${isWindowsElectron ? "h-9" : "h-11"} z-10`}
+        className={`fixed top-0 inset-x-0 ${
+          isWindowsElectron ? "h-[var(--gs-win-caption-h,36px)]" : "h-11"
+        } z-10`}
       />
       <button
         type="button"
@@ -496,7 +498,7 @@ export function LoginView() {
         onClick={toggleTheme}
         aria-label="切换浅色或深色主题"
         className={`gs-surface fixed ${
-          isWindowsElectron ? "top-11" : "top-[max(1rem,env(safe-area-inset-top))]"
+          isWindowsElectron ? "top-[44px]" : "top-[max(1rem,env(safe-area-inset-top))]"
         } right-4 z-20 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium hover:border-[var(--gs-border-strong)] transition`}
       >
         {theme === "light" ? (

@@ -156,9 +156,9 @@ describe("Windows Electron integrated titlebar fusion", () => {
     expect(document.documentElement.dataset.desktopShell).toBe("electron");
     expect(document.documentElement.dataset.desktopPlatform).toBe("win32");
     expect(dragBar).toHaveAttribute("data-tauri-drag-region");
-    expect(dragBar.className).toContain("h-9");
+    expect(dragBar.className).toContain("h-[var(--gs-win-caption-h,36px)]");
     expect(themeToggle).toHaveAttribute("data-tauri-drag-region", "false");
-    expect(themeToggle.className).toContain("top-11");
+    expect(themeToggle.className).toContain("top-[44px]");
 
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
@@ -203,6 +203,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
 
     const titlebar = await screen.findByTestId("windows-titlebar");
     expect(titlebar).toHaveAttribute("data-tauri-drag-region");
+    expect(titlebar.className).toContain("h-[var(--gs-win-caption-h,36px)]");
     expect(titlebar.className).toContain("pr-[var(--gs-win-caption-w,138px)]");
 
     const statusPills = screen.getAllByTestId("sidebar-runtime-status");
