@@ -118,6 +118,18 @@ export const StudioGlobalBoardTaskItemSchema = z.object({
   reportSummary: z.string().nullable().optional(),
   isStale: z.boolean(),
   staleReason: z.string().nullable().optional(),
+  entryKind: z.enum(["work_item", "standalone_ticket"]).optional(),
+  workItemId: z.string().nullable().optional(),
+  workItemNumber: z.number().int().positive().nullable().optional(),
+  ownerMemberId: z.string().nullable().optional(),
+  ownerDisplayName: z.string().nullable().optional(),
+  ownerKind: z.enum(["human", "bot", "agent", "pipeline"]).nullable().optional(),
+  assigneeMemberId: z.string().nullable().optional(),
+  assigneeDisplayName: z.string().nullable().optional(),
+  assigneeKind: z.enum(["human", "bot", "agent", "pipeline"]).nullable().optional(),
+  dueAt: z.number().int().nullable().optional(),
+  priority: z.enum(["p0", "p1", "p2", "p3"]).nullable().optional(),
+  linkedTicketsCount: z.number().int().nonnegative().optional(),
   dependencyProgress: TicketDependencyProgressSchema.nullable().optional(),
   dependencyBlocked: TicketDependencyBlockedStateSchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
@@ -161,6 +173,11 @@ export type StudioGlobalBoardProjectPulse = z.infer<
 export const StudioGlobalBoardQuerySchema = z.object({
   projectId: z.string().trim().min(1).optional(),
   status: z.enum(["all", "active", "attention", "done"]).optional().default("all"),
+  memberFilter: z
+    .enum(["all", "mine", "unclaimed", "human", "bot"])
+    .optional()
+    .default("all"),
+  memberId: z.string().trim().min(1).optional(),
   q: z.string().trim().max(200).optional(),
   includeRecentDone: z
     .union([z.boolean(), z.enum(["true", "false", "1", "0"])])

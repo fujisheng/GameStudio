@@ -136,4 +136,19 @@ describe("@gamestudio/protocol coordinator role boundary", () => {
       expect(res.violations).toEqual([]);
     }
   });
+
+  it("blocks solution previews across org_* coordinator channels", () => {
+    for (const channel of [
+      "org_send",
+      "org_item_description",
+      "org_ask_human",
+      "org_route_ticket_mandate",
+    ] as const) {
+      const res = auditCoordinatorBoundary({
+        channel,
+        text: "架构思路：客户端 -> Relay 网关 -> 本地服务",
+      });
+      expect(res.allowed).toBe(false);
+    }
+  });
 });

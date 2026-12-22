@@ -1,0 +1,685 @@
+import { z } from "zod";
+import type { Task } from "./entities.js";
+import type { TaskStatus } from "./enums.js";
+import { OrgMemberSummarySchema } from "./org.js";
+
+export const WorkItemStatusSchema = z.enum([
+  "planned",
+  "in_progress",
+  "waiting",
+  "needs_you",
+  "blocked",
+  "done",
+  "canceled",
+]);
+export type WorkItemStatus = z.infer<typeof WorkItemStatusSchema>;
+
+export const WorkItemTypeSchema = z.enum([
+  "epic",
+  "feature",
+  "task",
+  "subtask",
+  "bug",
+  "design",
+  "art",
+  "qa",
+  "milestone",
+  "decision",
+  "ops",
+  "auto",
+]);
+export type WorkItemType = z.infer<typeof WorkItemTypeSchema>;
+
+export const WorkItemPrioritySchema = z.enum(["p0", "p1", "p2", "p3"]);
+export type WorkItemPriority = z.infer<typeof WorkItemPrioritySchema>;
+
+export const WorkItemProgressModeSchema = z.enum([
+  "manual",
+  "auto_subtasks",
+  "auto_tickets",
+]);
+export type WorkItemProgressMode = z.infer<typeof WorkItemProgressModeSchema>;
+
+export const WorkItemDepTypeSchema = z.enum([
+  "blocks",
+  "finish_to_start",
+  "start_to_start",
+  "finish_to_finish",
+  "start_to_finish",
+  "relates_to",
+]);
+export type WorkItemDepType = z.infer<typeof WorkItemDepTypeSchema>;
+
+export const WorkItemEventKindSchema = z.enum([
+  "created",
+  "comment",
+  "status",
+  "claim",
+  "unclaim",
+  "assign",
+  "reassign",
+  "schedule",
+  "progress",
+  "ask",
+  "answer",
+  "link",
+  "checklist",
+  "dependency",
+  "archive",
+  "restore",
+]);
+export type WorkItemEventKind = z.infer<typeof WorkItemEventKindSchema>;
+
+export const WorkItemLinkKindSchema = z.enum([
+  "ticket",
+  "explore_plan",
+  "message",
+  "artifact",
+  "task_report",
+  "url",
+  "effect",
+  "thread",
+]);
+export type WorkItemLinkKind = z.infer<typeof WorkItemLinkKindSchema>;
+
+export const WorkItemNeedsYouOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional(),
+  recommended: z.boolean().optional(),
+});
+export type WorkItemNeedsYouOption = z.infer<typeof WorkItemNeedsYouOptionSchema>;
+
+export const WorkItemNeedsYouPayloadSchema = z.object({
+  question: z.string().min(1).max(400),
+  comment: z.string().max(2000).optional(),
+  options: z.array(WorkItemNeedsYouOptionSchema).max(6).default([]),
+  multiSelect: z.boolean().optional(),
+  dispatchMessageId: z.string().nullable().optional(),
+});
+export type WorkItemNeedsYouPayload = z.infer<typeof WorkItemNeedsYouPayloadSchema>;
+
+export const WorkItemHealthFlagSchema = z.enum([
+  "overdue",
+  "at_risk",
+  "blocked",
+  "needs_you",
+  "waiting",
+  "unscheduled",
+]);
+export type WorkItemHealthFlag = z.infer<typeof WorkItemHealthFlagSchema>;
+
+export const WorkItemLinkedTicketSummarySchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  status: z.string().min(1),
+  ticketStatus: z.string().nullable().optional(),
+  agentId: z.string().default(""),
+  modelId: z.string().nullable().optional(),
+  effectiveModelLabel: z.string().optional(),
+  roleLabel: z.string().default(""),
+  ownerMemberId: z.string().nullable().optional(),
+  startedAt: z.number().int().nullable().optional(),
+  createdAt: z.number().int().nonnegative().default(0),
+  updatedAt: z.number().int().nonnegative().default(0),
+  finishedAt: z.number().int().nullable().optional(),
+});
+export type WorkItemLinkedTicketSummary = z.infer<
+  typeof WorkItemLinkedTicketSummarySchema
+>;
+
+export const WorkItemSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  number: z.number().int().positive(),
+  parentItemId: z.string().nullable().default(null),
+  milestoneId: z.string().nullable().default(null),
+  originMessageId: z.string().nullable().default(null),
+  legacyTaskId: z.string().nullable().default(null),
+  title: z.string().min(1),
+  descriptionMd: z.string().default(""),
+  doneMeans: z.string().default(""),
+  itemType: WorkItemTypeSchema.default("task"),
+  status: WorkItemStatusSchema.default("planned"),
+  priority: WorkItemPrioritySchema.default("p2"),
+  labels: z.array(z.string()).default([]),
+  phaseName: z.string().default(""),
+  ownerMemberId: z.string().min(1),
+  assigneeMemberId: z.string().nullable().default(null),
+  claimedAt: z.number().int().nullable().default(null),
+  requesterMemberId: z.string().nullable().default(null),
+  reviewerMemberId: z.string().nullable().default(null),
+  needsYouMemberId: z.string().nullable().default(null),
+  needsYouPayload: WorkItemNeedsYouPayloadSchema.nullable().default(null),
+  startAt: z.number().int().nullable().default(null),
+  dueAt: z.number().int().nullable().default(null),
+  actualStartAt: z.number().int().nullable().default(null),
+  completedAt: z.number().int().nullable().default(null),
+  estimateHours: z.number().nonnegative().nullable().default(null),
+  actualHours: z.number().nonnegative().nullable().default(null),
+  isMilestone: z.boolean().default(false),
+  progressPct: z.number().int().min(0).max(100).default(0),
+  progressMode: WorkItemProgressModeSchema.default("manual"),
+  waitingNote: z.string().nullable().default(null),
+  waitingWakeRef: z.string().nullable().default(null),
+  checkbackAt: z.number().int().nullable().default(null),
+  blockedReason: z.string().nullable().default(null),
+  version: z.number().int().positive().default(1),
+  archivedAt: z.number().int().nullable().default(null),
+  archivedReason: z.string().nullable().default(null),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  // Optional hydrated summaries
+  owner: OrgMemberSummarySchema.nullable().optional(),
+  assignee: OrgMemberSummarySchema.nullable().optional(),
+  requester: OrgMemberSummarySchema.nullable().optional(),
+  reviewer: OrgMemberSummarySchema.nullable().optional(),
+  linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).optional(),
+  dependsOnItemIds: z.array(z.string()).optional(),
+  checklistTotal: z.number().int().nonnegative().optional(),
+  checklistDone: z.number().int().nonnegative().optional(),
+  commentCount: z.number().int().nonnegative().optional(),
+  childCount: z.number().int().nonnegative().optional(),
+  healthFlags: z.array(WorkItemHealthFlagSchema).optional(),
+});
+export type WorkItem = z.infer<typeof WorkItemSchema>;
+
+export const WorkItemChecklistItemSchema = z.object({
+  id: z.string().min(1),
+  itemId: z.string().min(1),
+  title: z.string().min(1),
+  isDone: z.boolean().default(false),
+  assigneeMemberId: z.string().nullable().default(null),
+  sortOrder: z.number().int().default(0),
+  doneAt: z.number().int().nullable().default(null),
+  doneByMemberId: z.string().nullable().default(null),
+  createdAt: z.number().int().nonnegative(),
+});
+export type WorkItemChecklistItem = z.infer<typeof WorkItemChecklistItemSchema>;
+
+export const WorkItemDependencySchema = z.object({
+  itemId: z.string().min(1),
+  dependsOnItemId: z.string().min(1),
+  depType: WorkItemDepTypeSchema.default("finish_to_start"),
+  lagHours: z.number().default(0),
+  createdAt: z.number().int().nonnegative(),
+});
+export type WorkItemDependency = z.infer<typeof WorkItemDependencySchema>;
+
+export const WorkItemEventSchema = z.object({
+  id: z.string().min(1),
+  itemId: z.string().min(1),
+  actorMemberId: z.string().nullable().default(null),
+  actorUserId: z.string().nullable().default(null),
+  actorDisplayName: z.string().nullable().optional(),
+  kind: WorkItemEventKindSchema,
+  bodyMd: z.string().default(""),
+  payload: z.record(z.unknown()).default({}),
+  createdAt: z.number().int().nonnegative(),
+});
+export type WorkItemEvent = z.infer<typeof WorkItemEventSchema>;
+
+export const WorkItemLinkSchema = z.object({
+  id: z.string().min(1),
+  itemId: z.string().min(1),
+  kind: WorkItemLinkKindSchema,
+  ref: z.string().min(1),
+  meta: z.record(z.unknown()).default({}),
+  createdAt: z.number().int().nonnegative(),
+});
+export type WorkItemLink = z.infer<typeof WorkItemLinkSchema>;
+
+export const WorkItemDetailSchema = z.object({
+  item: WorkItemSchema,
+  checklists: z.array(WorkItemChecklistItemSchema).default([]),
+  dependencies: z.array(WorkItemDependencySchema).default([]),
+  dependents: z.array(WorkItemDependencySchema).default([]),
+  watcherMemberIds: z.array(z.string()).default([]),
+  events: z.array(WorkItemEventSchema).default([]),
+  links: z.array(WorkItemLinkSchema).default([]),
+  linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).default([]),
+});
+export type WorkItemDetail = z.infer<typeof WorkItemDetailSchema>;
+
+// Input Schemas
+export const CreateWorkItemInputSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  descriptionMd: z.string().max(16_000).optional().default(""),
+  doneMeans: z.string().trim().max(1000).optional().default(""),
+  itemType: WorkItemTypeSchema.optional().default("task"),
+  priority: WorkItemPrioritySchema.optional().default("p2"),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
+  phaseName: z.string().trim().max(80).optional().default(""),
+  parentItemId: z.string().trim().min(1).nullable().optional(),
+  milestoneId: z.string().trim().min(1).nullable().optional(),
+  ownerMemberId: z.string().trim().min(1).optional(),
+  assigneeMemberId: z.string().trim().min(1).nullable().optional(),
+  requesterMemberId: z.string().trim().min(1).nullable().optional(),
+  reviewerMemberId: z.string().trim().min(1).nullable().optional(),
+  startAt: z.number().int().nullable().optional(),
+  dueAt: z.number().int().nullable().optional(),
+  estimateHours: z.number().nonnegative().nullable().optional(),
+  isMilestone: z.boolean().optional().default(false),
+  progressPct: z.number().int().min(0).max(100).optional().default(0),
+  progressMode: WorkItemProgressModeSchema.optional().default("manual"),
+  dependsOnItemIds: z.array(z.string().trim().min(1)).max(30).optional().default([]),
+});
+export type CreateWorkItemInput = z.infer<typeof CreateWorkItemInputSchema>;
+
+export const UpdateWorkItemInputSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200).optional(),
+  descriptionMd: z.string().max(16_000).optional(),
+  doneMeans: z.string().trim().max(1000).optional(),
+  itemType: WorkItemTypeSchema.optional(),
+  priority: WorkItemPrioritySchema.optional(),
+  labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  phaseName: z.string().trim().max(80).optional(),
+  parentItemId: z.string().trim().min(1).nullable().optional(),
+  milestoneId: z.string().trim().min(1).nullable().optional(),
+  ownerMemberId: z.string().trim().min(1).optional(),
+  assigneeMemberId: z.string().trim().min(1).nullable().optional(),
+  reviewerMemberId: z.string().trim().min(1).nullable().optional(),
+  startAt: z.number().int().nullable().optional(),
+  dueAt: z.number().int().nullable().optional(),
+  estimateHours: z.number().nonnegative().nullable().optional(),
+  actualHours: z.number().nonnegative().nullable().optional(),
+  isMilestone: z.boolean().optional(),
+  progressPct: z.number().int().min(0).max(100).optional(),
+  progressMode: WorkItemProgressModeSchema.optional(),
+});
+export type UpdateWorkItemInput = z.infer<typeof UpdateWorkItemInputSchema>;
+
+export const ClaimWorkItemInputSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  memberId: z.string().trim().min(1).optional(),
+});
+export type ClaimWorkItemInput = z.infer<typeof ClaimWorkItemInputSchema>;
+
+export const TransitionWorkItemInputSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  toStatus: WorkItemStatusSchema,
+  waitingNote: z.string().trim().max(500).optional(),
+  waitingWakeRef: z.string().trim().max(200).optional(),
+  blockedReason: z.string().trim().max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
+  force: z.boolean().optional(),
+  unclaim: z.boolean().optional(),
+});
+export type TransitionWorkItemInput = z.infer<typeof TransitionWorkItemInputSchema>;
+
+export const AskHumanWorkItemInputSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  needsYouMemberId: z.string().trim().min(1).optional(),
+  question: z.string().trim().min(1).max(400),
+  comment: z.string().trim().max(2000).optional(),
+  options: z.array(WorkItemNeedsYouOptionSchema).max(6).default([]),
+  multiSelect: z.boolean().optional(),
+});
+export type AskHumanWorkItemInput = z.infer<typeof AskHumanWorkItemInputSchema>;
+
+export const AnswerWorkItemInputSchema = z.object({
+  choice: z.string().trim().max(400).optional(),
+  freeText: z.string().trim().max(2000).optional(),
+});
+export type AnswerWorkItemInput = z.infer<typeof AnswerWorkItemInputSchema>;
+
+export const AddWorkItemDependencyInputSchema = z.object({
+  dependsOnItemId: z.string().trim().min(1),
+  depType: WorkItemDepTypeSchema.optional().default("finish_to_start"),
+  lagHours: z.number().min(-720).max(7200).optional().default(0),
+});
+export type AddWorkItemDependencyInput = z.infer<typeof AddWorkItemDependencyInputSchema>;
+
+export const CreateWorkItemChecklistInputSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  assigneeMemberId: z.string().trim().min(1).nullable().optional(),
+  sortOrder: z.number().int().optional(),
+});
+
+export const UpdateWorkItemChecklistInputSchema = z.object({
+  title: z.string().trim().min(1).max(300).optional(),
+  isDone: z.boolean().optional(),
+  assigneeMemberId: z.string().trim().min(1).nullable().optional(),
+  sortOrder: z.number().int().optional(),
+});
+
+/** Board unified entry union: zero duplicate cards (OD-3). */
+export type BoardWorkEntry<TJob = WorkItemLinkedTicketSummary, TTask = Task> =
+  | {
+      kind: "work_item";
+      id: string;
+      item: WorkItem;
+      linkedTickets: TJob[];
+      linkedDagTasks: TTask[];
+    }
+  | {
+      kind: "standalone_ticket";
+      id: string;
+      job: TJob;
+    }
+  | {
+      kind: "legacy_dag_task";
+      id: string;
+      task: TTask;
+    };
+
+export type KanbanLaneKey = "queued" | "running" | "attention" | "done";
+
+const ACTIVE_TICKET_STATUS_SET = new Set([
+  "waiting_deps",
+  "queued",
+  "starting",
+  "running",
+  "waiting_human",
+  "ready_to_merge",
+  "merging",
+]);
+
+export function isActiveLinkedTicketStatus(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return ACTIVE_TICKET_STATUS_SET.has(status);
+}
+
+/** Deterministic server-enforced Work Item state transition validator. */
+export function validateWorkItemTransition(input: {
+  from: WorkItemStatus;
+  to: WorkItemStatus;
+  hasActiveTickets?: boolean;
+  waitingNote?: string | null;
+  blockedReason?: string | null;
+  reason?: string | null;
+  force?: boolean;
+}): { allowed: boolean; code?: string; error?: string } {
+  const { from, to } = input;
+  if (from === to) {
+    return { allowed: true };
+  }
+
+  const allowedMatrix: Readonly<Record<WorkItemStatus, ReadonlyArray<WorkItemStatus>>> = {
+    planned: ["in_progress", "blocked", "needs_you", "done", "canceled"],
+    in_progress: ["planned", "waiting", "blocked", "needs_you", "done", "canceled"],
+    waiting: ["planned", "in_progress", "blocked", "needs_you", "done", "canceled"],
+    needs_you: ["in_progress", "waiting", "blocked", "planned", "canceled"],
+    blocked: ["planned", "in_progress", "waiting", "needs_you", "canceled"],
+    done: ["in_progress", "planned"],
+    canceled: ["planned", "in_progress"],
+  };
+
+  if (!allowedMatrix[from].includes(to)) {
+    return {
+      allowed: false,
+      code: "ITEM_INVALID_TRANSITION",
+      error: `不支持从「${from}」直接切换为「${to}」`,
+    };
+  }
+
+  if (to === "waiting") {
+    if (input.hasActiveTickets) {
+      return {
+        allowed: false,
+        code: "ITEM_ACTIVE_TICKETS_BLOCK_WAITING",
+        error: "有关联 CLI 工单仍在执行中，不能标记为「等待外部」",
+      };
+    }
+    if (!input.waitingNote?.trim()) {
+      return {
+        allowed: false,
+        code: "ITEM_WAITING_REQUIRES_NOTE",
+        error: "切换到「等待外部」时必须填写 waitingNote 说明等待对象",
+      };
+    }
+  }
+
+  if (to === "blocked" && !input.blockedReason?.trim() && !input.reason?.trim()) {
+    return {
+      allowed: false,
+      code: "ITEM_BLOCKED_REQUIRES_REASON",
+      error: "切换到「受阻」时必须填写阻塞原因",
+    };
+  }
+
+  if (to === "done" && input.hasActiveTickets) {
+    if (!input.force || !input.reason?.trim()) {
+      return {
+        allowed: false,
+        code: "ITEM_ACTIVE_TICKETS_BLOCK_CLOSE",
+        error: "仍有活跃 CLI 工单未完成；请等待工单结束，或强制完成并填写理由",
+      };
+    }
+  }
+
+  if (to === "canceled" && !input.reason?.trim()) {
+    return {
+      allowed: false,
+      code: "ITEM_CANCEL_REQUIRES_REASON",
+      error: "取消任务必须填写原因",
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** DFS cycle detection when adding edge itemId -> dependsOnItemId. */
+export function detectWorkItemDependencyCycle(
+  existingEdges: ReadonlyArray<{ itemId: string; dependsOnItemId: string }>,
+  itemId: string,
+  dependsOnItemId: string,
+): boolean {
+  if (itemId === dependsOnItemId) {
+    return true;
+  }
+  const adj = new Map<string, string[]>();
+  for (const edge of existingEdges) {
+    const list = adj.get(edge.itemId) ?? [];
+    list.push(edge.dependsOnItemId);
+    adj.set(edge.itemId, list);
+  }
+  const visited = new Set<string>();
+  const stack = [dependsOnItemId];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur === itemId) {
+      return true;
+    }
+    if (visited.has(cur)) {
+      continue;
+    }
+    visited.add(cur);
+    for (const next of adj.get(cur) ?? []) {
+      stack.push(next);
+    }
+  }
+  return false;
+}
+
+function ticketProgressPercent(status: string): number {
+  switch (status) {
+    case "done":
+    case "merged":
+      return 100;
+    case "ready_to_merge":
+    case "merging":
+      return 85;
+    case "running":
+    case "starting":
+      return 50;
+    case "waiting_human":
+    case "needs_input":
+      return 60;
+    default:
+      return 0;
+  }
+}
+
+export function rollupWorkItemProgress(input: {
+  status: WorkItemStatus;
+  progressMode: WorkItemProgressMode;
+  progressPct: number;
+  checklists?: ReadonlyArray<{ isDone: boolean }>;
+  linkedTickets?: ReadonlyArray<{ status: string }>;
+}): number {
+  if (input.status === "done") return 100;
+  if (input.progressMode === "manual") {
+    return Math.max(0, Math.min(100, Math.round(input.progressPct)));
+  }
+  if (input.progressMode === "auto_subtasks") {
+    const list = input.checklists ?? [];
+    if (list.length === 0) return Math.max(0, Math.min(100, Math.round(input.progressPct)));
+    const done = list.filter((c) => c.isDone).length;
+    return Math.round((done / list.length) * 100);
+  }
+  const tickets = input.linkedTickets ?? [];
+  if (tickets.length === 0) return input.status === "in_progress" ? 10 : 0;
+  const total = tickets.reduce((acc, t) => acc + ticketProgressPercent(t.status), 0);
+  return Math.min(99, Math.round(total / tickets.length));
+}
+
+export function evaluateWorkItemHealth(
+  item: Pick<WorkItem, "status" | "dueAt" | "startAt" | "progressPct" | "isMilestone">,
+  nowMs = Date.now(),
+  upstreamStatuses: ReadonlyArray<WorkItemStatus> = [],
+): WorkItemHealthFlag[] {
+  const flags: WorkItemHealthFlag[] = [];
+  if (item.status === "done" || item.status === "canceled") {
+    return flags;
+  }
+  if (item.status === "needs_you") flags.push("needs_you");
+  if (item.status === "waiting") flags.push("waiting");
+  if (item.status === "blocked") flags.push("blocked");
+
+  if (!item.dueAt && !item.startAt) {
+    flags.push("unscheduled");
+  } else if (item.dueAt && nowMs > item.dueAt) {
+    flags.push("overdue");
+  } else if (item.dueAt) {
+    const msLeft = item.dueAt - nowMs;
+    if (msLeft <= 24 * 3600 * 1000 && item.progressPct < 70 && !item.isMilestone) {
+      flags.push("at_risk");
+    }
+  }
+
+  if (
+    upstreamStatuses.some((s) => s === "blocked" || s === "canceled") &&
+    !flags.includes("at_risk")
+  ) {
+    flags.push("at_risk");
+  }
+  return flags;
+}
+
+export function mapWorkItemToKanbanColumn(item: Pick<WorkItem, "status">): KanbanLaneKey {
+  switch (item.status) {
+    case "planned":
+      return "queued";
+    case "in_progress":
+      return "running";
+    case "needs_you":
+    case "waiting":
+    case "blocked":
+      return "attention";
+    case "done":
+    case "canceled":
+      return "done";
+  }
+}
+
+export interface ProjectBoardWorkEntriesInput<
+  TJob extends { id: string; itemId?: string | null },
+  TTask extends { id: string },
+> {
+  workItems: readonly WorkItem[];
+  jobs: readonly TJob[];
+  dagTasks: readonly TTask[];
+  linkedTicketIdsByItemId?: ReadonlyMap<string, readonly string[]>;
+  expandLinkedTickets?: boolean;
+}
+
+/**
+ * Projects Work Items, Worker Jobs, and legacy DAG tasks into mutually exclusive BoardWorkEntry cards.
+ * By default (OD-3), any job linked to a Work Item via `job.itemId` or `work_item_links` is embedded
+ * inside that Work Item's card and NEVER rendered as a duplicate standalone card.
+ */
+export function projectBoardWorkEntries<
+  TJob extends { id: string; itemId?: string | null },
+  TTask extends { id: string },
+>(input: ProjectBoardWorkEntriesInput<TJob, TTask>): BoardWorkEntry<TJob, TTask>[] {
+  const { workItems, jobs, dagTasks, expandLinkedTickets = false } = input;
+  const itemIds = new Set(workItems.map((w) => w.id));
+  const jobById = new Map(jobs.map((j) => [j.id, j]));
+  const claimedJobIds = new Set<string>();
+  const linkedJobsByItem = new Map<string, TJob[]>();
+
+  const attachJobToItem = (itemId: string, job: TJob) => {
+    if (!itemIds.has(itemId)) return;
+    const list = linkedJobsByItem.get(itemId) ?? [];
+    if (!list.some((existing) => existing.id === job.id)) {
+      list.push(job);
+      linkedJobsByItem.set(itemId, list);
+    }
+    claimedJobIds.add(job.id);
+  };
+
+  for (const job of jobs) {
+    if (job.itemId && itemIds.has(job.itemId)) {
+      attachJobToItem(job.itemId, job);
+    }
+  }
+  if (input.linkedTicketIdsByItemId) {
+    for (const [itemId, ticketIds] of input.linkedTicketIdsByItemId.entries()) {
+      for (const tid of ticketIds) {
+        const job = jobById.get(tid);
+        if (job) {
+          attachJobToItem(itemId, job);
+        }
+      }
+    }
+  }
+
+  const convertedDagIds = new Set(
+    workItems.map((w) => w.legacyTaskId).filter((id): id is string => Boolean(id)),
+  );
+  const dagById = new Map(dagTasks.map((t) => [t.id, t]));
+
+  const entries: BoardWorkEntry<TJob, TTask>[] = [];
+
+  for (const item of workItems) {
+    const linkedDag =
+      item.legacyTaskId && dagById.has(item.legacyTaskId)
+        ? [dagById.get(item.legacyTaskId)!]
+        : [];
+    entries.push({
+      kind: "work_item",
+      id: item.id,
+      item,
+      linkedTickets: linkedJobsByItem.get(item.id) ?? [],
+      linkedDagTasks: linkedDag,
+    });
+  }
+
+  for (const job of jobs) {
+    if (!claimedJobIds.has(job.id) || expandLinkedTickets) {
+      entries.push({
+        kind: "standalone_ticket",
+        id: job.id,
+        job,
+      });
+    }
+  }
+
+  for (const task of dagTasks) {
+    if (!convertedDagIds.has(task.id)) {
+      entries.push({
+        kind: "legacy_dag_task",
+        id: task.id,
+        task,
+      });
+    }
+  }
+
+  return entries;
+}
+
+export function extractLegacyTaskStatusLabel(status: TaskStatus): string {
+  return status;
+}
