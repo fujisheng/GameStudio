@@ -169,6 +169,14 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: ["快捷键", "发送", "enter", "专业工程视图", "pro", "提醒", "通知", "notification"],
   },
   {
+    id: "onboarding-wizard",
+    title: "启动引导（重新运行首次设置向导）",
+    description: "重新检查账户安全、AI 运行环境、外观主题与首个项目配置",
+    sectionId: "general",
+    anchorId: "settings-onboarding-section",
+    keywords: ["启动引导", "引导", "向导", "初始化", "新手", "onboarding", "wizard", "setup"],
+  },
+  {
     id: "appearance-theme",
     title: "主题与配色",
     description: "深浅模式快速切换、32 套 Orca 灵感预设主题（VS Code / GitHub / Catppuccin / Tokyo Night 等）下拉选择与实时切换预览",

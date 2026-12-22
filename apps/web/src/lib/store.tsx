@@ -15,6 +15,8 @@ import {
   type ChatQuote,
   type Discussion,
   type Member,
+  type OnboardingState,
+  type PatchOnboardingBody,
   type Project,
   type RoleProfile,
   type Runner,
@@ -450,6 +452,12 @@ interface StudioContextValue {
   openCreateProjectModal: (initialTab?: "idea" | "import") => void;
   accountModalOpen: boolean;
   setAccountModalOpen: (open: boolean) => void;
+  onboardingState: OnboardingState | null;
+  onboardingOpen: boolean;
+  setOnboardingOpen: (open: boolean) => void;
+  refreshOnboarding: () => Promise<OnboardingState | null>;
+  updateOnboarding: (patch: PatchOnboardingBody) => Promise<OnboardingState | null>;
+  reopenOnboarding: () => Promise<void>;
   launchWorkflowModalState: LaunchWorkflowModalState;
   setLaunchWorkflowModalState: (state: LaunchWorkflowModalState) => void;
   transcriptDeltasByRun: Record<string, TranscriptDeltaEntry[]>;
@@ -1318,6 +1326,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [studioSettings, setStudioSettings] = useState<StudioSettings | null>(
     null,
   );
+  const [onboardingState, setOnboardingState] = useState<OnboardingState | null>(
+    null,
+  );
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [studioPlugins, setStudioPlugins] = useState<StudioPluginRecord[]>(() =>
     createDefaultBuiltinPluginRecords(),
   );
@@ -3414,6 +3426,53 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [handleUnauthorizedSession, refreshSubscriptionUsage, setSelectedProjectId],
   );
 
+  const refreshOnboarding = useCallback(async (): Promise<OnboardingState | null> => {
+    if (typeof api.getOnboarding !== "function") {
+      return null;
+    }
+    try {
+      const res = await api.getOnboarding();
+      if (res && typeof res.required === "boolean") {
+        setOnboardingState(res);
+        setOnboardingOpen(res.required === true);
+        return res;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const updateOnboarding = useCallback(
+    async (patch: PatchOnboardingBody): Promise<OnboardingState | null> => {
+      if (typeof api.updateOnboarding !== "function") {
+        return null;
+      }
+      const res = await api.updateOnboarding(patch);
+      if (res && typeof res.required === "boolean") {
+        setOnboardingState(res);
+        setOnboardingOpen(res.required === true);
+        return res;
+      }
+      return null;
+    },
+    [],
+  );
+
+  const reopenOnboarding = useCallback(async () => {
+    try {
+      const res = await updateOnboarding({
+        action: "reopen",
+        currentStep: "welcome",
+      });
+      if (res) {
+        setOnboardingOpen(true);
+      }
+    } catch {
+      setOnboardingOpen(true);
+    }
+  }, [updateOnboarding]);
+
   const refreshAll = useCallback(
     async (overrideUser?: User | null) => {
       if (overrideUser !== undefined) {
@@ -4731,7 +4790,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (active && syncStatusRef.current === "error") {
         scheduleSyncAutoRetry();
       }
-      await refreshLanDiscoveryStatus().catch(() => undefined);
+      await Promise.allSettled([
+        refreshLanDiscoveryStatus(),
+        refreshOnboarding(),
+      ]);
     };
 
     void bootstrap().catch((err) => {
@@ -4753,6 +4815,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       maybeWakeDesktopLocalServer,
       refreshAll,
       refreshLanDiscoveryStatus,
+      refreshOnboarding,
       scheduleSyncAutoRetry,
       setSelectedProjectId,
     ],
@@ -4799,9 +4862,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setAuthStatus("authenticated");
       wsClientRef.current?.connect();
       await refreshAll(res.user);
-      await refreshLanDiscoveryStatus().catch(() => undefined);
+      await Promise.allSettled([
+        refreshLanDiscoveryStatus(),
+        refreshOnboarding(),
+      ]);
     },
-    [refreshAll, refreshLanDiscoveryStatus, setAuthStatus, wakeDesktopLocalServerDetailed],
+    [
+      refreshAll,
+      refreshLanDiscoveryStatus,
+      refreshOnboarding,
+      setAuthStatus,
+      wakeDesktopLocalServerDetailed,
+    ],
   );
 
   const loginWithSessionToken = useCallback(
@@ -4820,9 +4892,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       wsClientRef.current?.disconnect();
       wsClientRef.current?.connect();
       await refreshAll(params.user).catch(() => undefined);
-      await refreshLanDiscoveryStatus().catch(() => undefined);
+      await Promise.allSettled([
+        refreshLanDiscoveryStatus(),
+        refreshOnboarding(),
+      ]);
     },
-    [refreshAll, refreshLanDiscoveryStatus],
+    [refreshAll, refreshLanDiscoveryStatus, refreshOnboarding],
   );
 
   const switchConnectionChannel = useCallback(
@@ -4919,6 +4994,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setSelectedDiscussionId(null);
     setCreateProjectModalOpen(false);
     setAccountModalOpen(false);
+    setOnboardingState(null);
+    setOnboardingOpen(false);
     setLaunchWorkflowModalState({ open: false });
     setTranscriptDeltasByRun({});
     setTaskVersionById({});
@@ -6042,6 +6119,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       openCreateProjectModal,
       accountModalOpen,
       setAccountModalOpen,
+      onboardingState,
+      onboardingOpen,
+      setOnboardingOpen,
+      refreshOnboarding,
+      updateOnboarding,
+      reopenOnboarding,
       launchWorkflowModalState,
       setLaunchWorkflowModalState,
       transcriptDeltasByRun,
@@ -6282,6 +6365,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       createProjectModalTab,
       openCreateProjectModal,
       accountModalOpen,
+      onboardingState,
+      onboardingOpen,
+      refreshOnboarding,
+      updateOnboarding,
+      reopenOnboarding,
       launchWorkflowModalState,
       transcriptDeltasByRun,
       selectedChatTaskId,

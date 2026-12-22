@@ -255,6 +255,10 @@ import type {
   UnityProjectInspection,
   UpdateStudioPluginState,
   UpdateUnityPreviewConfigBody,
+  OnboardingState,
+  OnboardingStepStatus,
+  OnboardingSummary,
+  PatchOnboardingBody,
 } from "@gamestudio/protocol";
 import { UNITY_LIVE_WS_PATH } from "@gamestudio/protocol";
 import {
@@ -356,6 +360,10 @@ export type {
   UnityProjectInspection,
   UpdateStudioPluginState,
   UpdateUnityPreviewConfigBody,
+  OnboardingState,
+  OnboardingStepStatus,
+  OnboardingSummary,
+  PatchOnboardingBody,
 };
 
 export type StarterGameGenre =
@@ -4832,5 +4840,17 @@ export const api = {
         body: JSON.stringify(input),
       },
     );
+  },
+
+  // --- First-Run Onboarding Wizard ---
+  getOnboarding() {
+    return requestJson<OnboardingState>("/api/onboarding");
+  },
+
+  updateOnboarding(patch: PatchOnboardingBody) {
+    return requestJson<OnboardingState>("/api/onboarding", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
   },
 };

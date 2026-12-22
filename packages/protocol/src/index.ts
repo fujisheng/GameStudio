@@ -31,3 +31,4 @@ export * from "./report-annotations.js";
 export * from "./scheduling-dependencies.js";
 export * from "./system-fonts.js";
 export * from "./user-avatars.js";
+export * from "./onboarding.js";

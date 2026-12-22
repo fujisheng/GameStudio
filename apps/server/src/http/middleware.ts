@@ -40,6 +40,7 @@ import type { UnityPreviewService } from "../services/unity-preview-service.js";
 import type { StudioPluginHost } from "../plugins/host.js";
 import type { UpdateDistributionService } from "../services/update-distribution-service.js";
 import type { SystemFontsService } from "../services/system-fonts-service.js";
+import type { OnboardingService } from "../services/onboarding-service.js";
 import type { WorkflowService } from "../services/workflow-service.js";
 
 export interface RunnerAuthInfo {
@@ -246,6 +247,7 @@ export interface AppContext {
   studioPluginService: StudioPluginService;
   unityPreviewService: UnityPreviewService;
   systemFontsService: SystemFontsService;
+  onboardingService: OnboardingService;
   pluginHost: StudioPluginHost;
   serverStartedAt: number;
   serverRuntimeMode?: "repo_dev" | "bundled_desktop" | "standalone";

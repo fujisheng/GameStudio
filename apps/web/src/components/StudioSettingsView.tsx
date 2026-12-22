@@ -186,6 +186,7 @@ export function StudioSettingsView() {
     triggerSelfRebuildAndRestart,
     triggerClientUiReload,
     setAccountModalOpen,
+    reopenOnboarding,
     logout,
     connectionChannel,
     connectionSwitching,
@@ -1935,6 +1936,31 @@ export function StudioSettingsView() {
                         >
                           <span className="gs-switch-thumb" />
                         </span>
+                      </button>
+                    </SettingsRow>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    id="settings-onboarding-section"
+                    testId="settings-onboarding-card"
+                    title="启动引导"
+                    highlighted={
+                      highlightedAnchor === "settings-onboarding-section"
+                    }
+                  >
+                    <SettingsRow
+                      testId="settings-row-rerun-onboarding"
+                      label="首次使用设置向导"
+                      hint="重新检查账户安全、AI 运行环境、外观主题与首个项目配置"
+                    >
+                      <button
+                        type="button"
+                        data-testid="settings-rerun-onboarding-button"
+                        onClick={() => void reopenOnboarding?.()}
+                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium transition"
+                      >
+                        <StudioIcon name="sparkles" size="xs" />
+                        <span>重新运行启动引导</span>
                       </button>
                     </SettingsRow>
                   </SettingsSection>
