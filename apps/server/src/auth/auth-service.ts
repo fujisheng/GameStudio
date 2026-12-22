@@ -1,10 +1,18 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type Database from "better-sqlite3";
 import {
+  DEFAULT_USER_AVATAR_PRESET_ID,
+  USER_AVATAR_MAX_BYTES,
   USER_PERMISSION_PRESETS,
   UserPermissionSchema,
   UserRoleSchema,
+  isValidUserAvatarPresetId,
+  resolveEffectiveAvatarId,
   type User,
+  type UserAvatarMimeType,
+  type UserAvatarPresetId,
   type UserPermission,
   type UserProjectAccess,
   type UserRole,
@@ -16,12 +24,53 @@ import { AuthError, generateOpaqueToken, hashToken } from "./tokens.js";
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{2,64}$/;
 
+const AVATAR_MIME_TO_EXT: Readonly<Record<UserAvatarMimeType, string>> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+};
+
+/** 仅允许 PNG / JPEG / WEBP 魔数头，拒绝伪造后缀、SVG 或脚本内容 */
+export function sniffAvatarMimeType(buf: Buffer): UserAvatarMimeType | null {
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    buf.length >= 3 &&
+    buf[0] === 0xff &&
+    buf[1] === 0xd8 &&
+    buf[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 /** 已鉴权用户视图（完整包含权限范围与项目访问列表） */
 export interface AuthUser extends User {
   mustChangePassword: boolean;
   allProjects: boolean;
   permissions: UserPermission[];
   projectAccess: UserProjectAccess[];
+  avatarId: UserAvatarPresetId;
+  avatarUrl: string | null;
   updatedAt: number;
 }
 
@@ -62,6 +111,10 @@ interface UserRow {
   must_change_password?: number;
   all_projects?: number;
   permissions_json?: string;
+  avatar_id?: string | null;
+  avatar_file?: string | null;
+  avatar_mime?: string | null;
+  avatar_updated_at?: number | null;
   updated_at?: number | null;
   created_at: number;
 }
@@ -128,6 +181,7 @@ function normalizePassword(raw: string): string {
 /** 用户会话、多账号 RBAC 权限矩阵与 Runner 长期配对令牌管理服务 */
 export class AuthService {
   private upgradedRbacColumnsCached = false;
+  private avatarColumnsCached = false;
   private stmtGetUserById: Database.Statement | null = null;
   private stmtGetProjectAccessByUserId: Database.Statement | null = null;
 
@@ -135,6 +189,50 @@ export class AuthService {
     private readonly db: Database.Database,
     private readonly config: ServerConfig,
   ) {}
+
+  private hasAvatarColumns(): boolean {
+    if (this.avatarColumnsCached) {
+      return true;
+    }
+    const rows = this.db
+      .prepare("PRAGMA table_info(users)")
+      .all() as Array<{ name: string }>;
+    const hasCols = rows.some((r) => r.name === "avatar_id");
+    if (hasCols) {
+      this.avatarColumnsCached = true;
+    }
+    return hasCols;
+  }
+
+  private getAvatarsDir(): string {
+    return path.resolve(path.join(this.config.dataDir, "avatars"));
+  }
+
+  private resolveAvatarAbsPath(fileName: string): string {
+    if (!fileName || path.basename(fileName) !== fileName) {
+      throw new ServiceError("Invalid avatar file path", 400, "INVALID_AVATAR_PATH");
+    }
+    const avatarsDir = this.getAvatarsDir();
+    const resolved = path.resolve(path.join(avatarsDir, fileName));
+    if (!resolved.startsWith(avatarsDir + path.sep)) {
+      throw new ServiceError("Invalid avatar file path", 400, "INVALID_AVATAR_PATH");
+    }
+    return resolved;
+  }
+
+  private removeCustomAvatarFile(fileName: string | null | undefined): void {
+    if (!fileName || path.basename(fileName) !== fileName) {
+      return;
+    }
+    try {
+      const absPath = this.resolveAvatarAbsPath(fileName);
+      if (fs.existsSync(absPath)) {
+        fs.unlinkSync(absPath);
+      }
+    } catch {
+      // 忽略清理失败，避免影响主流程
+    }
+  }
 
   private hasUpgradedRbacColumns(): boolean {
     if (this.upgradedRbacColumnsCached) {
@@ -226,6 +324,10 @@ export class AuthService {
         ? [...USER_PERMISSION_PRESETS.super_admin.permissions]
         : parsedPerms;
 
+    const avatarFile = row.avatar_file ?? null;
+    const avatarVersion =
+      row.avatar_updated_at ?? row.updated_at ?? row.created_at;
+
     return {
       id: row.id,
       username: row.username,
@@ -236,6 +338,10 @@ export class AuthService {
       allProjects,
       permissions,
       projectAccess: accessList,
+      avatarId: resolveEffectiveAvatarId(row.avatar_id),
+      avatarUrl: avatarFile
+        ? `/api/users/${encodeURIComponent(row.id)}/avatar?v=${avatarVersion}`
+        : null,
       updatedAt: row.updated_at ?? row.created_at,
       createdAt: row.created_at,
     };
@@ -474,10 +580,10 @@ export class AuthService {
     return rows.map((row) => this.mapUserRow(row, accessMap.get(row.id) ?? []));
   }
 
-  /** 当前登录用户修改自己的用户名或显示名称 */
+  /** 当前登录用户修改自己的用户名、显示名称或预设头像 */
   updateOwnProfile(
     userId: string,
-    patch: { username?: string; displayName?: string },
+    patch: { username?: string; displayName?: string; avatarId?: string | null },
   ): AuthUser {
     const current = this.getUserById(userId);
     if (!current) {
@@ -510,13 +616,173 @@ export class AuthService {
     }
 
     const now = Date.now();
-    this.db
-      .prepare(
-        "UPDATE users SET username = ?, display_name = ?, updated_at = ? WHERE id = ?",
-      )
-      .run(nextUsername, nextDisplayName, now, userId);
+    if (patch.avatarId !== undefined && this.hasAvatarColumns()) {
+      let nextAvatarId: UserAvatarPresetId;
+      if (patch.avatarId === null || patch.avatarId === "") {
+        nextAvatarId = DEFAULT_USER_AVATAR_PRESET_ID;
+      } else {
+        if (!isValidUserAvatarPresetId(patch.avatarId)) {
+          throw new ServiceError(
+            "Invalid avatar preset",
+            400,
+            "INVALID_AVATAR_PRESET",
+          );
+        }
+        nextAvatarId = patch.avatarId;
+      }
+      const existingRow = this.db
+        .prepare("SELECT avatar_file FROM users WHERE id = ? LIMIT 1")
+        .get(userId) as { avatar_file: string | null } | undefined;
+      this.db
+        .prepare(
+          `UPDATE users
+           SET username = ?, display_name = ?, avatar_id = ?, avatar_file = NULL, avatar_mime = NULL, avatar_updated_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nextUsername, nextDisplayName, nextAvatarId, now, now, userId);
+      this.removeCustomAvatarFile(existingRow?.avatar_file);
+    } else {
+      this.db
+        .prepare(
+          "UPDATE users SET username = ?, display_name = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(nextUsername, nextDisplayName, now, userId);
+    }
 
     return this.getUserById(userId)!;
+  }
+
+  /** 校验并保存当前用户的自定义头像图片（PNG/JPEG/WEBP，≤2MB） */
+  saveOwnCustomAvatar(userId: string, params: { buffer: Buffer }): AuthUser {
+    const existingRow = this.db
+      .prepare("SELECT id, avatar_file FROM users WHERE id = ? LIMIT 1")
+      .get(userId) as { id: string; avatar_file?: string | null } | undefined;
+    if (!existingRow) {
+      throw new ServiceError("User not found", 404, "USER_NOT_FOUND");
+    }
+    if (!this.hasAvatarColumns()) {
+      throw new ServiceError(
+        "Avatar storage migration is not applied",
+        503,
+        "AVATAR_MIGRATION_REQUIRED",
+      );
+    }
+    if (!params.buffer || params.buffer.length === 0) {
+      throw new ServiceError("头像图片内容不能为空", 400, "EMPTY_AVATAR_FILE");
+    }
+    if (params.buffer.length > USER_AVATAR_MAX_BYTES) {
+      throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+    }
+    const mimeType = sniffAvatarMimeType(params.buffer);
+    if (!mimeType) {
+      throw new ServiceError(
+        "仅支持 PNG、JPEG 或 WEBP 格式的真实图片文件",
+        400,
+        "INVALID_AVATAR_FORMAT",
+      );
+    }
+
+    const avatarsDir = this.getAvatarsDir();
+    fs.mkdirSync(avatarsDir, { recursive: true });
+    const ext = AVATAR_MIME_TO_EXT[mimeType];
+    const safeUserKey = userId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const targetFileName = `${safeUserKey}${ext}`;
+    const targetAbsPath = this.resolveAvatarAbsPath(targetFileName);
+    const tmpAbsPath = this.resolveAvatarAbsPath(
+      `${safeUserKey}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+    );
+
+    try {
+      fs.writeFileSync(tmpAbsPath, params.buffer);
+      fs.renameSync(tmpAbsPath, targetAbsPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpAbsPath)) {
+          fs.unlinkSync(tmpAbsPath);
+        }
+      } catch {
+        // ignore cleanup error
+      }
+      throw err;
+    }
+
+    if (existingRow.avatar_file && existingRow.avatar_file !== targetFileName) {
+      this.removeCustomAvatarFile(existingRow.avatar_file);
+    }
+
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE users
+         SET avatar_file = ?, avatar_mime = ?, avatar_updated_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(targetFileName, mimeType, now, now, userId);
+
+    return this.getUserById(userId)!;
+  }
+
+  /** 将当前用户头像重置为默认预设并删除磁盘自定义文件 */
+  resetOwnAvatar(userId: string): AuthUser {
+    const existingRow = this.db
+      .prepare("SELECT id, avatar_file FROM users WHERE id = ? LIMIT 1")
+      .get(userId) as { id: string; avatar_file?: string | null } | undefined;
+    if (!existingRow) {
+      throw new ServiceError("User not found", 404, "USER_NOT_FOUND");
+    }
+    if (this.hasAvatarColumns()) {
+      const now = Date.now();
+      this.db
+        .prepare(
+          `UPDATE users
+           SET avatar_id = ?, avatar_file = NULL, avatar_mime = NULL, avatar_updated_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(DEFAULT_USER_AVATAR_PRESET_ID, now, now, userId);
+      this.removeCustomAvatarFile(existingRow.avatar_file);
+    }
+    return this.getUserById(userId)!;
+  }
+
+  /** 读取用户已上传的自定义头像文件元信息（含路径防穿越校验） */
+  getUserAvatarFile(
+    userId: string,
+  ): { absPath: string; mimeType: string; updatedAt: number } | null {
+    if (!this.hasAvatarColumns()) {
+      return null;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT avatar_file, avatar_mime, avatar_updated_at, updated_at, created_at
+         FROM users
+         WHERE id = ?
+         LIMIT 1`,
+      )
+      .get(userId) as
+      | {
+          avatar_file: string | null;
+          avatar_mime: string | null;
+          avatar_updated_at: number | null;
+          updated_at: number | null;
+          created_at: number;
+        }
+      | undefined;
+    if (!row || !row.avatar_file || !row.avatar_mime) {
+      return null;
+    }
+    try {
+      const absPath = this.resolveAvatarAbsPath(row.avatar_file);
+      if (!fs.existsSync(absPath)) {
+        return null;
+      }
+      return {
+        absPath,
+        mimeType: row.avatar_mime,
+        updatedAt: row.avatar_updated_at ?? row.updated_at ?? row.created_at,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /** 当前登录用户校验旧口令并修改密码，同时吊销其他设备旧会话 */
@@ -791,7 +1057,13 @@ export class AuthService {
     if (current.role === "admin" && current.isActive) {
       this.assertNotLastActiveAdmin(userId, "member", false);
     }
+    const avatarRow = this.hasAvatarColumns()
+      ? (this.db
+          .prepare("SELECT avatar_file FROM users WHERE id = ? LIMIT 1")
+          .get(userId) as { avatar_file: string | null } | undefined)
+      : undefined;
     this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    this.removeCustomAvatarFile(avatarRow?.avatar_file);
   }
 
   /** 若受限范围账号创建了新项目，自动为其授予该项目访问权限 */

@@ -317,7 +317,8 @@ export function extractCandidateSessionTokens(
       /^\/api\/dispatch\/global\/attachments\/[^/]+$/.test(pathname) ||
       /^\/api\/projects\/[^/]+\/dispatch\/attachments\/[^/]+$/.test(pathname) ||
       /^\/api\/projects\/[^/]+\/knowledge\/raw$/.test(pathname) ||
-      /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/diff-raw$/.test(pathname)
+      /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/diff-raw$/.test(pathname) ||
+      /^\/api\/users\/[^/]+\/avatar$/.test(pathname)
     ) {
       const query = req.query as Record<string, unknown> | undefined;
       const queryToken = query?.sessionToken;

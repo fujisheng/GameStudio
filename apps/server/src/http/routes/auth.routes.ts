@@ -1,6 +1,12 @@
+import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import {
+  USER_AVATAR_MAX_BYTES,
+  UserAvatarPresetIdSchema,
+} from "@gamestudio/protocol";
 import { collectLanUrls } from "../../services/lan-discovery-service.js";
+import { ServiceError } from "../../services/json-helpers.js";
 import {
   assertUserPermission,
   extractUserSessionToken,
@@ -19,6 +25,7 @@ const LoginBodySchema = z.object({
 const UpdateMeBodySchema = z.object({
   username: z.string().min(1).optional(),
   displayName: z.string().min(1).optional(),
+  avatarId: UserAvatarPresetIdSchema.nullable().optional(),
 });
 
 const ChangePasswordBodySchema = z.object({
@@ -118,6 +125,81 @@ export async function registerAuthRoutes(
       user: updated,
       producerMemberId: ctx.producerMemberId,
     };
+  });
+
+  app.post("/api/auth/me/avatar", { preHandler: userGuard }, async (req) => {
+    let filePart;
+    try {
+      filePart = await req.file({
+        limits: {
+          files: 1,
+          fileSize: USER_AVATAR_MAX_BYTES,
+        },
+      });
+    } catch (err) {
+      if (
+        err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE"
+      ) {
+        throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+      }
+      throw err;
+    }
+    if (!filePart) {
+      throw new ServiceError(
+        "请先选择头像图片文件",
+        400,
+        "MISSING_UPLOAD_FILE",
+      );
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    for await (const rawChunk of filePart.file) {
+      const chunk = Buffer.isBuffer(rawChunk)
+        ? rawChunk
+        : Buffer.from(rawChunk as Uint8Array);
+      totalBytes += chunk.length;
+      if (totalBytes > USER_AVATAR_MAX_BYTES) {
+        throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+      }
+      chunks.push(chunk);
+    }
+    if (filePart.file.truncated) {
+      throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+    }
+
+    const updated = ctx.authService.saveOwnCustomAvatar(req.authUser!.id, {
+      buffer: Buffer.concat(chunks, totalBytes),
+    });
+    return {
+      user: updated,
+      producerMemberId: ctx.producerMemberId,
+    };
+  });
+
+  app.delete("/api/auth/me/avatar", { preHandler: userGuard }, async (req) => {
+    const updated = ctx.authService.resetOwnAvatar(req.authUser!.id);
+    return {
+      user: updated,
+      producerMemberId: ctx.producerMemberId,
+    };
+  });
+
+  app.get("/api/users/:id/avatar", { preHandler: userGuard }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const avatarFile = ctx.authService.getUserAvatarFile(id);
+    if (!avatarFile) {
+      throw new ServiceError("Avatar not found", 404, "AVATAR_NOT_FOUND");
+    }
+    reply.header("Content-Type", avatarFile.mimeType);
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+    reply.header("Cache-Control", "private, max-age=31536000, immutable");
+    reply.header("Content-Disposition", "inline");
+    return reply.send(fs.createReadStream(avatarFile.absPath));
   });
 
   app.post("/api/auth/change-password", { preHandler: userGuard }, async (req) => {
