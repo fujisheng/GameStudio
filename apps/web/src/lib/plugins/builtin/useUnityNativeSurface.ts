@@ -19,6 +19,7 @@ export interface UseUnityNativeSurfaceParams {
   surface: UnityNativeSurfaceInfo | null | undefined;
   capabilities: UnityNativeSurfaceCapabilities | null;
   overlay?: UnityNativeSurfaceOverlay | null;
+  layoutKey?: string | number | boolean;
   onAttachError?: (message: string) => void;
 }
 
@@ -134,6 +135,7 @@ export function useUnityNativeSurface({
   surface,
   capabilities,
   overlay,
+  layoutKey,
   onAttachError,
 }: UseUnityNativeSurfaceParams): UseUnityNativeSurfaceResult {
   const [attached, setAttached] = useState(false);
@@ -257,6 +259,7 @@ export function useUnityNativeSurface({
     }
 
     let rafId: number | null = null;
+    let delayedSyncTimer: number | null = null;
 
     const pushRectNow = () => {
       const blocked = hasBlockingOverlay();
@@ -292,6 +295,10 @@ export function useUnityNativeSurface({
     };
 
     const cancelScheduledSync = () => {
+      if (delayedSyncTimer !== null) {
+        globalThis.clearTimeout(delayedSyncTimer);
+        delayedSyncTimer = null;
+      }
       if (rafId === null) {
         return;
       }
@@ -301,6 +308,20 @@ export function useUnityNativeSurface({
         globalThis.clearTimeout(rafId);
       }
       rafId = null;
+    };
+
+    const handleLayoutTransition = () => {
+      lastSentRectRef.current = null;
+      scheduleRectSync();
+      if (delayedSyncTimer !== null) {
+        globalThis.clearTimeout(delayedSyncTimer);
+      }
+      delayedSyncTimer = globalThis.setTimeout(() => {
+        delayedSyncTimer = null;
+        if (!disposed) {
+          pushRectNow();
+        }
+      }, 200) as unknown as number;
     };
 
     let overlayCheckPending = false;
@@ -351,10 +372,13 @@ export function useUnityNativeSurface({
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", scheduleRectSync);
+      window.addEventListener("orientationchange", handleLayoutTransition);
       window.addEventListener("scroll", handleScroll, true);
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleOverlayCheck);
+      document.addEventListener("fullscreenchange", handleLayoutTransition);
+      document.addEventListener("webkitfullscreenchange", handleLayoutTransition);
     }
 
     return () => {
@@ -364,10 +388,13 @@ export function useUnityNativeSurface({
       mutationObserver?.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", scheduleRectSync);
+        window.removeEventListener("orientationchange", handleLayoutTransition);
         window.removeEventListener("scroll", handleScroll, true);
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleOverlayCheck);
+        document.removeEventListener("fullscreenchange", handleLayoutTransition);
+        document.removeEventListener("webkitfullscreenchange", handleLayoutTransition);
       }
       if (attachedRef.current || attachInFlightRef.current) {
         attachedRef.current = false;
@@ -422,6 +449,50 @@ export function useUnityNativeSurface({
       sendRectUpdateRef.current(nextRect);
     }
   }, [overlayKey, shouldAttach, slotRef]);
+
+  // Effect 4: Force rect resync across CSS-only layout shifts (such as preview fullscreen toggle).
+  useEffect(() => {
+    if (!shouldAttach || !attachedRef.current) {
+      return;
+    }
+    let cancelled = false;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    const syncNow = () => {
+      if (cancelled || !shouldAttachRef.current || !attachedRef.current) {
+        return;
+      }
+      lastSentRectRef.current = null;
+      const blocked = hasBlockingOverlay();
+      if (blocked !== lastBlockedRef.current) {
+        lastBlockedRef.current = blocked;
+        setOverlayBlocked(blocked);
+      }
+      const nextRect = computeSlotRect(
+        slotRef.current,
+        blocked,
+        overlayRef.current,
+      );
+      sendRectUpdateRef.current(nextRect);
+    };
+    syncNow();
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      raf1 = window.requestAnimationFrame(() => {
+        raf1 = null;
+        raf2 = window.requestAnimationFrame(() => {
+          raf2 = null;
+          syncNow();
+        });
+      });
+    }
+    const timer = globalThis.setTimeout(syncNow, 200);
+    return () => {
+      cancelled = true;
+      if (raf1 !== null && typeof window !== "undefined") window.cancelAnimationFrame(raf1);
+      if (raf2 !== null && typeof window !== "undefined") window.cancelAnimationFrame(raf2);
+      globalThis.clearTimeout(timer);
+    };
+  }, [layoutKey, shouldAttach, slotRef]);
 
   return { attached, overlayBlocked };
 }

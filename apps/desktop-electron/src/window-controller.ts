@@ -134,6 +134,10 @@ export class WindowController {
     syncBounds();
 
     win.on("resize", syncBounds);
+    win.on("enter-full-screen", syncBounds);
+    win.on("leave-full-screen", syncBounds);
+    uiView.webContents.on("enter-html-full-screen", syncBounds);
+    uiView.webContents.on("leave-html-full-screen", syncBounds);
     win.on("move", () => {
       if (!win.isDestroyed()) {
         this.unitySurface.syncOverlayWindow(win.getNativeWindowHandle());

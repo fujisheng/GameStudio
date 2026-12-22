@@ -65,6 +65,9 @@ export interface GamePreviewStageProps {
   onOpenPluginStore: () => void;
   onCanPreviewChange?: (canPreview: boolean, externalUrl?: string | null) => void;
   onSuggestDefaultViewport?: (viewport: GamePreviewViewport) => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onExitFullscreen?: () => void;
 }
 
 export interface GamePreviewPlugin {

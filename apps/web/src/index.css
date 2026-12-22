@@ -3162,6 +3162,48 @@ html[data-theme="dark"] {
   }
 }
 
+html[data-gs-preview-fullscreen="true"],
+html[data-gs-preview-fullscreen="true"] body {
+  overflow: hidden;
+}
+
+html[data-gs-preview-fullscreen="true"] .gs-main-canvas {
+  container-type: normal;
+}
+
+html[data-gs-preview-fullscreen="true"] .gs-view-enter {
+  animation: none;
+  transform: none;
+}
+
+.gs-preview-fullscreen {
+  background-color: var(--gs-terminal-bg);
+}
+
+.gs-preview-fullscreen-body {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.gs-preview-fullscreen-controls {
+  padding-top: max(0.625rem, env(safe-area-inset-top, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+}
+
+.gs-preview-fs-pill {
+  background-color: color-mix(in srgb, var(--gs-surface-elevated) 86%, transparent);
+  border: 1px solid var(--gs-border-strong);
+  color: var(--gs-text);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.24);
+}
+
+.gs-preview-fs-pill:hover {
+  background-color: var(--gs-surface-elevated);
+}
+
 /* Redesigned Left Sidebar Hierarchy & Capability Studio (32-theme --gs-* derived) */
 .gs-sidebar-divider {
   height: 0;

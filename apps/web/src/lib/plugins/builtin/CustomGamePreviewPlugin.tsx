@@ -15,6 +15,7 @@ function CustomGamePreviewStage({
   reloadNonce,
   onBackToChat,
   onCanPreviewChange,
+  isFullscreen = false,
 }: GamePreviewStageProps & { record: StudioPluginRecord }) {
   const [status, setStatus] = useState<CustomPluginPreviewStatusResponse | null>(
     null,
@@ -68,8 +69,11 @@ function CustomGamePreviewStage({
     return (
       <div
         style={bezelStyle}
-        className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
+        className={`gs-preview-bezel flex flex-col overflow-hidden ${
+          isFullscreen ? "rounded-none border-0 shadow-none" : "rounded-2xl"
+        } ${bezelSizeClass}`}
       >
+        {!isFullscreen && (
         <div className="gs-terminal-header flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
           <div className="flex items-center gap-2 min-w-0">
             <StudioIcon
@@ -86,6 +90,7 @@ function CustomGamePreviewStage({
             <span>Plugin Sandbox</span>
           </span>
         </div>
+        )}
         <div className="relative flex-1 min-h-0 w-full">
           {!iframeLoaded && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-[var(--gs-terminal-muted)]">

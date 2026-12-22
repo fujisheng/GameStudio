@@ -67,6 +67,8 @@ export interface UnityLiveStreamStageProps {
   modeSwitcher: ReactNode;
   onBackToChat: () => void;
   onLiveActiveChange?: (active: boolean) => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 function resolveStateLabel(state: UnityLiveStatus["state"] | undefined): string {
@@ -145,6 +147,8 @@ export function UnityLiveStreamStage({
   modeSwitcher,
   onBackToChat,
   onLiveActiveChange,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: UnityLiveStreamStageProps) {
   const [liveStatus, setLiveStatus] = useState<UnityLiveStatus | null>(null);
   const [preferredTransport, setPreferredTransport] =
@@ -380,6 +384,7 @@ export function UnityLiveStreamStage({
     surface: liveStatus?.nativeSurface ?? null,
     capabilities: nativeCaps,
     overlay: nativeOverlay,
+    layoutKey: isFullscreen ? "fullscreen" : "normal",
     onAttachError: (msg) => setErrorMsg(msg),
   });
 
@@ -439,6 +444,12 @@ export function UnityLiveStreamStage({
     setNoticeMsg(null);
   }, [project.id]);
 
+  useEffect(() => {
+    if (isFullscreen) {
+      setMoreMenuOpen(false);
+    }
+  }, [isFullscreen]);
+
   // Dismiss secondary overflow menu on outside click or Escape
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -478,17 +489,37 @@ export function UnityLiveStreamStage({
           : { width: rw, height: rh },
       );
     };
-    const rect = el.getBoundingClientRect();
-    updateSize(rect.width, rect.height);
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      updateSize(entry.contentRect.width, entry.contentRect.height);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    const syncRect = () => {
+      const rect = el.getBoundingClientRect();
+      updateSize(rect.width, rect.height);
+    };
+    syncRect();
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(syncRect)
+        : null;
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            updateSize(entry.contentRect.width, entry.contentRect.height);
+          })
+        : null;
+    ro?.observe(el);
+    window.addEventListener("resize", syncRect);
+    window.addEventListener("orientationchange", syncRect);
+    document.addEventListener("fullscreenchange", syncRect);
+    document.addEventListener("webkitfullscreenchange", syncRect);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", syncRect);
+      window.removeEventListener("orientationchange", syncRect);
+      document.removeEventListener("fullscreenchange", syncRect);
+      document.removeEventListener("webkitfullscreenchange", syncRect);
+    };
+  }, [isFullscreen]);
 
   // Release held virtual pointer buttons if window loses focus mid-drag
   useEffect(() => {
@@ -1278,12 +1309,24 @@ export function UnityLiveStreamStage({
       state === "starting" ||
       state === "idle");
 
+  const reserveNativeTopBar = Boolean(
+    isFullscreen &&
+      nativeSurfaceActive &&
+      (frameAspect === null || frameAspect >= 1),
+  );
+
   return (
     <div
       data-testid="unity-live-stage"
-      className="gs-preview-bezel flex flex-col overflow-hidden rounded-2xl w-full h-full min-h-[440px]"
+      data-fullscreen={isFullscreen ? "true" : "false"}
+      className={
+        isFullscreen
+          ? "gs-preview-bezel flex flex-col overflow-hidden rounded-none border-0 shadow-none w-full h-full"
+          : "gs-preview-bezel flex flex-col overflow-hidden rounded-2xl w-full h-full min-h-[440px]"
+      }
     >
-      {/* 顶部控制条（遵循极简终端头规范，不新增全局栏） */}
+      {/* 顶部控制条（遵循极简终端头规范，全屏时隐藏以最大化画面占比） */}
+      {!isFullscreen && (
       <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {modeSwitcher}
@@ -1488,6 +1531,24 @@ export function UnityLiveStreamStage({
             </button>
           )}
 
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              data-testid="unity-live-fullscreen-btn"
+              aria-label={isFullscreen ? "退出全屏" : "全屏预览"}
+              aria-pressed={Boolean(isFullscreen)}
+              title={isFullscreen ? "退出全屏 (Esc)" : "全屏预览"}
+              onClick={onToggleFullscreen}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-terminal-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+            >
+              <StudioIcon
+                name={isFullscreen ? "minimize" : "maximize"}
+                size="xs"
+              />
+              <span>{isFullscreen ? "退出" : "全屏"}</span>
+            </button>
+          )}
+
           {/* 打包构建模式专用溢出菜单（重新构建打包运行时） */}
           {liveMode === "packaged" && (
             <div ref={moreMenuRef} className="relative">
@@ -1530,6 +1591,7 @@ export function UnityLiveStreamStage({
           )}
         </div>
       </div>
+      )}
 
       {errorMsg && (
         <div className="gs-callout gs-callout-danger px-3.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
@@ -1559,7 +1621,9 @@ export function UnityLiveStreamStage({
 
       {/* 主舞台：运行时优先自动拉起并按真实视口比例自适应渲染 */}
       <div
-        className={`relative flex-1 min-h-0 w-full p-3 flex flex-col ${
+        className={`relative flex-1 min-h-0 w-full flex flex-col ${
+          isFullscreen ? (reserveNativeTopBar ? "pt-12 px-0 pb-0" : "p-0") : "p-3"
+        } ${
           nativeSurfaceActive ? "bg-transparent" : "bg-[var(--gs-terminal-bg)]"
         }`}
       >
@@ -1571,7 +1635,9 @@ export function UnityLiveStreamStage({
           <div
             data-testid="unity-live-frame-box"
             style={frameBoxStyle}
-            className="relative flex items-center justify-center overflow-hidden rounded-lg"
+            className={`relative flex items-center justify-center overflow-hidden ${
+              isFullscreen ? "rounded-none" : "rounded-lg"
+            }`}
           >
           {nativeSurfaceActive ? (
             <div
@@ -1603,7 +1669,9 @@ export function UnityLiveStreamStage({
                 autoPlay
                 muted
                 playsInline
-                className="h-full w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain"
+                className={`h-full w-full bg-black object-contain ${
+                  isFullscreen ? "rounded-none border-0" : "rounded-lg border border-[var(--gs-border)]"
+                }`}
               />
               <div
                 data-testid="unity-live-input-overlay"
@@ -1646,7 +1714,9 @@ export function UnityLiveStreamStage({
               onKeyDown={handleSurfaceKeyDown}
               onKeyUp={handleSurfaceKeyUp}
               onContextMenu={(e) => e.preventDefault()}
-              className="max-h-full max-w-full h-full w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
+              className={`max-h-full max-w-full h-full w-full bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none ${
+                isFullscreen ? "rounded-none border-0" : "rounded-lg border border-[var(--gs-border)]"
+              }`}
             />
           )}
           {framePixelBox && (
@@ -1830,7 +1900,7 @@ export function UnityLiveStreamStage({
       </div>
 
       {/* Unity Console 底部抽屉 */}
-      {consoleOpen && (
+      {!isFullscreen && consoleOpen && (
         <div
           data-testid="unity-live-console-drawer"
           className="gs-keep-dark gs-terminal shrink-0 border-t border-[var(--gs-terminal-border)] h-40 flex flex-col text-[11px] font-mono"

@@ -28,6 +28,7 @@ import {
   PREVIEW_CUSTOM_MAX_DIMENSION,
   PREVIEW_DEVICE_GROUPS,
   PREVIEW_DEVICE_PROFILES,
+  computeFittedStageBox,
   createCustomViewport,
   createViewportForProfile,
   flipPreviewViewportOrientation,
@@ -38,6 +39,7 @@ import {
   resolveEffectiveLogicalSize,
   resolveRenderScaleDescription,
 } from "../lib/plugins/builtin/unity-live-viewport";
+import { usePreviewFullscreen } from "../lib/preview-fullscreen";
 import { useOptionalStudio } from "../lib/store";
 
 export interface ProjectPreviewViewProps {
@@ -83,6 +85,14 @@ export function ProjectPreviewView({
   );
   const [copiedPath, setCopiedPath] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenStageBodyRef = useRef<HTMLDivElement | null>(null);
+  const [fullscreenBodySize, setFullscreenBodySize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const { isFullscreen, toggleFullscreen, exitFullscreen } =
+    usePreviewFullscreen(fullscreenContainerRef);
 
   const studioPlugins = useMemo(
     () =>
@@ -126,7 +136,62 @@ export function ProjectPreviewView({
     setDeviceMenuOpen(false);
     setCanPreview(project.engineType === "web");
     setExternalPreviewUrl(null);
-  }, [project.id, project.engineType]);
+    void exitFullscreen();
+  }, [project.id, project.engineType, exitFullscreen]);
+
+  useEffect(() => {
+    if (isFullscreen) {
+      setDeviceMenuOpen(false);
+      setLightboxIdx(null);
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      setFullscreenBodySize(null);
+      return;
+    }
+    const el = fullscreenStageBodyRef.current;
+    if (!el) return;
+    const sync = () => {
+      const rect = el.getBoundingClientRect();
+      if (
+        !Number.isFinite(rect.width) ||
+        !Number.isFinite(rect.height) ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      ) {
+        return;
+      }
+      const rw = Math.floor(rect.width);
+      const rh = Math.floor(rect.height);
+      setFullscreenBodySize((prev) =>
+        prev && Math.abs(prev.width - rw) < 2 && Math.abs(prev.height - rh) < 2
+          ? prev
+          : { width: rw, height: rh },
+      );
+    };
+    sync();
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(sync)
+        : null;
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", sync);
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", sync);
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, [isFullscreen]);
 
   useEffect(() => {
     const logical = resolveEffectiveLogicalSize(viewport);
@@ -253,20 +318,47 @@ export function ProjectPreviewView({
   const viewportSummary = formatViewportSummaryLabel(viewport);
   const renderScaleNote = resolveRenderScaleDescription(viewport);
   const responsiveProfile = getPreviewDeviceProfile("responsive");
-  const bezelSizeClass = !effectiveLogicalSize
-    ? "w-full h-full min-h-[440px]"
-    : effectiveLogicalSize.width >= effectiveLogicalSize.height
-      ? "w-full max-h-full"
-      : "h-full max-w-full";
+  const bezelSizeClass = isFullscreen
+    ? !effectiveLogicalSize
+      ? "w-full h-full"
+      : "shrink-0"
+    : !effectiveLogicalSize
+      ? "w-full h-full min-h-[440px]"
+      : effectiveLogicalSize.width >= effectiveLogicalSize.height
+        ? "w-full max-h-full"
+        : "h-full max-w-full";
   const bezelStyle = useMemo<CSSProperties | undefined>(() => {
     if (!effectiveLogicalSize) return undefined;
+    if (isFullscreen) {
+      const aspect = effectiveLogicalSize.width / effectiveLogicalSize.height;
+      if (
+        fullscreenBodySize &&
+        fullscreenBodySize.width > 0 &&
+        fullscreenBodySize.height > 0
+      ) {
+        const fitted = computeFittedStageBox(
+          fullscreenBodySize.width,
+          fullscreenBodySize.height,
+          aspect,
+        );
+        return {
+          width: `${fitted.width}px`,
+          height: `${fitted.height}px`,
+        };
+      }
+      return {
+        aspectRatio: `${effectiveLogicalSize.width} / ${effectiveLogicalSize.height}`,
+        maxWidth: "100%",
+        maxHeight: "100%",
+      };
+    }
     const landscape = effectiveLogicalSize.width >= effectiveLogicalSize.height;
     return {
       aspectRatio: `${effectiveLogicalSize.width} / ${effectiveLogicalSize.height}`,
       maxWidth: landscape ? "1120px" : "100%",
       maxHeight: "820px",
     };
-  }, [effectiveLogicalSize]);
+  }, [effectiveLogicalSize, fullscreenBodySize, isFullscreen]);
 
   const headerSubtitle = activePluginMatch
     ? `${activePluginMatch.plugin.name} · 安全沙箱实时试玩画布`
@@ -540,6 +632,24 @@ export function ProjectPreviewView({
 
         {/* 右侧操作簇 */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {activePluginMatch && canPreview && (
+            <button
+              type="button"
+              data-testid="preview-fullscreen-toggle"
+              aria-label={isFullscreen ? "退出全屏" : "全屏预览"}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? "退出全屏 (Esc)" : "全屏预览"}
+              onClick={() => void toggleFullscreen()}
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+            >
+              <StudioIcon
+                name={isFullscreen ? "minimize" : "maximize"}
+                size="xs"
+              />
+              <span>{isFullscreen ? "退出全屏" : "全屏"}</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="preview-reload-button"
@@ -614,8 +724,58 @@ export function ProjectPreviewView({
       </div>
 
       {/* 主舞台区：通过游戏预览插件注册表动态分发 */}
-      <div className="gs-preview-stage flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="flex-1 min-h-0 overflow-auto gs-scroll-pane p-2.5 sm:p-6 flex items-center justify-center">
+      <div
+        ref={fullscreenContainerRef}
+        data-testid="project-preview-fullscreen-container"
+        data-fullscreen={isFullscreen ? "true" : "false"}
+        className={
+          isFullscreen
+            ? "gs-preview-stage gs-preview-fullscreen fixed inset-0 z-[60] flex h-dvh w-full flex-col overflow-hidden"
+            : "gs-preview-stage flex-1 min-h-0 flex flex-col overflow-hidden"
+        }
+      >
+        {isFullscreen && (
+          <div
+            data-testid="preview-fullscreen-controls"
+            className="gs-preview-fullscreen-controls pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-end gap-1.5"
+          >
+            {viewport.profileId !== "responsive" && (
+              <button
+                type="button"
+                data-testid="preview-fullscreen-flip"
+                aria-label="切换横竖屏"
+                title="切换横竖屏"
+                onClick={() => {
+                  setViewportTouched(true);
+                  setViewport((prev) => flipPreviewViewportOrientation(prev));
+                }}
+                className="gs-preview-fs-pill pointer-events-auto inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition"
+              >
+                <StudioIcon name="arrow-up-down" size="xs" />
+                <span>横竖</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="preview-fullscreen-exit-floating"
+              aria-label="退出全屏"
+              title="退出全屏 (Esc)"
+              onClick={() => void exitFullscreen()}
+              className="gs-preview-fs-pill pointer-events-auto inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition"
+            >
+              <StudioIcon name="minimize" size="xs" />
+              <span>退出全屏</span>
+            </button>
+          </div>
+        )}
+        <div
+          ref={fullscreenStageBodyRef}
+          className={
+            isFullscreen
+              ? "gs-preview-fullscreen-body relative flex-1 min-h-0 w-full h-full overflow-hidden p-0 flex items-center justify-center"
+              : "flex-1 min-h-0 overflow-auto gs-scroll-pane p-2.5 sm:p-6 flex items-center justify-center"
+          }
+        >
           {activePluginMatch ? (
             <PluginErrorBoundary
               pluginId={activePluginMatch.plugin.id}
@@ -636,6 +796,9 @@ export function ProjectPreviewView({
                 onOpenPluginStore: handleOpenPluginStore,
                 onCanPreviewChange: handleCanPreviewChange,
                 onSuggestDefaultViewport: handleSuggestDefaultViewport,
+                isFullscreen,
+                onToggleFullscreen: () => void toggleFullscreen(),
+                onExitFullscreen: () => void exitFullscreen(),
               })}
             </PluginErrorBoundary>
           ) : disabledMatchingPlugin ? (
@@ -762,7 +925,7 @@ export function ProjectPreviewView({
         </div>
 
         {/* 底部 QA 验收截图画廊条 */}
-        {galleryItems.length > 0 && (
+        {!isFullscreen && galleryItems.length > 0 && (
           <div
             data-testid="preview-qa-screenshots"
             className="gs-surface shrink-0 border-t px-3.5 py-2.5 sm:px-5 sm:py-3 space-y-2 sm:space-y-2.5"

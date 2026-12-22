@@ -62,6 +62,8 @@ function UnityGamePreviewStage({
   onOpenPluginStore,
   onCanPreviewChange,
   onSuggestDefaultViewport,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: GamePreviewStageProps) {
   const [status, setStatus] = useState<UnityPreviewStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
@@ -181,17 +183,37 @@ function UnityGamePreviewStage({
           : { width: rw, height: rh },
       );
     };
-    const rect = el.getBoundingClientRect();
-    sync(rect.width, rect.height);
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      sync(entry.contentRect.width, entry.contentRect.height);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [webglAvailable]);
+    const syncRect = () => {
+      const rect = el.getBoundingClientRect();
+      sync(rect.width, rect.height);
+    };
+    syncRect();
+    const rafId =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(syncRect)
+        : null;
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            sync(entry.contentRect.width, entry.contentRect.height);
+          })
+        : null;
+    ro?.observe(el);
+    window.addEventListener("resize", syncRect);
+    window.addEventListener("orientationchange", syncRect);
+    document.addEventListener("fullscreenchange", syncRect);
+    document.addEventListener("webkitfullscreenchange", syncRect);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", syncRect);
+      window.removeEventListener("orientationchange", syncRect);
+      document.removeEventListener("fullscreenchange", syncRect);
+      document.removeEventListener("webkitfullscreenchange", syncRect);
+    };
+  }, [webglAvailable, isFullscreen]);
 
   useEffect(() => {
     if (status?.buildJob?.status !== "building") {
@@ -409,6 +431,8 @@ function UnityGamePreviewStage({
             onCanPreviewChange?.(true, null);
           }
         }}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={onToggleFullscreen}
       />
     );
   }
@@ -417,8 +441,11 @@ function UnityGamePreviewStage({
     return (
       <div
         style={bezelStyle}
-        className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
+        className={`gs-preview-bezel flex flex-col overflow-hidden ${
+          isFullscreen ? "rounded-none border-0 shadow-none" : "rounded-2xl"
+        } ${bezelSizeClass}`}
       >
+        {!isFullscreen && (
         <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[10.5px]">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {modeSwitcher}
@@ -468,8 +495,9 @@ function UnityGamePreviewStage({
             </span>
           </div>
         </div>
+        )}
 
-        {bindPathOpen && (
+        {!isFullscreen && bindPathOpen && (
           <div className="gs-surface border-b px-3.5 py-2 flex flex-wrap items-center gap-2 text-xs">
             <input
               type="text"

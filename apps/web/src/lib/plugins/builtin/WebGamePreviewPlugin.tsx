@@ -13,6 +13,7 @@ function WebGamePreviewStage({
   onRefresh,
   onBackToChat,
   onCanPreviewChange,
+  isFullscreen = false,
 }: GamePreviewStageProps) {
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [previewUnavailable, setPreviewUnavailable] = useState(false);
@@ -91,8 +92,11 @@ function WebGamePreviewStage({
   return (
     <div
       style={bezelStyle}
-      className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
+      className={`gs-preview-bezel flex flex-col overflow-hidden ${
+        isFullscreen ? "rounded-none border-0 shadow-none" : "rounded-2xl"
+      } ${bezelSizeClass}`}
     >
+      {!isFullscreen && (
       <div className="gs-terminal-header flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="inline-flex items-center gap-1.5">
@@ -113,6 +117,7 @@ function WebGamePreviewStage({
           </span>
         </div>
       </div>
+      )}
 
       <div className="relative flex-1 min-h-0 w-full">
         {!iframeLoaded && (
@@ -131,6 +136,7 @@ function WebGamePreviewStage({
               : liveUrl
           }
           sandbox="allow-scripts"
+          allow="fullscreen"
           onLoad={() => setIframeLoaded(true)}
           className="block h-full w-full border-0 bg-transparent"
         />
