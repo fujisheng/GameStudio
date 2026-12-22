@@ -3146,6 +3146,14 @@ html[data-theme="dark"] {
   background-image: none;
 }
 
+.gs-preview-toolbar {
+  background-color: var(--gs-wiki-header-bg);
+  border-color: var(--gs-border);
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .gs-preview-bezel {
   container-type: inline-size;
   container-name: gs-preview-bezel;
@@ -3169,6 +3177,12 @@ html[data-gs-preview-fullscreen="true"] body {
 
 html[data-gs-preview-fullscreen="true"] .gs-main-canvas {
   container-type: normal;
+}
+
+html[data-gs-preview-fullscreen="true"] .gs-execution-drawer {
+  transform: none !important;
+  overflow: visible !important;
+  z-index: 60 !important;
 }
 
 html[data-gs-preview-fullscreen="true"] .gs-view-enter {
