@@ -24,6 +24,7 @@ import {
   ServerManager,
   clearPendingServerUpgradeMarker,
   hasPendingServerUpgradeMarker,
+  matchesGameStudioCommand,
   parseWindowsNetstatListeningPids,
   plistProgramArgumentsExist,
   probeLocalServerInfo,
@@ -1029,4 +1030,34 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       await fbMgr.stopDaemonServerGracefully();
     }
   }, 20_000);
+
+  it("matches legacy node.exe command lines when trustHealthyNode is true without matching non-node system services", () => {
+    expect(
+      matchesGameStudioCommand(
+        '"D:\\legacy-tauri\\node.exe" "D:\\legacy-tauri\\legacy-server.js"',
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      matchesGameStudioCommand(
+        '"D:\\legacy-tauri\\node.exe" "D:\\legacy-tauri\\legacy-server.js"',
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      matchesGameStudioCommand(
+        '"C:\\Windows\\System32\\svchost.exe" -k netsvcs',
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      matchesGameStudioCommand("/usr/local/bin/node /custom/dir/index.js", true),
+    ).toBe(true);
+    expect(
+      matchesGameStudioCommand(
+        "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\bin\\node.exe",
+        false,
+      ),
+    ).toBe(true);
+  });
 });

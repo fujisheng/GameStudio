@@ -684,6 +684,23 @@ export function describeListeningPid(pid: number | null | undefined): string {
   return cmd ? `PID=${pid}, ${cmd}` : `PID=${pid}`;
 }
 
+export function matchesGameStudioCommand(cmd: string, trustHealthyNode = false): boolean {
+  const lower = cmd.trim().toLowerCase();
+  if (!lower) return false;
+  if (
+    lower.includes("apps\\server\\dist\\index.js") ||
+    lower.includes("apps/server/dist/index.js") ||
+    lower.includes("server-runtime") ||
+    lower.includes("gamestudio")
+  ) {
+    return true;
+  }
+  if (trustHealthyNode && /(^|[\\/"'\s])node(\.exe)?(["'\s]|$)/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
 function isGameStudioPid(pid: number, trustHealthyNode = false): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (process.platform === "win32") {
@@ -699,14 +716,9 @@ function isGameStudioPid(pid: number, trustHealthyNode = false): boolean {
       ],
       { encoding: "utf8", windowsHide: true, timeout: 8000 },
     );
-    const cmd = res.status === 0 ? (res.stdout || "").trim().toLowerCase() : "";
-    if (cmd) {
-      return (
-        cmd.includes("apps\\server\\dist\\index.js") ||
-        cmd.includes("apps/server/dist/index.js") ||
-        cmd.includes("server-runtime") ||
-        cmd.includes("gamestudio")
-      );
+    const cmd = res.status === 0 ? (res.stdout || "").trim() : "";
+    if (cmd && matchesGameStudioCommand(cmd, trustHealthyNode)) {
+      return true;
     }
     if (trustHealthyNode) {
       const image = getWindowsProcessImageName(pid)?.toLowerCase() ?? "";
@@ -716,8 +728,7 @@ function isGameStudioPid(pid: number, trustHealthyNode = false): boolean {
   }
   const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
   if (res.status !== 0) return false;
-  const cmd = (res.stdout || "").toLowerCase();
-  return cmd.includes("apps/server/dist/index.js") || cmd.includes("gamestudio");
+  return matchesGameStudioCommand(res.stdout || "", trustHealthyNode);
 }
 
 export function findListeningGameStudioPid(
