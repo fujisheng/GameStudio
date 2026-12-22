@@ -101,6 +101,7 @@ import {
   resolveWorkerRuntime,
 } from "./execution-trace-service.js";
 import type { ProjectService } from "./project-service.js";
+import type { OrgDecisionActor, OrgMessageAuthor } from "../org/org-hooks.js";
 import type { SkillService } from "./skill-service.js";
 import {
   readKnowledgeTextFile,
@@ -245,6 +246,13 @@ export interface DispatchMessage {
   payload: Record<string, unknown>;
   status: DispatchMessageStatus;
   decisionChoice: string | null;
+  authorUserId?: string | null;
+  authorMemberId?: string | null;
+  authorDisplayName?: string | null;
+  authorKind?: string | null;
+  resolvedByUserId?: string | null;
+  resolvedByMemberId?: string | null;
+  resolvedByDisplayName?: string | null;
   createdAt: number;
   resolvedAt: number | null;
 }
@@ -273,6 +281,8 @@ export interface OrcaWorkerJob {
   intentLane?: IntentLane | null;
   sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
+  ownerMemberId?: string | null;
+  itemId?: string | null;
   ticketStatus?: string | null;
   dependencySpec?: TicketDependencySpec | null;
   dependencyBlocked?: TicketDependencyBlockedState | null;
@@ -512,6 +522,10 @@ interface DispatchMessageRow {
   payload_json: string;
   status: DispatchMessageStatus;
   decision_choice: string | null;
+  author_user_id?: string | null;
+  author_member_id?: string | null;
+  resolved_by_user_id?: string | null;
+  resolved_by_member_id?: string | null;
   created_at: number;
   resolved_at: number | null;
 }
@@ -557,6 +571,8 @@ interface WorkerJobRow {
   cost_usd?: number;
   resume_mode?: string | null;
   started_at: number | null;
+  owner_member_id?: string | null;
+  item_id?: string | null;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -699,6 +715,10 @@ function mapMessageRow(row: DispatchMessageRow): DispatchMessage {
     payload: parseJson<Record<string, unknown>>(row.payload_json, {}),
     status: row.status,
     decisionChoice: row.decision_choice,
+    authorUserId: row.author_user_id ?? null,
+    authorMemberId: row.author_member_id ?? null,
+    resolvedByUserId: row.resolved_by_user_id ?? null,
+    resolvedByMemberId: row.resolved_by_member_id ?? null,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at,
   };
@@ -740,6 +760,8 @@ function mapJobRow(row: WorkerJobRow): OrcaWorkerJob {
     skillIds: parseJson<string[]>(row.skill_ids_json, []),
     specMd: row.spec_md,
     dependsOnJobIds: parseJson<string[]>(row.depends_on_job_ids_json, []),
+    ownerMemberId: row.owner_member_id ?? null,
+    itemId: row.item_id ?? null,
     attemptNo: row.attempt_no,
     maxAutoHealRounds: row.max_auto_heal_rounds,
     status: row.status,
@@ -2349,8 +2371,63 @@ export class DispatcherService {
       settings?: StudioSettings;
     },
   ): DispatchMessage[] {
-    if (!messages.some((m) => m.kind === "progress_capsule")) {
-      return messages;
+    // Batch-hydrate author & decision resolver display names without N+1 queries
+    const memberIds = new Set<string>();
+    const userIds = new Set<string>();
+    for (const msg of messages) {
+      if (msg.authorMemberId) memberIds.add(msg.authorMemberId);
+      if (msg.resolvedByMemberId) memberIds.add(msg.resolvedByMemberId);
+      if (msg.authorUserId) userIds.add(msg.authorUserId);
+      if (msg.resolvedByUserId) userIds.add(msg.resolvedByUserId);
+    }
+    const memberSummaryMap = new Map<string, { displayName: string; kind: string }>();
+    if (memberIds.size > 0) {
+      const ids = Array.from(memberIds);
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT id, display_name, kind FROM members WHERE id IN (${placeholders})`)
+        .all(...ids) as Array<{ id: string; display_name: string; kind: string }>;
+      for (const r of rows) {
+        memberSummaryMap.set(r.id, { displayName: r.display_name, kind: r.kind });
+      }
+    }
+    const userDisplayMap = new Map<string, string>();
+    if (userIds.size > 0) {
+      const ids = Array.from(userIds);
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT id, display_name, username FROM users WHERE id IN (${placeholders})`)
+        .all(...ids) as Array<{ id: string; display_name: string; username: string }>;
+      for (const r of rows) {
+        userDisplayMap.set(r.id, r.display_name?.trim() || r.username);
+      }
+    }
+    const withAuthors = messages.map((msg) => {
+      const authorMember = msg.authorMemberId ? memberSummaryMap.get(msg.authorMemberId) : undefined;
+      const resolverMember = msg.resolvedByMemberId
+        ? memberSummaryMap.get(msg.resolvedByMemberId)
+        : undefined;
+      const authorDisplayName =
+        authorMember?.displayName ??
+        (msg.authorUserId ? userDisplayMap.get(msg.authorUserId) : undefined) ??
+        null;
+      const resolvedByDisplayName =
+        resolverMember?.displayName ??
+        (msg.resolvedByUserId ? userDisplayMap.get(msg.resolvedByUserId) : undefined) ??
+        null;
+      if (!authorDisplayName && !resolvedByDisplayName && !authorMember) {
+        return msg;
+      }
+      return {
+        ...msg,
+        authorDisplayName,
+        authorKind: authorMember?.kind ?? (msg.authorUserId ? "human" : null),
+        resolvedByDisplayName,
+      };
+    });
+
+    if (!withAuthors.some((m) => m.kind === "progress_capsule")) {
+      return withAuthors;
     }
     const thread = preloaded?.thread ?? this.ensureThread(projectId);
     const settings = preloaded?.settings ?? this.getSettings();
@@ -2364,7 +2441,7 @@ export class DispatcherService {
       ).map(mapJobRow);
     const jobById = new Map(jobs.map((j) => [j.id, j]));
 
-    return messages.map((msg) => {
+    return withAuthors.map((msg) => {
       if (msg.kind !== "progress_capsule") return msg;
       const payload = { ...msg.payload };
       payload.dispatcherAgent =
@@ -3342,7 +3419,11 @@ export class DispatcherService {
     projectId: string,
     text: string,
     attachmentIds: string[] = [],
-    options?: { mode?: ChatInteractionMode; quotes?: ChatQuote[] },
+    options?: {
+      mode?: ChatInteractionMode;
+      quotes?: ChatQuote[];
+      author?: OrgMessageAuthor;
+    },
   ): {
     userMessage: DispatchMessage;
     thread: ProjectDispatchThread;
@@ -3580,6 +3661,7 @@ export class DispatcherService {
           customNote?: string;
         },
     customNote?: string,
+    actor?: OrgDecisionActor,
   ): Promise<{ message: DispatchMessage; thread: ProjectDispatchThread }> {
     const exists = this.db
       .prepare("SELECT id FROM dispatch_messages WHERE id = ? AND project_id = ?")
@@ -3592,12 +3674,14 @@ export class DispatcherService {
       messageId,
       choiceOrInput,
       customNote,
+      actor,
     );
     const updatedMsg = this.db
       .prepare("SELECT * FROM dispatch_messages WHERE id = ?")
       .get(messageId) as DispatchMessageRow;
+    const [hydrated] = this.hydrateMessages(projectId, [mapMessageRow(updatedMsg)]);
     return {
-      message: mapMessageRow(updatedMsg),
+      message: hydrated ?? mapMessageRow(updatedMsg),
       thread: this.ensureThread(projectId),
     };
   }

@@ -385,7 +385,10 @@ export async function registerDiscussionRoutes(
 
       const promoted = ctx.discussionService.promoteToTask(id, {
         ...body,
-        creatorMemberId: ctx.producerMemberId,
+        creatorMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+          req.authUser,
+          ctx.producerMemberId,
+        ),
       });
 
       const ts = Date.now();
@@ -421,7 +424,10 @@ export async function registerDiscussionRoutes(
       const promoted = ctx.discussionService.promoteToWorkflow(id, {
         ...body,
         createdByUserId: req.authUser!.id,
-        creatorMemberId: ctx.producerMemberId,
+        creatorMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+          req.authUser,
+          ctx.producerMemberId,
+        ),
       });
 
       const ts = Date.now();

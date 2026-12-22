@@ -1,0 +1,151 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { openDatabase, runMigrations } from "../src/db/database.js";
+
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
+
+describe("Org migrations 001..038+ (idempotency, FK integrity & backfill)", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()!();
+    }
+  });
+
+  function makeTmp(prefix: string): string {
+    fs.mkdirSync(TEMP_BASE, { recursive: true });
+    const dir = fs.mkdtempSync(path.join(TEMP_BASE, prefix));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  }
+
+  it("applies all migrations idempotently on a fresh database with zero FK violations", () => {
+    const tmp = makeTmp("gs-org-mig-fresh-");
+    const db = openDatabase(tmp);
+    cleanups.push(() => db.close());
+
+    runMigrations(db);
+    // Running again must be a clean no-op
+    runMigrations(db);
+
+    const fkViolations = db.pragma("foreign_key_check") as unknown[];
+    expect(fkViolations).toEqual([]);
+
+    const memberCols = (
+      db.pragma("table_info(members)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(memberCols).toContain("slug");
+    expect(memberCols).toContain("avatar_json");
+    expect(memberCols).toContain("source_template_id");
+    expect(memberCols).toContain("source_template_version");
+
+    // 'bot' kind must be accepted on members
+    db.prepare(
+      `INSERT INTO members (id, kind, slug, display_name, is_active, created_at, updated_at)
+       VALUES ('m-bot-test', 'bot', 'bot-test', '测试机器人', 1, 1, 1)`,
+    ).run();
+    const row = db
+      .prepare("SELECT kind, slug FROM members WHERE id = 'm-bot-test'")
+      .get() as { kind: string; slug: string };
+    expect(row).toEqual({ kind: "bot", slug: "bot-test" });
+
+    const msgCols = (
+      db.pragma("table_info(dispatch_messages)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(msgCols).toContain("author_user_id");
+    expect(msgCols).toContain("author_member_id");
+    expect(msgCols).toContain("resolved_by_user_id");
+    expect(msgCols).toContain("resolved_by_member_id");
+
+    const ticketCols = (
+      db.pragma("table_info(scheduling_tickets)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(ticketCols).toContain("owner_member_id");
+    expect(ticketCols).toContain("item_id");
+
+    const jobCols = (
+      db.pragma("table_info(orca_worker_jobs)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(jobCols).toContain("owner_member_id");
+    expect(jobCols).toContain("item_id");
+  });
+
+  it("upgrades an existing pre-038 DB preserving existing FKs and backfilling human members for users", () => {
+    const tmp = makeTmp("gs-org-mig-upgrade-");
+    const srcMigDir = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      "../src/db/migrations",
+    );
+    const preDir = path.join(tmp, "pre038");
+    fs.mkdirSync(preDir, { recursive: true });
+    for (const file of fs.readdirSync(srcMigDir).sort()) {
+      if (!file.endsWith(".sql")) continue;
+      if (Number(file.slice(0, 3)) < 38) {
+        fs.copyFileSync(path.join(srcMigDir, file), path.join(preDir, file));
+      }
+    }
+
+    const db = openDatabase(path.join(tmp, "data"));
+    cleanups.push(() => db.close());
+
+    runMigrations(db, { migrationDirs: [preDir] });
+
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO role_profiles (
+         id, slug, name, department, tier, system_prompt,
+         skill_ids_json, default_agent_id, required_capabilities_json, default_workspace_mode, permissions_json
+       ) VALUES ('role-producer-orchestrator', 'producer-orchestrator', '制作人', 'production', 'lead', '', '[]', 'antigravity', '[]', 'inherit', '{}')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, role, password_hash, is_active, created_at)
+       VALUES ('u-owner', 'owner', '主创', 'admin', 'hash', 1, ?),
+              ('u-artist', 'artist a', '主美小李', 'member', 'hash', 1, ?)`,
+    ).run(now, now);
+    db.prepare(
+      `INSERT INTO members (id, kind, display_name, role_profile_id, user_id, agent_override_json, is_active)
+       VALUES ('m-owner', 'human', '制作人(我)', 'role-producer-orchestrator', 'u-owner', '{}', 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO projects (id, slug, name, engine_type, created_at, updated_at)
+       VALUES ('p-1', 'proj-1', '测试项目', 'web', ?, ?)`,
+    ).run(now, now);
+    db.prepare(
+      `INSERT INTO project_members (id, project_id, member_id, enabled)
+       VALUES ('pm-1', 'p-1', 'm-owner', 1)`,
+    ).run();
+
+    // Now run full migrations including 038+
+    runMigrations(db, { migrationDirs: [srcMigDir] });
+
+    const fkViolations = db.pragma("foreign_key_check") as unknown[];
+    expect(fkViolations).toEqual([]);
+
+    // Existing owner member kept intact
+    const ownerMember = db
+      .prepare("SELECT id, user_id FROM members WHERE user_id = 'u-owner' AND kind = 'human'")
+      .all() as Array<{ id: string; user_id: string }>;
+    expect(ownerMember).toEqual([{ id: "m-owner", user_id: "u-owner" }]);
+
+    // Missing human member for u-artist backfilled automatically
+    const artistMember = db
+      .prepare("SELECT id, display_name, slug, kind FROM members WHERE user_id = 'u-artist'")
+      .all() as Array<{ id: string; display_name: string; slug: string; kind: string }>;
+    expect(artistMember).toHaveLength(1);
+    expect(artistMember[0]!.display_name).toBe("主美小李");
+    expect(artistMember[0]!.kind).toBe("human");
+    expect(artistMember[0]!.slug).toBeTruthy();
+
+    // Existing project_members FK still points to m-owner
+    const pm = db
+      .prepare("SELECT member_id FROM project_members WHERE id = 'pm-1'")
+      .get() as { member_id: string };
+    expect(pm.member_id).toBe("m-owner");
+  });
+});

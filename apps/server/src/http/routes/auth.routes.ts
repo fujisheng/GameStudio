@@ -70,6 +70,10 @@ export async function registerAuthRoutes(
 
     return reply.status(200).send({
       user,
+      memberId: ctx.memberIdentityService.resolveMemberIdForUser(
+        user,
+        ctx.producerMemberId,
+      ),
       producerMemberId: ctx.producerMemberId,
       ...(isAppClient ? { sessionToken } : {}),
     });
@@ -103,6 +107,10 @@ export async function registerAuthRoutes(
   app.get("/api/auth/me", { preHandler: userGuard }, async (req) => {
     return {
       user: req.authUser!,
+      memberId: ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      ),
       producerMemberId: ctx.producerMemberId,
     };
   });
@@ -116,6 +124,10 @@ export async function registerAuthRoutes(
     const updated = ctx.authService.updateOwnProfile(req.authUser!.id, body);
     return {
       user: updated,
+      memberId: ctx.memberIdentityService.resolveMemberIdForUser(
+        updated,
+        ctx.producerMemberId,
+      ),
       producerMemberId: ctx.producerMemberId,
     };
   });

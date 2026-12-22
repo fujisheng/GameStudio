@@ -297,15 +297,19 @@ export const AgentOverrideSchema = z.object({
 });
 export type AgentOverride = z.infer<typeof AgentOverrideSchema>;
 
-/** 统一成员实体（人类 / Agent / 管线） */
+/** 统一成员实体（人类 / 机器人 / Agent / 管线） */
 export const MemberSchema = z.object({
   id: z.string().min(1),
   kind: MemberKindSchema,
+  slug: z.string().nullable().optional(),
   displayName: z.string().min(1),
   roleProfileId: z.string().min(1),
   userId: z.string().nullable().default(null),
   preferredRunnerId: z.string().nullable().default(null),
   agentOverride: AgentOverrideSchema.default({}),
+  avatar: z.record(z.unknown()).optional(),
+  sourceTemplateId: z.string().nullable().optional(),
+  sourceTemplateVersion: z.number().int().positive().nullable().optional(),
   isActive: z.boolean().default(true),
 });
 export type Member = z.infer<typeof MemberSchema>;

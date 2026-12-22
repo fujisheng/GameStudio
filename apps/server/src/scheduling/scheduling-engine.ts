@@ -106,6 +106,8 @@ interface TicketRow {
   dependency_blocked_json?: string | null;
   drain_defer_count?: number | null;
   origin_message_id: string | null;
+  owner_member_id?: string | null;
+  item_id?: string | null;
   active_assignment_id: string | null;
   provider_id: string;
   model_id: string | null;
@@ -250,6 +252,8 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     drainDeferCount:
       typeof row.drain_defer_count === "number" ? row.drain_defer_count : 0,
     originMessageId: row.origin_message_id,
+    ownerMemberId: row.owner_member_id ?? null,
+    itemId: row.item_id ?? null,
     activeAssignmentId: row.active_assignment_id,
     providerId: row.provider_id,
     modelId: row.model_id,
@@ -357,6 +361,28 @@ export class SchedulingEngine {
       defaults.shouldRunSerialPostReviewOrApproval;
     this.onTicketChanged = defaults.onTicketChanged;
     this.onDependencyActions = defaults.onDependencyActions;
+  }
+
+  attachTicketOrgMetadata(
+    ticketId: string,
+    patch: { ownerMemberId?: string | null; itemId?: string | null },
+  ): void {
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (patch.ownerMemberId !== undefined) {
+      sets.push("owner_member_id = ?");
+      vals.push(patch.ownerMemberId);
+    }
+    if (patch.itemId !== undefined) {
+      sets.push("item_id = ?");
+      vals.push(patch.itemId);
+    }
+    if (sets.length === 0) return;
+    sets.push("updated_at = ?");
+    vals.push(Date.now(), ticketId);
+    this.db
+      .prepare(`UPDATE scheduling_tickets SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...vals);
   }
 
   private hasImageAttachmentsForTriggers(
@@ -1401,6 +1427,8 @@ export class SchedulingEngine {
           : null;
         const explorePlanIdVal = item.explorePlanId ?? null;
         const hookDepthVal = typeof item.hookDepth === "number" ? item.hookDepth : 0;
+        const ownerMemberIdVal = item.ownerMemberId ?? null;
+        const itemIdVal = item.itemId ?? null;
         const hasCustomDepSpec = Boolean(item.dependencySpec);
         const depSpecJson =
           hasCustomDepSpec || depSpec.barrier !== "none"
@@ -1463,8 +1491,9 @@ export class SchedulingEngine {
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+                 owner_member_id, item_id,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -1497,6 +1526,8 @@ export class SchedulingEngine {
               sprintContractJson,
               explorePlanIdVal,
               hookDepthVal,
+              ownerMemberIdVal,
+              itemIdVal,
               now,
               now,
             );

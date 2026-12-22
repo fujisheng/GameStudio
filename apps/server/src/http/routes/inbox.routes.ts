@@ -97,7 +97,11 @@ export async function registerInboxRoutes(
 
       const result = ctx.blockerService.resolveBlocker(
         id,
-        body.resolvedByMemberId ?? ctx.producerMemberId,
+        body.resolvedByMemberId ??
+          ctx.memberIdentityService.resolveMemberIdForUser(
+            req.authUser,
+            ctx.producerMemberId,
+          ),
         body.resolutionNote,
       );
 
@@ -322,7 +326,14 @@ export async function registerInboxRoutes(
         .get(id) as { project_id: string } | undefined;
       assertUserPermission(ctx, req.authUser!, "discuss", convRow?.project_id);
       const result = ctx.conversationService.replyMessage(
-        { memberId: body.memberId ?? ctx.producerMemberId },
+        {
+          memberId:
+            body.memberId ??
+            ctx.memberIdentityService.resolveMemberIdForUser(
+              req.authUser,
+              ctx.producerMemberId,
+            ),
+        },
         {
           messageId: id,
           replyMd: body.replyMd,

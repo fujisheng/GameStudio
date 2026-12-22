@@ -708,7 +708,12 @@ export async function registerTaskRoutes(
       const created = ctx.taskService.createTask({
         ...body,
         projectId,
-        creatorMemberId: body.creatorMemberId ?? ctx.producerMemberId,
+        creatorMemberId:
+          body.creatorMemberId ??
+          ctx.memberIdentityService.resolveMemberIdForUser(
+            req.authUser,
+            ctx.producerMemberId,
+          ),
       });
 
       ctx.wsHub.broadcastTaskUpdated(created);
@@ -965,7 +970,12 @@ export async function registerTaskRoutes(
       );
     }
 
-    const senderMemberId = body.memberId ?? ctx.producerMemberId;
+    const senderMemberId =
+      body.memberId ??
+      ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      );
     const nowMs = Date.now();
 
     const conversation = ctx.conversationService.getOrCreateConversation(

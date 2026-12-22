@@ -47,6 +47,7 @@ import { GateService } from "./services/gate-service.js";
 import { LockService } from "./services/lock-service.js";
 import { McpDispatcher } from "./services/mcp-dispatcher.js";
 import { MemberService } from "./services/member-service.js";
+import { MemberIdentityService } from "./org/member-identity-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
@@ -544,6 +545,7 @@ export async function buildServer(
       listProjectWorkspaceRoots: () => listAllBoundProjectWorkspaceRoots(db),
     });
     const memberService = new MemberService(db);
+    const memberIdentityService = new MemberIdentityService(db);
     const dagService = new DagService(db);
 
     const wsHubRef: { current: WsHub | null } = { current: null };
@@ -933,6 +935,7 @@ export async function buildServer(
       skillService,
       capabilityRunnerService,
       memberService,
+      memberIdentityService,
       dagService,
       taskService,
       schedulerService,

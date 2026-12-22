@@ -83,6 +83,7 @@ export async function registerUserRoutes(
       mustChangePassword: body.mustChangePassword ?? true,
       isActive: body.isActive ?? true,
     });
+    ctx.memberIdentityService.ensureHumanMemberForUser(user);
 
     return reply.status(201).send({ user });
   });
@@ -105,6 +106,7 @@ export async function registerUserRoutes(
       "INVALID_USER_UPDATE_INPUT",
     );
     const user = ctx.authService.updateUser(id, body);
+    ctx.memberIdentityService.ensureHumanMemberForUser(user);
     return { user };
   });
 

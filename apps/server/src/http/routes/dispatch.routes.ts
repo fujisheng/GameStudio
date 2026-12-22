@@ -724,13 +724,15 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "discuss", projectId);
       const body = validateInput(SendDispatchMessageSchema, req.body);
-      const sendOpts =
-        body.mode !== undefined || body.quotes?.length
-          ? {
-              ...(body.mode !== undefined ? { mode: body.mode } : {}),
-              ...(body.quotes?.length ? { quotes: body.quotes } : {}),
-            }
-          : undefined;
+      const authorMemberId = ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      );
+      const sendOpts = {
+        ...(body.mode !== undefined ? { mode: body.mode } : {}),
+        ...(body.quotes?.length ? { quotes: body.quotes } : {}),
+        author: { userId: req.authUser!.id, memberId: authorMemberId },
+      };
       const result = ctx.dispatcherService.sendUserMessage(
         projectId,
         body.text,
@@ -752,10 +754,16 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "discuss", projectId);
       const body = validateInput(ResolveDispatchDecisionSchema, req.body);
+      const actorMemberId = ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      );
       return ctx.dispatcherService.resolveDecision(
         projectId,
         messageId,
         body,
+        undefined,
+        { userId: req.authUser!.id, memberId: actorMemberId },
       );
     },
   );

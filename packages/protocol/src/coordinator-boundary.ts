@@ -26,9 +26,21 @@ export type GlobalCoordinatorMessageChannel = z.infer<
   typeof GlobalCoordinatorMessageChannelSchema
 >;
 
+/** 多成员组织协调者消息与指令出口通道 */
+export const OrgCoordinatorMessageChannelSchema = z.enum([
+  "org_send",
+  "org_item_description",
+  "org_ask_human",
+  "org_route_ticket_mandate",
+]);
+export type OrgCoordinatorMessageChannel = z.infer<
+  typeof OrgCoordinatorMessageChannelSchema
+>;
+
 export const AnyCoordinatorMessageChannelSchema = z.union([
   CoordinatorMessageChannelSchema,
   GlobalCoordinatorMessageChannelSchema,
+  OrgCoordinatorMessageChannelSchema,
 ]);
 export type AnyCoordinatorMessageChannel = z.infer<
   typeof AnyCoordinatorMessageChannelSchema
@@ -180,7 +192,9 @@ function stripVerbatimProducerTexts(
       channel !== "coord_note" &&
       channel !== "global_coord_route_mandate" &&
       channel !== "global_coord_route_attach" &&
-      channel !== "global_coord_note")
+      channel !== "global_coord_note" &&
+      channel !== "org_route_ticket_mandate" &&
+      channel !== "org_item_description")
   ) {
     return text;
   }

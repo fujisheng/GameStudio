@@ -144,7 +144,10 @@ export async function registerWorkflowRoutes(
       const started = ctx.workflowService.startWorkflowRun({
         ...body,
         createdByUserId: req.authUser!.id,
-        creatorMemberId: ctx.producerMemberId,
+        creatorMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+          req.authUser,
+          ctx.producerMemberId,
+        ),
       });
 
       const ts = Date.now();

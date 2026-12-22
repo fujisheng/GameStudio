@@ -26,6 +26,7 @@ import { ServiceError } from "../services/json-helpers.js";
 import type { LockService } from "../services/lock-service.js";
 import type { McpDispatcher } from "../services/mcp-dispatcher.js";
 import type { MemberService } from "../services/member-service.js";
+import type { MemberIdentityService } from "../org/member-identity-service.js";
 import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
 import type { ProjectService } from "../services/project-service.js";
 import type { RunnerService } from "../services/runner-service.js";
@@ -222,6 +223,7 @@ export interface AppContext {
   skillService: SkillService;
   capabilityRunnerService: CapabilityRunnerService;
   memberService: MemberService;
+  memberIdentityService: MemberIdentityService;
   dagService: DagService;
   taskService: TaskService;
   schedulerService: SchedulerService;

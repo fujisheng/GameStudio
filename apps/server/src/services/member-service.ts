@@ -129,11 +129,15 @@ interface RoleProfileRow {
 interface MemberRow {
   id: string;
   kind: string;
+  slug?: string | null;
   display_name: string;
-  role_profile_id: string;
+  role_profile_id: string | null;
   user_id: string | null;
   preferred_runner_id: string | null;
   agent_override_json: string;
+  avatar_json?: string | null;
+  source_template_id?: string | null;
+  source_template_version?: number | null;
   is_active: number;
 }
 
@@ -173,13 +177,17 @@ function mapMemberRow(row: MemberRow): Member {
   return {
     id: row.id,
     kind: MemberKindSchema.parse(row.kind),
+    slug: row.slug ?? null,
     displayName: row.display_name,
-    roleProfileId: row.role_profile_id,
+    roleProfileId: row.role_profile_id ?? "role-producer-orchestrator",
     userId: row.user_id,
     preferredRunnerId: row.preferred_runner_id,
     agentOverride: AgentOverrideSchema.parse(
       parseJson<Record<string, unknown>>(row.agent_override_json, {}),
     ),
+    avatar: parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+    sourceTemplateId: row.source_template_id ?? null,
+    sourceTemplateVersion: row.source_template_version ?? null,
     isActive: row.is_active === 1,
   };
 }

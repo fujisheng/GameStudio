@@ -217,6 +217,11 @@ import type {
   WorkerLiveActivity,
   WorkspaceMode,
 } from "./types.js";
+import type {
+  OrgDecisionActor,
+  OrgLifecycleHooks,
+  OrgMessageAuthor,
+} from "../org/org-hooks.js";
 import { WorkerActivityTracker } from "./worker-activity-tracker.js";
 import { WorkerSlots } from "./worker-slots.js";
 import { WorkerStreamStore } from "./worker-stream-store.js";
@@ -698,9 +703,14 @@ export class SchedulingOrchestrator {
     string,
     (res: IntegratorResult) => void
   >();
+  private orgHooks: OrgLifecycleHooks | null = null;
   private started = false;
   private closed = false;
   private drainingForRestart = false;
+
+  setOrgLifecycleHooks(hooks: OrgLifecycleHooks | null): void {
+    this.orgHooks = hooks;
+  }
 
   constructor(private readonly deps: SchedulingOrchestratorDeps) {
     this.connectivityProbe =
@@ -791,6 +801,7 @@ export class SchedulingOrchestrator {
           this.activityTracker.clear(ticketId);
         }
         this.syncTicketProjection(ticketId);
+        this.orgHooks?.onTicketChanged?.(ticketId);
       },
       onDependencyActions: (actions) => {
         this.handleDependencyEvaluationActions(actions);
@@ -852,6 +863,19 @@ export class SchedulingOrchestrator {
                 });
                 found.intentLane = lane;
                 found.sprintContract = contract;
+                const defaultOwner =
+                  found.ownerMemberId ??
+                  this.orgHooks?.resolveDefaultOwnerMemberId?.(projectId) ??
+                  null;
+                if (!found.ownerMemberId && defaultOwner) {
+                  this.engine.attachTicketOrgMetadata(found.id, {
+                    ownerMemberId: defaultOwner,
+                  });
+                  found.ownerMemberId = defaultOwner;
+                }
+                this.orgHooks?.onTicketAccepted?.(found, {
+                  onBehalfOfMemberId: defaultOwner,
+                });
                 acceptedTickets.push(found);
               }
             } else if (d.kind === "attach" || d.kind === "stop" || d.kind === "update_deps") {
@@ -2209,6 +2233,15 @@ export class SchedulingOrchestrator {
       },
       { concurrency: 4 },
     );
+
+    // Seam 3: Org-domain effects run on independent handler slots (never touching WorkerSlots)
+    const orgEffectHandler = async (item: import("./effects-queue.js").EffectRecord) => {
+      await this.orgHooks?.handleOrgEffect?.(item);
+    };
+    this.effects.registerHandler("bot_turn", orgEffectHandler, { concurrency: 2 });
+    this.effects.registerHandler("item_checkback", orgEffectHandler, { concurrency: 2 });
+    this.effects.registerHandler("memory_freshness_sweep", orgEffectHandler, { concurrency: 1 });
+    this.effects.registerHandler("memory_compaction", orgEffectHandler, { concurrency: 1 });
   }
 
   async start(): Promise<void> {
@@ -5094,6 +5127,7 @@ export class SchedulingOrchestrator {
       forceCoordinator?: boolean;
       extraPayload?: Record<string, unknown>;
       quotes?: ChatQuote[];
+      author?: OrgMessageAuthor;
     },
   ): {
     userMessage: {
@@ -5182,13 +5216,26 @@ export class SchedulingOrchestrator {
     };
     const payloadJson = JSON.stringify(payloadObj);
 
+    const authorUserId = options?.author?.userId ?? null;
+    const authorMemberId = options?.author?.memberId ?? null;
     this.deps.db.transaction(() => {
       this.deps.db
         .prepare(
-          `INSERT INTO dispatch_messages (id, project_id, role, kind, content_md, payload_json, status, created_at)
-           VALUES (?, ?, 'user', 'text', ?, ?, 'sent', ?)`,
+          `INSERT INTO dispatch_messages (
+             id, project_id, role, kind, content_md, payload_json, status,
+             author_user_id, author_member_id, created_at
+           )
+           VALUES (?, ?, 'user', 'text', ?, ?, 'sent', ?, ?, ?)`,
         )
-        .run(userMsgId, projectId, cleanText, payloadJson, now);
+        .run(
+          userMsgId,
+          projectId,
+          cleanText,
+          payloadJson,
+          authorUserId,
+          authorMemberId,
+          now,
+        );
       if (boundAttachments.length > 0) {
         this.attachments.bindAttachmentsToMessage(
           projectId,
@@ -5325,6 +5372,8 @@ export class SchedulingOrchestrator {
           projectId,
           triggerId: userMsgId,
           text: cleanText,
+          ...(authorUserId ? { authorUserId } : {}),
+          ...(authorMemberId ? { onBehalfOfMemberId: authorMemberId } : {}),
           ...(quotes.length > 0 ? { quotes } : {}),
           ...(boundAttachments.length > 0
             ? { attachmentIds: boundAttachments.map((a) => a.id) }
@@ -5368,6 +5417,7 @@ export class SchedulingOrchestrator {
     messageId: string,
     choiceOrInput: string | ResolveDispatchDecisionInput,
     customNote?: string,
+    actor?: OrgDecisionActor,
   ): Promise<void> {
     const row = this.deps.db
       .prepare(
@@ -5444,10 +5494,28 @@ export class SchedulingOrchestrator {
     this.deps.db
       .prepare(
         `UPDATE dispatch_messages
-         SET status = 'resolved', decision_choice = ?, payload_json = ?, resolved_at = ?
+         SET status = 'resolved', decision_choice = ?, payload_json = ?,
+             resolved_by_user_id = ?, resolved_by_member_id = ?, resolved_at = ?
          WHERE id = ?`,
       )
-      .run(chosenLabel, JSON.stringify(nextPayload), now, messageId);
+      .run(
+        chosenLabel,
+        JSON.stringify(nextPayload),
+        actor?.userId ?? null,
+        actor?.memberId ?? null,
+        now,
+        messageId,
+      );
+
+    this.orgHooks?.onDecisionResolved?.({
+      projectId,
+      messageId,
+      choice: normalized.choice ?? null,
+      freeText: normalized.freeText ?? null,
+      summary: chosenLabel,
+      actorUserId: actor?.userId ?? null,
+      actorMemberId: actor?.memberId ?? null,
+    });
 
     if (ticketId) {
       supersedePendingDecisionCards(this.deps.db, projectId, {
@@ -7448,7 +7516,12 @@ export class SchedulingOrchestrator {
           effectiveDispatcherModel = fo.modelId;
         }
 
-        const prompt = buildCoordinatorPromptForCurrent();
+    const orgAppendix =
+      this.orgHooks?.getCoordinatorPromptAppendix?.(payload.projectId) ?? null;
+    const prompt = [
+      buildCoordinatorPromptForCurrent(),
+      ...(orgAppendix ? ["", orgAppendix] : []),
+    ].join("\n");
         const planStartEventId = recordExecutionEvent(this.deps.db, {
           projectId: payload.projectId,
           kind: "coordinator_plan_start",
@@ -10825,8 +10898,9 @@ export class SchedulingOrchestrator {
            task_title, role_label, task_type, agent_id, model_id, model_tier, model_source,
            worktree_mode, spec_md, depends_on_job_ids_json, attempt_no, status, last_error,
            result_summary, blocked_reason, base_git_ref, started_at, archived_at, archived_reason,
+           owner_member_id, item_id,
            created_at, updated_at, finished_at
-         ) VALUES (?, ?, ?, 'local', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, 'local', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            dispatch_message_id = COALESCE(orca_worker_jobs.dispatch_message_id, excluded.dispatch_message_id),
            orca_dispatch_id = excluded.orca_dispatch_id,
@@ -10844,6 +10918,8 @@ export class SchedulingOrchestrator {
            started_at = COALESCE(orca_worker_jobs.started_at, excluded.started_at),
            archived_at = excluded.archived_at,
            archived_reason = excluded.archived_reason,
+           owner_member_id = COALESCE(excluded.owner_member_id, orca_worker_jobs.owner_member_id),
+           item_id = COALESCE(excluded.item_id, orca_worker_jobs.item_id),
            updated_at = excluded.updated_at,
            finished_at = excluded.finished_at`,
       )
@@ -10871,6 +10947,8 @@ export class SchedulingOrchestrator {
         latestAsg?.startedAt ?? null,
         t.archivedAt,
         t.archivedReason,
+        t.ownerMemberId ?? null,
+        t.itemId ?? null,
         t.createdAt,
         t.updatedAt,
         t.endedAt,

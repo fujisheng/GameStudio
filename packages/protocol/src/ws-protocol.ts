@@ -458,5 +458,42 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     willAutoResume: z.boolean(),
     ts: z.number().int(),
   }),
+  z.object({
+    type: z.literal("work_item.updated"),
+    projectId: z.string().min(1),
+    itemId: z.string().min(1),
+    status: z.string().min(1),
+    version: z.number().int().nonnegative(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("org.message.created"),
+    projectId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    msgType: z.string().min(1),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("org.inbox.updated"),
+    userId: z.string().min(1),
+    unreadDecisions: z.number().int().nonnegative(),
+    unreadMentions: z.number().int().nonnegative(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("org.member.updated"),
+    projectId: z.string().min(1),
+    memberId: z.string().min(1),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("bot_turn.updated"),
+    projectId: z.string().min(1),
+    memberId: z.string().min(1),
+    turnId: z.string().min(1),
+    status: z.string().min(1),
+    ts: z.number().int(),
+  }),
 ]);
 export type ServerToWebEvent = z.infer<typeof ServerToWebEventSchema>;

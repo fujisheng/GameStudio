@@ -62,7 +62,11 @@ export type EffectKind =
   | "deliver_input"
   | "merge_ticket"
   | "cleanup_worktree"
-  | "stop_session";
+  | "stop_session"
+  | "bot_turn"
+  | "item_checkback"
+  | "memory_freshness_sweep"
+  | "memory_compaction";
 
 export type MergeQueueStatus =
   | "queued"
@@ -136,6 +140,8 @@ export interface SchedulingTicket {
   dependencyProgress?: TicketDependencyProgress | null;
   drainDeferCount?: number;
   originMessageId: string | null;
+  ownerMemberId?: string | null;
+  itemId?: string | null;
   activeAssignmentId: string | null;
   providerId: string;
   modelId: string | null;
@@ -235,6 +241,8 @@ export type RouteDecisionItem =
       sprintContract?: SprintContract | null;
       explorePlanId?: string | null;
       hookDepth?: number;
+      ownerMemberId?: string | null;
+      itemId?: string | null;
     }
   | {
       kind: "update_deps";
