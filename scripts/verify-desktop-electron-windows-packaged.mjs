@@ -828,7 +828,7 @@ async function main() {
     // Phase D: Port-3900 occupied by non-GameStudio service -> ServerManager falls back
     if (await isPortFree(3900)) {
       const dummy3900 = http.createServer((req, res) => {
-        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.writeHead(200, { "Content-Type": "text/plain", Connection: "close" });
         res.end("other-service");
       });
       activeServers.push(dummy3900);
@@ -885,6 +885,7 @@ async function main() {
       } finally {
         await mgrD.stopDaemonServerGracefully().catch(() => undefined);
         if (daemonPidD) killPidForce(daemonPidD);
+        dummy3900.closeAllConnections?.();
         await new Promise((resolve) => dummy3900.close(() => resolve()));
       }
     } else {
@@ -923,6 +924,7 @@ async function main() {
     }
     for (const srv of activeServers) {
       try {
+        srv.closeAllConnections?.();
         srv.close();
       } catch {
         // ignore
@@ -955,7 +957,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("[verify-desktop-electron-windows-packaged] fatal:", err);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(process.exitCode ?? 0);
+  })
+  .catch((err) => {
+    console.error("[verify-desktop-electron-windows-packaged] fatal:", err);
+    process.exit(1);
+  });
