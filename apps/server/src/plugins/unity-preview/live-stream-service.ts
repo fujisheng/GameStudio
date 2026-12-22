@@ -1224,6 +1224,13 @@ export class UnityLiveStreamService {
       sess.subscribers.delete(sub);
       this.recomputeStreamMode(sess);
       if (sess.subscribers.size === 0) {
+        if (sess.bridgeAuthenticated) {
+          this.sendBridgeJson(sess, {
+            type: "input",
+            inputType: "focus_change",
+            focused: false,
+          });
+        }
         this.scheduleIdleReclaimIfNeeded(sess);
       }
       this.broadcastState(sess);
@@ -2320,6 +2327,13 @@ export class UnityLiveStreamService {
     }
 
     if (sess.bridgeSocket) {
+      if (sess.bridgeAuthenticated) {
+        this.sendBridgeJson(sess, {
+          type: "input",
+          inputType: "focus_change",
+          focused: false,
+        });
+      }
       if (sess.carrier === "editor_attach" && sess.bridgeAuthenticated) {
         this.sendBridgeJson(sess, { type: "control", action: "exit_play" });
         await new Promise<void>((resolve) => setTimeout(resolve, 40));
@@ -2700,20 +2714,44 @@ export class UnityLiveStreamService {
             },
             {
               name: "unity_preview_interact",
-              description: "向运行中的 Unity 实时画面注入鼠标点击/移动/滚轮或键盘输入（归一化坐标 x,y 范围为 0..1）",
+              description: "向运行中的 Unity 实时画面注入鼠标点击/拖拽/悬停/滚轮、触控、键盘或文本输入（归一化坐标 x,y 范围为 0..1）",
               inputSchema: {
                 type: "object",
                 properties: {
                   projectId: { type: "string" },
                   type: {
                     type: "string",
-                    enum: ["pointer_move", "pointer_down", "pointer_up", "wheel", "key_down", "key_up", "text_input"],
+                    enum: [
+                      "pointer_move",
+                      "pointer_down",
+                      "pointer_up",
+                      "pointer_cancel",
+                      "pointer_enter",
+                      "pointer_leave",
+                      "wheel",
+                      "key_down",
+                      "key_up",
+                      "text_input",
+                      "focus_change",
+                    ],
                   },
                   x: { type: "number" },
                   y: { type: "number" },
                   button: { type: "number" },
+                  buttons: { type: "number" },
+                  pointerId: { type: "number" },
+                  pointerType: { type: "string", enum: ["mouse", "touch", "pen"] },
+                  clickCount: { type: "number" },
+                  pressure: { type: "number" },
+                  deltaX: { type: "number" },
+                  deltaY: { type: "number" },
+                  deltaMode: { type: "number" },
+                  modifiers: { type: "number" },
                   code: { type: "string" },
+                  key: { type: "string" },
+                  repeat: { type: "boolean" },
                   text: { type: "string" },
+                  focused: { type: "boolean" },
                 },
                 required: ["projectId", "type"],
               },

@@ -194,24 +194,69 @@ export const UnityLiveControlBodySchema = z.object({
 });
 export type UnityLiveControlBody = z.infer<typeof UnityLiveControlBodySchema>;
 
+const UnityLiveInputModifiersSchema = z.number().int().min(0).max(15).optional();
+const UnityLivePointerTypeSchema = z.enum(["mouse", "touch", "pen"]).optional();
+const UnityLivePointerIdSchema = z.number().int().min(0).max(65535).optional();
+const UnityLivePressureSchema = z.number().min(0).max(1).optional();
+const UnityLiveClickCountSchema = z.number().int().min(1).max(4).optional();
+
 export const UnityLiveInputEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("pointer_move"),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
     buttons: z.number().int().min(0).max(31).optional(),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    modifiers: UnityLiveInputModifiersSchema,
+    pressure: UnityLivePressureSchema,
   }),
   z.object({
     type: z.literal("pointer_down"),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
     button: z.number().int().min(0).max(4).default(0),
+    buttons: z.number().int().min(0).max(31).optional(),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    clickCount: UnityLiveClickCountSchema,
+    modifiers: UnityLiveInputModifiersSchema,
+    pressure: UnityLivePressureSchema,
   }),
   z.object({
     type: z.literal("pointer_up"),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
     button: z.number().int().min(0).max(4).default(0),
+    buttons: z.number().int().min(0).max(31).optional(),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    modifiers: UnityLiveInputModifiersSchema,
+  }),
+  z.object({
+    type: z.literal("pointer_cancel"),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    button: z.number().int().min(0).max(4).optional(),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    modifiers: UnityLiveInputModifiersSchema,
+  }),
+  z.object({
+    type: z.literal("pointer_enter"),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    modifiers: UnityLiveInputModifiersSchema,
+  }),
+  z.object({
+    type: z.literal("pointer_leave"),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    pointerId: UnityLivePointerIdSchema,
+    pointerType: UnityLivePointerTypeSchema,
+    modifiers: UnityLiveInputModifiersSchema,
   }),
   z.object({
     type: z.literal("wheel"),
@@ -219,21 +264,38 @@ export const UnityLiveInputEventSchema = z.discriminatedUnion("type", [
     y: z.number().min(0).max(1),
     deltaX: z.number(),
     deltaY: z.number(),
+    deltaMode: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    modifiers: UnityLiveInputModifiersSchema,
   }),
   z.object({
     type: z.literal("key_down"),
     code: z.string().min(1).max(64),
     key: z.string().max(32).optional(),
     repeat: z.boolean().optional(),
+    modifiers: UnityLiveInputModifiersSchema,
+    ctrlKey: z.boolean().optional(),
+    shiftKey: z.boolean().optional(),
+    altKey: z.boolean().optional(),
+    metaKey: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("key_up"),
     code: z.string().min(1).max(64),
     key: z.string().max(32).optional(),
+    modifiers: UnityLiveInputModifiersSchema,
+    ctrlKey: z.boolean().optional(),
+    shiftKey: z.boolean().optional(),
+    altKey: z.boolean().optional(),
+    metaKey: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("text_input"),
     text: z.string().min(1).max(200),
+    modifiers: UnityLiveInputModifiersSchema,
+  }),
+  z.object({
+    type: z.literal("focus_change"),
+    focused: z.boolean(),
   }),
 ]);
 export type UnityLiveInputEvent = z.infer<typeof UnityLiveInputEventSchema>;

@@ -1552,6 +1552,162 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
     }
 }
 
+namespace {
+
+static uint16_t MapJsKeyCodeToMacVirtualKey(int32_t key_code) {
+    switch (key_code) {
+        case 65: return 0;   // A
+        case 83: return 1;   // S
+        case 68: return 2;   // D
+        case 70: return 3;   // F
+        case 72: return 4;   // H
+        case 71: return 5;   // G
+        case 90: return 6;   // Z
+        case 88: return 7;   // X
+        case 67: return 8;   // C
+        case 86: return 9;   // V
+        case 66: return 11;  // B
+        case 81: return 12;  // Q
+        case 87: return 13;  // W
+        case 69: return 14;  // E
+        case 82: return 15;  // R
+        case 89: return 16;  // Y
+        case 84: return 17;  // T
+        case 49: return 18;  // 1
+        case 50: return 19;  // 2
+        case 51: return 20;  // 3
+        case 52: return 21;  // 4
+        case 54: return 22;  // 6
+        case 53: return 23;  // 5
+        case 187: return 24; // =
+        case 57: return 25;  // 9
+        case 55: return 26;  // 7
+        case 189: return 27; // -
+        case 56: return 28;  // 8
+        case 48: return 29;  // 0
+        case 221: return 30; // ]
+        case 79: return 31;  // O
+        case 85: return 32;  // U
+        case 219: return 33; // [
+        case 73: return 34;  // I
+        case 80: return 35;  // P
+        case 13: return 36;  // Return
+        case 76: return 37;  // L
+        case 74: return 38;  // J
+        case 222: return 39; // '
+        case 75: return 40;  // K
+        case 186: return 41; // ;
+        case 220: return 42; // \
+        case 188: return 43; // ,
+        case 191: return 44; // /
+        case 78: return 45;  // N
+        case 77: return 46;  // M
+        case 190: return 47; // .
+        case 9: return 48;   // Tab
+        case 32: return 49;  // Space
+        case 192: return 50; // `
+        case 8: return 51;   // Backspace
+        case 27: return 53;  // Escape
+        case 91: return 55;  // Meta/Command
+        case 16: return 56;  // Shift
+        case 20: return 57;  // CapsLock
+        case 18: return 58;  // Alt/Option
+        case 17: return 59;  // Control
+        case 112: return 122; // F1
+        case 113: return 120; // F2
+        case 114: return 99;  // F3
+        case 115: return 118; // F4
+        case 116: return 96;  // F5
+        case 117: return 97;  // F6
+        case 118: return 98;  // F7
+        case 119: return 100; // F8
+        case 120: return 101; // F9
+        case 121: return 109; // F10
+        case 122: return 103; // F11
+        case 123: return 111; // F12
+        case 46: return 117;  // Forward Delete
+        case 36: return 115;  // Home
+        case 35: return 119;  // End
+        case 33: return 116;  // PageUp
+        case 34: return 121;  // PageDown
+        case 37: return 123;  // Left
+        case 39: return 124;  // Right
+        case 40: return 125;  // Down
+        case 38: return 126;  // Up
+        default: return 0;
+    }
+}
+
+} // namespace
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_key(
+    int32_t event_type,
+    int32_t key_code,
+    int32_t modifiers_mask,
+    int32_t repeat,
+    const char* text_utf8
+) {
+    @autoreleasepool {
+        std::string text_copy = text_utf8 ? std::string(text_utf8) : std::string();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                if (!NSApp) return;
+                NSWindow* target_win = nil;
+                for (NSWindow* win in [NSApp windows]) {
+                    if (win && win.contentView && win.contentView.bounds.size.width > 1.0 &&
+                        win.contentView.bounds.size.height > 1.0) {
+                        target_win = win;
+                        break;
+                    }
+                }
+                if (!target_win || !target_win.contentView) return;
+                NSView* view = target_win.contentView;
+                NSEventModifierFlags mods = 0;
+                if (modifiers_mask & 1) mods |= NSEventModifierFlagShift;
+                if (modifiers_mask & 2) mods |= NSEventModifierFlagControl;
+                if (modifiers_mask & 4) mods |= NSEventModifierFlagOption;
+                if (modifiers_mask & 8) mods |= NSEventModifierFlagCommand;
+                NSString* chars = text_copy.empty()
+                    ? @""
+                    : [NSString stringWithUTF8String:text_copy.c_str()];
+                if (!chars) chars = @"";
+                const uint16_t vk = MapJsKeyCodeToMacVirtualKey(key_code);
+                const double ts = [[NSProcessInfo processInfo] systemUptime];
+                if (event_type == 2) {
+                    if (chars.length == 0) return;
+                    NSEvent* down_ev = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                        location:NSZeroPoint
+                                                   modifierFlags:mods
+                                                       timestamp:ts
+                                                    windowNumber:[target_win windowNumber]
+                                                         context:nil
+                                                      characters:chars
+                                     charactersIgnoringModifiers:chars
+                                                       isARepeat:NO
+                                                         keyCode:vk];
+                    if (down_ev) [view keyDown:down_ev];
+                    return;
+                }
+                NSEventType ev_type = (event_type == 1) ? NSEventTypeKeyUp : NSEventTypeKeyDown;
+                NSEvent* ev = [NSEvent keyEventWithType:ev_type
+                                               location:NSZeroPoint
+                                          modifierFlags:mods
+                                              timestamp:ts
+                                           windowNumber:[target_win windowNumber]
+                                                context:nil
+                                             characters:chars
+                            charactersIgnoringModifiers:chars
+                                              isARepeat:(repeat != 0)
+                                                keyCode:vk];
+                if (!ev) return;
+                if (event_type == 1) [view keyUp:ev];
+                else [view keyDown:ev];
+            }
+        });
+        return 0;
+    }
+}
+
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     g_state.virtual_pointer_active.store(false, std::memory_order_release);

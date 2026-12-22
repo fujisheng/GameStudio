@@ -26,7 +26,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using UnityEngine;
+#if !GAMESTUDIO_DISABLE_UGUI
 using UnityEngine.EventSystems;
+#endif
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 #if ENABLE_INPUT_SYSTEM
@@ -39,6 +41,51 @@ using UnityEditor;
 
 namespace GameStudio.Preview.Live
 {
+    public struct PreviewInputEvent
+    {
+        public string InputType;
+        public float NormX;
+        public float NormY;
+        public Vector2 ScreenPos;
+        public int Button;
+        public ushort ButtonsMask;
+        public int PointerId;
+        public string PointerType;
+        public int ClickCount;
+        public float Pressure;
+        public float DeltaX;
+        public float DeltaY;
+        public int DeltaMode;
+        public int ModifiersMask;
+        public string Code;
+        public string Key;
+        public bool Repeat;
+        public string Text;
+        public bool Focused;
+    }
+
+    public sealed class PreviewInputContext
+    {
+        public string Carrier;
+        public bool BackgroundEditor;
+        public bool NativePluginLoaded;
+        public bool NativeInjected;
+        public bool LegacyTouchInjected;
+        public bool IsFocused;
+        public bool ForceDirectUiDispatch;
+    }
+
+    public interface IPreviewInputAdapter
+    {
+        string AdapterId { get; }
+        int Priority { get; }
+        bool IsAvailable { get; }
+        bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx);
+        void TickFrame();
+        void ResetState();
+        void Dispose();
+    }
+
     public sealed class GameStudioLiveBridge : MonoBehaviour
     {
         private const string NATIVE_PLUGIN_NAME = "GameStudioUnityBridge";
@@ -159,6 +206,15 @@ namespace GameStudio.Preview.Live
             float deltaY
         );
 
+        [DllImport("GameStudioUnityBridge", CharSet = CharSet.Ansi)]
+        private static extern int gs_bridge_inject_key(
+            int eventType,
+            int keyCode,
+            int modifiersMask,
+            int repeat,
+            string textUtf8
+        );
+
         public static Rect SimulatedSafeArea { get; private set; }
         public static Vector4 SimulatedSafeAreaInsets { get; private set; }
         public static string SimulatedCutoutType { get; private set; } = "none";
@@ -212,30 +268,14 @@ namespace GameStudio.Preview.Live
         private RenderTexture _mjpegRt;
         private bool _isPaused;
         private ushort _mouseButtonsMask;
-        private PointerEventData _uguiPointerData;
-        private GameObject _uguiPointerPress;
-        private GameObject _uguiPointerDrag;
-        private bool _uguiDragging;
-#if ENABLE_INPUT_SYSTEM
-        private Mouse _virtualMouse;
-        private Vector2 _lastVirtualMousePos;
-        private bool _hasLastVirtualMousePos;
-#endif
-#if ENABLE_LEGACY_INPUT_MANAGER
-        private static bool _legacySimTouchResolved;
-        private static Action<UnityEngine.Touch> _legacySimulateTouch;
-        private static System.Reflection.PropertyInfo _legacySimulateTouchEnabledProp;
-        private static System.Reflection.PropertyInfo _legacySimulateMouseWithTouchesProp;
-        private bool _simTouchActive;
-        private bool _ownsSimulatedTouch;
-        private bool _prevSimulateTouchEnabled;
-        private bool _prevSimulateMouseWithTouches;
-        private Vector2 _simTouchStartPos;
-        private Vector2 _simTouchPos;
-        private Vector2 _simTouchFrameDelta;
-        private float _simTouchLastTime;
-        private int _simTouchLastFrame = -1;
-#endif
+        private volatile bool _inputResetPending;
+        private static readonly List<IPreviewInputAdapter> _customInputAdapters = new List<IPreviewInputAdapter>();
+        private static readonly object _inputAdapterLock = new object();
+        private readonly List<IPreviewInputAdapter> _inputAdapters = new List<IPreviewInputAdapter>();
+        private bool _defaultInputAdaptersRegistered;
+        private int _lastAdapterRegistryVersion = -1;
+        private static int _adapterRegistryVersion;
+        private readonly List<IPreviewInputAdapter> _sortedAdapters = new List<IPreviewInputAdapter>();
         private bool _useOffscreenCameraCapture;
         private float _lastCaptureProgressTime;
         private float _lastCaptureAttemptTime;
@@ -788,6 +828,7 @@ namespace GameStudio.Preview.Live
 
             Application.runInBackground = true;
             Application.logMessageReceived += HandleUnityLog;
+            EnsureDefaultInputAdaptersRegistered();
 #if ENABLE_INPUT_SYSTEM
             try
             {
@@ -797,12 +838,8 @@ namespace GameStudio.Preview.Live
                 }
                 if (_carrier == "standalone_player")
                 {
-                    _virtualMouse = InputSystem.AddDevice<Mouse>("GameStudioVirtualMouse");
-                    if (_virtualMouse != null)
-                    {
-                        InputSystem.EnableDevice(_virtualMouse);
-                        _virtualMouse.MakeCurrent();
-                    }
+                    var existing = GetInputAdapter("input_system") as InputSystemInputAdapter;
+                    existing?.EnsureVirtualMouse();
                 }
             }
             catch { }
@@ -1158,6 +1195,7 @@ namespace GameStudio.Preview.Live
                 }
             }
             _running = false;
+            _inputResetPending = true;
         }
 
         private static bool ReadExact(NetworkStream s, byte[] buf, int count)
@@ -1174,16 +1212,26 @@ namespace GameStudio.Preview.Live
 
         private void Update()
         {
+            if (_inputResetPending)
+            {
+                _inputResetPending = false;
+                ResetAllInputState();
+            }
             while (_incomingJson.TryDequeue(out var json))
             {
                 ProcessIncomingCommand(json);
             }
-            // Isolate every pointer_down / pointer_up transition onto its own Unity frame so fast taps,
-            // press+move bursts, and move+release bursts never overwrite Began/Moved/Ended within one frame.
+            // Isolate every discrete down/up/cancel transition onto its own Unity frame so fast taps,
+            // press+move bursts, and rapid key presses never overwrite Began/Moved/Ended within one frame.
             bool handledAnyInput = false;
             while (_incomingInputs.TryPeek(out var inputCmd))
             {
-                bool isTransition = inputCmd.inputType == "pointer_down" || inputCmd.inputType == "pointer_up";
+                bool isTransition =
+                    inputCmd.inputType == "pointer_down" ||
+                    inputCmd.inputType == "pointer_up" ||
+                    inputCmd.inputType == "pointer_cancel" ||
+                    inputCmd.inputType == "key_down" ||
+                    inputCmd.inputType == "key_up";
                 if (isTransition && handledAnyInput)
                 {
                     break;
@@ -1199,9 +1247,11 @@ namespace GameStudio.Preview.Live
                     break;
                 }
             }
-#if ENABLE_LEGACY_INPUT_MANAGER
-            UpdateSimulatedTouchStationary();
-#endif
+            RefreshSortedAdaptersIfNeeded();
+            for (int i = 0; i < _sortedAdapters.Count; i++)
+            {
+                try { _sortedAdapters[i].TickFrame(); } catch { }
+            }
             if (_nativePluginLoaded && _running)
             {
                 DrainNativePackets();
@@ -1249,6 +1299,18 @@ namespace GameStudio.Preview.Live
             public int buttons = -1;
             public float deltaX;
             public float deltaY;
+            public int deltaMode;
+            public int modifiers;
+            public bool shiftKey;
+            public bool ctrlKey;
+            public bool altKey;
+            public bool metaKey;
+            public int pointerId;
+            public string pointerType;
+            public int clickCount = 1;
+            public float pressure = 1f;
+            public bool repeat;
+            public bool focused = true;
             public string code;
             public string key;
             public string text;
@@ -1424,6 +1486,7 @@ namespace GameStudio.Preview.Live
                     ApplyNativeConfig();
                     break;
                 case "exit_play":
+                    ResetAllInputState();
 #if UNITY_EDITOR
                     SessionState.SetBool("GameStudio.LivePreview.AutoEnteredPlay", false);
                     EditorApplication.isPlaying = false;
@@ -1446,471 +1509,218 @@ namespace GameStudio.Preview.Live
             SendJson(BuildHelloJson());
         }
 
-        private static bool _uruiReflectionResolved;
-        private static Type _uruiSurfaceType;
-        private static System.Reflection.PropertyInfo _uruiHasLoadedDocsProp;
-        private static System.Reflection.PropertyInfo _uruiWidthProp;
-        private static System.Reflection.PropertyInfo _uruiHeightProp;
-        private static System.Reflection.PropertyInfo _uruiInputProp;
-        private static System.Reflection.MethodInfo _uruiSendPointerMethod;
-        private static Type _uruiPointerPhaseType;
-        private static Type _uruiInputModifiersType;
-
-        private static bool ResolveUruiReflection()
+        public static void RegisterInputAdapter(IPreviewInputAdapter adapter)
         {
-            if (_uruiReflectionResolved) return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
-            _uruiReflectionResolved = true;
-            try
+            if (adapter == null || string.IsNullOrEmpty(adapter.AdapterId)) return;
+            lock (_inputAdapterLock)
             {
-                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    if (_uruiSurfaceType == null)
-                    {
-                        _uruiSurfaceType = asm.GetType("URUI.Hosting.Surface", false);
-                    }
-                    if (_uruiPointerPhaseType == null)
-                    {
-                        _uruiPointerPhaseType = asm.GetType("URUI.Events.PointerPhase", false);
-                    }
-                    if (_uruiInputModifiersType == null)
-                    {
-                        _uruiInputModifiersType = asm.GetType("URUI.Events.InputModifiers", false);
-                    }
-                }
-                if (_uruiSurfaceType != null && _uruiPointerPhaseType != null && _uruiInputModifiersType != null)
-                {
-                    const System.Reflection.BindingFlags anyInst =
-                        System.Reflection.BindingFlags.Instance
-                        | System.Reflection.BindingFlags.Public
-                        | System.Reflection.BindingFlags.NonPublic;
-                    _uruiHasLoadedDocsProp = _uruiSurfaceType.GetProperty("HasLoadedDocuments", anyInst);
-                    _uruiWidthProp = _uruiSurfaceType.GetProperty("Width", anyInst);
-                    _uruiHeightProp = _uruiSurfaceType.GetProperty("Height", anyInst);
-                    _uruiInputProp = _uruiSurfaceType.GetProperty("Input", anyInst);
-                    var inputType = _uruiInputProp?.PropertyType;
-                    _uruiSendPointerMethod = inputType?.GetMethod("SendPointer", new[]
-                    {
-                        _uruiPointerPhaseType,
-                        typeof(Vector2),
-                        typeof(int),
-                        typeof(bool),
-                        typeof(int),
-                        typeof(int),
-                        typeof(Vector2),
-                        _uruiInputModifiersType,
-                    });
-                }
+                _customInputAdapters.RemoveAll(a => a == null || string.Equals(a.AdapterId, adapter.AdapterId, StringComparison.Ordinal));
+                _customInputAdapters.Add(adapter);
+                _adapterRegistryVersion++;
             }
-            catch
-            {
-                _uruiSurfaceType = null;
-                _uruiSendPointerMethod = null;
-            }
-            return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
         }
 
-        private void DispatchUruiPointerEvent(IncomingCmd cmd, float normX, float normY, int btn)
+        public static void UnregisterInputAdapter(string adapterId)
         {
-            if (!ResolveUruiReflection()) return;
-            int phaseVal = cmd.inputType == "pointer_down" ? 0
-                : cmd.inputType == "pointer_move" ? 1
-                : cmd.inputType == "pointer_up" ? 2
-                : cmd.inputType == "wheel" ? 4
-                : -1;
-            if (phaseVal < 0) return;
-
-            try
+            if (string.IsNullOrEmpty(adapterId)) return;
+            lock (_inputAdapterLock)
             {
-                var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
-                if (surfaces == null || surfaces.Length == 0) return;
-                object phaseObj = Enum.ToObject(_uruiPointerPhaseType, phaseVal);
-                object modsObj = Enum.ToObject(_uruiInputModifiersType, 0);
-                var wheelDelta = cmd.inputType == "wheel" ? new Vector2(cmd.deltaX, -cmd.deltaY) : Vector2.zero;
-
-                for (int i = 0; i < surfaces.Length; i++)
-                {
-                    var surf = surfaces[i];
-                    if (surf == null) continue;
-                    bool hasDocs = _uruiHasLoadedDocsProp != null && Convert.ToBoolean(_uruiHasLoadedDocsProp.GetValue(surf));
-                    if (!hasDocs) continue;
-                    float sw = _uruiWidthProp != null ? Convert.ToSingle(_uruiWidthProp.GetValue(surf)) : Screen.width;
-                    float sh = _uruiHeightProp != null ? Convert.ToSingle(_uruiHeightProp.GetValue(surf)) : Screen.height;
-                    var surfaceInput = _uruiInputProp?.GetValue(surf);
-                    if (surfaceInput == null || sw <= 0f || sh <= 0f) continue;
-
-                    var docPos = new Vector2(normX * sw, normY * sh);
-                    _uruiSendPointerMethod.Invoke(surfaceInput, new[]
-                    {
-                        phaseObj,
-                        (object)docPos,
-                        (object)0,
-                        (object)false,
-                        (object)btn,
-                        (object)(int)_mouseButtonsMask,
-                        (object)wheelDelta,
-                        modsObj,
-                    });
-                }
+                _customInputAdapters.RemoveAll(a => a == null || string.Equals(a.AdapterId, adapterId, StringComparison.Ordinal));
+                _adapterRegistryVersion++;
             }
-            catch { }
         }
 
+        private IPreviewInputAdapter GetInputAdapter(string adapterId)
+        {
+            RefreshSortedAdaptersIfNeeded();
+            for (int i = 0; i < _sortedAdapters.Count; i++)
+            {
+                if (string.Equals(_sortedAdapters[i].AdapterId, adapterId, StringComparison.Ordinal))
+                {
+                    return _sortedAdapters[i];
+                }
+            }
+            return null;
+        }
+
+        private void EnsureDefaultInputAdaptersRegistered()
+        {
+            if (_defaultInputAdaptersRegistered) return;
+            _defaultInputAdaptersRegistered = true;
 #if ENABLE_LEGACY_INPUT_MANAGER
-        private static bool ResolveLegacyTouchSimulation()
-        {
-            if (_legacySimTouchResolved) return _legacySimulateTouch != null;
-            _legacySimTouchResolved = true;
-            try
-            {
-                var inputType = Type.GetType("UnityEngine.Input, UnityEngine.InputLegacyModule") ?? typeof(Input);
-                const System.Reflection.BindingFlags staticFlags =
-                    System.Reflection.BindingFlags.Static
-                    | System.Reflection.BindingFlags.Public
-                    | System.Reflection.BindingFlags.NonPublic;
-                var simMethod = inputType.GetMethod(
-                    "SimulateTouch",
-                    staticFlags,
-                    null,
-                    new[] { typeof(UnityEngine.Touch) },
-                    null
-                );
-                if (simMethod == null)
-                {
-                    return false;
-                }
-                _legacySimulateTouchEnabledProp = inputType.GetProperty("simulateTouchEnabled", staticFlags);
-                _legacySimulateMouseWithTouchesProp = inputType.GetProperty("simulateMouseWithTouches", staticFlags);
-                _legacySimulateTouch = (Action<UnityEngine.Touch>)Delegate.CreateDelegate(typeof(Action<UnityEngine.Touch>), simMethod);
-            }
-            catch
-            {
-                _legacySimulateTouch = null;
-                _legacySimulateTouchEnabledProp = null;
-                _legacySimulateMouseWithTouchesProp = null;
-            }
-            return _legacySimulateTouch != null;
+            _inputAdapters.Add(new LegacySimulatedTouchInputAdapter());
+#endif
+            _inputAdapters.Add(new NativeOsInputAdapter(this));
+#if ENABLE_INPUT_SYSTEM
+            _inputAdapters.Add(new InputSystemInputAdapter());
+#endif
+            _inputAdapters.Add(new UruiReflectionInputAdapter());
+#if !GAMESTUDIO_DISABLE_UGUI
+            _inputAdapters.Add(new UguiEventSystemInputAdapter());
+#endif
+            _lastAdapterRegistryVersion = -1;
+            RefreshSortedAdaptersIfNeeded();
         }
 
-        private void EnsureLegacySimulatedTouchEnabled()
+        private void RefreshSortedAdaptersIfNeeded()
         {
-            if (!_ownsSimulatedTouch)
+            int curVersion;
+            lock (_inputAdapterLock)
             {
-                if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanRead)
-                {
-                    _prevSimulateTouchEnabled = Convert.ToBoolean(_legacySimulateTouchEnabledProp.GetValue(null));
-                }
-                if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanRead)
-                {
-                    _prevSimulateMouseWithTouches = Convert.ToBoolean(_legacySimulateMouseWithTouchesProp.GetValue(null));
-                }
-                _ownsSimulatedTouch = true;
+                curVersion = _adapterRegistryVersion;
             }
-            if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
-            {
-                _legacySimulateTouchEnabledProp.SetValue(null, true);
-            }
-            if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
-            {
-                _legacySimulateMouseWithTouchesProp.SetValue(null, true);
-            }
-        }
-
-        private bool TryDispatchLegacySimulatedTouch(IncomingCmd cmd, Vector2 screenPos, int btn)
-        {
-            if (!ResolveLegacyTouchSimulation()) return false;
-            try
-            {
-                float now = Time.unscaledTime;
-                int frame = Time.frameCount;
-                if (cmd.inputType == "pointer_down")
-                {
-                    if (btn != 0) return false;
-                    EnsureLegacySimulatedTouchEnabled();
-                    _simTouchActive = true;
-                    _simTouchStartPos = screenPos;
-                    _simTouchPos = screenPos;
-                    _simTouchFrameDelta = Vector2.zero;
-                    _simTouchLastTime = now;
-                    _simTouchLastFrame = frame;
-                    var touch = new UnityEngine.Touch
-                    {
-                        fingerId = 0,
-                        position = screenPos,
-                        rawPosition = _simTouchStartPos,
-                        deltaPosition = Vector2.zero,
-                        deltaTime = 0f,
-                        tapCount = 1,
-                        phase = TouchPhase.Began,
-                        type = TouchType.Direct,
-                        pressure = 1f,
-                        maximumPossiblePressure = 1f,
-                    };
-                    _legacySimulateTouch(touch);
-                    return true;
-                }
-                if (cmd.inputType == "pointer_move")
-                {
-                    if ((_mouseButtonsMask & 1) != 0)
-                    {
-                        EnsureLegacySimulatedTouchEnabled();
-                        if (!_simTouchActive)
-                        {
-                            _simTouchActive = true;
-                            _simTouchStartPos = screenPos;
-                            _simTouchPos = screenPos;
-                            _simTouchFrameDelta = Vector2.zero;
-                            _simTouchLastTime = now;
-                            _simTouchLastFrame = frame;
-                            var began = new UnityEngine.Touch
-                            {
-                                fingerId = 0,
-                                position = screenPos,
-                                rawPosition = _simTouchStartPos,
-                                deltaPosition = Vector2.zero,
-                                deltaTime = 0f,
-                                tapCount = 1,
-                                phase = TouchPhase.Began,
-                                type = TouchType.Direct,
-                                pressure = 1f,
-                                maximumPossiblePressure = 1f,
-                            };
-                            _legacySimulateTouch(began);
-                            return true;
-                        }
-                        Vector2 delta = screenPos - _simTouchPos;
-                        if (_simTouchLastFrame == frame)
-                        {
-                            _simTouchFrameDelta += delta;
-                        }
-                        else
-                        {
-                            _simTouchFrameDelta = delta;
-                        }
-                        float dt = Mathf.Max(0f, now - _simTouchLastTime);
-                        _simTouchPos = screenPos;
-                        _simTouchLastTime = now;
-                        _simTouchLastFrame = frame;
-                        TouchPhase phase = _simTouchFrameDelta.sqrMagnitude > 0.0001f
-                            ? TouchPhase.Moved
-                            : TouchPhase.Stationary;
-                        var moveTouch = new UnityEngine.Touch
-                        {
-                            fingerId = 0,
-                            position = screenPos,
-                            rawPosition = _simTouchStartPos,
-                            deltaPosition = _simTouchFrameDelta,
-                            deltaTime = dt,
-                            tapCount = 1,
-                            phase = phase,
-                            type = TouchType.Direct,
-                            pressure = 1f,
-                            maximumPossiblePressure = 1f,
-                        };
-                        _legacySimulateTouch(moveTouch);
-                        return true;
-                    }
-                    if (_simTouchActive)
-                    {
-                        Vector2 delta = screenPos - _simTouchPos;
-                        float dt = Mathf.Max(0f, now - _simTouchLastTime);
-                        _simTouchActive = false;
-                        _simTouchPos = screenPos;
-                        _simTouchFrameDelta = Vector2.zero;
-                        _simTouchLastTime = now;
-                        _simTouchLastFrame = frame;
-                        var endTouch = new UnityEngine.Touch
-                        {
-                            fingerId = 0,
-                            position = screenPos,
-                            rawPosition = _simTouchStartPos,
-                            deltaPosition = delta,
-                            deltaTime = dt,
-                            tapCount = 1,
-                            phase = TouchPhase.Ended,
-                            type = TouchType.Direct,
-                            pressure = 0f,
-                            maximumPossiblePressure = 1f,
-                        };
-                        _legacySimulateTouch(endTouch);
-                        return true;
-                    }
-                    return false;
-                }
-                if (cmd.inputType == "pointer_up")
-                {
-                    if (btn != 0 || !_simTouchActive) return false;
-                    Vector2 delta = screenPos - _simTouchPos;
-                    float dt = Mathf.Max(0f, now - _simTouchLastTime);
-                    _simTouchActive = false;
-                    _simTouchPos = screenPos;
-                    _simTouchFrameDelta = Vector2.zero;
-                    _simTouchLastTime = now;
-                    _simTouchLastFrame = frame;
-                    var upTouch = new UnityEngine.Touch
-                    {
-                        fingerId = 0,
-                        position = screenPos,
-                        rawPosition = _simTouchStartPos,
-                        deltaPosition = delta,
-                        deltaTime = dt,
-                        tapCount = 1,
-                        phase = TouchPhase.Ended,
-                        type = TouchType.Direct,
-                        pressure = 0f,
-                        maximumPossiblePressure = 1f,
-                    };
-                    _legacySimulateTouch(upTouch);
-                    return true;
-                }
-                return false;
-            }
-            catch
-            {
-                _simTouchActive = false;
-                return false;
-            }
-        }
-
-        private void UpdateSimulatedTouchStationary()
-        {
-            if (!_simTouchActive || _legacySimulateTouch == null || _simTouchLastFrame == Time.frameCount)
+            if (_lastAdapterRegistryVersion == curVersion && _sortedAdapters.Count > 0)
             {
                 return;
             }
-            try
+            _lastAdapterRegistryVersion = curVersion;
+            _sortedAdapters.Clear();
+            var byId = new Dictionary<string, IPreviewInputAdapter>(StringComparer.Ordinal);
+            for (int i = 0; i < _inputAdapters.Count; i++)
             {
-                _simTouchLastFrame = Time.frameCount;
-                _simTouchFrameDelta = Vector2.zero;
-                _simTouchLastTime = Time.unscaledTime;
-                var stationary = new UnityEngine.Touch
+                var a = _inputAdapters[i];
+                if (a != null && !string.IsNullOrEmpty(a.AdapterId)) byId[a.AdapterId] = a;
+            }
+            lock (_inputAdapterLock)
+            {
+                for (int i = 0; i < _customInputAdapters.Count; i++)
                 {
-                    fingerId = 0,
-                    position = _simTouchPos,
-                    rawPosition = _simTouchStartPos,
-                    deltaPosition = Vector2.zero,
-                    deltaTime = 0f,
-                    tapCount = 1,
-                    phase = TouchPhase.Stationary,
-                    type = TouchType.Direct,
-                    pressure = 1f,
-                    maximumPossiblePressure = 1f,
-                };
-                _legacySimulateTouch(stationary);
+                    var a = _customInputAdapters[i];
+                    if (a != null && !string.IsNullOrEmpty(a.AdapterId)) byId[a.AdapterId] = a;
+                }
             }
-            catch
-            {
-                _simTouchActive = false;
-            }
+            _sortedAdapters.AddRange(byId.Values);
+            _sortedAdapters.Sort((a, b) => b.Priority.CompareTo(a.Priority));
         }
 
-        private void CleanupLegacySimulatedTouch()
+        private static int ComputeModifiersMask(IncomingCmd cmd)
         {
-            if (_simTouchActive && _legacySimulateTouch != null)
+            int mask = cmd.modifiers & 15;
+            if (cmd.shiftKey) mask |= 1;
+            if (cmd.ctrlKey) mask |= 2;
+            if (cmd.altKey) mask |= 4;
+            if (cmd.metaKey) mask |= 8;
+            return mask;
+        }
+
+        private static int MapDomCodeToJsKeyCode(string code, string key)
+        {
+            if (!string.IsNullOrEmpty(code))
             {
-                try
+                if (code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal))
                 {
-                    var canceled = new UnityEngine.Touch
-                    {
-                        fingerId = 0,
-                        position = _simTouchPos,
-                        rawPosition = _simTouchStartPos,
-                        deltaPosition = Vector2.zero,
-                        deltaTime = 0f,
-                        tapCount = 1,
-                        phase = TouchPhase.Canceled,
-                        type = TouchType.Direct,
-                        pressure = 0f,
-                        maximumPossiblePressure = 1f,
-                    };
-                    _legacySimulateTouch(canceled);
+                    char c = char.ToUpperInvariant(code[3]);
+                    if (c >= 'A' && c <= 'Z') return c;
                 }
-                catch { }
-                _simTouchActive = false;
+                if (code.Length == 6 && code.StartsWith("Digit", StringComparison.Ordinal))
+                {
+                    char d = code[5];
+                    if (d >= '0' && d <= '9') return d;
+                }
+                switch (code)
+                {
+                    case "Space": return 32;
+                    case "Enter":
+                    case "NumpadEnter": return 13;
+                    case "Escape": return 27;
+                    case "Tab": return 9;
+                    case "Backspace": return 8;
+                    case "Delete": return 46;
+                    case "Home": return 36;
+                    case "End": return 35;
+                    case "PageUp": return 33;
+                    case "PageDown": return 34;
+                    case "ArrowLeft": return 37;
+                    case "ArrowUp": return 38;
+                    case "ArrowRight": return 39;
+                    case "ArrowDown": return 40;
+                    case "ShiftLeft":
+                    case "ShiftRight": return 16;
+                    case "ControlLeft":
+                    case "ControlRight": return 17;
+                    case "AltLeft":
+                    case "AltRight": return 18;
+                    case "MetaLeft":
+                    case "MetaRight": return 91;
+                    case "CapsLock": return 20;
+                    case "Minus": return 189;
+                    case "Equal": return 187;
+                    case "BracketLeft": return 219;
+                    case "BracketRight": return 221;
+                    case "Backslash": return 220;
+                    case "Semicolon": return 186;
+                    case "Quote": return 222;
+                    case "Comma": return 188;
+                    case "Period": return 190;
+                    case "Slash": return 191;
+                    case "Backquote": return 192;
+                    case "F1": return 112;
+                    case "F2": return 113;
+                    case "F3": return 114;
+                    case "F4": return 115;
+                    case "F5": return 116;
+                    case "F6": return 117;
+                    case "F7": return 118;
+                    case "F8": return 119;
+                    case "F9": return 120;
+                    case "F10": return 121;
+                    case "F11": return 122;
+                    case "F12": return 123;
+                }
             }
-            if (_ownsSimulatedTouch)
+            if (!string.IsNullOrEmpty(key) && key.Length == 1)
             {
-                try
-                {
-                    if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
-                    {
-                        _legacySimulateTouchEnabledProp.SetValue(null, _prevSimulateTouchEnabled);
-                    }
-                    if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
-                    {
-                        _legacySimulateMouseWithTouchesProp.SetValue(null, _prevSimulateMouseWithTouches);
-                    }
-                }
-                catch { }
-                _ownsSimulatedTouch = false;
+                char ch = char.ToUpperInvariant(key[0]);
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) return ch;
+                if (ch == ' ') return 32;
+            }
+            return 0;
+        }
+
+        private void ResetAllInputState()
+        {
+            _mouseButtonsMask = 0;
+            EnsureDefaultInputAdaptersRegistered();
+            RefreshSortedAdaptersIfNeeded();
+            for (int i = 0; i < _sortedAdapters.Count; i++)
+            {
+                try { _sortedAdapters[i].ResetState(); } catch { }
             }
         }
-#endif
 
         private void HandleInputEvent(IncomingCmd cmd)
         {
+            EnsureDefaultInputAdaptersRegistered();
+            if (cmd.inputType == "focus_change")
+            {
+                if (!cmd.focused)
+                {
+                    ResetAllInputState();
+                }
+                return;
+            }
+
             float normX = Mathf.Clamp01(cmd.x);
             float normY = Mathf.Clamp01(cmd.y);
             float px = normX * Screen.width;
             float py = (1f - normY) * Screen.height;
             var screenPos = new Vector2(px, py);
             int btn = Mathf.Clamp(cmd.button, 0, 2);
+            bool isTouch = string.Equals(cmd.pointerType, "touch", StringComparison.OrdinalIgnoreCase);
 
-            if (cmd.inputType == "pointer_down")
+            if (!isTouch)
             {
-                _mouseButtonsMask |= (ushort)(1 << btn);
-            }
-            else if (cmd.inputType == "pointer_up")
-            {
-                _mouseButtonsMask &= (ushort)~(1 << btn);
-            }
-            else if (cmd.inputType == "pointer_move" && cmd.buttons >= 0)
-            {
-                _mouseButtonsMask = (ushort)(cmd.buttons & 7);
-            }
-
-            bool legacyTouchInjected = false;
-#if UNITY_EDITOR && ENABLE_LEGACY_INPUT_MANAGER
-            if (_carrier == "editor_attach" && (_backgroundEditor || Application.isBatchMode || !Application.isFocused || _simTouchActive))
-            {
-                legacyTouchInjected = TryDispatchLegacySimulatedTouch(cmd, screenPos, btn);
-            }
-#endif
-
-            // 1. Native OS window mouse event injection (feeds Unity Legacy Input.GetMouseButton / Input.mousePosition in hidden players and Editor GameView)
-            bool nativeInjected = false;
-            if (_nativePluginLoaded)
-            {
-                int nativeType = cmd.inputType == "pointer_move" ? 0
-                    : cmd.inputType == "pointer_down" ? 1
-                    : cmd.inputType == "pointer_up" ? 2
-                    : cmd.inputType == "wheel" ? 3
-                    : -1;
-                if (nativeType >= 0)
+                if (cmd.inputType == "pointer_down")
                 {
-                    if (_carrier == "standalone_player")
-                    {
-                        try
-                        {
-                            nativeInjected = gs_bridge_inject_pointer(nativeType, normX, normY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY) == 0;
-                        }
-                        catch (EntryPointNotFoundException) { }
-                        catch (DllNotFoundException) { }
-                        catch { }
-                    }
-#if UNITY_EDITOR
-                    else if (_carrier == "editor_attach" && !_backgroundEditor && !Application.isBatchMode && !legacyTouchInjected && TryGetEditorGameViewScreenRect(out var gvRect))
-                    {
-                        try
-                        {
-                            float screenX = gvRect.x + normX * gvRect.width;
-                            float screenY = gvRect.y + normY * gvRect.height;
-                            nativeInjected = gs_bridge_inject_editor_pointer(nativeType, screenX, screenY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY) == 0;
-                        }
-                        catch (EntryPointNotFoundException) { }
-                        catch (DllNotFoundException) { }
-                        catch { }
-                    }
-#endif
+                    _mouseButtonsMask |= (ushort)(1 << btn);
+                }
+                else if (cmd.inputType == "pointer_up" || cmd.inputType == "pointer_cancel")
+                {
+                    _mouseButtonsMask &= (ushort)~(1 << btn);
+                }
+                else if (cmd.inputType == "pointer_move" && cmd.buttons >= 0)
+                {
+                    _mouseButtonsMask = (ushort)(cmd.buttons & 7);
                 }
             }
 
@@ -1918,65 +1728,1237 @@ namespace GameStudio.Preview.Live
 #if UNITY_EDITOR
             forceDirectUiDispatch = _backgroundEditor || Application.isBatchMode;
 #endif
-            // 2. Optional URUI/FUI direct pointer dispatch: URUI only polls Unity Input when Application.isFocused == true.
-            //    Skip when focused and native/simulated-touch already fed Unity Input to avoid double-clicks.
-            if (!Application.isFocused || (!nativeInjected && !legacyTouchInjected))
+            var ev = new PreviewInputEvent
             {
-                DispatchUruiPointerEvent(cmd, normX, normY, btn);
+                InputType = cmd.inputType ?? "",
+                NormX = normX,
+                NormY = normY,
+                ScreenPos = screenPos,
+                Button = btn,
+                ButtonsMask = _mouseButtonsMask,
+                PointerId = cmd.pointerId,
+                PointerType = isTouch ? "touch" : (string.IsNullOrEmpty(cmd.pointerType) ? "mouse" : cmd.pointerType),
+                ClickCount = Mathf.Clamp(cmd.clickCount <= 0 ? 1 : cmd.clickCount, 1, 4),
+                Pressure = Mathf.Clamp01(cmd.pressure <= 0f && cmd.inputType == "pointer_down" ? 1f : cmd.pressure),
+                DeltaX = cmd.deltaX,
+                DeltaY = cmd.deltaY,
+                DeltaMode = cmd.deltaMode,
+                ModifiersMask = ComputeModifiersMask(cmd),
+                Code = cmd.code ?? "",
+                Key = cmd.key ?? "",
+                Repeat = cmd.repeat,
+                Text = cmd.text ?? "",
+                Focused = cmd.focused,
+            };
+
+            var ctx = new PreviewInputContext
+            {
+                Carrier = _carrier,
+                BackgroundEditor = _backgroundEditor,
+                NativePluginLoaded = _nativePluginLoaded,
+                IsFocused = Application.isFocused,
+                ForceDirectUiDispatch = forceDirectUiDispatch,
+            };
+
+            bool legacyTouchInjected = false;
+            RefreshSortedAdaptersIfNeeded();
+            for (int i = 0; i < _sortedAdapters.Count; i++)
+            {
+                var adapter = _sortedAdapters[i];
+                if (adapter == null || !adapter.IsAvailable) continue;
+                try
+                {
+                    bool handled = adapter.HandleEvent(in ev, ctx);
+                    if (handled && string.Equals(adapter.AdapterId, "legacy_simulated_touch", StringComparison.Ordinal))
+                    {
+                        legacyTouchInjected = true;
+                        ctx.LegacyTouchInjected = true;
+                    }
+                }
+                catch { }
+            }
+            if (legacyTouchInjected)
+            {
+                ctx.LegacyTouchInjected = true;
+            }
+        }
+
+        private sealed class NativeOsInputAdapter : IPreviewInputAdapter
+        {
+            private readonly GameStudioLiveBridge _owner;
+            public string AdapterId => "native_os";
+            public int Priority => 350;
+            public bool IsAvailable => _owner != null && _owner._nativePluginLoaded;
+
+            public NativeOsInputAdapter(GameStudioLiveBridge owner)
+            {
+                _owner = owner;
             }
 
+            public bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx)
+            {
+                if (!ctx.NativePluginLoaded) return false;
+                if (ev.InputType == "key_down" || ev.InputType == "key_up" || ev.InputType == "text_input")
+                {
+                    int keyEvType = ev.InputType == "key_down" ? 0 : ev.InputType == "key_up" ? 1 : 2;
+                    int jsCode = MapDomCodeToJsKeyCode(ev.Code, ev.Key);
+                    string textPayload = ev.InputType == "text_input" ? ev.Text : (ev.Key != null && ev.Key.Length == 1 ? ev.Key : "");
+                    bool allowKey = ctx.Carrier == "standalone_player";
+#if UNITY_EDITOR
+                    allowKey = allowKey || (ctx.Carrier == "editor_attach" && !ctx.BackgroundEditor && !Application.isBatchMode && ctx.IsFocused);
+#endif
+                    if (!allowKey) return false;
+                    try
+                    {
+                        if (gs_bridge_inject_key(keyEvType, jsCode, ev.ModifiersMask, ev.Repeat ? 1 : 0, textPayload) == 0)
+                        {
+                            ctx.NativeInjected = true;
+                            return true;
+                        }
+                    }
+                    catch (EntryPointNotFoundException) { }
+                    catch (DllNotFoundException) { }
+                    catch { }
+                    return false;
+                }
+
+                if (string.Equals(ev.PointerType, "touch", StringComparison.OrdinalIgnoreCase)) return false;
+
+                int nativeType = ev.InputType == "pointer_move" || ev.InputType == "pointer_enter" || ev.InputType == "pointer_leave" ? 0
+                    : ev.InputType == "pointer_down" ? 1
+                    : ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel" ? 2
+                    : ev.InputType == "wheel" ? 3
+                    : -1;
+                if (nativeType < 0) return false;
+
+                bool nativeInjected = false;
+                if (ctx.Carrier == "standalone_player")
+                {
+                    try
+                    {
+                        nativeInjected = gs_bridge_inject_pointer(nativeType, ev.NormX, ev.NormY, ev.Button, ev.ButtonsMask, ev.DeltaX, ev.DeltaY) == 0;
+                    }
+                    catch (EntryPointNotFoundException) { }
+                    catch (DllNotFoundException) { }
+                    catch { }
+                }
+#if UNITY_EDITOR
+                else if (ctx.Carrier == "editor_attach" && !ctx.BackgroundEditor && !Application.isBatchMode && !ctx.LegacyTouchInjected && _owner.TryGetEditorGameViewScreenRect(out var gvRect))
+                {
+                    try
+                    {
+                        float screenX = gvRect.x + ev.NormX * gvRect.width;
+                        float screenY = gvRect.y + ev.NormY * gvRect.height;
+                        nativeInjected = gs_bridge_inject_editor_pointer(nativeType, screenX, screenY, ev.Button, ev.ButtonsMask, ev.DeltaX, ev.DeltaY) == 0;
+                    }
+                    catch (EntryPointNotFoundException) { }
+                    catch (DllNotFoundException) { }
+                    catch { }
+                }
+#endif
+                if (nativeInjected)
+                {
+                    ctx.NativeInjected = true;
+                }
+                return nativeInjected;
+            }
+
+            public void TickFrame() { }
+            public void ResetState() { }
+            public void Dispose() { }
+        }
+
+        private sealed class UruiReflectionInputAdapter : IPreviewInputAdapter
+        {
+            private static bool _uruiReflectionResolved;
+            private static Type _uruiSurfaceType;
+            private static System.Reflection.PropertyInfo _uruiHasLoadedDocsProp;
+            private static System.Reflection.PropertyInfo _uruiWidthProp;
+            private static System.Reflection.PropertyInfo _uruiHeightProp;
+            private static System.Reflection.PropertyInfo _uruiInputProp;
+            private static System.Reflection.MethodInfo _uruiSendPointerMethod;
+            private static System.Reflection.MethodInfo _uruiSendKeyMethod;
+            private static System.Reflection.MethodInfo _uruiSendTextMethod;
+            private static Type _uruiPointerPhaseType;
+            private static Type _uruiInputModifiersType;
+
+            public string AdapterId => "urui_reflection";
+            public int Priority => 200;
+            public bool IsAvailable => ResolveUruiReflection();
+
+            private static bool ResolveUruiReflection()
+            {
+                if (_uruiReflectionResolved) return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
+                _uruiReflectionResolved = true;
+                try
+                {
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        if (_uruiSurfaceType == null)
+                        {
+                            _uruiSurfaceType = asm.GetType("URUI.Hosting.Surface", false);
+                        }
+                        if (_uruiPointerPhaseType == null)
+                        {
+                            _uruiPointerPhaseType = asm.GetType("URUI.Events.PointerPhase", false);
+                        }
+                        if (_uruiInputModifiersType == null)
+                        {
+                            _uruiInputModifiersType = asm.GetType("URUI.Events.InputModifiers", false);
+                        }
+                    }
+                    if (_uruiSurfaceType != null && _uruiPointerPhaseType != null && _uruiInputModifiersType != null)
+                    {
+                        const System.Reflection.BindingFlags anyInst =
+                            System.Reflection.BindingFlags.Instance
+                            | System.Reflection.BindingFlags.Public
+                            | System.Reflection.BindingFlags.NonPublic;
+                        _uruiHasLoadedDocsProp = _uruiSurfaceType.GetProperty("HasLoadedDocuments", anyInst);
+                        _uruiWidthProp = _uruiSurfaceType.GetProperty("Width", anyInst);
+                        _uruiHeightProp = _uruiSurfaceType.GetProperty("Height", anyInst);
+                        _uruiInputProp = _uruiSurfaceType.GetProperty("Input", anyInst);
+                        var inputType = _uruiInputProp?.PropertyType;
+                        _uruiSendPointerMethod = inputType?.GetMethod("SendPointer", new[]
+                        {
+                            _uruiPointerPhaseType,
+                            typeof(Vector2),
+                            typeof(int),
+                            typeof(bool),
+                            typeof(int),
+                            typeof(int),
+                            typeof(Vector2),
+                            _uruiInputModifiersType,
+                        });
+                        _uruiSendKeyMethod = inputType?.GetMethod("SendKey", anyInst);
+                        _uruiSendTextMethod = inputType?.GetMethod("SendText", anyInst);
+                    }
+                }
+                catch
+                {
+                    _uruiSurfaceType = null;
+                    _uruiSendPointerMethod = null;
+                    _uruiSendKeyMethod = null;
+                    _uruiSendTextMethod = null;
+                }
+                return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
+            }
+
+            public bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx)
+            {
+                if (ev.InputType == "key_down" || ev.InputType == "key_up" || ev.InputType == "text_input")
+                {
+                    if (!ctx.IsFocused || !ctx.NativeInjected)
+                    {
+                        return DispatchUruiKeyOrText(ev);
+                    }
+                    return false;
+                }
+                // Optional URUI/FUI direct pointer dispatch: URUI only polls Unity Input when Application.isFocused == true.
+                // Skip when focused and native/simulated-touch already fed Unity Input to avoid double-clicks.
+                if (!ctx.IsFocused || (!ctx.NativeInjected && !ctx.LegacyTouchInjected))
+                {
+                    return DispatchUruiPointerEvent(ev);
+                }
+                return false;
+            }
+
+            private bool DispatchUruiKeyOrText(in PreviewInputEvent ev)
+            {
+                if (!ResolveUruiReflection()) return false;
+                try
+                {
+                    var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
+                    if (surfaces == null || surfaces.Length == 0) return false;
+                    object modsObj = Enum.ToObject(_uruiInputModifiersType, ev.ModifiersMask);
+                    bool dispatched = false;
+                    for (int i = 0; i < surfaces.Length; i++)
+                    {
+                        var surf = surfaces[i];
+                        if (surf == null) continue;
+                        bool hasDocs = _uruiHasLoadedDocsProp != null && Convert.ToBoolean(_uruiHasLoadedDocsProp.GetValue(surf));
+                        if (!hasDocs) continue;
+                        var surfaceInput = _uruiInputProp?.GetValue(surf);
+                        if (surfaceInput == null) continue;
+                        if (ev.InputType == "text_input" && _uruiSendTextMethod != null && !string.IsNullOrEmpty(ev.Text))
+                        {
+                            var parms = _uruiSendTextMethod.GetParameters();
+                            if (parms.Length == 1) _uruiSendTextMethod.Invoke(surfaceInput, new object[] { ev.Text });
+                            else if (parms.Length == 2) _uruiSendTextMethod.Invoke(surfaceInput, new object[] { ev.Text, modsObj });
+                            dispatched = true;
+                        }
+                        else if ((ev.InputType == "key_down" || ev.InputType == "key_up") && _uruiSendKeyMethod != null)
+                        {
+                            var parms = _uruiSendKeyMethod.GetParameters();
+                            bool isDown = ev.InputType == "key_down";
+                            if (parms.Length == 3) _uruiSendKeyMethod.Invoke(surfaceInput, new object[] { ev.Code, isDown, modsObj });
+                            else if (parms.Length == 2) _uruiSendKeyMethod.Invoke(surfaceInput, new object[] { ev.Code, isDown });
+                            dispatched = true;
+                        }
+                    }
+                    return dispatched;
+                }
+                catch { return false; }
+            }
+
+            private bool DispatchUruiPointerEvent(in PreviewInputEvent ev)
+            {
+                if (!ResolveUruiReflection()) return false;
+                int phaseVal = ev.InputType == "pointer_down" ? 0
+                    : ev.InputType == "pointer_move" || ev.InputType == "pointer_enter" || ev.InputType == "pointer_leave" ? 1
+                    : ev.InputType == "pointer_up" ? 2
+                    : ev.InputType == "pointer_cancel" ? 3
+                    : ev.InputType == "wheel" ? 4
+                    : -1;
+                if (phaseVal < 0) return false;
+
+                try
+                {
+                    var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
+                    if (surfaces == null || surfaces.Length == 0) return false;
+                    object phaseObj = Enum.ToObject(_uruiPointerPhaseType, phaseVal);
+                    object modsObj = Enum.ToObject(_uruiInputModifiersType, ev.ModifiersMask);
+                    bool isTouch = string.Equals(ev.PointerType, "touch", StringComparison.OrdinalIgnoreCase);
+                    var wheelDelta = ev.InputType == "wheel" ? new Vector2(ev.DeltaX, -ev.DeltaY) : Vector2.zero;
+
+                    for (int i = 0; i < surfaces.Length; i++)
+                    {
+                        var surf = surfaces[i];
+                        if (surf == null) continue;
+                        bool hasDocs = _uruiHasLoadedDocsProp != null && Convert.ToBoolean(_uruiHasLoadedDocsProp.GetValue(surf));
+                        if (!hasDocs) continue;
+                        float sw = _uruiWidthProp != null ? Convert.ToSingle(_uruiWidthProp.GetValue(surf)) : Screen.width;
+                        float sh = _uruiHeightProp != null ? Convert.ToSingle(_uruiHeightProp.GetValue(surf)) : Screen.height;
+                        var surfaceInput = _uruiInputProp?.GetValue(surf);
+                        if (surfaceInput == null || sw <= 0f || sh <= 0f) continue;
+
+                        var docPos = new Vector2(ev.NormX * sw, ev.NormY * sh);
+                        _uruiSendPointerMethod.Invoke(surfaceInput, new[]
+                        {
+                            phaseObj,
+                            (object)docPos,
+                            (object)ev.PointerId,
+                            (object)isTouch,
+                            (object)ev.Button,
+                            (object)(int)ev.ButtonsMask,
+                            (object)wheelDelta,
+                            modsObj,
+                        });
+                    }
+                    return true;
+                }
+                catch { return false; }
+            }
+
+            public void TickFrame() { }
+            public void ResetState() { }
+            public void Dispose() { }
+        }
+
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private sealed class LegacySimulatedTouchInputAdapter : IPreviewInputAdapter
+        {
+            private static bool _legacySimTouchResolved;
+            private static Action<UnityEngine.Touch> _legacySimulateTouch;
+            private static System.Reflection.PropertyInfo _legacySimulateTouchEnabledProp;
+            private static System.Reflection.PropertyInfo _legacySimulateMouseWithTouchesProp;
+
+            private sealed class SimTouchState
+            {
+                public int FingerId;
+                public Vector2 StartPos;
+                public Vector2 Pos;
+                public Vector2 FrameDelta;
+                public float LastTime;
+                public int LastFrame = -1;
+            }
+
+            private bool _simTouchActive;
+            private bool _ownsSimulatedTouch;
+            private bool _prevSimulateTouchEnabled;
+            private bool _prevSimulateMouseWithTouches;
+            private Vector2 _simTouchStartPos;
+            private Vector2 _simTouchPos;
+            private Vector2 _simTouchFrameDelta;
+            private float _simTouchLastTime;
+            private int _simTouchLastFrame = -1;
+            private readonly Dictionary<int, SimTouchState> _simMultiTouches = new Dictionary<int, SimTouchState>();
+
+            public string AdapterId => "legacy_simulated_touch";
+            public int Priority => 400;
+            public bool IsAvailable => ResolveLegacyTouchSimulation();
+
+            private static bool ResolveLegacyTouchSimulation()
+            {
+                if (_legacySimTouchResolved) return _legacySimulateTouch != null;
+                _legacySimTouchResolved = true;
+                try
+                {
+                    var inputType = Type.GetType("UnityEngine.Input, UnityEngine.InputLegacyModule") ?? typeof(Input);
+                    const System.Reflection.BindingFlags staticFlags =
+                        System.Reflection.BindingFlags.Static
+                        | System.Reflection.BindingFlags.Public
+                        | System.Reflection.BindingFlags.NonPublic;
+                    var simMethod = inputType.GetMethod(
+                        "SimulateTouch",
+                        staticFlags,
+                        null,
+                        new[] { typeof(UnityEngine.Touch) },
+                        null
+                    );
+                    if (simMethod == null)
+                    {
+                        return false;
+                    }
+                    _legacySimulateTouchEnabledProp = inputType.GetProperty("simulateTouchEnabled", staticFlags);
+                    _legacySimulateMouseWithTouchesProp = inputType.GetProperty("simulateMouseWithTouches", staticFlags);
+                    _legacySimulateTouch = (Action<UnityEngine.Touch>)Delegate.CreateDelegate(typeof(Action<UnityEngine.Touch>), simMethod);
+                }
+                catch
+                {
+                    _legacySimulateTouch = null;
+                    _legacySimulateTouchEnabledProp = null;
+                    _legacySimulateMouseWithTouchesProp = null;
+                }
+                return _legacySimulateTouch != null;
+            }
+
+            private void EnsureLegacySimulatedTouchEnabled()
+            {
+                if (!_ownsSimulatedTouch)
+                {
+                    if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanRead)
+                    {
+                        _prevSimulateTouchEnabled = Convert.ToBoolean(_legacySimulateTouchEnabledProp.GetValue(null));
+                    }
+                    if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanRead)
+                    {
+                        _prevSimulateMouseWithTouches = Convert.ToBoolean(_legacySimulateMouseWithTouchesProp.GetValue(null));
+                    }
+                    _ownsSimulatedTouch = true;
+                }
+                if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
+                {
+                    _legacySimulateTouchEnabledProp.SetValue(null, true);
+                }
+                if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
+                {
+                    _legacySimulateMouseWithTouchesProp.SetValue(null, true);
+                }
+            }
+
+            public bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx)
+            {
+                bool isTouch = string.Equals(ev.PointerType, "touch", StringComparison.OrdinalIgnoreCase);
+                if (isTouch)
+                {
+                    return TryDispatchMultiTouch(ev);
+                }
+#if UNITY_EDITOR
+                if (ctx.Carrier == "editor_attach" && (ctx.BackgroundEditor || Application.isBatchMode || !ctx.IsFocused || _simTouchActive))
+                {
+                    return TryDispatchLegacySimulatedTouch(ev.InputType, ev.ScreenPos, ev.Button, ev.ButtonsMask, ev.ClickCount);
+                }
+#endif
+                return false;
+            }
+
+            private bool TryDispatchMultiTouch(in PreviewInputEvent ev)
+            {
+                if (!ResolveLegacyTouchSimulation()) return false;
+                int fingerId = ev.PointerId > 0 ? ev.PointerId : 0;
+                float now = Time.unscaledTime;
+                int frame = Time.frameCount;
+                try
+                {
+                    if (ev.InputType == "pointer_down")
+                    {
+                        EnsureLegacySimulatedTouchEnabled();
+                        var st = new SimTouchState
+                        {
+                            FingerId = fingerId,
+                            StartPos = ev.ScreenPos,
+                            Pos = ev.ScreenPos,
+                            FrameDelta = Vector2.zero,
+                            LastTime = now,
+                            LastFrame = frame,
+                        };
+                        _simMultiTouches[fingerId] = st;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = fingerId,
+                            position = ev.ScreenPos,
+                            rawPosition = st.StartPos,
+                            deltaPosition = Vector2.zero,
+                            deltaTime = 0f,
+                            tapCount = Mathf.Max(1, ev.ClickCount),
+                            phase = TouchPhase.Began,
+                            type = TouchType.Direct,
+                            pressure = ev.Pressure > 0f ? ev.Pressure : 1f,
+                            maximumPossiblePressure = 1f,
+                        });
+                        return true;
+                    }
+                    if (ev.InputType == "pointer_move" && _simMultiTouches.TryGetValue(fingerId, out var active))
+                    {
+                        Vector2 delta = ev.ScreenPos - active.Pos;
+                        active.FrameDelta = active.LastFrame == frame ? (active.FrameDelta + delta) : delta;
+                        float dt = Mathf.Max(0f, now - active.LastTime);
+                        active.Pos = ev.ScreenPos;
+                        active.LastTime = now;
+                        active.LastFrame = frame;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = fingerId,
+                            position = ev.ScreenPos,
+                            rawPosition = active.StartPos,
+                            deltaPosition = active.FrameDelta,
+                            deltaTime = dt,
+                            tapCount = Mathf.Max(1, ev.ClickCount),
+                            phase = active.FrameDelta.sqrMagnitude > 0.0001f ? TouchPhase.Moved : TouchPhase.Stationary,
+                            type = TouchType.Direct,
+                            pressure = ev.Pressure > 0f ? ev.Pressure : 1f,
+                            maximumPossiblePressure = 1f,
+                        });
+                        return true;
+                    }
+                    if ((ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel") && _simMultiTouches.TryGetValue(fingerId, out var ending))
+                    {
+                        Vector2 delta = ev.ScreenPos - ending.Pos;
+                        float dt = Mathf.Max(0f, now - ending.LastTime);
+                        _simMultiTouches.Remove(fingerId);
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = fingerId,
+                            position = ev.ScreenPos,
+                            rawPosition = ending.StartPos,
+                            deltaPosition = delta,
+                            deltaTime = dt,
+                            tapCount = 1,
+                            phase = ev.InputType == "pointer_cancel" ? TouchPhase.Canceled : TouchPhase.Ended,
+                            type = TouchType.Direct,
+                            pressure = 0f,
+                            maximumPossiblePressure = 1f,
+                        });
+                        return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
+
+            private bool TryDispatchLegacySimulatedTouch(string inputType, Vector2 screenPos, int btn, ushort buttonsMask, int clickCount)
+            {
+                if (!ResolveLegacyTouchSimulation()) return false;
+                try
+                {
+                    float now = Time.unscaledTime;
+                    int frame = Time.frameCount;
+                    if (inputType == "pointer_down")
+                    {
+                        if (btn != 0) return false;
+                        EnsureLegacySimulatedTouchEnabled();
+                        _simTouchActive = true;
+                        _simTouchStartPos = screenPos;
+                        _simTouchPos = screenPos;
+                        _simTouchFrameDelta = Vector2.zero;
+                        _simTouchLastTime = now;
+                        _simTouchLastFrame = frame;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = screenPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = Vector2.zero,
+                            deltaTime = 0f,
+                            tapCount = Mathf.Max(1, clickCount),
+                            phase = TouchPhase.Began,
+                            type = TouchType.Direct,
+                            pressure = 1f,
+                            maximumPossiblePressure = 1f,
+                        });
+                        return true;
+                    }
+                    if (inputType == "pointer_move")
+                    {
+                        if ((buttonsMask & 1) != 0)
+                        {
+                            EnsureLegacySimulatedTouchEnabled();
+                            if (!_simTouchActive)
+                            {
+                                _simTouchActive = true;
+                                _simTouchStartPos = screenPos;
+                                _simTouchPos = screenPos;
+                                _simTouchFrameDelta = Vector2.zero;
+                                _simTouchLastTime = now;
+                                _simTouchLastFrame = frame;
+                                _legacySimulateTouch(new UnityEngine.Touch
+                                {
+                                    fingerId = 0,
+                                    position = screenPos,
+                                    rawPosition = _simTouchStartPos,
+                                    deltaPosition = Vector2.zero,
+                                    deltaTime = 0f,
+                                    tapCount = 1,
+                                    phase = TouchPhase.Began,
+                                    type = TouchType.Direct,
+                                    pressure = 1f,
+                                    maximumPossiblePressure = 1f,
+                                });
+                                return true;
+                            }
+                            Vector2 delta = screenPos - _simTouchPos;
+                            _simTouchFrameDelta = _simTouchLastFrame == frame ? (_simTouchFrameDelta + delta) : delta;
+                            float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                            _simTouchPos = screenPos;
+                            _simTouchLastTime = now;
+                            _simTouchLastFrame = frame;
+                            TouchPhase phase = _simTouchFrameDelta.sqrMagnitude > 0.0001f
+                                ? TouchPhase.Moved
+                                : TouchPhase.Stationary;
+                            _legacySimulateTouch(new UnityEngine.Touch
+                            {
+                                fingerId = 0,
+                                position = screenPos,
+                                rawPosition = _simTouchStartPos,
+                                deltaPosition = _simTouchFrameDelta,
+                                deltaTime = dt,
+                                tapCount = 1,
+                                phase = phase,
+                                type = TouchType.Direct,
+                                pressure = 1f,
+                                maximumPossiblePressure = 1f,
+                            });
+                            return true;
+                        }
+                        if (_simTouchActive)
+                        {
+                            Vector2 delta = screenPos - _simTouchPos;
+                            float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                            _simTouchActive = false;
+                            _simTouchPos = screenPos;
+                            _simTouchFrameDelta = Vector2.zero;
+                            _simTouchLastTime = now;
+                            _simTouchLastFrame = frame;
+                            _legacySimulateTouch(new UnityEngine.Touch
+                            {
+                                fingerId = 0,
+                                position = screenPos,
+                                rawPosition = _simTouchStartPos,
+                                deltaPosition = delta,
+                                deltaTime = dt,
+                                tapCount = 1,
+                                phase = TouchPhase.Ended,
+                                type = TouchType.Direct,
+                                pressure = 0f,
+                                maximumPossiblePressure = 1f,
+                            });
+                            return true;
+                        }
+                        return false;
+                    }
+                    if (inputType == "pointer_up" || inputType == "pointer_cancel")
+                    {
+                        if (btn != 0 || !_simTouchActive) return false;
+                        Vector2 delta = screenPos - _simTouchPos;
+                        float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                        _simTouchActive = false;
+                        _simTouchPos = screenPos;
+                        _simTouchFrameDelta = Vector2.zero;
+                        _simTouchLastTime = now;
+                        _simTouchLastFrame = frame;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = screenPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = delta,
+                            deltaTime = dt,
+                            tapCount = 1,
+                            phase = inputType == "pointer_cancel" ? TouchPhase.Canceled : TouchPhase.Ended,
+                            type = TouchType.Direct,
+                            pressure = 0f,
+                            maximumPossiblePressure = 1f,
+                        });
+                        return true;
+                    }
+                    return false;
+                }
+                catch
+                {
+                    _simTouchActive = false;
+                    return false;
+                }
+            }
+
+            public void TickFrame()
+            {
+                UpdateSimulatedTouchStationary();
+            }
+
+            private void UpdateSimulatedTouchStationary()
+            {
+                if (_legacySimulateTouch == null) return;
+                int frame = Time.frameCount;
+                float now = Time.unscaledTime;
+                if (_simTouchActive && _simTouchLastFrame != frame)
+                {
+                    try
+                    {
+                        _simTouchLastFrame = frame;
+                        _simTouchFrameDelta = Vector2.zero;
+                        _simTouchLastTime = now;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = _simTouchPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = Vector2.zero,
+                            deltaTime = 0f,
+                            tapCount = 1,
+                            phase = TouchPhase.Stationary,
+                            type = TouchType.Direct,
+                            pressure = 1f,
+                            maximumPossiblePressure = 1f,
+                        });
+                    }
+                    catch
+                    {
+                        _simTouchActive = false;
+                    }
+                }
+                foreach (var kv in _simMultiTouches)
+                {
+                    var st = kv.Value;
+                    if (st == null || st.LastFrame == frame) continue;
+                    try
+                    {
+                        st.LastFrame = frame;
+                        st.FrameDelta = Vector2.zero;
+                        st.LastTime = now;
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = st.FingerId,
+                            position = st.Pos,
+                            rawPosition = st.StartPos,
+                            deltaPosition = Vector2.zero,
+                            deltaTime = 0f,
+                            tapCount = 1,
+                            phase = TouchPhase.Stationary,
+                            type = TouchType.Direct,
+                            pressure = 1f,
+                            maximumPossiblePressure = 1f,
+                        });
+                    }
+                    catch { }
+                }
+            }
+
+            public void ResetState()
+            {
+                if (_simTouchActive && _legacySimulateTouch != null)
+                {
+                    try
+                    {
+                        _legacySimulateTouch(new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = _simTouchPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = Vector2.zero,
+                            deltaTime = 0f,
+                            tapCount = 1,
+                            phase = TouchPhase.Canceled,
+                            type = TouchType.Direct,
+                            pressure = 0f,
+                            maximumPossiblePressure = 1f,
+                        });
+                    }
+                    catch { }
+                    _simTouchActive = false;
+                }
+                if (_simMultiTouches.Count > 0 && _legacySimulateTouch != null)
+                {
+                    foreach (var kv in _simMultiTouches)
+                    {
+                        var st = kv.Value;
+                        if (st == null) continue;
+                        try
+                        {
+                            _legacySimulateTouch(new UnityEngine.Touch
+                            {
+                                fingerId = st.FingerId,
+                                position = st.Pos,
+                                rawPosition = st.StartPos,
+                                deltaPosition = Vector2.zero,
+                                deltaTime = 0f,
+                                tapCount = 1,
+                                phase = TouchPhase.Canceled,
+                                type = TouchType.Direct,
+                                pressure = 0f,
+                                maximumPossiblePressure = 1f,
+                            });
+                        }
+                        catch { }
+                    }
+                    _simMultiTouches.Clear();
+                }
+            }
+
+            public void Dispose()
+            {
+                CleanupLegacySimulatedTouch();
+            }
+
+            private void CleanupLegacySimulatedTouch()
+            {
+                ResetState();
+                if (_ownsSimulatedTouch)
+                {
+                    try
+                    {
+                        if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
+                        {
+                            _legacySimulateTouchEnabledProp.SetValue(null, _prevSimulateTouchEnabled);
+                        }
+                        if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
+                        {
+                            _legacySimulateMouseWithTouchesProp.SetValue(null, _prevSimulateMouseWithTouches);
+                        }
+                    }
+                    catch { }
+                    _ownsSimulatedTouch = false;
+                }
+            }
+        }
+#endif
+
 #if ENABLE_INPUT_SYSTEM
-            try
+        private sealed class InputSystemInputAdapter : IPreviewInputAdapter
+        {
+            private sealed class TouchTrack
+            {
+                public int TouchId;
+                public Vector2 StartPos;
+                public Vector2 LastPos;
+            }
+
+            private Mouse _virtualMouse;
+            private Keyboard _virtualKeyboard;
+            private Touchscreen _virtualTouchscreen;
+            private Vector2 _lastVirtualMousePos;
+            private bool _hasLastVirtualMousePos;
+            private readonly HashSet<Key> _pressedInputSystemKeys = new HashSet<Key>();
+            private readonly Dictionary<int, TouchTrack> _activeInputSystemTouches = new Dictionary<int, TouchTrack>();
+            private int _nextTouchSlotId = 1;
+
+            public string AdapterId => "input_system";
+            public int Priority => 300;
+            public bool IsAvailable => true;
+
+            public void EnsureVirtualMouse()
             {
                 if (_virtualMouse == null || !_virtualMouse.added)
                 {
                     _virtualMouse = InputSystem.AddDevice<Mouse>("GameStudioVirtualMouse");
                 }
-                if (_virtualMouse != null)
+                if (_virtualMouse != null && !_virtualMouse.enabled)
                 {
-                    if (!_virtualMouse.enabled)
+                    InputSystem.EnableDevice(_virtualMouse);
+                }
+                _virtualMouse?.MakeCurrent();
+            }
+
+            private void EnsureVirtualKeyboard()
+            {
+                if (_virtualKeyboard == null || !_virtualKeyboard.added)
+                {
+                    _virtualKeyboard = InputSystem.AddDevice<Keyboard>("GameStudioVirtualKeyboard");
+                }
+                if (_virtualKeyboard != null && !_virtualKeyboard.enabled)
+                {
+                    InputSystem.EnableDevice(_virtualKeyboard);
+                }
+                _virtualKeyboard?.MakeCurrent();
+            }
+
+            private void EnsureVirtualTouchscreen()
+            {
+                if (_virtualTouchscreen == null || !_virtualTouchscreen.added)
+                {
+                    _virtualTouchscreen = InputSystem.AddDevice<Touchscreen>("GameStudioVirtualTouchscreen");
+                }
+                if (_virtualTouchscreen != null && !_virtualTouchscreen.enabled)
+                {
+                    InputSystem.EnableDevice(_virtualTouchscreen);
+                }
+                _virtualTouchscreen?.MakeCurrent();
+            }
+
+            private static Key MapDomCodeToInputSystemKey(string code, string key)
+            {
+                if (!string.IsNullOrEmpty(code))
+                {
+                    if (code.Length == 4 && code.StartsWith("Key", StringComparison.Ordinal))
                     {
-                        InputSystem.EnableDevice(_virtualMouse);
+                        if (Enum.TryParse<Key>(code.Substring(3).ToUpperInvariant(), out var letterKey)) return letterKey;
                     }
-                    _virtualMouse.MakeCurrent();
-                    if (cmd.inputType == "pointer_move" || cmd.inputType == "pointer_down" || cmd.inputType == "pointer_up" || cmd.inputType == "wheel")
+                    if (code.Length == 6 && code.StartsWith("Digit", StringComparison.Ordinal))
                     {
-                        var delta = _hasLastVirtualMousePos ? (screenPos - _lastVirtualMousePos) : Vector2.zero;
-                        _lastVirtualMousePos = screenPos;
+                        if (Enum.TryParse<Key>(code, out var digitKey)) return digitKey;
+                    }
+                    if (code.StartsWith("Numpad", StringComparison.Ordinal))
+                    {
+                        if (code == "NumpadEnter") return Key.NumpadEnter;
+                        if (Enum.TryParse<Key>(code, out var npKey)) return npKey;
+                    }
+                    switch (code)
+                    {
+                        case "Space": return Key.Space;
+                        case "Enter": return Key.Enter;
+                        case "Escape": return Key.Escape;
+                        case "Tab": return Key.Tab;
+                        case "Backspace": return Key.Backspace;
+                        case "Delete": return Key.Delete;
+                        case "Insert": return Key.Insert;
+                        case "Home": return Key.Home;
+                        case "End": return Key.End;
+                        case "PageUp": return Key.PageUp;
+                        case "PageDown": return Key.PageDown;
+                        case "ArrowUp": return Key.UpArrow;
+                        case "ArrowDown": return Key.DownArrow;
+                        case "ArrowLeft": return Key.LeftArrow;
+                        case "ArrowRight": return Key.RightArrow;
+                        case "ShiftLeft": return Key.LeftShift;
+                        case "ShiftRight": return Key.RightShift;
+                        case "ControlLeft": return Key.LeftCtrl;
+                        case "ControlRight": return Key.RightCtrl;
+                        case "AltLeft": return Key.LeftAlt;
+                        case "AltRight": return Key.RightAlt;
+                        case "MetaLeft": return Key.LeftMeta;
+                        case "MetaRight": return Key.RightMeta;
+                        case "CapsLock": return Key.CapsLock;
+                        case "Minus": return Key.Minus;
+                        case "Equal": return Key.Equals;
+                        case "BracketLeft": return Key.LeftBracket;
+                        case "BracketRight": return Key.RightBracket;
+                        case "Backslash": return Key.Backslash;
+                        case "Semicolon": return Key.Semicolon;
+                        case "Quote": return Key.Quote;
+                        case "Comma": return Key.Comma;
+                        case "Period": return Key.Period;
+                        case "Slash": return Key.Slash;
+                        case "Backquote": return Key.Backquote;
+                        case "F1": return Key.F1;
+                        case "F2": return Key.F2;
+                        case "F3": return Key.F3;
+                        case "F4": return Key.F4;
+                        case "F5": return Key.F5;
+                        case "F6": return Key.F6;
+                        case "F7": return Key.F7;
+                        case "F8": return Key.F8;
+                        case "F9": return Key.F9;
+                        case "F10": return Key.F10;
+                        case "F11": return Key.F11;
+                        case "F12": return Key.F12;
+                    }
+                }
+                if (!string.IsNullOrEmpty(key) && key.Length == 1)
+                {
+                    char c = char.ToUpperInvariant(key[0]);
+                    if (c >= 'A' && c <= 'Z' && Enum.TryParse<Key>(c.ToString(), out var lk)) return lk;
+                    if (c >= '0' && c <= '9' && Enum.TryParse<Key>("Digit" + c, out var dk)) return dk;
+                }
+                return Key.None;
+            }
+
+            public bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx)
+            {
+                try
+                {
+                    if (ev.InputType == "key_down" || ev.InputType == "key_up" || ev.InputType == "text_input")
+                    {
+                        EnsureVirtualKeyboard();
+                        if (_virtualKeyboard == null) return false;
+                        if (ev.InputType == "text_input")
+                        {
+                            if (!string.IsNullOrEmpty(ev.Text))
+                            {
+                                for (int i = 0; i < ev.Text.Length; i++)
+                                {
+                                    InputSystem.QueueTextEvent(_virtualKeyboard, ev.Text[i]);
+                                }
+                            }
+                            return true;
+                        }
+                        Key mapped = MapDomCodeToInputSystemKey(ev.Code, ev.Key);
+                        if (mapped == Key.None) return false;
+                        if (ev.InputType == "key_down")
+                        {
+                            _pressedInputSystemKeys.Add(mapped);
+                        }
+                        else
+                        {
+                            _pressedInputSystemKeys.Remove(mapped);
+                        }
+                        var keys = new Key[_pressedInputSystemKeys.Count];
+                        _pressedInputSystemKeys.CopyTo(keys);
+                        InputSystem.QueueStateEvent(_virtualKeyboard, new KeyboardState(keys));
+                        return true;
+                    }
+
+                    bool isTouch = string.Equals(ev.PointerType, "touch", StringComparison.OrdinalIgnoreCase);
+                    if (isTouch)
+                    {
+                        EnsureVirtualTouchscreen();
+                        if (_virtualTouchscreen == null) return false;
+                        if (!_activeInputSystemTouches.TryGetValue(ev.PointerId, out var track))
+                        {
+                            if (ev.InputType != "pointer_down") return false;
+                            track = new TouchTrack
+                            {
+                                TouchId = _nextTouchSlotId++,
+                                StartPos = ev.ScreenPos,
+                                LastPos = ev.ScreenPos,
+                            };
+                            _activeInputSystemTouches[ev.PointerId] = track;
+                        }
+                        Vector2 tDelta = ev.ScreenPos - track.LastPos;
+                        track.LastPos = ev.ScreenPos;
+                        var phase = ev.InputType == "pointer_down" ? UnityEngine.InputSystem.TouchPhase.Began
+                            : ev.InputType == "pointer_up" ? UnityEngine.InputSystem.TouchPhase.Ended
+                            : ev.InputType == "pointer_cancel" ? UnityEngine.InputSystem.TouchPhase.Canceled
+                            : UnityEngine.InputSystem.TouchPhase.Moved;
+                        var ts = new TouchState
+                        {
+                            touchId = track.TouchId,
+                            position = ev.ScreenPos,
+                            startPosition = track.StartPos,
+                            delta = tDelta,
+                            pressure = ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel" ? 0f : (ev.Pressure > 0f ? ev.Pressure : 1f),
+                            tapCount = (byte)Mathf.Clamp(ev.ClickCount, 1, 4),
+                            phase = phase,
+                        };
+                        InputSystem.QueueStateEvent(_virtualTouchscreen, ts);
+                        if (ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel")
+                        {
+                            _activeInputSystemTouches.Remove(ev.PointerId);
+                        }
+                        return true;
+                    }
+
+                    EnsureVirtualMouse();
+                    if (_virtualMouse != null && (ev.InputType == "pointer_move" || ev.InputType == "pointer_enter" || ev.InputType == "pointer_leave" || ev.InputType == "pointer_down" || ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel" || ev.InputType == "wheel"))
+                    {
+                        var delta = (ev.InputType == "pointer_leave" || !_hasLastVirtualMousePos)
+                            ? Vector2.zero
+                            : (ev.ScreenPos - _lastVirtualMousePos);
+                        _lastVirtualMousePos = ev.ScreenPos;
                         _hasLastVirtualMousePos = true;
                         var state = new MouseState
                         {
-                            position = screenPos,
+                            position = ev.ScreenPos,
                             delta = delta,
-                            scroll = cmd.inputType == "wheel" ? new Vector2(cmd.deltaX, -cmd.deltaY) : Vector2.zero,
+                            clickCount = (ushort)Mathf.Clamp(ev.ClickCount, 1, 4),
+                            scroll = ev.InputType == "wheel" ? new Vector2(ev.DeltaX, -ev.DeltaY) : Vector2.zero,
                         }
-                            .WithButton(MouseButton.Left, (_mouseButtonsMask & 1) != 0)
-                            .WithButton(MouseButton.Right, (_mouseButtonsMask & 2) != 0)
-                            .WithButton(MouseButton.Middle, (_mouseButtonsMask & 4) != 0);
+                            .WithButton(MouseButton.Left, (ev.ButtonsMask & 1) != 0)
+                            .WithButton(MouseButton.Right, (ev.ButtonsMask & 2) != 0)
+                            .WithButton(MouseButton.Middle, (ev.ButtonsMask & 4) != 0);
                         InputSystem.QueueStateEvent(_virtualMouse, state);
+                        return true;
                     }
                 }
+                catch { }
+                return false;
             }
-            catch { }
+
+            public void TickFrame() { }
+
+            public void ResetState()
+            {
+                try
+                {
+                    if (_virtualMouse != null && _virtualMouse.added)
+                    {
+                        InputSystem.QueueStateEvent(_virtualMouse, new MouseState { position = _lastVirtualMousePos, delta = Vector2.zero, scroll = Vector2.zero });
+                    }
+                    if (_virtualKeyboard != null && _virtualKeyboard.added && _pressedInputSystemKeys.Count > 0)
+                    {
+                        InputSystem.QueueStateEvent(_virtualKeyboard, new KeyboardState());
+                    }
+                    _pressedInputSystemKeys.Clear();
+                    if (_virtualTouchscreen != null && _virtualTouchscreen.added && _activeInputSystemTouches.Count > 0)
+                    {
+                        foreach (var kv in _activeInputSystemTouches)
+                        {
+                            var tr = kv.Value;
+                            InputSystem.QueueStateEvent(_virtualTouchscreen, new TouchState
+                            {
+                                touchId = tr.TouchId,
+                                position = tr.LastPos,
+                                startPosition = tr.StartPos,
+                                delta = Vector2.zero,
+                                pressure = 0f,
+                                phase = UnityEngine.InputSystem.TouchPhase.Canceled,
+                            });
+                        }
+                    }
+                    _activeInputSystemTouches.Clear();
+                }
+                catch { }
+            }
+
+            public void Dispose()
+            {
+                ResetState();
+                if (_virtualMouse != null && _virtualMouse.added)
+                {
+                    try { InputSystem.RemoveDevice(_virtualMouse); } catch { }
+                    _virtualMouse = null;
+                }
+                if (_virtualKeyboard != null && _virtualKeyboard.added)
+                {
+                    try { InputSystem.RemoveDevice(_virtualKeyboard); } catch { }
+                    _virtualKeyboard = null;
+                }
+                if (_virtualTouchscreen != null && _virtualTouchscreen.added)
+                {
+                    try { InputSystem.RemoveDevice(_virtualTouchscreen); } catch { }
+                    _virtualTouchscreen = null;
+                }
+            }
+        }
 #endif
-            // 3. Fallback UGUI EventSystem pointer press + drag + drop + click dispatch when native injection is inactive
-            //    or in background/batchmode Editor where non-active NSWindow drops synthetic NSEvents (skip when InputSystemUIInputModule consumes _virtualMouse).
-            bool allowUguiFallback = !nativeInjected && !legacyTouchInjected;
-            if (!allowUguiFallback && (forceDirectUiDispatch || (_carrier == "editor_attach" && !Application.isFocused)) && EventSystem.current != null)
+
+#if !GAMESTUDIO_DISABLE_UGUI
+        private sealed class UguiEventSystemInputAdapter : IPreviewInputAdapter
+        {
+            private PointerEventData _uguiPointerData;
+            private GameObject _uguiPointerEnter;
+            private readonly Dictionary<int, GameObject> _uguiPressByButton = new Dictionary<int, GameObject>();
+            private readonly Dictionary<int, GameObject> _uguiDragByButton = new Dictionary<int, GameObject>();
+            private readonly Dictionary<int, bool> _uguiDraggingByButton = new Dictionary<int, bool>();
+            private readonly Dictionary<int, Vector2> _uguiPressPosByButton = new Dictionary<int, Vector2>();
+
+            public string AdapterId => "ugui_event_system";
+            public int Priority => 100;
+            public bool IsAvailable => EventSystem.current != null;
+
+            private static PointerEventData.InputButton MapInputButton(int btn)
             {
-                var inputModule = EventSystem.current.currentInputModule;
-                allowUguiFallback = inputModule == null || !inputModule.GetType().Name.Contains("InputSystem");
+                if (btn == 1) return PointerEventData.InputButton.Right;
+                if (btn == 2) return PointerEventData.InputButton.Middle;
+                return PointerEventData.InputButton.Left;
             }
-            if (EventSystem.current != null && allowUguiFallback)
+
+            public bool HandleEvent(in PreviewInputEvent ev, PreviewInputContext ctx)
             {
+                if (EventSystem.current == null) return false;
+                // Fallback UGUI EventSystem dispatch when native/simulated-touch injection is inactive
+                // or in background/batchmode Editor where non-active NSWindow drops synthetic NSEvents (skip when InputSystemUIInputModule consumes virtual devices).
+                var inputModule = EventSystem.current.currentInputModule;
+                bool isInputSystemUiModule = inputModule != null && inputModule.GetType().Name.Contains("InputSystem");
+                bool allowUguiFallback = !ctx.NativeInjected && !ctx.LegacyTouchInjected && !isInputSystemUiModule;
+                if (!allowUguiFallback && (ctx.ForceDirectUiDispatch || (ctx.Carrier == "editor_attach" && !ctx.IsFocused)))
+                {
+                    allowUguiFallback = !isInputSystemUiModule;
+                }
+                if (!allowUguiFallback) return false;
+
+                if (ev.InputType == "key_down" || ev.InputType == "text_input")
+                {
+                    return HandleKeyboardOrText(ev);
+                }
+                if (ev.InputType == "key_up")
+                {
+                    return false;
+                }
+
                 if (_uguiPointerData == null)
                 {
                     _uguiPointerData = new PointerEventData(EventSystem.current);
                 }
-                if (cmd.inputType == "pointer_down")
+                bool isTouch = string.Equals(ev.PointerType, "touch", StringComparison.OrdinalIgnoreCase);
+                _uguiPointerData.pointerId = isTouch ? ev.PointerId : -(ev.Button + 1);
+                _uguiPointerData.button = MapInputButton(ev.Button);
+                _uguiPointerData.clickCount = Mathf.Max(1, ev.ClickCount);
+
+                if (ev.InputType == "pointer_leave")
                 {
-                    _uguiPointerData.position = screenPos;
-                    _uguiPointerData.pressPosition = screenPos;
+                    if (_uguiPointerEnter != null)
+                    {
+                        ExecuteEvents.Execute(_uguiPointerEnter, _uguiPointerData, ExecuteEvents.pointerExitHandler);
+                        _uguiPointerEnter = null;
+                    }
+                    return true;
+                }
+
+                if (ev.InputType == "wheel")
+                {
+                    _uguiPointerData.position = ev.ScreenPos;
+                    _uguiPointerData.scrollDelta = new Vector2(ev.DeltaX, -ev.DeltaY) * 0.1f;
+                    var hits = new List<RaycastResult>();
+                    EventSystem.current.RaycastAll(_uguiPointerData, hits);
+                    if (hits.Count > 0)
+                    {
+                        _uguiPointerData.pointerCurrentRaycast = hits[0];
+                        ExecuteEvents.ExecuteHierarchy(hits[0].gameObject, _uguiPointerData, ExecuteEvents.scrollHandler);
+                    }
+                    return true;
+                }
+
+                if (ev.InputType == "pointer_enter" || ev.InputType == "pointer_move")
+                {
+                    _uguiPointerData.delta = ev.InputType == "pointer_enter" ? Vector2.zero : (ev.ScreenPos - _uguiPointerData.position);
+                    _uguiPointerData.position = ev.ScreenPos;
+                    var hits = new List<RaycastResult>();
+                    EventSystem.current.RaycastAll(_uguiPointerData, hits);
+                    var hovered = hits.Count > 0 ? hits[0].gameObject : null;
+                    if (hits.Count > 0)
+                    {
+                        _uguiPointerData.pointerCurrentRaycast = hits[0];
+                    }
+                    if (hovered != _uguiPointerEnter)
+                    {
+                        if (_uguiPointerEnter != null)
+                        {
+                            ExecuteEvents.Execute(_uguiPointerEnter, _uguiPointerData, ExecuteEvents.pointerExitHandler);
+                        }
+                        _uguiPointerEnter = hovered;
+                        if (_uguiPointerEnter != null)
+                        {
+                            ExecuteEvents.Execute(_uguiPointerEnter, _uguiPointerData, ExecuteEvents.pointerEnterHandler);
+                        }
+                    }
+                    if (ev.InputType == "pointer_move")
+                    {
+                        float threshold = EventSystem.current.pixelDragThreshold;
+                        foreach (int b in new[] { 0, 1, 2 })
+                        {
+                            if ((ev.ButtonsMask & (1 << b)) == 0) continue;
+                            if (!_uguiDragByButton.TryGetValue(b, out var dragTarget) || dragTarget == null) continue;
+                            _uguiPointerData.button = MapInputButton(b);
+                            _uguiPointerData.pressPosition = _uguiPressPosByButton.TryGetValue(b, out var pp) ? pp : ev.ScreenPos;
+                            bool dragging = _uguiDraggingByButton.TryGetValue(b, out var d) && d;
+                            if (!dragging && (ev.ScreenPos - _uguiPointerData.pressPosition).sqrMagnitude >= threshold * threshold)
+                            {
+                                _uguiDraggingByButton[b] = true;
+                                dragging = true;
+                                ExecuteEvents.Execute(dragTarget, _uguiPointerData, ExecuteEvents.beginDragHandler);
+                            }
+                            if (dragging)
+                            {
+                                ExecuteEvents.Execute(dragTarget, _uguiPointerData, ExecuteEvents.dragHandler);
+                            }
+                        }
+                    }
+                    return true;
+                }
+
+                if (ev.InputType == "pointer_down")
+                {
+                    _uguiPointerData.position = ev.ScreenPos;
+                    _uguiPointerData.pressPosition = ev.ScreenPos;
                     _uguiPointerData.delta = Vector2.zero;
                     var hits = new List<RaycastResult>();
                     EventSystem.current.RaycastAll(_uguiPointerData, hits);
@@ -1985,65 +2967,208 @@ namespace GameStudio.Preview.Live
                         var target = hits[0].gameObject;
                         _uguiPointerData.pointerCurrentRaycast = hits[0];
                         _uguiPointerData.pointerPressRaycast = hits[0];
-                        _uguiPointerPress = ExecuteEvents.ExecuteHierarchy(target, _uguiPointerData, ExecuteEvents.pointerDownHandler);
-                        _uguiPointerDrag = ExecuteEvents.GetEventHandler<IDragHandler>(target);
-                        if (_uguiPointerDrag != null)
+                        var selectable = ExecuteEvents.GetEventHandler<ISelectHandler>(target);
+                        if (selectable != null)
                         {
-                            ExecuteEvents.Execute(_uguiPointerDrag, _uguiPointerData, ExecuteEvents.initializePotentialDrag);
+                            EventSystem.current.SetSelectedGameObject(selectable, _uguiPointerData);
                         }
-                        _uguiDragging = false;
+                        var pressObj = ExecuteEvents.ExecuteHierarchy(target, _uguiPointerData, ExecuteEvents.pointerDownHandler);
+                        var dragObj = ExecuteEvents.GetEventHandler<IDragHandler>(target);
+                        if (dragObj != null)
+                        {
+                            ExecuteEvents.Execute(dragObj, _uguiPointerData, ExecuteEvents.initializePotentialDrag);
+                        }
+                        _uguiPressByButton[ev.Button] = pressObj;
+                        _uguiDragByButton[ev.Button] = dragObj;
+                        _uguiDraggingByButton[ev.Button] = false;
+                        _uguiPressPosByButton[ev.Button] = ev.ScreenPos;
                     }
+                    return true;
                 }
-                else if (cmd.inputType == "pointer_move")
+
+                if (ev.InputType == "pointer_up" || ev.InputType == "pointer_cancel")
                 {
-                    _uguiPointerData.delta = screenPos - _uguiPointerData.position;
-                    _uguiPointerData.position = screenPos;
-                    if (_uguiPointerDrag != null && (_mouseButtonsMask & 1) != 0)
-                    {
-                        if (!_uguiDragging)
-                        {
-                            float threshold = EventSystem.current.pixelDragThreshold;
-                            if ((screenPos - _uguiPointerData.pressPosition).sqrMagnitude >= threshold * threshold)
-                            {
-                                _uguiDragging = true;
-                                ExecuteEvents.Execute(_uguiPointerDrag, _uguiPointerData, ExecuteEvents.beginDragHandler);
-                            }
-                        }
-                        if (_uguiDragging)
-                        {
-                            ExecuteEvents.Execute(_uguiPointerDrag, _uguiPointerData, ExecuteEvents.dragHandler);
-                        }
-                    }
-                }
-                else if (cmd.inputType == "pointer_up")
-                {
-                    _uguiPointerData.delta = screenPos - _uguiPointerData.position;
-                    _uguiPointerData.position = screenPos;
+                    _uguiPointerData.delta = ev.ScreenPos - _uguiPointerData.position;
+                    _uguiPointerData.position = ev.ScreenPos;
                     var hits = new List<RaycastResult>();
                     EventSystem.current.RaycastAll(_uguiPointerData, hits);
                     var releaseTarget = hits.Count > 0 ? hits[0].gameObject : null;
-                    if (_uguiPointerPress != null)
+                    _uguiPressByButton.TryGetValue(ev.Button, out var pressObj);
+                    _uguiDragByButton.TryGetValue(ev.Button, out var dragObj);
+                    bool dragging = _uguiDraggingByButton.TryGetValue(ev.Button, out var dg) && dg;
+                    if (pressObj != null)
                     {
-                        ExecuteEvents.Execute(_uguiPointerPress, _uguiPointerData, ExecuteEvents.pointerUpHandler);
-                        if (!_uguiDragging && releaseTarget != null && ExecuteEvents.GetEventHandler<IPointerClickHandler>(releaseTarget) == ExecuteEvents.GetEventHandler<IPointerClickHandler>(_uguiPointerPress))
+                        ExecuteEvents.Execute(pressObj, _uguiPointerData, ExecuteEvents.pointerUpHandler);
+                        if (ev.InputType == "pointer_up" && !dragging && releaseTarget != null && ExecuteEvents.GetEventHandler<IPointerClickHandler>(releaseTarget) == ExecuteEvents.GetEventHandler<IPointerClickHandler>(pressObj))
                         {
-                            ExecuteEvents.Execute(_uguiPointerPress, _uguiPointerData, ExecuteEvents.pointerClickHandler);
+                            ExecuteEvents.Execute(pressObj, _uguiPointerData, ExecuteEvents.pointerClickHandler);
                         }
                     }
-                    if (_uguiDragging && _uguiPointerDrag != null)
+                    if (dragging && dragObj != null)
                     {
-                        if (releaseTarget != null)
+                        if (ev.InputType == "pointer_up" && releaseTarget != null)
                         {
                             ExecuteEvents.ExecuteHierarchy(releaseTarget, _uguiPointerData, ExecuteEvents.dropHandler);
                         }
-                        ExecuteEvents.Execute(_uguiPointerDrag, _uguiPointerData, ExecuteEvents.endDragHandler);
+                        ExecuteEvents.Execute(dragObj, _uguiPointerData, ExecuteEvents.endDragHandler);
                     }
-                    _uguiPointerPress = null;
-                    _uguiPointerDrag = null;
-                    _uguiDragging = false;
+                    _uguiPressByButton.Remove(ev.Button);
+                    _uguiDragByButton.Remove(ev.Button);
+                    _uguiDraggingByButton.Remove(ev.Button);
+                    _uguiPressPosByButton.Remove(ev.Button);
+                    return true;
                 }
+
+                return false;
+            }
+
+            private bool HandleKeyboardOrText(in PreviewInputEvent ev)
+            {
+                var selected = EventSystem.current.currentSelectedGameObject;
+                if (selected == null) return false;
+                var baseEv = new BaseEventData(EventSystem.current);
+                if (ev.InputType == "text_input")
+                {
+                    if (string.IsNullOrEmpty(ev.Text)) return false;
+                    return DispatchTextToInputField(selected, ev.Text);
+                }
+                switch (ev.Code)
+                {
+                    case "Enter":
+                    case "NumpadEnter":
+                        ExecuteEvents.Execute(selected, baseEv, ExecuteEvents.submitHandler);
+                        return true;
+                    case "Escape":
+                        ExecuteEvents.Execute(selected, baseEv, ExecuteEvents.cancelHandler);
+                        return true;
+                    case "ArrowUp":
+                    case "ArrowDown":
+                    case "ArrowLeft":
+                    case "ArrowRight":
+                    {
+                        var axis = new AxisEventData(EventSystem.current)
+                        {
+                            moveDir = ev.Code == "ArrowUp" ? MoveDirection.Up
+                                : ev.Code == "ArrowDown" ? MoveDirection.Down
+                                : ev.Code == "ArrowLeft" ? MoveDirection.Left
+                                : MoveDirection.Right,
+                        };
+                        ExecuteEvents.Execute(selected, axis, ExecuteEvents.moveHandler);
+                        return true;
+                    }
+                    case "Backspace":
+                    case "Delete":
+                        return DispatchKeyEventToInputField(selected, ev.Code == "Backspace" ? KeyCode.Backspace : KeyCode.Delete);
+                }
+                return false;
+            }
+
+            private static bool DispatchKeyEventToInputField(GameObject selected, KeyCode keyCode)
+            {
+                var comps = selected.GetComponents<Component>();
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    var comp = comps[i];
+                    if (comp == null) continue;
+                    string tName = comp.GetType().Name;
+                    if (tName != "InputField" && tName != "TMP_InputField") continue;
+                    var proc = comp.GetType().GetMethod("ProcessEvent", new[] { typeof(Event) });
+                    if (proc == null) continue;
+                    try
+                    {
+                        proc.Invoke(comp, new object[] { new Event { type = EventType.KeyDown, keyCode = keyCode } });
+                        return true;
+                    }
+                    catch { }
+                }
+                return false;
+            }
+
+            private static bool DispatchTextToInputField(GameObject selected, string text)
+            {
+                var comps = selected.GetComponents<Component>();
+                for (int i = 0; i < comps.Length; i++)
+                {
+                    var comp = comps[i];
+                    if (comp == null) continue;
+                    string tName = comp.GetType().Name;
+                    if (tName != "InputField" && tName != "TMP_InputField") continue;
+                    var proc = comp.GetType().GetMethod("ProcessEvent", new[] { typeof(Event) });
+                    if (proc != null)
+                    {
+                        try
+                        {
+                            for (int c = 0; c < text.Length; c++)
+                            {
+                                proc.Invoke(comp, new object[] { new Event { type = EventType.KeyDown, character = text[c] } });
+                            }
+                            return true;
+                        }
+                        catch { }
+                    }
+                    var textProp = comp.GetType().GetProperty("text");
+                    if (textProp != null && textProp.CanRead && textProp.CanWrite)
+                    {
+                        try
+                        {
+                            var cur = textProp.GetValue(comp) as string ?? "";
+                            textProp.SetValue(comp, cur + text);
+                            return true;
+                        }
+                        catch { }
+                    }
+                }
+                return false;
+            }
+
+            public void TickFrame() { }
+
+            public void ResetState()
+            {
+                if (EventSystem.current != null && _uguiPointerData != null)
+                {
+                    if (_uguiPointerEnter != null)
+                    {
+                        try { ExecuteEvents.Execute(_uguiPointerEnter, _uguiPointerData, ExecuteEvents.pointerExitHandler); } catch { }
+                        _uguiPointerEnter = null;
+                    }
+                    foreach (var kv in _uguiPressByButton)
+                    {
+                        if (kv.Value != null)
+                        {
+                            try
+                            {
+                                _uguiPointerData.button = MapInputButton(kv.Key);
+                                ExecuteEvents.Execute(kv.Value, _uguiPointerData, ExecuteEvents.pointerUpHandler);
+                            }
+                            catch { }
+                        }
+                    }
+                    foreach (var kv in _uguiDragByButton)
+                    {
+                        if (kv.Value != null && _uguiDraggingByButton.TryGetValue(kv.Key, out var dg) && dg)
+                        {
+                            try
+                            {
+                                _uguiPointerData.button = MapInputButton(kv.Key);
+                                ExecuteEvents.Execute(kv.Value, _uguiPointerData, ExecuteEvents.endDragHandler);
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                _uguiPressByButton.Clear();
+                _uguiDragByButton.Clear();
+                _uguiDraggingByButton.Clear();
+                _uguiPressPosByButton.Clear();
+            }
+
+            public void Dispose()
+            {
+                ResetState();
             }
         }
+#endif
 
         private void EnsureRenderTarget(ref RenderTexture rt, int width, int height)
         {
@@ -2534,9 +3659,11 @@ namespace GameStudio.Preview.Live
 
         private void OnDestroy()
         {
-#if ENABLE_LEGACY_INPUT_MANAGER
-            CleanupLegacySimulatedTouch();
-#endif
+            ResetAllInputState();
+            for (int i = 0; i < _sortedAdapters.Count; i++)
+            {
+                try { _sortedAdapters[i].Dispose(); } catch { }
+            }
             _running = false;
             _helloSent = false;
             Application.logMessageReceived -= HandleUnityLog;
@@ -2557,13 +3684,6 @@ namespace GameStudio.Preview.Live
                 try { gs_bridge_shutdown(); } catch { }
 #endif
             }
-#if ENABLE_INPUT_SYSTEM
-            if (_virtualMouse != null && _virtualMouse.added)
-            {
-                try { InputSystem.RemoveDevice(_virtualMouse); } catch { }
-                _virtualMouse = null;
-            }
-#endif
             try { _stream?.Close(); } catch { }
             try { _client?.Close(); } catch { }
             if (_captureRt != null)

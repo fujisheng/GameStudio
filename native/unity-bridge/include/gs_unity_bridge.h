@@ -119,6 +119,15 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
     float delta_x,
     float delta_y
 );
+// event_type: 0 = key_down, 1 = key_up, 2 = text_input
+// key_code: DOM/JS keyCode (or Windows VK code), modifiers_mask: 1=Shift, 2=Ctrl, 4=Alt, 8=Meta
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_key(
+    int32_t event_type,
+    int32_t key_code,
+    int32_t modifiers_mask,
+    int32_t repeat,
+    const char* text_utf8
+);
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void);
 
 #if defined(__APPLE__)
