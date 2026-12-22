@@ -225,6 +225,52 @@ async function runSilentUninstallBestEffort(uninstallerPath, installDir, timeout
   });
 }
 
+async function removeDirBestEffort(dirPath, timeoutMs = 15_000) {
+  let child = null;
+  try {
+    child = spawn(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        "Remove-Item -LiteralPath $env:GS_WORK_DIR -Recurse -Force -ErrorAction SilentlyContinue",
+      ],
+      {
+        stdio: "ignore",
+        windowsHide: true,
+        env: { ...process.env, GS_WORK_DIR: dirPath },
+      },
+    );
+  } catch {
+    return;
+  }
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (child?.pid) {
+        killPidForce(child.pid);
+      }
+      try {
+        child?.unref();
+      } catch {
+        // ignore
+      }
+      finish();
+    }, timeoutMs);
+    child.once("exit", finish);
+    child.once("error", finish);
+  });
+}
+
 function runSilentNsis(exePath, argsString, timeoutMs = 120_000) {
   const ps = [
     "$p = Start-Process -FilePath $env:GS_NSIS_EXE -ArgumentList $env:GS_NSIS_ARGS -Wait -PassThru -WindowStyle Hidden;",
@@ -1012,12 +1058,7 @@ async function main() {
     if (ownedWorkDir) {
       console.error(`[win-e2e ${new Date().toISOString()}] finally: removing workDir`);
       try {
-        fs.rmSync(workDir, {
-          recursive: true,
-          force: true,
-          maxRetries: 8,
-          retryDelay: 200,
-        });
+        await removeDirBestEffort(workDir, 15_000);
       } catch {
         // ignore cleanup warnings
       }
