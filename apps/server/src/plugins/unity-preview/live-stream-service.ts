@@ -1870,7 +1870,7 @@ export class UnityLiveStreamService {
           autoEnterPlay: sess.autoEnterPlay,
           backgroundEditor: sess.backgroundEditor,
           sceneName: sess.requestedSceneName ?? null,
-          bridgeVersion: 4,
+          bridgeVersion: 5,
           hasSafeArea: Boolean(safe),
           safeTop: safe?.top ?? 0,
           safeBottom: safe?.bottom ?? 0,

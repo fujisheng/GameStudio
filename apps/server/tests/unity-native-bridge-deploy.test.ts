@@ -252,6 +252,18 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("SessionState.SetBool");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("ApplyEditorGameViewSize");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("bridge_error");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("COMPILED_BRIDGE_VERSION = 5");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("#if ENABLE_LEGACY_INPUT_MANAGER");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("ResolveLegacyTouchSimulation");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("TryDispatchLegacySimulatedTouch");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("UpdateSimulatedTouchStationary");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CleanupLegacySimulatedTouch");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("SimulateTouch");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("simulateTouchEnabled");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("simulateMouseWithTouches");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("TouchPhase.Stationary");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("legacyTouchInjected");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("if (isTransition && handledAnyInput)");
 
     // Verify Windows build script & C++ source hygiene (oleaut32.lib, async MFT events, AcquireSync == S_OK, COM init, window class filter)
     const buildScriptSrc = fs.readFileSync(BUILD_SCRIPT_PATH, "utf8");

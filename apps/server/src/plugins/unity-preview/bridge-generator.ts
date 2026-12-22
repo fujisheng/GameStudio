@@ -221,6 +221,21 @@ namespace GameStudio.Preview.Live
         private Vector2 _lastVirtualMousePos;
         private bool _hasLastVirtualMousePos;
 #endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private static bool _legacySimTouchResolved;
+        private static Action<UnityEngine.Touch> _legacySimulateTouch;
+        private static System.Reflection.PropertyInfo _legacySimulateTouchEnabledProp;
+        private static System.Reflection.PropertyInfo _legacySimulateMouseWithTouchesProp;
+        private bool _simTouchActive;
+        private bool _ownsSimulatedTouch;
+        private bool _prevSimulateTouchEnabled;
+        private bool _prevSimulateMouseWithTouches;
+        private Vector2 _simTouchStartPos;
+        private Vector2 _simTouchPos;
+        private Vector2 _simTouchFrameDelta;
+        private float _simTouchLastTime;
+        private int _simTouchLastFrame = -1;
+#endif
         private bool _useOffscreenCameraCapture;
         private float _lastCaptureProgressTime;
         private float _lastCaptureAttemptTime;
@@ -1163,13 +1178,13 @@ namespace GameStudio.Preview.Live
             {
                 ProcessIncomingCommand(json);
             }
-            // Allow at most one button transition (pointer_down or pointer_up) per frame so fast taps
-            // never collapse into the same Unity frame and stall if/else-if GetMouseButton* loops.
-            bool transitionHandled = false;
+            // Isolate every pointer_down / pointer_up transition onto its own Unity frame so fast taps,
+            // press+move bursts, and move+release bursts never overwrite Began/Moved/Ended within one frame.
+            bool handledAnyInput = false;
             while (_incomingInputs.TryPeek(out var inputCmd))
             {
                 bool isTransition = inputCmd.inputType == "pointer_down" || inputCmd.inputType == "pointer_up";
-                if (isTransition && transitionHandled)
+                if (isTransition && handledAnyInput)
                 {
                     break;
                 }
@@ -1178,11 +1193,15 @@ namespace GameStudio.Preview.Live
                     break;
                 }
                 HandleInputEvent(dequeued);
+                handledAnyInput = true;
                 if (isTransition)
                 {
-                    transitionHandled = true;
+                    break;
                 }
             }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            UpdateSimulatedTouchStationary();
+#endif
             if (_nativePluginLoaded && _running)
             {
                 DrainNativePackets();
@@ -1536,6 +1555,297 @@ namespace GameStudio.Preview.Live
             catch { }
         }
 
+#if ENABLE_LEGACY_INPUT_MANAGER
+        private static bool ResolveLegacyTouchSimulation()
+        {
+            if (_legacySimTouchResolved) return _legacySimulateTouch != null;
+            _legacySimTouchResolved = true;
+            try
+            {
+                var inputType = Type.GetType("UnityEngine.Input, UnityEngine.InputLegacyModule") ?? typeof(Input);
+                const System.Reflection.BindingFlags staticFlags =
+                    System.Reflection.BindingFlags.Static
+                    | System.Reflection.BindingFlags.Public
+                    | System.Reflection.BindingFlags.NonPublic;
+                var simMethod = inputType.GetMethod(
+                    "SimulateTouch",
+                    staticFlags,
+                    null,
+                    new[] { typeof(UnityEngine.Touch) },
+                    null
+                );
+                if (simMethod == null)
+                {
+                    return false;
+                }
+                _legacySimulateTouchEnabledProp = inputType.GetProperty("simulateTouchEnabled", staticFlags);
+                _legacySimulateMouseWithTouchesProp = inputType.GetProperty("simulateMouseWithTouches", staticFlags);
+                _legacySimulateTouch = (Action<UnityEngine.Touch>)Delegate.CreateDelegate(typeof(Action<UnityEngine.Touch>), simMethod);
+            }
+            catch
+            {
+                _legacySimulateTouch = null;
+                _legacySimulateTouchEnabledProp = null;
+                _legacySimulateMouseWithTouchesProp = null;
+            }
+            return _legacySimulateTouch != null;
+        }
+
+        private void EnsureLegacySimulatedTouchEnabled()
+        {
+            if (!_ownsSimulatedTouch)
+            {
+                if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanRead)
+                {
+                    _prevSimulateTouchEnabled = Convert.ToBoolean(_legacySimulateTouchEnabledProp.GetValue(null));
+                }
+                if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanRead)
+                {
+                    _prevSimulateMouseWithTouches = Convert.ToBoolean(_legacySimulateMouseWithTouchesProp.GetValue(null));
+                }
+                _ownsSimulatedTouch = true;
+            }
+            if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
+            {
+                _legacySimulateTouchEnabledProp.SetValue(null, true);
+            }
+            if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
+            {
+                _legacySimulateMouseWithTouchesProp.SetValue(null, true);
+            }
+        }
+
+        private bool TryDispatchLegacySimulatedTouch(IncomingCmd cmd, Vector2 screenPos, int btn)
+        {
+            if (!ResolveLegacyTouchSimulation()) return false;
+            try
+            {
+                float now = Time.unscaledTime;
+                int frame = Time.frameCount;
+                if (cmd.inputType == "pointer_down")
+                {
+                    if (btn != 0) return false;
+                    EnsureLegacySimulatedTouchEnabled();
+                    _simTouchActive = true;
+                    _simTouchStartPos = screenPos;
+                    _simTouchPos = screenPos;
+                    _simTouchFrameDelta = Vector2.zero;
+                    _simTouchLastTime = now;
+                    _simTouchLastFrame = frame;
+                    var touch = new UnityEngine.Touch
+                    {
+                        fingerId = 0,
+                        position = screenPos,
+                        rawPosition = _simTouchStartPos,
+                        deltaPosition = Vector2.zero,
+                        deltaTime = 0f,
+                        tapCount = 1,
+                        phase = TouchPhase.Began,
+                        type = TouchType.Direct,
+                        pressure = 1f,
+                        maximumPossiblePressure = 1f,
+                    };
+                    _legacySimulateTouch(touch);
+                    return true;
+                }
+                if (cmd.inputType == "pointer_move")
+                {
+                    if ((_mouseButtonsMask & 1) != 0)
+                    {
+                        EnsureLegacySimulatedTouchEnabled();
+                        if (!_simTouchActive)
+                        {
+                            _simTouchActive = true;
+                            _simTouchStartPos = screenPos;
+                            _simTouchPos = screenPos;
+                            _simTouchFrameDelta = Vector2.zero;
+                            _simTouchLastTime = now;
+                            _simTouchLastFrame = frame;
+                            var began = new UnityEngine.Touch
+                            {
+                                fingerId = 0,
+                                position = screenPos,
+                                rawPosition = _simTouchStartPos,
+                                deltaPosition = Vector2.zero,
+                                deltaTime = 0f,
+                                tapCount = 1,
+                                phase = TouchPhase.Began,
+                                type = TouchType.Direct,
+                                pressure = 1f,
+                                maximumPossiblePressure = 1f,
+                            };
+                            _legacySimulateTouch(began);
+                            return true;
+                        }
+                        Vector2 delta = screenPos - _simTouchPos;
+                        if (_simTouchLastFrame == frame)
+                        {
+                            _simTouchFrameDelta += delta;
+                        }
+                        else
+                        {
+                            _simTouchFrameDelta = delta;
+                        }
+                        float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                        _simTouchPos = screenPos;
+                        _simTouchLastTime = now;
+                        _simTouchLastFrame = frame;
+                        TouchPhase phase = _simTouchFrameDelta.sqrMagnitude > 0.0001f
+                            ? TouchPhase.Moved
+                            : TouchPhase.Stationary;
+                        var moveTouch = new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = screenPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = _simTouchFrameDelta,
+                            deltaTime = dt,
+                            tapCount = 1,
+                            phase = phase,
+                            type = TouchType.Direct,
+                            pressure = 1f,
+                            maximumPossiblePressure = 1f,
+                        };
+                        _legacySimulateTouch(moveTouch);
+                        return true;
+                    }
+                    if (_simTouchActive)
+                    {
+                        Vector2 delta = screenPos - _simTouchPos;
+                        float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                        _simTouchActive = false;
+                        _simTouchPos = screenPos;
+                        _simTouchFrameDelta = Vector2.zero;
+                        _simTouchLastTime = now;
+                        _simTouchLastFrame = frame;
+                        var endTouch = new UnityEngine.Touch
+                        {
+                            fingerId = 0,
+                            position = screenPos,
+                            rawPosition = _simTouchStartPos,
+                            deltaPosition = delta,
+                            deltaTime = dt,
+                            tapCount = 1,
+                            phase = TouchPhase.Ended,
+                            type = TouchType.Direct,
+                            pressure = 0f,
+                            maximumPossiblePressure = 1f,
+                        };
+                        _legacySimulateTouch(endTouch);
+                        return true;
+                    }
+                    return false;
+                }
+                if (cmd.inputType == "pointer_up")
+                {
+                    if (btn != 0 || !_simTouchActive) return false;
+                    Vector2 delta = screenPos - _simTouchPos;
+                    float dt = Mathf.Max(0f, now - _simTouchLastTime);
+                    _simTouchActive = false;
+                    _simTouchPos = screenPos;
+                    _simTouchFrameDelta = Vector2.zero;
+                    _simTouchLastTime = now;
+                    _simTouchLastFrame = frame;
+                    var upTouch = new UnityEngine.Touch
+                    {
+                        fingerId = 0,
+                        position = screenPos,
+                        rawPosition = _simTouchStartPos,
+                        deltaPosition = delta,
+                        deltaTime = dt,
+                        tapCount = 1,
+                        phase = TouchPhase.Ended,
+                        type = TouchType.Direct,
+                        pressure = 0f,
+                        maximumPossiblePressure = 1f,
+                    };
+                    _legacySimulateTouch(upTouch);
+                    return true;
+                }
+                return false;
+            }
+            catch
+            {
+                _simTouchActive = false;
+                return false;
+            }
+        }
+
+        private void UpdateSimulatedTouchStationary()
+        {
+            if (!_simTouchActive || _legacySimulateTouch == null || _simTouchLastFrame == Time.frameCount)
+            {
+                return;
+            }
+            try
+            {
+                _simTouchLastFrame = Time.frameCount;
+                _simTouchFrameDelta = Vector2.zero;
+                _simTouchLastTime = Time.unscaledTime;
+                var stationary = new UnityEngine.Touch
+                {
+                    fingerId = 0,
+                    position = _simTouchPos,
+                    rawPosition = _simTouchStartPos,
+                    deltaPosition = Vector2.zero,
+                    deltaTime = 0f,
+                    tapCount = 1,
+                    phase = TouchPhase.Stationary,
+                    type = TouchType.Direct,
+                    pressure = 1f,
+                    maximumPossiblePressure = 1f,
+                };
+                _legacySimulateTouch(stationary);
+            }
+            catch
+            {
+                _simTouchActive = false;
+            }
+        }
+
+        private void CleanupLegacySimulatedTouch()
+        {
+            if (_simTouchActive && _legacySimulateTouch != null)
+            {
+                try
+                {
+                    var canceled = new UnityEngine.Touch
+                    {
+                        fingerId = 0,
+                        position = _simTouchPos,
+                        rawPosition = _simTouchStartPos,
+                        deltaPosition = Vector2.zero,
+                        deltaTime = 0f,
+                        tapCount = 1,
+                        phase = TouchPhase.Canceled,
+                        type = TouchType.Direct,
+                        pressure = 0f,
+                        maximumPossiblePressure = 1f,
+                    };
+                    _legacySimulateTouch(canceled);
+                }
+                catch { }
+                _simTouchActive = false;
+            }
+            if (_ownsSimulatedTouch)
+            {
+                try
+                {
+                    if (_legacySimulateTouchEnabledProp != null && _legacySimulateTouchEnabledProp.CanWrite)
+                    {
+                        _legacySimulateTouchEnabledProp.SetValue(null, _prevSimulateTouchEnabled);
+                    }
+                    if (_legacySimulateMouseWithTouchesProp != null && _legacySimulateMouseWithTouchesProp.CanWrite)
+                    {
+                        _legacySimulateMouseWithTouchesProp.SetValue(null, _prevSimulateMouseWithTouches);
+                    }
+                }
+                catch { }
+                _ownsSimulatedTouch = false;
+            }
+        }
+#endif
+
         private void HandleInputEvent(IncomingCmd cmd)
         {
             float normX = Mathf.Clamp01(cmd.x);
@@ -1557,6 +1867,14 @@ namespace GameStudio.Preview.Live
             {
                 _mouseButtonsMask = (ushort)(cmd.buttons & 7);
             }
+
+            bool legacyTouchInjected = false;
+#if UNITY_EDITOR && ENABLE_LEGACY_INPUT_MANAGER
+            if (_carrier == "editor_attach" && (_backgroundEditor || Application.isBatchMode || !Application.isFocused || _simTouchActive))
+            {
+                legacyTouchInjected = TryDispatchLegacySimulatedTouch(cmd, screenPos, btn);
+            }
+#endif
 
             // 1. Native OS window mouse event injection (feeds Unity Legacy Input.GetMouseButton / Input.mousePosition in hidden players and Editor GameView)
             bool nativeInjected = false;
@@ -1580,7 +1898,7 @@ namespace GameStudio.Preview.Live
                         catch { }
                     }
 #if UNITY_EDITOR
-                    else if (_carrier == "editor_attach" && TryGetEditorGameViewScreenRect(out var gvRect))
+                    else if (_carrier == "editor_attach" && !_backgroundEditor && !Application.isBatchMode && !legacyTouchInjected && TryGetEditorGameViewScreenRect(out var gvRect))
                     {
                         try
                         {
@@ -1600,8 +1918,9 @@ namespace GameStudio.Preview.Live
 #if UNITY_EDITOR
             forceDirectUiDispatch = _backgroundEditor || Application.isBatchMode;
 #endif
-            // 2. Optional URUI/FUI direct pointer dispatch (avoid double-click when focused window already gets native events)
-            if (!nativeInjected || !Application.isFocused || forceDirectUiDispatch)
+            // 2. Optional URUI/FUI direct pointer dispatch: URUI only polls Unity Input when Application.isFocused == true.
+            //    Skip when focused and native/simulated-touch already fed Unity Input to avoid double-clicks.
+            if (!Application.isFocused || (!nativeInjected && !legacyTouchInjected))
             {
                 DispatchUruiPointerEvent(cmd, normX, normY, btn);
             }
@@ -1642,8 +1961,8 @@ namespace GameStudio.Preview.Live
 #endif
             // 3. Fallback UGUI EventSystem pointer press + drag + drop + click dispatch when native injection is inactive
             //    or in background/batchmode Editor where non-active NSWindow drops synthetic NSEvents (skip when InputSystemUIInputModule consumes _virtualMouse).
-            bool allowUguiFallback = !nativeInjected;
-            if (!allowUguiFallback && forceDirectUiDispatch && EventSystem.current != null)
+            bool allowUguiFallback = !nativeInjected && !legacyTouchInjected;
+            if (!allowUguiFallback && (forceDirectUiDispatch || (_carrier == "editor_attach" && !Application.isFocused)) && EventSystem.current != null)
             {
                 var inputModule = EventSystem.current.currentInputModule;
                 allowUguiFallback = inputModule == null || !inputModule.GetType().Name.Contains("InputSystem");
@@ -2215,6 +2534,9 @@ namespace GameStudio.Preview.Live
 
         private void OnDestroy()
         {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            CleanupLegacySimulatedTouch();
+#endif
             _running = false;
             _helloSent = false;
             Application.logMessageReceived -= HandleUnityLog;
@@ -2607,7 +2929,7 @@ namespace GameStudio.Preview.Live
 
         private const string AUTO_PLAY_SESSION_KEY = "GameStudio.LivePreview.AutoEnteredPlay";
         private const string AUTO_PLAY_TOKEN_KEY = "GameStudio.LivePreview.AutoPlayToken";
-        private const int COMPILED_BRIDGE_VERSION = 4;
+        private const int COMPILED_BRIDGE_VERSION = 5;
 
         private static double _nextPollTime;
         private static double _nextCaptureTime;

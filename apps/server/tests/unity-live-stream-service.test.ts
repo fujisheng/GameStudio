@@ -278,9 +278,15 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       "pointer_move",
       "pointer_up",
     ]);
+    expect(inputSeq[0]?.x).toBe(0.4);
+    expect(inputSeq[0]?.y).toBe(0.6);
+    expect(inputSeq[0]?.button).toBe(0);
     expect(inputSeq[1]?.buttons).toBe(1);
     expect(inputSeq[2]?.buttons).toBe(1);
     expect(inputSeq[2]?.x).toBe(0.65);
+    expect(inputSeq[3]?.x).toBe(0.65);
+    expect(inputSeq[3]?.y).toBe(0.3);
+    expect(inputSeq[3]?.button).toBe(0);
 
     // Capture screenshot via service & MCP
     const shot = await liveService.captureScreenshot(project.id);
@@ -552,7 +558,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
     expect(attachData.autoEnterPlay).toBe(true);
     expect(attachData.backgroundEditor).toBe(true);
-    expect(attachData.bridgeVersion).toBe(4);
+    expect(attachData.bridgeVersion).toBe(5);
     expect(attachData.hasSafeArea).toBe(true);
     expect(attachData.cutoutType).toBe("dynamic_island");
     expect(attachData.profileId).toBe("phone-iphone-16-pro");
@@ -1078,7 +1084,7 @@ exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const ar
     const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
     expect(attachData.width).toBe(1206);
     expect(attachData.height).toBe(2622);
-    expect(attachData.bridgeVersion).toBe(4);
+    expect(attachData.bridgeVersion).toBe(5);
 
     // Ensure generated C# bridges use MAX_CAPTURE_DIM=5120 and FitStreamResolution (no landscape min-clamp)
     const runtimeCs = fs.readFileSync(
@@ -1091,7 +1097,7 @@ exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const ar
     );
     expect(runtimeCs).toContain("MAX_CAPTURE_DIM = 5120");
     expect(runtimeCs).toContain("FitStreamResolution");
-    expect(editorCs).toContain("COMPILED_BRIDGE_VERSION = 4");
+    expect(editorCs).toContain("COMPILED_BRIDGE_VERSION = 5");
     expect(editorCs).toContain("MAX_CAPTURE_DIM = 5120");
     expect(editorCs).not.toContain("_streamWidth = Mathf.Min(_captureWidth, MJPEG_MAX_WIDTH)");
 

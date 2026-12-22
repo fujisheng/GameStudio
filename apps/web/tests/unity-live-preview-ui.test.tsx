@@ -925,6 +925,51 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     });
 
     expect(await screen.findByTestId("unity-native-surface-slot")).toBeInTheDocument();
+    const nativeSlot = screen.getByTestId("unity-native-surface-slot");
+    nativeSlot.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 640,
+        bottom: 360,
+        width: 640,
+        height: 360,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const captureSpy = vi.fn();
+    const releaseSpy = vi.fn();
+    (nativeSlot as HTMLElement & { setPointerCapture: typeof captureSpy }).setPointerCapture = captureSpy;
+    (nativeSlot as HTMLElement & { hasPointerCapture: (id: number) => boolean }).hasPointerCapture = () => true;
+    (nativeSlot as HTMLElement & { releasePointerCapture: typeof releaseSpy }).releasePointerCapture = releaseSpy;
+    ws.sent = [];
+    const dispatchSlotPtr = (
+      type: string,
+      opts: { pointerId: number; clientX: number; clientY: number; button?: number; buttons?: number },
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, opts);
+      fireEvent(nativeSlot, ev);
+    };
+    dispatchSlotPtr("pointerdown", { pointerId: 3, clientX: 160, clientY: 90, button: 0, buttons: 1 });
+    dispatchSlotPtr("pointermove", { pointerId: 3, clientX: 320, clientY: 180, buttons: 1 });
+    dispatchSlotPtr("pointerup", { pointerId: 3, clientX: 480, clientY: 270, button: 0, buttons: 0 });
+    expect(captureSpy).toHaveBeenCalledWith(3);
+    expect(releaseSpy).toHaveBeenCalledWith(3);
+    const slotInputs = ws.sent
+      .filter((m) => m.type === "input")
+      .map((m) => m.event as Record<string, unknown>);
+    expect(slotInputs.map((e) => e.type)).toEqual([
+      "pointer_down",
+      "pointer_move",
+      "pointer_move",
+      "pointer_up",
+    ]);
+    expect(slotInputs[0]).toMatchObject({ type: "pointer_down", x: 0.25, y: 0.25, button: 0 });
+    expect(slotInputs[1]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
+    expect(slotInputs[2]).toMatchObject({ type: "pointer_move", x: 0.75, y: 0.75, buttons: 1 });
+    expect(slotInputs[3]).toMatchObject({ type: "pointer_up", x: 0.75, y: 0.75, button: 0 });
     await waitFor(() =>
       expect(invokeCalls.some((c) => c.cmd === "unity_native_surface_attach")).toBe(
         true,
