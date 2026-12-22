@@ -64,6 +64,7 @@ import {
   type WorkerJob,
 } from "../lib/api";
 import { isExplorePlanConverted } from "@gamestudio/protocol";
+import { buildGamePreviewHref } from "../lib/plugins";
 
 const EMPTY_MESSAGES: DispatchMessage[] = [];
 const EMPTY_JOBS: WorkerJob[] = [];
@@ -253,7 +254,6 @@ export function ProjectDispatcherChatView({
     openKnowledgeDoc,
     openTaskReport,
     openCreativeReport,
-    openProjectView,
     openTaskInspector,
     setProjectKnowledgeCount,
     reportProjectSubviewSignals,
@@ -3430,22 +3430,41 @@ export function ProjectDispatcherChatView({
                                 <span>查看执行结果</span>
                               </button>
                               {previewUrl && projectId && (
-                                <button
-                                  type="button"
+                                <a
+                                  href={buildGamePreviewHref(projectId)}
                                   data-testid={`outcome-open-preview-${msg.id}`}
-                                  data-navigation-kind="page-jump"
-                                  title="切换至实时预览页试玩"
-                                  onClick={() =>
-                                    openProjectView(projectId, "preview", {
-                                      navigationMode: "drill",
-                                    })
-                                  }
+                                  data-navigation-kind="drawer"
+                                  data-right-dock-preview-link="true"
+                                  title="在右侧栏打开游戏预览"
+                                  onClick={(e) => {
+                                    if (
+                                      e.metaKey ||
+                                      e.ctrlKey ||
+                                      e.shiftKey ||
+                                      e.altKey ||
+                                      e.button !== 0
+                                    ) {
+                                      return;
+                                    }
+                                    e.preventDefault();
+                                    const href = buildGamePreviewHref(projectId);
+                                    if (rightDockActions?.openExternalLink?.(href, "chat")) {
+                                      return;
+                                    }
+                                    if (typeof openRightDockPane === "function") {
+                                      openRightDockPane({
+                                        kind: "game_preview",
+                                        singletonKey: `preview:${projectId}`,
+                                        payload: { projectId },
+                                      });
+                                    }
+                                  }}
                                   className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition"
                                 >
                                   <StudioIcon name="play" size="xs" />
                                   <span>打开试玩预览</span>
                                   <StudioIcon name="arrow-up-right" size="xs" />
-                                </button>
+                                </a>
                               )}
                             </div>
                           </div>

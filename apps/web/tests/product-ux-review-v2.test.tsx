@@ -1129,6 +1129,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     const previewBtn = await screen.findByTestId("outcome-open-preview-msg-outcome-1");
 
     expect(reportBtn).toHaveAttribute("data-navigation-kind", "drawer");
-    expect(previewBtn).toHaveAttribute("data-navigation-kind", "page-jump");
+    expect(previewBtn).toHaveAttribute("data-navigation-kind", "drawer");
+    expect(previewBtn).toHaveAttribute("data-right-dock-preview-link", "true");
   });
 });

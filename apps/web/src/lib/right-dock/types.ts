@@ -24,6 +24,7 @@ import type { MediaLightboxItem } from "../media-viewer";
 export type BuiltinRightDockPaneKind =
   | "browser"
   | "connectors"
+  | "game_preview"
   | "image_viewer"
   | "task_report"
   | "creative_plan"
@@ -45,6 +46,11 @@ export interface BrowserPanePayload {
 
 export interface ConnectorsPanePayload {
   section?: string | null;
+}
+
+export interface GamePreviewPanePayload {
+  projectId?: string | null;
+  mode?: string | null;
 }
 
 export interface ImageViewerPanePayload {

@@ -1455,11 +1455,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
     expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
 
-    // Preview CTA routes to center ProjectPreviewView, NOT right dock
+    // Preview CTA opens game_preview in right dock while keeping center chat visible
     const previewCta = await screen.findByTestId("outcome-open-preview-msg-outcome-1");
     await user.click(previewCta);
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(
+      await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
+    ).toBeInTheDocument();
+    expect(
+      await within(previewDrawer).findByTestId("project-preview-view"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
   });
 
   it("intercepts chat markdown links & bare URLs into a singleton keep-alive browser tab, preserves WS across tab switches, and supports custom registered panes", async () => {
@@ -1915,9 +1921,19 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     await user.click(screen.getByTestId("project-view-tab-preview"));
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(
+      await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
+    ).toBeInTheDocument();
+    expect(
+      await within(previewDrawer).findByTestId("project-preview-view"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("project-capabilities-view")).toBeInTheDocument();
 
+    await user.click(
+      within(previewDrawer).getByRole("button", { name: /^关闭标签页 / }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
     await user.click(screen.getByTestId("project-view-tab-chat"));
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();

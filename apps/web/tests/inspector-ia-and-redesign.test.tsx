@@ -867,20 +867,26 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     ).toHaveTextContent("工作室 UI 精修规范");
     expect(within(globalCapView).queryByTestId("capability-card-star-runner-combat")).toBeNull();
 
-    // Clicking left tree「预览」opens full-canvas project preview studio with strict sandbox iframe + QA screenshots
+    // Clicking left tree「预览」opens right-dock game_preview pane with click-to-start sandbox iframe + QA screenshots
     const refreshedTree = await screen.findByTestId("sidebar-project-tree-star-runner");
     await user.click(within(refreshedTree).getByTestId("project-view-tab-preview"));
-    const previewView = await screen.findByTestId("project-preview-view");
-    const iframe = within(previewView).getByTestId("project-preview-iframe");
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    const previewView = await within(previewDrawer).findByTestId("project-preview-view");
+    expect(screen.getByTestId("project-capabilities-view")).toBeInTheDocument();
+    expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
+    await user.click(within(previewView).getByTestId("preview-start-btn"));
+    const iframe = await within(previewView).findByTestId("project-preview-iframe");
     expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
     const shots = within(previewView).getByTestId("preview-qa-screenshots");
     expect(within(shots).getByText("02-combat-hud.png")).toBeInTheDocument();
 
-    // Switching to another project's preview node updates to native engine studio card cleanly
+    // Switching to another project's preview node updates active keepAlive pane cleanly
     await user.click(screen.getByTestId("sidebar-project-toggle-godot-quest"));
     await user.click(await screen.findByTestId("project-tree-godot-quest-preview"));
     await waitFor(() => {
-      expect(screen.getByTestId("project-preview-view")).toHaveTextContent(/GODOT/i);
+      const panes = screen.getAllByTestId("right-dock-game-preview-pane");
+      const activePane = panes.find((el) => el.closest('[aria-hidden="false"]'));
+      expect(activePane ?? panes[panes.length - 1]).toHaveTextContent(/GODOT/i);
     });
   });
 
@@ -950,12 +956,17 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       "trace-step-item-1",
     ]);
 
-    // 4. Clicking「打开试玩预览」on outcome card navigates main canvas to Project Preview view
+    // 4. Clicking「打开试玩预览」on outcome card opens right-dock game_preview pane (click-to-start)
     await user.click(
       within(outcomeCard).getByTestId("outcome-open-preview-m-outcome-latest"),
     );
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
-    expect(screen.getByTestId("project-preview-iframe")).toBeInTheDocument();
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    const previewPane = await within(previewDrawer).findByTestId("right-dock-game-preview-pane");
+    expect(
+      await within(previewPane).findByTestId("project-preview-view"),
+    ).toBeInTheDocument();
+    await user.click(within(previewPane).getByTestId("preview-start-btn"));
+    expect(await within(previewPane).findByTestId("project-preview-iframe")).toBeInTheDocument();
   });
 
   it("keeps executionDrawerReducer restricted to execution-focused tabs with single-click collapse", () => {

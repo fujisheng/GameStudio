@@ -372,27 +372,35 @@ function MarkdownAnchor({
     );
   }
   const finalHref = resolvedHref || rawHref;
+  const isInternalPreviewLink = /^(?:gamestudio|gs):\/\//i.test(finalHref);
   const linkSurface =
     context.surface === "chat" ||
     context.surface === "report" ||
     context.surface === "wiki"
       ? context.surface
       : undefined;
-  const shouldOpenInRightBrowser =
+  const shouldOpenInRightDock =
     Boolean(linkSurface) &&
     Boolean(rightDockActions?.canHandleExternalLink?.(finalHref, linkSurface));
   return (
     <a
       href={finalHref}
       title={title}
-      target="_blank"
-      rel="noopener noreferrer"
+      target={isInternalPreviewLink ? undefined : "_blank"}
+      rel={isInternalPreviewLink ? undefined : "noopener noreferrer"}
       data-chat-browser-link={
-        context.surface === "chat" && shouldOpenInRightBrowser ? "true" : undefined
+        !isInternalPreviewLink && context.surface === "chat" && shouldOpenInRightDock
+          ? "true"
+          : undefined
       }
-      data-right-dock-browser-link={shouldOpenInRightBrowser ? "true" : undefined}
+      data-right-dock-browser-link={
+        !isInternalPreviewLink && shouldOpenInRightDock ? "true" : undefined
+      }
+      data-right-dock-preview-link={
+        isInternalPreviewLink && shouldOpenInRightDock ? "true" : undefined
+      }
       onClick={
-        shouldOpenInRightBrowser
+        shouldOpenInRightDock
           ? (e) => {
               if (
                 e.metaKey ||

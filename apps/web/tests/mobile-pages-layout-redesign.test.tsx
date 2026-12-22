@@ -736,10 +736,10 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
       />,
     );
     const previewRoot = screen.getByTestId("project-preview-view");
-    const previewH1 = within(previewRoot).getByRole("heading", { level: 1 });
-    const previewHeaderGroup = previewH1.closest(".gs-wiki-header")?.firstElementChild as HTMLElement | null;
-    expect(previewHeaderGroup?.className).toContain("hidden");
-    expect(previewHeaderGroup?.className).toContain("lg:flex");
+    expect(previewRoot.querySelector(".gs-wiki-header")).toBeNull();
+    expect(within(previewRoot).queryByRole("heading", { level: 1 })).toBeNull();
+    const toolbar = within(previewRoot).getByTestId("preview-toolbar");
+    expect(toolbar).toBeInTheDocument();
     unmount();
 
     // QuickTriageView empty state hides redundant header card on mobile

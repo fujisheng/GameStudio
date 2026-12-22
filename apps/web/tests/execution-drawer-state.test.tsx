@@ -556,10 +556,19 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     await user.click(screen.getByTestId("mobile-open-inspector-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Preview CTA on outcome card navigates to full-canvas project preview view
-    await user.click(screen.getByRole("button", { name: /打开试玩预览/ }));
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
-    expect(screen.getByTestId("project-preview-iframe")).toBeInTheDocument();
+    // Preview CTA on outcome card opens game_preview in right dock without replacing center chat
+    const previewLink = screen.getByRole("link", { name: /打开试玩预览/ });
+    expect(previewLink).toHaveAttribute("data-right-dock-preview-link", "true");
+    await user.click(previewLink);
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(
+      await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
+    ).toBeInTheDocument();
+    expect(
+      await within(previewDrawer).findByTestId("project-preview-view"),
+    ).toBeInTheDocument();
+    await user.click(within(previewDrawer).getByTestId("preview-start-btn"));
+    expect(await within(previewDrawer).findByTestId("project-preview-iframe")).toBeInTheDocument();
   });
 
   it("unifies open channel: switches content across triggers while open and stays open when clicking the same item again", async () => {

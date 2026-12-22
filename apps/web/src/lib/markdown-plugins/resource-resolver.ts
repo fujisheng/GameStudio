@@ -51,7 +51,13 @@ export function isSafeUrl(rawUrl: string | undefined | null): boolean {
   const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(normalizedForScheme);
   if (schemeMatch) {
     const scheme = schemeMatch[1]!.toLowerCase();
-    return scheme === "http" || scheme === "https" || scheme === "mailto";
+    return (
+      scheme === "http" ||
+      scheme === "https" ||
+      scheme === "mailto" ||
+      scheme === "gamestudio" ||
+      scheme === "gs"
+    );
   }
   return true;
 }
@@ -104,7 +110,7 @@ export function resolveMarkdownResourceUrl(
     return trimmed;
   }
   if (
-    /^(https?:|mailto:|data:|blob:)/i.test(trimmed) ||
+    /^(https?:|mailto:|data:|blob:|gamestudio:|gs:)/i.test(trimmed) ||
     trimmed.startsWith("//")
   ) {
     return trimmed;

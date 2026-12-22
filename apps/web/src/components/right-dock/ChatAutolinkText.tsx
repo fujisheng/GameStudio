@@ -1,16 +1,19 @@
 import { Fragment } from "react";
 import { useOptionalRightDockActions } from "../../lib/right-dock/context";
 
-const BARE_URL_RE = /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?"'\]])/g;
+const BARE_URL_RE = /((?:https?|gamestudio|gs):\/\/[^\s<>()]+[^\s<>().,;:!?"'\]])/gi;
+const LINK_SCHEME_TEST_RE = /(?:https?|gamestudio|gs):\/\//i;
+const LINK_SCHEME_PREFIX_RE = /^(?:https?|gamestudio|gs):\/\//i;
+const PREVIEW_SCHEME_PREFIX_RE = /^(?:gamestudio|gs):\/\//i;
 
 /**
- * Renders plain chat message text with bare `http(s)://` URLs turned into
- * clickable links that open in the built-in right-dock browser pane when
- * running inside the Studio right-dock context.
+ * Renders plain chat message text with bare `http(s)://`, `gamestudio://`, and
+ * `gs://` URLs turned into clickable links that open in the corresponding
+ * right-dock viewer pane when running inside the Studio right-dock context.
  */
 export function ChatAutolinkText({ text }: { text: string }) {
   const rightDockActions = useOptionalRightDockActions();
-  if (!text || !/https?:\/\//i.test(text)) {
+  if (!text || !LINK_SCHEME_TEST_RE.test(text)) {
     return <>{text}</>;
   }
 
@@ -18,7 +21,8 @@ export function ChatAutolinkText({ text }: { text: string }) {
   return (
     <>
       {parts.map((part, idx) => {
-        if (/^https?:\/\//i.test(part)) {
+        if (LINK_SCHEME_PREFIX_RE.test(part)) {
+          const isInternalPreview = PREVIEW_SCHEME_PREFIX_RE.test(part);
           const canHandle = Boolean(
             rightDockActions?.canHandleExternalLink?.(part, "chat"),
           );
@@ -26,9 +30,14 @@ export function ChatAutolinkText({ text }: { text: string }) {
             <a
               key={`${idx}:${part}`}
               href={part}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-chat-browser-link={canHandle ? "true" : undefined}
+              target={isInternalPreview ? undefined : "_blank"}
+              rel={isInternalPreview ? undefined : "noopener noreferrer"}
+              data-chat-browser-link={
+                !isInternalPreview && canHandle ? "true" : undefined
+              }
+              data-right-dock-preview-link={
+                isInternalPreview && canHandle ? "true" : undefined
+              }
               onClick={
                 canHandle
                   ? (e) => {

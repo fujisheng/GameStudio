@@ -12,6 +12,7 @@ import {
   type CreativePlanPanePayload,
   type DagTaskPanePayload,
   type FileDiffPanePayload,
+  type GamePreviewPanePayload,
   type GlobalQueuePanePayload,
   type ImageViewerPanePayload,
   type PluginDockPanePayload,
@@ -26,6 +27,7 @@ import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
 import { CreativePlanRightDockPane } from "./CreativePlanRightDockPane";
 import { DagTaskRightDockPane } from "./DagTaskRightDockPane";
 import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
+import { GamePreviewRightDockPane } from "./GamePreviewRightDockPane";
 import { GlobalQueueRightDockPane } from "./GlobalQueueRightDockPane";
 import { ImageViewerPane } from "./ImageViewerPane";
 import { PluginRightDockPane } from "./PluginRightDockPane";
@@ -62,6 +64,19 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ariaLabel: "连接器状态",
     resolveSingletonKey: () => "connectors",
     render: () => <ConnectorsRightDockPane />,
+  });
+
+  registerRightDockPane<GamePreviewPanePayload>({
+    kind: "game_preview",
+    defaultTitle: "游戏预览",
+    icon: "gamepad",
+    ariaLabel: "游戏预览",
+    keepAlive: true,
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.projectId?.trim() ? `preview:${p.projectId.trim()}` : "preview:current",
+    resolveTitle: (tab) => tab.title?.trim() || "游戏预览",
+    render: (ctx) => <GamePreviewRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<ImageViewerPanePayload>({

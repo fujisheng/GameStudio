@@ -6,6 +6,7 @@ export type {
   CreativePlanPanePayload,
   DagTaskPanePayload,
   FileDiffPanePayload,
+  GamePreviewPanePayload,
   GlobalQueuePanePayload,
   ImageViewerPanePayload,
   OpenRightDockPaneInput,
