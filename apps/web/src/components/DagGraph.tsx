@@ -34,6 +34,188 @@ function statusStrokeColor(status: TaskStatus): string {
   }
 }
 
+export interface GenericDagNode {
+  id: string;
+  title: string;
+  subtitle?: string;
+  status: string;
+  progressPct?: number;
+}
+
+export interface GenericDagEdge {
+  fromId: string;
+  toId: string;
+}
+
+export function GenericDagGraph({
+  nodes,
+  edges,
+  selectedId,
+  onSelect,
+}: {
+  nodes: GenericDagNode[];
+  edges: GenericDagEdge[];
+  selectedId?: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const layout = useMemo(() => {
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const upstreamMap = new Map<string, string[]>();
+    for (const n of nodes) upstreamMap.set(n.id, []);
+    for (const e of edges) {
+      if (nodeMap.has(e.fromId) && nodeMap.has(e.toId)) {
+        upstreamMap.get(e.toId)!.push(e.fromId);
+      }
+    }
+    const memo = new Map<string, number>();
+    const visiting = new Set<string>();
+    const getLayer = (id: string): number => {
+      if (memo.has(id)) return memo.get(id)!;
+      if (visiting.has(id)) return 0;
+      visiting.add(id);
+      let maxUp = -1;
+      for (const up of upstreamMap.get(id) ?? []) {
+        maxUp = Math.max(maxUp, getLayer(up));
+      }
+      visiting.delete(id);
+      const layer = maxUp + 1;
+      memo.set(id, layer);
+      return layer;
+    };
+    const byLayer = new Map<number, GenericDagNode[]>();
+    for (const n of nodes) {
+      const layer = getLayer(n.id);
+      const list = byLayer.get(layer) ?? [];
+      list.push(n);
+      byLayer.set(layer, list);
+    }
+    const sorted = Array.from(byLayer.keys()).sort((a, b) => a - b);
+    const positions = new Map<string, { x: number; y: number; node: GenericDagNode }>();
+    let maxRows = 1;
+    for (const layer of sorted) {
+      const col = byLayer.get(layer) ?? [];
+      maxRows = Math.max(maxRows, col.length);
+      col.forEach((node, idx) => {
+        positions.set(node.id, {
+          x: PAD + layer * (NODE_W + COL_GAP),
+          y: PAD + idx * (NODE_H + ROW_GAP),
+          node,
+        });
+      });
+    }
+    const colCount = Math.max(1, sorted.length);
+    return {
+      positions,
+      width: PAD * 2 + colCount * NODE_W + Math.max(0, colCount - 1) * COL_GAP,
+      height: PAD * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP,
+    };
+  }, [nodes, edges]);
+
+  if (nodes.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-8 text-center text-xs gs-text-muted">
+        暂无依赖图节点。
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2">
+      <svg
+        width={layout.width}
+        height={layout.height}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+      >
+        {edges.map((e) => {
+          const from = layout.positions.get(e.fromId);
+          const to = layout.positions.get(e.toId);
+          if (!from || !to) return null;
+          const x1 = from.x + NODE_W;
+          const y1 = from.y + NODE_H / 2;
+          const x2 = to.x;
+          const y2 = to.y + NODE_H / 2;
+          const mx = (x1 + x2) / 2;
+          return (
+            <path
+              key={`${e.fromId}->${e.toId}`}
+              d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+              fill="none"
+              stroke="var(--gs-border-strong)"
+              strokeWidth={1.5}
+            />
+          );
+        })}
+        {Array.from(layout.positions.values()).map(({ x, y, node }) => {
+          const isSelected = selectedId === node.id;
+          const stroke =
+            node.status === "done"
+              ? "var(--gs-success)"
+              : node.status === "blocked" || node.status === "needs_you"
+                ? "var(--gs-warning)"
+                : isSelected
+                  ? "var(--gs-accent)"
+                  : "var(--gs-border-strong)";
+          return (
+            <g
+              key={node.id}
+              onClick={() => onSelect(node.id)}
+              style={{ cursor: "pointer" }}
+            >
+              <rect
+                x={x}
+                y={y}
+                width={NODE_W}
+                height={NODE_H}
+                rx={12}
+                fill="var(--gs-surface-subtle)"
+                stroke={stroke}
+                strokeWidth={isSelected ? 2 : 1.2}
+              />
+              <text
+                x={x + 12}
+                y={y + 22}
+                fill="var(--gs-text-muted)"
+                fontSize={10}
+              >
+                {node.subtitle || node.status}
+              </text>
+              <text
+                x={x + 12}
+                y={y + 44}
+                fill="var(--gs-text)"
+                fontSize={12}
+                fontWeight={600}
+              >
+                {node.title.length > 18 ? `${node.title.slice(0, 17)}…` : node.title}
+              </text>
+              {typeof node.progressPct === "number" && (
+                <>
+                  <rect
+                    x={x + 12}
+                    y={y + 56}
+                    width={NODE_W - 24}
+                    height={4}
+                    rx={2}
+                    fill="var(--gs-border)"
+                  />
+                  <rect
+                    x={x + 12}
+                    y={y + 56}
+                    width={Math.round(((NODE_W - 24) * Math.min(100, node.progressPct)) / 100)}
+                    height={4}
+                    rx={2}
+                    fill={stroke}
+                  />
+                </>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export function DagGraph({
   tasks,
   dependencies,

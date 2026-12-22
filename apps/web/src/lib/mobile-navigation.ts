@@ -67,6 +67,7 @@ const PROJECT_VIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
+  team: "团队",
 };
 
 const GLOBAL_TAB_LABELS: Partial<Record<StudioTab, string>> = {
@@ -76,6 +77,7 @@ const GLOBAL_TAB_LABELS: Partial<Record<StudioTab, string>> = {
   triage: "待我拍板",
   inbox: "待我拍板",
   capabilities: "通用能力库",
+  member_templates: "成员模板",
 };
 
 export function isMobileLandingContext(): boolean {

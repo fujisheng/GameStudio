@@ -32,6 +32,7 @@ export type BuiltinRightDockPaneKind =
   | "file_diff"
   | "capability_run"
   | "dag_task"
+  | "work_item"
   | "global_queue"
   | "project_overview"
   | "plugin";
@@ -96,6 +97,11 @@ export interface CapabilityRunPanePayload {
 
 export interface DagTaskPanePayload {
   taskId: string;
+}
+
+export interface WorkItemPanePayload {
+  projectId: string;
+  itemId: string;
 }
 
 export interface GlobalQueuePanePayload {

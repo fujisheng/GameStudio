@@ -262,6 +262,7 @@ export type StudioTab =
   | "board"
   | "chats"
   | "capabilities"
+  | "member_templates"
   | "workflows"
   | "users"
   | "nodes";
@@ -272,7 +273,8 @@ export type ProjectViewMode =
   | "reports"
   | "knowledge"
   | "skills"
-  | "preview";
+  | "preview"
+  | "team";
 export type StudioTheme = "light" | "dark";
 export type SendShortcutMode = "enter" | "mod_enter";
 export type GovernanceSection = "runners" | "projects" | "skills" | "roles";
@@ -384,6 +386,17 @@ interface StudioContextValue {
   setUser: (user: User | null) => void;
   can: (permission: UserPermission, projectId?: string) => boolean;
   producerMemberId: string | null;
+  currentMemberId: string | null;
+  orgFeatureFlags: {
+    org_member_templates_v1: boolean;
+    org_work_items_board_v1: boolean;
+    org_gantt_view_v1: boolean;
+  };
+  workItemsVersionByProject: Record<string, number>;
+  orgMembersVersionByProject: Record<string, number>;
+  orgInboxVersion: number;
+  bumpWorkItemsVersion: (projectId: string) => void;
+  refreshOrgFeatureFlags: () => Promise<void>;
   wsStatus: WsConnectionStatus;
   theme: StudioTheme;
   toggleTheme: () => void;
@@ -784,6 +797,35 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [authStatus, setAuthStatusState] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<User | null>(null);
   const [producerMemberId, setProducerMemberId] = useState<string | null>(null);
+  const [currentMemberId, setCurrentMemberId] = useState<string | null>(null);
+  const [orgFeatureFlags, setOrgFeatureFlags] = useState({
+    org_member_templates_v1: true,
+    org_work_items_board_v1: true,
+    org_gantt_view_v1: true,
+  });
+  const [workItemsVersionByProject, setWorkItemsVersionByProject] = useState<
+    Record<string, number>
+  >({});
+  const [orgMembersVersionByProject, setOrgMembersVersionByProject] = useState<
+    Record<string, number>
+  >({});
+  const [orgInboxVersion, setOrgInboxVersion] = useState(0);
+  const bumpWorkItemsVersion = useCallback((projectId: string) => {
+    setWorkItemsVersionByProject((prev) => ({
+      ...prev,
+      [projectId]: (prev[projectId] ?? 0) + 1,
+    }));
+  }, []);
+  const refreshOrgFeatureFlags = useCallback(async () => {
+    try {
+      const res = await api.getOrgFeatureFlags();
+      if (res?.featureFlags) {
+        setOrgFeatureFlags(res.featureFlags);
+      }
+    } catch {
+      // Keep current flags on transient network error
+    }
+  }, []);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("disconnected");
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [desktopServerStatusNotice, setDesktopServerStatusNotice] = useState<string | null>(
@@ -4154,6 +4196,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           scheduleRefreshDispatch();
           break;
         }
+        case "work_item.updated": {
+          bumpWorkItemsVersion(ev.projectId);
+          setGlobalBoardVersion((v) => v + 1);
+          break;
+        }
+        case "org.member.updated": {
+          setOrgMembersVersionByProject((prev) => ({
+            ...prev,
+            [ev.projectId]: (prev[ev.projectId] ?? 0) + 1,
+          }));
+          break;
+        }
+        case "org.inbox.updated": {
+          setOrgInboxVersion((v) => v + 1);
+          break;
+        }
         case "studio_dispatch.updated": {
           bumpGlobalDispatchVersion();
           const affected = ev.affectedProjectIds ?? [];
@@ -4460,10 +4518,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             producerMemberIdRef.current = meRes.producerMemberId;
             setUser(meRes.user);
             setProducerMemberId(meRes.producerMemberId);
+            setCurrentMemberId(meRes.memberId ?? meRes.producerMemberId);
             setConnectionChannel(getActiveConnectionChannel());
             setAuthStatus("authenticated");
             wsClientRef.current?.connect();
             await refreshAll(meRes.user).catch(() => undefined);
+            void refreshOrgFeatureFlags();
             await refreshLanDiscoveryStatus().catch(() => undefined);
           })
           .catch(() => undefined);
@@ -4598,7 +4658,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      let meRes: { user: User; producerMemberId: string };
+      let meRes: { user: User; producerMemberId: string; memberId?: string };
       try {
         meRes = await api.me();
       } catch (firstErr) {
@@ -4712,6 +4772,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       producerMemberIdRef.current = meRes.producerMemberId;
       setUser(meRes.user);
       setProducerMemberId(meRes.producerMemberId);
+      setCurrentMemberId(meRes.memberId ?? meRes.producerMemberId);
       const cached = readWorkspaceSnapshot();
       if (cached && cached.user.id === meRes.user.id) {
         hydrateFromSnapshot(cached);
@@ -4720,6 +4781,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setAuthStatus("authenticated");
       wsClientRef.current?.connect();
       await refreshAll(meRes.user).catch(() => undefined);
+      void refreshOrgFeatureFlags();
       if (active && syncStatusRef.current === "error") {
         scheduleSyncAutoRetry();
       }
@@ -4755,6 +4817,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       let res: {
         user: User;
         producerMemberId: string;
+        memberId?: string;
         sessionToken?: string;
       };
       try {
@@ -4787,10 +4850,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       userRef.current = res.user;
       setUser(res.user);
       setProducerMemberId(res.producerMemberId);
+      setCurrentMemberId(res.memberId ?? res.producerMemberId);
       setConnectionChannel(getActiveConnectionChannel());
       setAuthStatus("authenticated");
       wsClientRef.current?.connect();
       await refreshAll(res.user);
+      void refreshOrgFeatureFlags();
       await refreshLanDiscoveryStatus().catch(() => undefined);
     },
     [refreshAll, refreshLanDiscoveryStatus, setAuthStatus, wakeDesktopLocalServerDetailed],
@@ -5971,6 +6036,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setUser,
       can,
       producerMemberId,
+      currentMemberId,
+      orgFeatureFlags,
+      workItemsVersionByProject,
+      orgMembersVersionByProject,
+      orgInboxVersion,
+      bumpWorkItemsVersion,
+      refreshOrgFeatureFlags,
       wsStatus,
       theme,
       toggleTheme,
@@ -6219,6 +6291,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       user,
       can,
       producerMemberId,
+      currentMemberId,
+      orgFeatureFlags,
+      workItemsVersionByProject,
+      orgMembersVersionByProject,
+      orgInboxVersion,
+      bumpWorkItemsVersion,
+      refreshOrgFeatureFlags,
       wsStatus,
       theme,
       toggleTheme,

@@ -17,6 +17,7 @@ import {
 } from "../lib/status-signals";
 import { getTaskReportTypeSpec } from "../lib/task-report-presentation";
 import { useStudio } from "../lib/store";
+import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
   getCachedGlobalBoard,
   setCachedGlobalBoard,
@@ -63,13 +64,17 @@ export function StudioGlobalBoardView() {
     markCompletedJobSeen,
   } = useStudio();
 
+  const rightDockActions = useOptionalRightDockActions();
   const [mode, setMode] = useState<BoardViewMode>("by_project");
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<BoardStatusFilter>("all");
+  const [memberFilter, setMemberFilter] = useState<
+    "all" | "mine" | "unclaimed" | "human" | "bot"
+  >("all");
   const [mobileKanbanLane, setMobileKanbanLane] =
     useState<MobileKanbanLaneFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const boardCacheKey = `${projectFilter}:${statusFilter}:${searchQuery.trim()}`;
+  const boardCacheKey = `${projectFilter}:${statusFilter}:${memberFilter}:${searchQuery.trim()}`;
   const [board, setBoard] = useState<StudioGlobalBoardResponse | null>(() =>
     getCachedGlobalBoard("all:all:"),
   );
@@ -88,6 +93,7 @@ export function StudioGlobalBoardView() {
         const res = await api.getGlobalDispatchBoard({
           ...(projectFilter !== "all" ? { projectId: projectFilter } : {}),
           status: statusFilter,
+          ...(memberFilter !== "all" ? { memberFilter } : {}),
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
         setCachedGlobalBoard(boardCacheKey, res);
@@ -100,7 +106,7 @@ export function StudioGlobalBoardView() {
         setRefreshing(false);
       }
     },
-    [boardCacheKey, projectFilter, statusFilter, searchQuery, board],
+    [boardCacheKey, projectFilter, statusFilter, memberFilter, searchQuery, board],
   );
 
   useEffect(() => {
@@ -115,6 +121,7 @@ export function StudioGlobalBoardView() {
         const res = await api.getGlobalDispatchBoard({
           ...(projectFilter !== "all" ? { projectId: projectFilter } : {}),
           status: statusFilter,
+          ...(memberFilter !== "all" ? { memberFilter } : {}),
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
         if (!cancelled) {
@@ -136,7 +143,7 @@ export function StudioGlobalBoardView() {
     return () => {
       cancelled = true;
     };
-  }, [boardCacheKey, projectFilter, statusFilter, searchQuery, globalBoardVersion]);
+  }, [boardCacheKey, projectFilter, statusFilter, memberFilter, searchQuery, globalBoardVersion]);
 
   const pulses = board?.projects ?? [];
   const tasks = board?.tasks ?? [];
@@ -194,6 +201,13 @@ export function StudioGlobalBoardView() {
   }, [reports]);
 
   const inspectTask = (task: StudioGlobalBoardTaskItem) => {
+    if (task.entryKind === "work_item" && task.workItemId && rightDockActions) {
+      rightDockActions.openRightDockPane({
+        kind: "work_item",
+        payload: { projectId: task.projectId, itemId: task.workItemId },
+      });
+      return;
+    }
     markCompletedJobSeen?.(task.projectId, task);
     markProjectOutcomeSeen?.(task.projectId);
     openExecutionDrawer(
@@ -355,6 +369,27 @@ export function StudioGlobalBoardView() {
                 { value: "active", label: "进行中" },
                 { value: "attention", label: "待处理 / 异常" },
                 { value: "done", label: "已完成" },
+              ]}
+            />
+          </div>
+
+          <div className="hidden md:block">
+            <StudioSelect
+              ariaLabel="按成员筛选"
+              testId="global-board-member-filter"
+              size="sm"
+              value={memberFilter}
+              onChange={(next) =>
+                setMemberFilter(
+                  next as "all" | "mine" | "unclaimed" | "human" | "bot",
+                )
+              }
+              options={[
+                { value: "all", label: "全部成员" },
+                { value: "mine", label: "与我相关" },
+                { value: "unclaimed", label: "未认领" },
+                { value: "human", label: "人类成员" },
+                { value: "bot", label: "Bot 成员" },
               ]}
             />
           </div>
@@ -586,6 +621,17 @@ export function StudioGlobalBoardView() {
                                     </span>
                                     <span>·</span>
                                     <span className="shrink-0">{statusLabel}</span>
+                                    {(task.assigneeDisplayName || task.ownerDisplayName) && (
+                                      <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0 text-[10px]">
+                                        {task.assigneeDisplayName || task.ownerDisplayName}
+                                      </span>
+                                    )}
+                                    {task.dueAt && (
+                                      <span className="shrink-0 tabular-nums text-[10px]">
+                                        截止 {new Date(task.dueAt).getMonth() + 1}/
+                                        {new Date(task.dueAt).getDate()}
+                                      </span>
+                                    )}
                                     {task.reportSummary && (
                                       <span className="min-w-0 max-w-full truncate text-[var(--gs-text-secondary)]">
                                         · {task.reportSummary}

@@ -1,0 +1,125 @@
+import type { WorkItem, WorkItemStatus } from "@gamestudio/protocol";
+import { StudioSelect } from "../ui/StudioSelect";
+import { MemberMicroBadge } from "./WorkItemCard";
+
+interface ProjectBoardListViewProps {
+  items: WorkItem[];
+  onOpen: (itemId: string) => void;
+  onClaim: (item: WorkItem) => void;
+  onStatusChange: (item: WorkItem, nextStatus: WorkItemStatus) => void;
+}
+
+const STATUS_OPTIONS = [
+  { value: "planned", label: "待办" },
+  { value: "in_progress", label: "进行中" },
+  { value: "waiting", label: "等待外部" },
+  { value: "needs_you", label: "待拍板" },
+  { value: "blocked", label: "受阻" },
+  { value: "done", label: "已完成" },
+  { value: "canceled", label: "已取消" },
+];
+
+function fmtDate(ts: number | null): string {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function ProjectBoardListView({
+  items,
+  onOpen,
+  onClaim,
+  onStatusChange,
+}: ProjectBoardListViewProps) {
+  if (items.length === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-10 text-center text-xs text-[var(--gs-text-muted)]">
+        当前筛选条件下暂无任务。
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="overflow-x-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+      data-testid="board-list-view"
+    >
+      <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+        <thead>
+          <tr className="border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-medium text-[var(--gs-text-muted)]">
+            <th className="px-3 py-2.5 w-16">编号</th>
+            <th className="px-3 py-2.5">标题</th>
+            <th className="px-3 py-2.5 w-28">状态</th>
+            <th className="px-3 py-2.5 w-16">优先级</th>
+            <th className="px-3 py-2.5 w-32">执行人</th>
+            <th className="px-3 py-2.5 w-28">截止日期</th>
+            <th className="px-3 py-2.5 w-24 text-right">进度</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[var(--gs-border)]">
+          {items.map((item) => {
+            const overdue = Boolean(item.healthFlags?.includes("overdue"));
+            return (
+              <tr
+                key={item.id}
+                className="hover:bg-[var(--gs-surface-subtle)] transition-colors"
+              >
+                <td className="px-3 py-2 font-mono text-[var(--gs-text-muted)] tabular-nums">
+                  #{item.number}
+                </td>
+                <td className="px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpen(item.id)}
+                    className="font-medium text-[var(--gs-text)] hover:text-[var(--gs-accent)] text-left"
+                  >
+                    {item.title}
+                  </button>
+                  {item.phaseName && (
+                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                      {item.phaseName}
+                    </span>
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  <StudioSelect
+                    value={item.status}
+                    onChange={(v) => onStatusChange(item, v as WorkItemStatus)}
+                    options={STATUS_OPTIONS}
+                    size="sm"
+                  />
+                </td>
+                <td className="px-3 py-2 uppercase text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                  {item.priority}
+                </td>
+                <td className="px-3 py-2">
+                  {item.assignee ? (
+                    <MemberMicroBadge member={item.assignee} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onClaim(item)}
+                      className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+                    >
+                      认领
+                    </button>
+                  )}
+                </td>
+                <td
+                  className={`px-3 py-2 tabular-nums ${
+                    overdue ? "font-medium text-[var(--gs-danger)]" : "text-[var(--gs-text-secondary)]"
+                  }`}
+                >
+                  {fmtDate(item.dueAt)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-[var(--gs-text-secondary)]">
+                  {item.progressPct}%
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

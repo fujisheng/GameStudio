@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { WorkItem } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { api, type ProjectDispatchThread } from "../lib/api";
 import { useStudio } from "../lib/store";
+import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
   DecisionCardReplyControls,
   type DecisionReplySubmission,
@@ -23,11 +25,39 @@ export function QuickTriageView() {
   const {
     dispatchOverview,
     inbox,
+    orgInboxVersion,
+    bumpWorkItemsVersion,
     openProjectChat,
     setActiveTab,
     markDecisionResolved,
     refreshRuntimeAndDispatch,
   } = useStudio();
+  const rightDockActions = useOptionalRightDockActions();
+  const [orgTab, setOrgTab] = useState<"all" | "needs_you" | "assigned" | "unclaimed">("all");
+  const [personalInbox, setPersonalInbox] = useState<{
+    needsYouItems: WorkItem[];
+    assignedToMeItems: WorkItem[];
+    unclaimedItems: WorkItem[];
+  }>({ needsYouItems: [], assignedToMeItems: [], unclaimedItems: [] });
+  const loadPersonalInbox = useCallback(async () => {
+    try {
+      const res = await api.getPersonalOrgInbox();
+      setPersonalInbox({
+        needsYouItems: res.needsYouItems,
+        assignedToMeItems: res.assignedToMeItems,
+        unclaimedItems: res.unclaimedItems,
+      });
+    } catch {
+      // Keep quiet on mount failure
+    }
+  }, []);
+  useEffect(() => {
+    void loadPersonalInbox();
+  }, [loadPersonalInbox, orgInboxVersion]);
+  const personalCount =
+    personalInbox.needsYouItems.length +
+    personalInbox.assignedToMeItems.length +
+    personalInbox.unclaimedItems.length;
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
@@ -164,6 +194,162 @@ export function QuickTriageView() {
         <div className="gs-callout gs-callout-danger rounded-xl px-4 py-2.5 text-xs">
           {error}
         </div>
+      )}
+
+      {personalCount > 0 && (
+        <section
+          className="space-y-3"
+          data-testid="triage-personal-org-inbox"
+        >
+          <div className="inline-flex rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-xs">
+            {(
+              [
+                ["all", "全部"],
+                ["needs_you", `待我答复 (${personalInbox.needsYouItems.length})`],
+                ["assigned", `分配给我 (${personalInbox.assignedToMeItems.length})`],
+                ["unclaimed", `未认领 (${personalInbox.unclaimedItems.length})`],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setOrgTab(id)}
+                className={`rounded-md px-2.5 py-1 font-medium ${
+                  orgTab === id
+                    ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
+                    : "text-[var(--gs-text-muted)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {(orgTab === "all" || orgTab === "needs_you") &&
+            personalInbox.needsYouItems.map((item) => (
+              <div
+                key={`wi-ny-${item.id}`}
+                className="rounded-xl border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] p-3.5 space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      rightDockActions?.openRightDockPane({
+                        kind: "work_item",
+                        payload: { projectId: item.projectId, itemId: item.id },
+                      })
+                    }
+                    className="font-semibold text-[var(--gs-text)] hover:underline text-left"
+                  >
+                    #{item.number} {item.title}
+                  </button>
+                  <span className="text-[10px] text-[var(--gs-warning)] font-medium">
+                    待我答复
+                  </span>
+                </div>
+                {item.needsYouPayload?.question && (
+                  <p className="text-[var(--gs-text-secondary)]">
+                    {item.needsYouPayload.question}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(item.needsYouPayload?.options ?? []).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        void api
+                          .answerWorkItemDecision(item.projectId, item.id, {
+                            choice: opt.label,
+                          })
+                          .then(() => {
+                            bumpWorkItemsVersion(item.projectId);
+                            return loadPersonalInbox();
+                          })
+                      }
+                      className="rounded-lg border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+
+          {(orgTab === "all" || orgTab === "assigned") &&
+            personalInbox.assignedToMeItems.map((item) => (
+              <div
+                key={`wi-as-${item.id}`}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    rightDockActions?.openRightDockPane({
+                      kind: "work_item",
+                      payload: { projectId: item.projectId, itemId: item.id },
+                    })
+                  }
+                  className="truncate font-medium text-[var(--gs-text)] hover:underline"
+                >
+                  #{item.number} {item.title}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void api
+                      .transitionWorkItem(item.projectId, item.id, {
+                        expectedVersion: item.version,
+                        toStatus: "done",
+                      })
+                      .then(() => {
+                        bumpWorkItemsVersion(item.projectId);
+                        return loadPersonalInbox();
+                      })
+                  }
+                  className="shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px]"
+                >
+                  标记完成
+                </button>
+              </div>
+            ))}
+
+          {(orgTab === "all" || orgTab === "unclaimed") &&
+            personalInbox.unclaimedItems.slice(0, 8).map((item) => (
+              <div
+                key={`wi-uc-${item.id}`}
+                className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3.5 py-2 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    rightDockActions?.openRightDockPane({
+                      kind: "work_item",
+                      payload: { projectId: item.projectId, itemId: item.id },
+                    })
+                  }
+                  className="truncate text-[var(--gs-text)] hover:underline"
+                >
+                  #{item.number} {item.title}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void api
+                      .claimWorkItem(item.projectId, item.id, item.version)
+                      .then(() => {
+                        bumpWorkItemsVersion(item.projectId);
+                        return loadPersonalInbox();
+                      })
+                  }
+                  className="shrink-0 rounded-lg border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] font-medium"
+                >
+                  认领
+                </button>
+              </div>
+            ))}
+        </section>
       )}
 
       {pendingDecisions.length > 0 && (

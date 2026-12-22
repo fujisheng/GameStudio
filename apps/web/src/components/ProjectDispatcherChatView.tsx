@@ -166,9 +166,18 @@ const ProjectWorkerLiveSessionView = lazyWithRetry(() =>
     default: m.ProjectWorkerLiveSessionView,
   })),
 );
+import {
+  type ProjectOrgMember,
+  type WorkItem,
+} from "@gamestudio/protocol";
 const ProjectTaskKanbanBoard = lazyWithRetry(() =>
   import("./ProjectTaskKanbanBoard").then((m) => ({
     default: m.ProjectTaskKanbanBoard,
+  })),
+);
+const ProjectTeamPanel = lazyWithRetry(() =>
+  import("./team/ProjectTeamPanel").then((m) => ({
+    default: m.ProjectTeamPanel,
   })),
 );
 
@@ -237,6 +246,10 @@ export function ProjectDispatcherChatView({
     projects,
     skills,
     studioSettings,
+    currentMemberId,
+    orgFeatureFlags,
+    workItemsVersionByProject,
+    orgMembersVersionByProject,
     sendShortcut,
     dispatchVersionByProject,
     dagByProject,
@@ -283,7 +296,30 @@ export function ProjectDispatcherChatView({
       : projects[0] ?? null;
 
   const [state, setState] = useState<ProjectDispatchState | null>(null);
+  const [workItems, setWorkItems] = useState<WorkItem[]>([]);
+  const [projectMembers, setProjectMembers] = useState<ProjectOrgMember[]>([]);
   const [loading, setLoading] = useState(false);
+  const loadOrgBoardData = useCallback(async () => {
+    const pid = activeProject?.id;
+    if (!pid) return;
+    try {
+      const [wiRes, memRes] = await Promise.all([
+        api.listWorkItems(pid),
+        api.listProjectOrgMembers(pid),
+      ]);
+      setWorkItems(wiRes.items ?? []);
+      setProjectMembers(memRes.members ?? []);
+    } catch {
+      // keep existing state on transient error
+    }
+  }, [activeProject?.id]);
+  useEffect(() => {
+    void loadOrgBoardData();
+  }, [
+    loadOrgBoardData,
+    activeProject?.id ? workItemsVersionByProject[activeProject.id] : 0,
+    activeProject?.id ? orgMembersVersionByProject[activeProject.id] : 0,
+  ]);
   const [error, setError] = useState<string | null>(null);
   const [draftByProject, setDraftByProject] = useState<Record<string, string>>(
     {},
@@ -2581,9 +2617,21 @@ export function ProjectDispatcherChatView({
         >
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
             <ProjectTaskKanbanBoard
+            projectId={activeProject.id}
             projectName={activeProject.name}
             jobs={jobs}
             dagTasks={dagTasks}
+            workItems={workItems}
+            projectMembers={projectMembers}
+            currentMemberId={currentMemberId}
+            orgFeatureFlags={orgFeatureFlags}
+            onRefreshWorkItems={loadOrgBoardData}
+            onOpenWorkItem={(itemId) => {
+              rightDockActions?.openRightDockPane({
+                kind: "work_item",
+                payload: { projectId: activeProject.id, itemId },
+              });
+            }}
             archivedJobsCount={
               (state?.archivedJobsCount ?? 0) +
               (state?.archivedDagTasksCount ?? 0)
@@ -2668,6 +2716,15 @@ export function ProjectDispatcherChatView({
               projectName={activeProject.name}
               viewMode="project"
             />
+          </Suspense>
+        </div>
+      ) : projectViewMode === "team" ? (
+        <div
+          key={`${activeProject.id}:team`}
+          className="gs-view-enter flex-1 min-w-0 min-h-0 overflow-y-auto gs-scroll-pane"
+        >
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectTeamPanel projectId={activeProject.id} />
           </Suspense>
         </div>
       ) : projectViewMode === "preview" ? (
@@ -2966,6 +3023,11 @@ export function ProjectDispatcherChatView({
                             </span>
                             <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
                           </button>
+                        )}
+                        {msg.authorDisplayName && (
+                          <div className="mb-0.5 pr-1 text-[10px] gs-text-muted">
+                            {msg.authorDisplayName}
+                          </div>
                         )}
                         <div className={`gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
                           <MessageQuoteList
