@@ -7,6 +7,7 @@ import {
   app,
   nativeTheme,
   session,
+  type BaseWindowConstructorOptions,
 } from "electron";
 import {
   IPC_EVENT_CHANNEL_PREFIX,
@@ -17,9 +18,13 @@ import {
   normalizeWindowsVerbatimPath,
   resolveCurrentAppBundlePath,
 } from "./paths.js";
+import { resolveWindowIconPath } from "./tray-and-menu.js";
 import type { UnityNativeSurfaceController } from "./unity-surface.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_APP_DIR = path.resolve(__dirname, "..");
+
+export const WINDOWS_TITLEBAR_OVERLAY_HEIGHT = 36;
 
 export function normalizeHexBackgroundColor(
   theme: string,
@@ -42,6 +47,101 @@ export function normalizeHexBackgroundColor(
   return fallback;
 }
 
+export function computeWindowsTitleBarOverlay(
+  theme: string,
+  bgHex?: string | null,
+  height: number = WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
+): { color: string; symbolColor: string; height: number } {
+  const color = normalizeHexBackgroundColor(theme, bgHex);
+  const r = Number.parseInt(color.slice(1, 3), 16);
+  const g = Number.parseInt(color.slice(3, 5), 16);
+  const b = Number.parseInt(color.slice(5, 7), 16);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return {
+    color,
+    symbolColor: luminance < 140 ? "#d4d4d4" : "#2c2c2c",
+    height,
+  };
+}
+
+export function createMainWindowOptions(opts: {
+  platform: NodeJS.Platform;
+  iconPath?: string | null;
+  initialTheme?: string;
+  initialBgHex?: string | null;
+}): BaseWindowConstructorOptions {
+  const base: BaseWindowConstructorOptions = {
+    width: 1320,
+    height: 860,
+    minWidth: 960,
+    minHeight: 640,
+    title: "GameStudio",
+    backgroundColor: "#181818",
+    show: false,
+  };
+  if (opts.platform === "darwin") {
+    return {
+      ...base,
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 16, y: 14 },
+    };
+  }
+  if (opts.platform === "win32") {
+    return {
+      ...base,
+      backgroundColor: "#1f1f1f",
+      titleBarStyle: "hidden",
+      titleBarOverlay: computeWindowsTitleBarOverlay(
+        opts.initialTheme ?? "dark",
+        opts.initialBgHex ?? "#1f1f1f",
+      ),
+      autoHideMenuBar: true,
+      ...(opts.iconPath ? { icon: opts.iconPath } : {}),
+    };
+  }
+  return {
+    ...base,
+    ...(opts.iconPath ? { icon: opts.iconPath } : {}),
+  };
+}
+
+export type NonMacShortcutAction =
+  | "reload"
+  | "toggle_devtools"
+  | "toggle_fullscreen"
+  | "zoom_in"
+  | "zoom_out"
+  | "reset_zoom"
+  | null;
+
+export function resolveNonMacWindowShortcutAction(input: {
+  type?: string;
+  key?: string;
+  control?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  meta?: boolean;
+}): NonMacShortcutAction {
+  if (input.type !== undefined && input.type !== "keyDown") {
+    return null;
+  }
+  const key = String(input.key ?? "").toLowerCase();
+  const ctrl = Boolean(input.control);
+  const shift = Boolean(input.shift);
+  const alt = Boolean(input.alt);
+  const meta = Boolean(input.meta);
+
+  if (key === "f5" && !ctrl && !alt && !meta) return "reload";
+  if (key === "r" && ctrl && shift && !alt && !meta) return "reload";
+  if (key === "f12" && !alt && !meta) return "toggle_devtools";
+  if (key === "i" && ctrl && shift && !alt && !meta) return "toggle_devtools";
+  if (key === "f11" && !ctrl && !alt && !meta) return "toggle_fullscreen";
+  if (key === "0" && ctrl && !shift && !alt && !meta) return "reset_zoom";
+  if ((key === "=" || key === "+") && ctrl && !alt && !meta) return "zoom_in";
+  if (key === "-" && ctrl && !alt && !meta) return "zoom_out";
+  return null;
+}
+
 export function shouldHideInsteadOfClose(isExiting: boolean): boolean {
   return !isExiting;
 }
@@ -62,16 +162,25 @@ export class WindowController {
   private readonly unitySurface: UnityNativeSurfaceController;
   private readonly preloadPath: string;
   private readonly startHidden: boolean;
+  private readonly resourceDir: string | null;
+  private readonly appDir: string;
+  private readonly platform: NodeJS.Platform;
   private lifecycleHooks: WindowLifecycleHooks = {};
 
   constructor(opts: {
     unitySurface: UnityNativeSurfaceController;
     preloadPath?: string;
     startHidden?: boolean;
+    resourceDir?: string | null;
+    appDir?: string;
+    platform?: NodeJS.Platform;
   }) {
     this.unitySurface = opts.unitySurface;
     this.preloadPath = opts.preloadPath ?? path.join(__dirname, "preload.cjs");
     this.startHidden = Boolean(opts.startHidden);
+    this.resourceDir = opts.resourceDir ?? null;
+    this.appDir = opts.appDir ?? DEFAULT_APP_DIR;
+    this.platform = opts.platform ?? process.platform;
   }
 
   setLifecycleHooks(hooks: WindowLifecycleHooks): void {
@@ -96,22 +205,29 @@ export class WindowController {
   }
 
   createMainWindow(initialUrl: string): BaseWindow {
-    const isMac = process.platform === "darwin";
-    const win = new BaseWindow({
-      width: 1320,
-      height: 860,
-      minWidth: 960,
-      minHeight: 640,
-      title: "GameStudio",
-      backgroundColor: "#181818",
-      show: false,
-      ...(isMac
-        ? {
-            titleBarStyle: "hiddenInset" as const,
-            trafficLightPosition: { x: 16, y: 14 },
-          }
-        : {}),
+    const iconPath = resolveWindowIconPath({
+      resourceDir: this.resourceDir,
+      appDir: this.appDir,
+      platform: this.platform,
     });
+    const win = new BaseWindow(
+      createMainWindowOptions({
+        platform: this.platform,
+        iconPath,
+      }),
+    );
+    if (this.platform === "win32") {
+      try {
+        win.removeMenu?.();
+      } catch {
+        // ignore if unsupported
+      }
+      try {
+        win.setMenuBarVisibility?.(false);
+      } catch {
+        // ignore if unsupported
+      }
+    }
 
     const uiView = new WebContentsView({
       webPreferences: {
@@ -144,7 +260,46 @@ export class WindowController {
       }
     });
 
-    if (process.platform !== "darwin") {
+    if (this.platform !== "darwin") {
+      uiView.webContents.on("before-input-event", (event, input) => {
+        const action = resolveNonMacWindowShortcutAction(input);
+        if (!action) return;
+        event.preventDefault();
+        if (action === "reload") {
+          try {
+            this.reloadClientUi();
+          } catch {
+            // ignore
+          }
+        } else if (action === "toggle_devtools") {
+          if (!uiView.webContents.isDestroyed()) {
+            uiView.webContents.toggleDevTools();
+          }
+        } else if (action === "toggle_fullscreen") {
+          if (!win.isDestroyed()) {
+            win.setFullScreen(!win.isFullScreen());
+          }
+        } else if (action === "reset_zoom") {
+          if (!uiView.webContents.isDestroyed()) {
+            uiView.webContents.setZoomLevel(0);
+          }
+        } else if (action === "zoom_in") {
+          if (!uiView.webContents.isDestroyed()) {
+            uiView.webContents.setZoomLevel(
+              Math.min(5, uiView.webContents.getZoomLevel() + 0.5),
+            );
+          }
+        } else if (action === "zoom_out") {
+          if (!uiView.webContents.isDestroyed()) {
+            uiView.webContents.setZoomLevel(
+              Math.max(-3, uiView.webContents.getZoomLevel() - 0.5),
+            );
+          }
+        }
+      });
+    }
+
+    if (this.platform !== "darwin") {
       win.on("minimize", () => {
         this.unitySurface.detach();
         this.lifecycleHooks.onWindowMinimize?.();
@@ -224,12 +379,27 @@ export class WindowController {
     wc.reload();
   }
 
-  setWindowAppearance(theme: string, bgHex?: string | null): void {
+  setWindowAppearance(
+    theme: string,
+    bgHex?: string | null,
+    titleBarBgHex?: string | null,
+  ): void {
     const isDark = theme !== "light";
     nativeTheme.themeSource = isDark ? "dark" : "light";
     const bg = normalizeHexBackgroundColor(theme, bgHex);
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.setBackgroundColor(bg);
+      if (
+        this.platform === "win32" &&
+        typeof this.mainWindow.setTitleBarOverlay === "function"
+      ) {
+        const overlayBg = titleBarBgHex
+          ? normalizeHexBackgroundColor(theme, titleBarBgHex)
+          : bg;
+        this.mainWindow.setTitleBarOverlay(
+          computeWindowsTitleBarOverlay(theme, overlayBg),
+        );
+      }
     }
     if (this.uiView && !this.uiView.webContents.isDestroyed()) {
       this.uiView.setBackgroundColor(bg);

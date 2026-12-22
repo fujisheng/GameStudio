@@ -5278,3 +5278,21 @@ html[data-desktop-shell="electron"] [data-tauri-drag-region] [role="button"],
 html[data-desktop-shell="electron"] [data-tauri-drag-region] [role="tab"] {
   -webkit-app-region: no-drag;
 }
+
+/* Windows Electron integrated titlebar & caption overlay geometry */
+html[data-desktop-shell="electron"][data-desktop-platform="win32"] {
+  --gs-win-caption-w: 138px;
+  --gs-win-caption-h: 36px;
+}
+
+html[data-desktop-shell="electron"][data-desktop-platform="win32"] .gs-page:not(.gs-login-stage) {
+  background-color: var(--gs-shell-frame, var(--gs-sidebar));
+}
+
+.gs-win-titlebar {
+  background-color: var(--gs-shell-frame, var(--gs-sidebar));
+  color: var(--gs-text);
+  transition:
+    background-color var(--gs-dur-base) var(--gs-ease-standard),
+    color var(--gs-dur-base) var(--gs-ease-standard);
+}

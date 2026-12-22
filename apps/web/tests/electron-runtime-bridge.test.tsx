@@ -7,6 +7,7 @@ import {
   detachUnityNativeSurface,
   ensureDesktopLocalServer,
   getAppPlatformLabel,
+  getDesktopPlatform,
   getServerBaseUrl,
   getUnityNativeSurfaceCapabilities,
   isConnectedToLocalDesktopServer,
@@ -15,6 +16,8 @@ import {
   isMacDesktopPlatform,
   isNativeAppRuntime,
   isTauriRuntime,
+  isWindowsDesktopPlatform,
+  isWindowsElectronRuntime,
   relaunchDesktopClientOnly,
   reloadClientUiOnly,
   restartDesktopLocalServer,
@@ -68,8 +71,31 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
     expect(isConnectedToLocalDesktopServer()).toBe(true);
 
     // Non-macOS Electron reports isMacDesktopPlatform() === false
+    expect(getDesktopPlatform()).toBe("darwin");
+    expect(isWindowsDesktopPlatform()).toBe(false);
+    expect(isWindowsElectronRuntime()).toBe(false);
+
     (window as unknown as { gsDesktop: { platform: string } }).gsDesktop.platform = "win32";
     expect(isMacDesktopPlatform()).toBe(false);
+    expect(getDesktopPlatform()).toBe("win32");
+    expect(isWindowsDesktopPlatform()).toBe(true);
+    expect(isWindowsElectronRuntime()).toBe(true);
+
+    // Clear Electron and test Tauri fallback platform detection
+    delete (window as unknown as Record<string, unknown>).gsDesktop;
+    expect(getDesktopPlatform()).toBe("none");
+    expect(isWindowsDesktopPlatform()).toBe(false);
+    expect(isWindowsElectronRuntime()).toBe(false);
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: vi.fn() };
+    const origPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
+    try {
+      expect(getDesktopPlatform()).toBe("win32");
+      expect(isWindowsDesktopPlatform()).toBe(true);
+      expect(isWindowsElectronRuntime()).toBe(false);
+    } finally {
+      if (origPlatform) Object.defineProperty(navigator, "platform", origPlatform);
+    }
   });
 
   it("routes desktop commands and event listeners through window.gsDesktop", async () => {
@@ -118,6 +144,7 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
     await syncNativeBadge(3);
     await sendNativeNotification("Title", "Body");
     await syncWindowAppearance("dark", "#1f1f1f");
+    await syncWindowAppearance("dark", "#1f1f1f", "#181818");
     expect(await getUnityNativeSurfaceCapabilities()).toEqual({
       supported: true,
       platform: "macos",
@@ -148,6 +175,11 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
     expect(invokeSpy).toHaveBeenCalledWith("set_tray_badge", { count: 3 });
     expect(invokeSpy).toHaveBeenCalledWith("send_native_notification", { title: "Title", body: "Body" });
     expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", { theme: "dark", bgHex: "#1f1f1f" });
+    expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
+      theme: "dark",
+      bgHex: "#1f1f1f",
+      titleBarBgHex: "#181818",
+    });
     expect(invokeSpy).toHaveBeenCalledWith("unity_native_surface_attach", expect.any(Object));
     expect(invokeSpy).toHaveBeenCalledWith("unity_native_surface_update_rect", expect.any(Object));
     expect(invokeSpy).toHaveBeenCalledWith("unity_native_surface_detach", undefined);

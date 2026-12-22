@@ -1,0 +1,230 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Menu } from "./helpers/electron-mock.js";
+import {
+  WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
+  WindowController,
+  computeWindowsTitleBarOverlay,
+  createMainWindowOptions,
+  resolveNonMacWindowShortcutAction,
+} from "../src/window-controller.js";
+import {
+  installApplicationMenu,
+  resolveTrayIconPath,
+  resolveWindowIconPath,
+} from "../src/tray-and-menu.js";
+
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : os.tmpdir());
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  fs.mkdirSync(TEMP_BASE, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(TEMP_BASE, prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+  }
+});
+
+describe("Windows integrated titlebar & overlay helpers", () => {
+  it("computes theme-matched titleBarOverlay colors with accessible contrast", () => {
+    expect(computeWindowsTitleBarOverlay("dark", "#181818")).toEqual({
+      color: "#181818",
+      symbolColor: "#d4d4d4",
+      height: WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
+    });
+    expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(36);
+
+    expect(computeWindowsTitleBarOverlay("light", "#ffffff")).toEqual({
+      color: "#ffffff",
+      symbolColor: "#2c2c2c",
+      height: 36,
+    });
+
+    // Bright custom bg under dark mode flips symbol color dark for contrast
+    expect(computeWindowsTitleBarOverlay("dark", "#f5f5f5").symbolColor).toBe("#2c2c2c");
+    // Dark custom bg under light mode flips symbol color light for contrast
+    expect(computeWindowsTitleBarOverlay("light", "#111827").symbolColor).toBe("#d4d4d4");
+  });
+
+  it("builds platform-specific BaseWindow options without regressing macOS hiddenInset", () => {
+    const macOpts = createMainWindowOptions({ platform: "darwin", iconPath: "C:\\icon.png" });
+    expect(macOpts.titleBarStyle).toBe("hiddenInset");
+    expect(macOpts.trafficLightPosition).toEqual({ x: 16, y: 14 });
+    expect(macOpts.titleBarOverlay).toBeUndefined();
+    expect(macOpts.autoHideMenuBar).toBeUndefined();
+
+    const winOpts = createMainWindowOptions({ platform: "win32", iconPath: "C:\\icon.ico" });
+    expect(winOpts.titleBarStyle).toBe("hidden");
+    expect(winOpts.titleBarOverlay).toEqual({
+      color: "#1f1f1f",
+      symbolColor: "#d4d4d4",
+      height: 36,
+    });
+    expect(winOpts.autoHideMenuBar).toBe(true);
+    expect(winOpts.icon).toBe("C:\\icon.ico");
+    expect(winOpts.trafficLightPosition).toBeUndefined();
+
+    const linuxOpts = createMainWindowOptions({ platform: "linux", iconPath: "/opt/icon.png" });
+    expect(linuxOpts.titleBarStyle).toBeUndefined();
+    expect(linuxOpts.titleBarOverlay).toBeUndefined();
+    expect(linuxOpts.icon).toBe("/opt/icon.png");
+  });
+
+  it("syncs setTitleBarOverlay on win32 and skips it on darwin during setWindowAppearance", () => {
+    const fakeUnity = { syncOverlayWindow: vi.fn(), detach: vi.fn() } as never;
+
+    const winCtrl = new WindowController({ unitySurface: fakeUnity, platform: "win32" });
+    const winMock = {
+      isDestroyed: () => false,
+      setBackgroundColor: vi.fn(),
+      setTitleBarOverlay: vi.fn(),
+    };
+    const uiMock = {
+      webContents: { isDestroyed: () => false },
+      setBackgroundColor: vi.fn(),
+    };
+    (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).mainWindow = winMock;
+    (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
+
+    winCtrl.setWindowAppearance("dark", "#1f1f1f", "#181818");
+    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#1f1f1f");
+    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#1f1f1f");
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#181818",
+      symbolColor: "#d4d4d4",
+      height: 36,
+    });
+
+    winCtrl.setWindowAppearance("light", "#ffffff");
+    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#ffffff");
+    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#ffffff");
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#ffffff",
+      symbolColor: "#2c2c2c",
+      height: 36,
+    });
+
+    const macCtrl = new WindowController({ unitySurface: fakeUnity, platform: "darwin" });
+    const macWinMock = {
+      isDestroyed: () => false,
+      setBackgroundColor: vi.fn(),
+      setTitleBarOverlay: vi.fn(),
+    };
+    (macCtrl as unknown as { mainWindow: unknown; uiView: unknown }).mainWindow = macWinMock;
+    (macCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
+    macCtrl.setWindowAppearance("dark", "#1f1f1f", "#181818");
+    expect(macWinMock.setTitleBarOverlay).not.toHaveBeenCalled();
+  });
+
+  it("maps non-mac keyboard shortcuts when native menu bar is suppressed", () => {
+    expect(resolveNonMacWindowShortcutAction({ type: "keyDown", key: "F5" })).toBe("reload");
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "R", control: true, shift: true }),
+    ).toBe("reload");
+    expect(resolveNonMacWindowShortcutAction({ type: "keyDown", key: "F12" })).toBe(
+      "toggle_devtools",
+    );
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "I", control: true, shift: true }),
+    ).toBe("toggle_devtools");
+    expect(resolveNonMacWindowShortcutAction({ type: "keyDown", key: "F11" })).toBe(
+      "toggle_fullscreen",
+    );
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "0", control: true }),
+    ).toBe("reset_zoom");
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "=", control: true }),
+    ).toBe("zoom_in");
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "+", control: true, shift: true }),
+    ).toBe("zoom_in");
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "-", control: true }),
+    ).toBe("zoom_out");
+    expect(
+      resolveNonMacWindowShortcutAction({ type: "keyDown", key: "c", control: true }),
+    ).toBeNull();
+    expect(resolveNonMacWindowShortcutAction({ type: "keyUp", key: "F5" })).toBeNull();
+  });
+});
+
+describe("Application menu suppression & icon resolution", () => {
+  beforeEach(() => {
+    vi.spyOn(Menu, "setApplicationMenu").mockImplementation(() => {});
+    vi.spyOn(Menu, "buildFromTemplate").mockImplementation(() => ({ popup: () => {} }));
+  });
+
+  it("removes native application menu bar on win32 and keeps full menu on darwin", () => {
+    const callbacks = {
+      onOpenWindow: vi.fn(),
+      onReloadUi: vi.fn(),
+      onRestartServer: vi.fn(),
+      onQuitKeepServer: vi.fn(),
+      onQuitStopServer: vi.fn(),
+    };
+
+    installApplicationMenu(callbacks, "win32");
+    expect(Menu.buildFromTemplate).not.toHaveBeenCalled();
+    expect(Menu.setApplicationMenu).toHaveBeenCalledWith(null);
+
+    vi.mocked(Menu.setApplicationMenu).mockClear();
+    installApplicationMenu(callbacks, "darwin");
+    expect(Menu.buildFromTemplate).toHaveBeenCalledTimes(1);
+    const tpl = vi.mocked(Menu.buildFromTemplate).mock.calls[0]?.[0] as Array<{ label?: string }>;
+    expect(tpl.map((item) => item.label)).toEqual(["GameStudio", "编辑", "视图", "窗口"]);
+    expect(Menu.setApplicationMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefers multi-size icon.ico on win32 and png icons on darwin", () => {
+    const root = createTempDir("gs-icon-res-");
+    const appDir = path.join(root, "app");
+    const resDir = path.join(root, "resources");
+    fs.mkdirSync(path.join(appDir, "assets"), { recursive: true });
+    fs.mkdirSync(resDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, "assets", "icon.ico"), "app-ico");
+    fs.writeFileSync(path.join(appDir, "assets", "icon.png"), "app-png");
+    fs.writeFileSync(path.join(appDir, "assets", "tray.png"), "app-tray");
+    fs.writeFileSync(path.join(resDir, "icon.ico"), "res-ico");
+    fs.writeFileSync(path.join(resDir, "icon.png"), "res-png");
+    fs.writeFileSync(path.join(resDir, "tray.png"), "res-tray");
+
+    expect(resolveWindowIconPath({ resourceDir: resDir, appDir, platform: "win32" })).toBe(
+      path.join(resDir, "icon.ico"),
+    );
+    expect(resolveWindowIconPath({ resourceDir: null, appDir, platform: "win32" })).toBe(
+      path.join(appDir, "assets", "icon.ico"),
+    );
+    expect(resolveTrayIconPath({ resourceDir: resDir, appDir, platform: "win32" })).toBe(
+      path.join(resDir, "icon.ico"),
+    );
+
+    expect(resolveWindowIconPath({ resourceDir: resDir, appDir, platform: "darwin" })).toBe(
+      path.join(resDir, "icon.png"),
+    );
+    expect(resolveTrayIconPath({ resourceDir: resDir, appDir, platform: "darwin" })).toBe(
+      path.join(resDir, "tray.png"),
+    );
+  });
+
+  it("sets Windows AppUserModelId inside main.ts gated on win32", () => {
+    const mainSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../src/main.ts"),
+      "utf8",
+    );
+    expect(mainSrc).toContain("WINDOWS_APP_USER_MODEL_ID");
+    expect(mainSrc).toMatch(/process\.platform === "win32"[\s\S]*app\.setAppUserModelId\(WINDOWS_APP_USER_MODEL_ID\)/);
+  });
+});

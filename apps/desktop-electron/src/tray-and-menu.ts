@@ -10,16 +10,58 @@ export interface TrayAndMenuCallbacks {
   onQuitStopServer: () => void;
 }
 
+export function resolveWindowIconPath(opts: {
+  resourceDir?: string | null;
+  appDir: string;
+  platform?: NodeJS.Platform;
+}): string | null {
+  const platform = opts.platform ?? process.platform;
+  const candidates: string[] = [];
+  if (platform === "win32") {
+    if (opts.resourceDir) {
+      candidates.push(path.join(opts.resourceDir, "icon.ico"));
+    }
+    candidates.push(
+      path.join(opts.appDir, "assets", "icon.ico"),
+      path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.ico"),
+    );
+  }
+  if (opts.resourceDir) {
+    candidates.push(path.join(opts.resourceDir, "icon.png"));
+  }
+  candidates.push(
+    path.join(opts.appDir, "assets", "icon.png"),
+    path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.png"),
+  );
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 export function resolveTrayIconPath(opts: {
   resourceDir?: string | null;
   appDir: string;
+  platform?: NodeJS.Platform;
 }): string | null {
+  const platform = opts.platform ?? process.platform;
   const candidates: string[] = [];
+  if (platform === "win32") {
+    if (opts.resourceDir) {
+      candidates.push(path.join(opts.resourceDir, "icon.ico"));
+    }
+    candidates.push(
+      path.join(opts.appDir, "assets", "icon.ico"),
+      path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.ico"),
+    );
+  }
   if (opts.resourceDir) {
     candidates.push(path.join(opts.resourceDir, "tray.png"));
     candidates.push(path.join(opts.resourceDir, "icon.png"));
   }
   candidates.push(
+    path.join(opts.appDir, "assets", "tray.png"),
+    path.join(opts.appDir, "assets", "icon.png"),
     path.resolve(opts.appDir, "../desktop/src-tauri/icons/32x32.png"),
     path.resolve(opts.appDir, "../desktop/src-tauri/icons/128x128.png"),
     path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.png"),
@@ -34,8 +76,16 @@ export function formatTrayBadgeTitle(count: number): string {
   return count > 0 ? ` ⚡${count}` : "";
 }
 
-export function installApplicationMenu(callbacks: TrayAndMenuCallbacks): void {
-  const isMac = process.platform === "darwin";
+export function installApplicationMenu(
+  callbacks: TrayAndMenuCallbacks,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform === "win32") {
+    // Suppress the native Windows "编辑 视图 窗口" menu bar so it never clashes with the fused titlebar.
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  const isMac = platform === "darwin";
   const template: MenuItemConstructorOptions[] = [];
 
   if (isMac) {

@@ -92,6 +92,7 @@ import {
   bootstrapDesktopRuntime,
   ensureDesktopLocalServer,
   getAppSessionToken,
+  getDesktopPlatform,
   getRelayAccessToken,
   isCapacitorRuntime,
   isDesktopRuntime,
@@ -99,6 +100,7 @@ import {
   isLocalLoopbackServerUrl,
   isNativeAppRuntime,
   isTauriRuntime,
+  isWindowsElectronRuntime,
   reloadClientUiOnly,
   restartDesktopLocalServer,
   sendNativeNotification,
@@ -927,9 +929,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         : isTauriRuntime()
           ? "tauri"
           : "none";
+      document.documentElement.dataset.desktopPlatform = getDesktopPlatform();
       syncDocumentThemeMeta(studioTheme.mode, bgHex);
     }
-    void syncWindowAppearance(studioTheme.mode, bgHex);
+    const titleBarBgHex = isWindowsElectronRuntime()
+      ? authStatus === "unauthenticated"
+        ? studioTheme.tokens.bg
+        : studioTheme.tokens.sidebar
+      : undefined;
+    void syncWindowAppearance(studioTheme.mode, bgHex, titleBarBgHex);
     try {
       window.localStorage.setItem(STUDIO_THEME_ID_KEY, studioThemeId);
       window.localStorage.setItem(STUDIO_LAST_DARK_THEME_KEY, lastDarkThemeId);
@@ -943,7 +951,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore storage errors
     }
-  }, [studioThemeId, studioTheme, lastDarkThemeId, lastLightThemeId]);
+  }, [studioThemeId, studioTheme, lastDarkThemeId, lastLightThemeId, authStatus]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {

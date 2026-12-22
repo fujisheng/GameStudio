@@ -1,5 +1,6 @@
 export const DEFAULT_PORT = 3900;
 export const LAUNCH_AGENT_LABEL = "com.gamestudio.server";
+export const WINDOWS_APP_USER_MODEL_ID = "com.gamestudio.workbench";
 export const LEGACY_LOCAL_STUDIO_ROOT = "/Volumes/FData/GameStudio";
 export const LEGACY_LOCAL_DATA_DIR = "/Volumes/FData/MacStorage/GameStudioData";
 export const WINDOWS_SHARED_NAME_PREFIX = "Local\\GameStudioUnitySurface_";

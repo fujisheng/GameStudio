@@ -8,7 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { PluginErrorBoundary } from "../../lib/markdown-plugins";
-import { triggerHapticFeedback } from "../../lib/runtime";
+import { triggerHapticFeedback, isWindowsElectronRuntime } from "../../lib/runtime";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
 import {
   defaultRightDockPaneRegistry,
@@ -39,6 +39,7 @@ import { PanelResizeHandle } from "../ui/PanelResizeHandle";
  * contributions plus the built-in 连接器 (connectors) utility.
  */
 export function RightDockUtilityRail() {
+  const isWindowsElectron = isWindowsElectronRuntime();
   const {
     studioPlugins,
     rightDockOpen,
@@ -77,7 +78,9 @@ export function RightDockUtilityRail() {
     <aside
       data-testid="right-dock-utility-rail"
       aria-label="右侧常驻工具栏"
-      className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] pt-[var(--gs-shell-inset)] pb-2 pr-0.5"
+      className={`hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] ${
+        isWindowsElectron ? "pt-0.5" : "pt-[var(--gs-shell-inset)]"
+      } pb-2 pr-0.5`}
     >
       {activeUtilities.map(({ plugin, utility }) => {
         const isActive =
@@ -238,6 +241,7 @@ function RightDockPaneSlot({
  * sessions and WebSockets stay alive.
  */
 export function RightDockHost() {
+  const isWindowsElectron = isWindowsElectronRuntime();
   const {
     studioPlugins,
     rightDockOpen,
@@ -443,7 +447,11 @@ export function RightDockHost() {
               : {}),
           } as CSSProperties
         }
-        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:pb-0 gs-desktop-dock"
+        className={`gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto ${
+          isWindowsElectron
+            ? "lg:mt-0 lg:mb-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset))]"
+            : "lg:my-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)]"
+        } lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:pb-0 gs-desktop-dock`}
       >
         {resolvedOpen && (
           <PanelResizeHandle

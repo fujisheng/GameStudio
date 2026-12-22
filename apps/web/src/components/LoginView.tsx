@@ -22,6 +22,7 @@ import {
   isCapacitorRuntime,
   isDesktopRuntime,
   isNativeAppRuntime,
+  isWindowsElectronRuntime,
   openDesktopLogDirectory,
   setRelayConnectionConfig,
   setServerBaseUrl,
@@ -58,6 +59,7 @@ export function LoginView() {
   const initialRelayMeta = getRelayConnectionMeta();
   const initialRelayToken = getRelayAccessToken();
   const isMobileNative = isCapacitorRuntime();
+  const isWindowsElectron = isWindowsElectronRuntime();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -482,12 +484,20 @@ export function LoginView() {
 
   return (
     <div className="gs-page gs-login-stage relative h-dvh w-full overflow-y-auto overscroll-contain gs-scroll-pane pt-safe pb-safe flex items-center justify-center px-4 py-10">
-      <div data-tauri-drag-region className="fixed top-0 inset-x-0 h-11 z-10" />
+      <div
+        data-testid="login-drag-region"
+        data-tauri-drag-region
+        className={`fixed top-0 inset-x-0 ${isWindowsElectron ? "h-9" : "h-11"} z-10`}
+      />
       <button
         type="button"
+        data-testid="login-theme-toggle"
+        data-tauri-drag-region="false"
         onClick={toggleTheme}
         aria-label="切换浅色或深色主题"
-        className="gs-surface fixed top-[max(1rem,env(safe-area-inset-top))] right-4 z-20 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium hover:border-[var(--gs-border-strong)] transition"
+        className={`gs-surface fixed ${
+          isWindowsElectron ? "top-11" : "top-[max(1rem,env(safe-area-inset-top))]"
+        } right-4 z-20 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium hover:border-[var(--gs-border-strong)] transition`}
       >
         {theme === "light" ? (
           <>

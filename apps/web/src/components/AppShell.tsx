@@ -35,6 +35,7 @@ import {
   isDesktopRuntime,
   isMacDesktopPlatform,
   isNativeAppRuntime,
+  isWindowsElectronRuntime,
   minimizeOrExitMobileApp,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
@@ -384,6 +385,7 @@ export function AppShell() {
     syncStatus === "error" ||
     (hasEverConnectedWsRef.current && wsStatus !== "connected");
   const isMacDesktop = isMacDesktopPlatform();
+  const isWindowsElectron = isWindowsElectronRuntime();
   const isNativeApp = isNativeAppRuntime();
   const isLocalDesktopServer =
     isDesktopRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
@@ -1185,8 +1187,56 @@ export function AppShell() {
           }
         }
       }}
-      className="gs-page h-dvh w-full overflow-hidden flex flex-col lg:flex-row"
+      className={`gs-page h-dvh w-full overflow-hidden flex flex-col ${
+        isWindowsElectron ? "" : "lg:flex-row"
+      }`}
     >
+      {isWindowsElectron && (
+        <div
+          data-testid="windows-titlebar"
+          data-tauri-drag-region
+          className="gs-win-titlebar gs-chrome flex h-9 shrink-0 items-center justify-between gap-2 pl-3 pr-[var(--gs-win-caption-w,138px)] overflow-hidden"
+        >
+          <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0 shrink-0">
+            <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
+              <span
+                data-tauri-drag-region
+                className="gs-brand-mark h-4 w-4 rounded-[5px] shrink-0"
+                aria-hidden="true"
+              >
+                <StudioIcon name="brand-mark" size="xs" weight="fill" />
+              </span>
+              <span
+                data-tauri-drag-region
+                className="text-[12.5px] font-semibold tracking-[-0.015em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
+              >
+                GameStudio
+              </span>
+            </div>
+            <div
+              data-tauri-drag-region
+              title={runtimeStatusSignal.label}
+              className="gs-sidebar-runtime-pill flex items-center gap-1.5 text-[11px] gs-text-muted shrink min-w-0 max-w-[140px]"
+            >
+              <StatusSignalIndicator signal={runtimeStatusSignal} />
+              <span
+                data-testid="sidebar-runtime-status"
+                data-tauri-drag-region
+                className="truncate"
+              >
+                {runtimeStatusSignal.label}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+      <div
+        className={
+          isWindowsElectron
+            ? "flex-1 min-h-0 w-full overflow-hidden flex flex-col lg:flex-row"
+            : "contents"
+        }
+      >
       {/* 左侧栏：按项目组织的可折叠导航树（总控对话 / 任务看板 / 项目知识库） */}
       <aside
         data-testid="desktop-sidebar"
@@ -1209,6 +1259,7 @@ export function AppShell() {
             className="gs-desktop-sidebar-inner gs-sidebar-shell flex h-full w-[var(--gs-left-sidebar-w)] min-w-0 shrink-0 flex-col overflow-hidden"
             aria-hidden={leftSidebarCollapsed}
           >
+        {!isWindowsElectron && (
         <div
           data-tauri-drag-region
           className={`flex shrink-0 items-center justify-between gap-2 min-w-0 overflow-hidden ${
@@ -1245,6 +1296,7 @@ export function AppShell() {
             </span>
           </div>
         </div>
+        )}
 
         <nav
           ref={sidebarNavScrollRef}
@@ -2464,7 +2516,11 @@ export function AppShell() {
       {/* 中间主体区：Orca 风格圆角 Shell Card + 36px 极简顶栏 + 纯净画布 */}
       <div
         data-shell-card-wrapper="true"
-        className={`flex-1 min-w-0 min-h-0 flex flex-col lg:py-[var(--gs-shell-inset)] lg:pr-[var(--gs-shell-inset)] ${
+        className={`flex-1 min-w-0 min-h-0 flex flex-col ${
+          isWindowsElectron
+            ? "lg:pt-0 lg:pb-[var(--gs-shell-inset)]"
+            : "lg:py-[var(--gs-shell-inset)]"
+        } lg:pr-[var(--gs-shell-inset)] ${
           leftSidebarCollapsed ? "lg:pl-[var(--gs-shell-inset)]" : "lg:pl-0"
         }`}
       >
@@ -3011,6 +3067,7 @@ export function AppShell() {
       {/* 自适应多标签右侧栏（非遮挡 flex 并排）+ 常驻极窄工具栏（仅内置浏览器与连接器） */}
       <RightDockHost />
       <RightDockUtilityRail />
+      </div>
       <CreateProjectModal />
       <AccountSecurityModal />
       <Suspense fallback={null}>

@@ -140,6 +140,36 @@ export function isDesktopRuntime(): boolean {
   return isTauriRuntime() || isElectronRuntime();
 }
 
+export function getDesktopPlatform(): "win32" | "darwin" | "linux" | "none" {
+  if (!isDesktopRuntime()) {
+    return "none";
+  }
+  if (isElectronRuntime()) {
+    const win = window as unknown as { gsDesktop?: GsDesktopBridge };
+    const raw = typeof win.gsDesktop?.platform === "string"
+      ? win.gsDesktop.platform.trim().toLowerCase()
+      : "";
+    if (raw === "win32" || raw === "darwin" || raw === "linux") {
+      return raw;
+    }
+  }
+  if (typeof navigator !== "undefined") {
+    const platformHint = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+    if (platformHint.includes("win")) return "win32";
+    if (platformHint.includes("mac")) return "darwin";
+    if (platformHint.includes("linux")) return "linux";
+  }
+  return "none";
+}
+
+export function isWindowsDesktopPlatform(): boolean {
+  return isDesktopRuntime() && getDesktopPlatform() === "win32";
+}
+
+export function isWindowsElectronRuntime(): boolean {
+  return isElectronRuntime() && getDesktopPlatform() === "win32";
+}
+
 export function isMacDesktopPlatform(): boolean {
   if (!isDesktopRuntime()) {
     return false;
@@ -1167,12 +1197,15 @@ export function syncDocumentThemeMeta(
 export async function syncWindowAppearance(
   theme: "light" | "dark",
   bgHex?: string,
+  titleBarBgHex?: string,
 ): Promise<void> {
   if (isDesktopRuntime()) {
-    await invokeDesktopCommand(
-      "set_window_appearance",
-      bgHex ? { theme, bgHex } : { theme },
-    );
+    const payload: { theme: "light" | "dark"; bgHex?: string; titleBarBgHex?: string } = {
+      theme,
+      ...(bgHex ? { bgHex } : {}),
+      ...(titleBarBgHex ? { titleBarBgHex } : {}),
+    };
+    await invokeDesktopCommand("set_window_appearance", payload);
   }
   if (isCapacitorRuntime()) {
     const plugins = getCapacitorGlobal()?.Plugins;

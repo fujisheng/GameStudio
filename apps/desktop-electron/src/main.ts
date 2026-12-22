@@ -17,7 +17,7 @@ import {
 } from "./browser-data-migration.js";
 import { ChromiumBrowserImporter } from "./browser-importer.js";
 import { ElectronBrowserManager } from "./browser-manager.js";
-import { IPC_INVOKE_CHANNEL } from "./contracts.js";
+import { IPC_INVOKE_CHANNEL, WINDOWS_APP_USER_MODEL_ID } from "./contracts.js";
 import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
 import { createGracefulQuitCoordinator } from "./lifecycle.js";
 import { PasswordVaultService } from "./password-vault.js";
@@ -90,6 +90,9 @@ if (STORAGE.fallbackNotice) {
 }
 app.setPath("userData", USER_DATA_DIR);
 app.setPath("crashDumps", path.join(USER_DATA_DIR, "crash-dumps"));
+if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
+  app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+}
 
 // Critical flags for unthrottled background AI Spaces (Phase 2 ready)
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -197,6 +200,8 @@ async function bootstrap(): Promise<void> {
     unitySurface,
     preloadPath: path.join(__dirname, "preload.cjs"),
     startHidden,
+    resourceDir,
+    appDir: APP_DIR,
   });
   const passwordVault = new PasswordVaultService({
     userDataDir: USER_DATA_DIR,
@@ -422,8 +427,8 @@ async function bootstrap(): Promise<void> {
     reloadClientUi: async () => {
       windowController.reloadClientUi();
     },
-    setWindowAppearance: (theme, bgHex) => {
-      windowController.setWindowAppearance(theme, bgHex);
+    setWindowAppearance: (theme, bgHex, titleBarBgHex) => {
+      windowController.setWindowAppearance(theme, bgHex, titleBarBgHex);
     },
     unityCapabilities: () => unitySurface.capabilities(),
     unityAttach: (params) =>

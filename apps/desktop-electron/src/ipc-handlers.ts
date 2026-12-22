@@ -45,7 +45,11 @@ export interface DesktopCommandHandlers {
   setTrayBadge: (count: number) => void;
   sendNativeNotification: (title: string, body: string) => void;
   reloadClientUi: () => Promise<void>;
-  setWindowAppearance: (theme: string, bgHex?: string | null) => void;
+  setWindowAppearance: (
+    theme: string,
+    bgHex?: string | null,
+    titleBarBgHex?: string | null,
+  ) => void;
   unityCapabilities: () => NativeSurfaceCapabilities;
   unityAttach: (params: AttachNativeSurfaceParams) => NativeSurfaceAttachResult;
   unityUpdateRect: (rect: NativeSurfaceRect) => boolean;
@@ -181,7 +185,13 @@ export function createDesktopCommandDispatcher(
       case "set_window_appearance": {
         const theme = args.theme === "light" ? "light" : "dark";
         const bgHex = typeof args.bgHex === "string" ? args.bgHex : null;
-        handlers.setWindowAppearance(theme, bgHex);
+        const titleBarBgHex =
+          typeof args.titleBarBgHex === "string" ? args.titleBarBgHex : null;
+        if (titleBarBgHex !== null) {
+          handlers.setWindowAppearance(theme, bgHex, titleBarBgHex);
+        } else {
+          handlers.setWindowAppearance(theme, bgHex);
+        }
         return undefined;
       }
 

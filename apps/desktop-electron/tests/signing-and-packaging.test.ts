@@ -3,9 +3,15 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMinisignPrivateKey, signFileWithMinisign } from "../scripts/sign-minisign.mjs";
-import { generateWindowsNsisScript } from "../scripts/package-win.mjs";
+import { WINDOWS_ICON_SIZES, parseIcoDirectory } from "../scripts/generate-icons.mjs";
+import {
+  formatWindowsNumericVersion,
+  generateWindowsNsisScript,
+  patchWindowsExecutableResources,
+  resolveWindowsIconAssetPath,
+} from "../scripts/package-win.mjs";
 import { verifyMinisignSignature } from "../src/updater.js";
 
 const require = createRequire(import.meta.url);
@@ -188,5 +194,55 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     expect(writeEstSizeIdx).toBeGreaterThan(getSizeIdx);
     expect(cleanupDefaultIdx).toBeGreaterThan(writeUninstIdx);
     expect(cleanupRegIdx).toBeGreaterThan(cleanupDefaultIdx);
+
+    // Explicit installer/uninstaller/registry/shortcut icon bindings
+    expect(script).toContain('!define MUI_ICON "C:\\work\\icon.ico"');
+    expect(script).toContain('!define MUI_UNICON "C:\\work\\icon.ico"');
+    expect(script).toContain(
+      'WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" \'"$INSTDIR\\${APP_EXE}",0\'',
+    );
+    expect(script).toContain(
+      'CreateShortcut "$SMPROGRAMS\\GameStudio\\GameStudio.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\${APP_EXE}" 0',
+    );
+    expect(script).toContain(
+      'CreateShortcut "$DESKTOP\\GameStudio.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\${APP_EXE}" 0',
+    );
+  });
+
+  it("ships official multi-size icon assets and patches Windows executable PE resources", async () => {
+    const iconPath = resolveWindowsIconAssetPath();
+    expect(iconPath).toContain(path.join("apps", "desktop-electron", "assets", "icon.ico"));
+    expect(fs.existsSync(iconPath)).toBe(true);
+    const entries = parseIcoDirectory(fs.readFileSync(iconPath));
+    expect(entries.map((e) => e.width)).toEqual(WINDOWS_ICON_SIZES);
+    expect(entries.every((e) => e.bpp === 32 && e.size > 0)).toBe(true);
+
+    const assetsDir = path.dirname(iconPath);
+    expect(fs.existsSync(path.join(assetsDir, "icon.png"))).toBe(true);
+    expect(fs.existsSync(path.join(assetsDir, "tray.png"))).toBe(true);
+
+    expect(formatWindowsNumericVersion("0.5.1")).toBe("0.5.1.0");
+    expect(formatWindowsNumericVersion("1.2.3-beta.4")).toBe("1.2.3.0");
+    expect(formatWindowsNumericVersion("0.5.1.2")).toBe("0.5.1.2");
+
+    const rceditSpy = vi.fn(async () => undefined);
+    await patchWindowsExecutableResources("C:\\stage\\GameStudio.exe", {
+      iconPath,
+      version: "0.5.1",
+      productName: "GameStudio",
+      rceditFn: rceditSpy,
+    });
+    expect(rceditSpy).toHaveBeenCalledWith("C:\\stage\\GameStudio.exe", {
+      icon: iconPath,
+      "file-version": "0.5.1.0",
+      "product-version": "0.5.1.0",
+      "version-string": {
+        CompanyName: "GameStudio",
+        FileDescription: "GameStudio",
+        InternalName: "GameStudio",
+        OriginalFilename: "GameStudio.exe",
+        ProductName: "GameStudio",
+      },
+    });
   });
 });

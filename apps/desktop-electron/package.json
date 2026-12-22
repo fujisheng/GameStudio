@@ -22,6 +22,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "rcedit": "^5.0.2"
   }
 }

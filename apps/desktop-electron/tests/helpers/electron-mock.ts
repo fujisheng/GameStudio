@@ -3,6 +3,7 @@ export const __GS_ELECTRON_TEST_MOCK__ = true;
 export const app = {
   getVersion: () => "0.0.0-test",
   setPath: () => {},
+  setAppUserModelId: () => {},
   isPackaged: false,
   commandLine: {
     appendSwitch: () => {},

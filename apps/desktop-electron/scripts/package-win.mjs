@@ -15,12 +15,64 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { stageDesktopServerRuntime } from "../../../scripts/stage-desktop-server.mjs";
+import { WINDOWS_ICON_SIZES, parseIcoDirectory } from "./generate-icons.mjs";
 import { signFileWithMinisign } from "./sign-minisign.mjs";
+
+export { WINDOWS_ICON_SIZES, parseIcoDirectory };
 
 const require = createRequire(import.meta.url);
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = path.resolve(APP_DIR, "../..");
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "artifacts", "desktop-electron");
+
+export function resolveWindowsIconAssetPath(repoRoot = REPO_ROOT, appDir = APP_DIR) {
+  const candidates = [
+    path.join(appDir, "assets", "icon.ico"),
+    path.join(repoRoot, "apps", "desktop", "src-tauri", "icons", "icon.ico"),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0];
+}
+
+export function formatWindowsNumericVersion(version) {
+  const cleaned = String(version || "0.0.0").trim().split("-")[0] || "0.0.0";
+  const parts = cleaned
+    .split(".")
+    .map((seg) => {
+      const n = Number.parseInt(seg, 10);
+      return Number.isFinite(n) && n >= 0 ? Math.min(65535, n) : 0;
+    });
+  while (parts.length < 4) parts.push(0);
+  return parts.slice(0, 4).join(".");
+}
+
+export async function patchWindowsExecutableResources(exePath, opts = {}) {
+  const productName = String(opts.productName || "GameStudio");
+  const version = String(opts.version || "0.5.1");
+  const numericVersion = formatWindowsNumericVersion(version);
+  const iconPath = opts.iconPath || "";
+  if (!iconPath) {
+    throw new Error("patchWindowsExecutableResources requires iconPath");
+  }
+  const rceditFn = opts.rceditFn ?? (await import("rcedit")).rcedit;
+  if (typeof rceditFn !== "function") {
+    throw new Error("rcedit function unavailable");
+  }
+  await rceditFn(exePath, {
+    icon: iconPath,
+    "file-version": numericVersion,
+    "product-version": numericVersion,
+    "version-string": {
+      CompanyName: productName,
+      FileDescription: productName,
+      InternalName: productName,
+      OriginalFilename: `${productName}.exe`,
+      ProductName: productName,
+    },
+  });
+}
 
 export function resolveWindowsElectronDir(searchPaths = [APP_DIR, REPO_ROOT]) {
   const electronPkgPath = require.resolve("electron/package.json", { paths: searchPaths });
@@ -170,7 +222,7 @@ Section "Install"
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayVersion" "${escapeNsis(version)}"
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "Publisher" "${escapeNsis(productName)}"
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\\Uninstall.exe"'
-  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\\$\{APP_EXE}"'
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\\$\{APP_EXE}",0'
   WriteRegStr HKCU "$\{UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   DeleteRegValue HKCU "$\{UNINSTALL_KEY}" "MainBinaryName"
   $\{GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
@@ -179,8 +231,8 @@ Section "Install"
   WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoRepair" 1
 
   CreateDirectory "$SMPROGRAMS\\${escapeNsis(productName)}"
-  CreateShortcut "$SMPROGRAMS\\${escapeNsis(productName)}\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
-  CreateShortcut "$DESKTOP\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
+  CreateShortcut "$SMPROGRAMS\\${escapeNsis(productName)}\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}" "" "$INSTDIR\\$\{APP_EXE}" 0
+  CreateShortcut "$DESKTOP\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}" "" "$INSTDIR\\$\{APP_EXE}" 0
 
   ; Clean legacy Tauri 0.4.x install directory only after the new install & uninstaller exist.
   !insertmacro CleanupLegacyTauriDir "$LOCALAPPDATA\\${escapeNsis(productName)}" "default"
@@ -284,7 +336,7 @@ async function main() {
   const stageDir = path.join(opts.outputDir, "win-unpacked");
   const outExe = path.join(opts.outputDir, `GameStudio_${version}_${archTag}-setup.exe`);
   const nsiPath = path.join(opts.outputDir, "GameStudio.nsi");
-  const iconSrc = path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "icon.ico");
+  const iconSrc = resolveWindowsIconAssetPath(REPO_ROOT, APP_DIR);
 
   if (opts.dryRunNsi) {
     const script = generateWindowsNsisScript({
@@ -331,7 +383,26 @@ async function main() {
 
   fs.rmSync(stageDir, { recursive: true, force: true });
   fs.cpSync(electronDist, stageDir, { recursive: true, dereference: true });
-  fs.renameSync(path.join(stageDir, "electron.exe"), path.join(stageDir, "GameStudio.exe"));
+  const stagedExe = path.join(stageDir, "GameStudio.exe");
+  fs.renameSync(path.join(stageDir, "electron.exe"), stagedExe);
+
+  if (!fs.existsSync(iconSrc)) {
+    throw new Error(`Missing Windows brand icon: ${iconSrc}`);
+  }
+  const icoEntries = parseIcoDirectory(fs.readFileSync(iconSrc));
+  const icoSizes = icoEntries.map((e) => e.width);
+  for (const requiredSize of WINDOWS_ICON_SIZES) {
+    if (!icoSizes.includes(requiredSize)) {
+      throw new Error(
+        `Windows icon ${iconSrc} missing required size ${requiredSize} (found: ${icoSizes.join(",")})`,
+      );
+    }
+  }
+  await patchWindowsExecutableResources(stagedExe, {
+    iconPath: iconSrc,
+    version,
+    productName: "GameStudio",
+  });
 
   const resourcesDir = path.join(stageDir, "resources");
   fs.rmSync(path.join(resourcesDir, "default_app.asar"), { force: true });
@@ -368,9 +439,18 @@ async function main() {
     dereference: true,
   });
 
-  const traySrc = path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "32x32.png");
+  const assetsDir = path.join(APP_DIR, "assets");
+  const traySrc = fs.existsSync(path.join(assetsDir, "tray.png"))
+    ? path.join(assetsDir, "tray.png")
+    : path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "32x32.png");
   if (fs.existsSync(traySrc)) {
     fs.copyFileSync(traySrc, path.join(resourcesDir, "tray.png"));
+  }
+  const iconPngSrc = fs.existsSync(path.join(assetsDir, "icon.png"))
+    ? path.join(assetsDir, "icon.png")
+    : path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "icon.png");
+  if (fs.existsSync(iconPngSrc)) {
+    fs.copyFileSync(iconPngSrc, path.join(resourcesDir, "icon.png"));
   }
   if (fs.existsSync(iconSrc)) {
     fs.copyFileSync(iconSrc, path.join(resourcesDir, "icon.ico"));

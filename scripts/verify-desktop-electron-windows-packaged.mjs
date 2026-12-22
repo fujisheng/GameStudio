@@ -24,6 +24,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  WINDOWS_ICON_SIZES,
+  parseIcoDirectory,
+} from "../apps/desktop-electron/scripts/generate-icons.mjs";
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -538,6 +542,9 @@ async function main() {
       ["resources/app/dist/main.js", "electron main.js"],
       ["resources/app/dist/preload.cjs", "electron preload.cjs"],
       ["resources/app/native/gs_unity_surface.node", "native addon"],
+      ["resources/icon.ico", "icon.ico"],
+      ["resources/icon.png", "icon.png"],
+      ["resources/tray.png", "tray.png"],
       ["resources/web-dist/index.html", "web-dist index.html"],
       ["resources/server-runtime/apps/server/dist/index.js", "server dist index.js"],
       ["resources/server-runtime/bin/node.exe", "bundled node.exe"],
@@ -555,10 +562,97 @@ async function main() {
     for (const [rel, label] of requiredFiles) {
       assertFileExists(path.join(installDir, rel), label);
     }
-    report.phases.phaseA_install = { ok: true, fileCountVerified: requiredFiles.length };
+
+    const installedIcoEntries = parseIcoDirectory(
+      fs.readFileSync(path.join(installDir, "resources", "icon.ico")),
+    );
+    const installedIcoSizes = installedIcoEntries.map((e) => e.width);
+    for (const requiredSize of WINDOWS_ICON_SIZES) {
+      if (!installedIcoSizes.includes(requiredSize)) {
+        throw new Error(
+          `Phase A installed icon.ico missing size ${requiredSize}: got ${installedIcoSizes.join(",")}`,
+        );
+      }
+    }
+    if (!installedIcoEntries.every((e) => e.bpp === 32 && e.size > 0)) {
+      throw new Error(
+        `Phase A installed icon.ico has invalid entries: ${JSON.stringify(installedIcoEntries)}`,
+      );
+    }
 
     const exePath = path.join(installDir, "GameStudio.exe");
     const bundledNode = path.join(installDir, "resources", "server-runtime", "bin", "node.exe");
+
+    const peInspectRes = spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        [
+          "$vi = (Get-Item -LiteralPath $env:GS_EXE).VersionInfo;",
+          "Add-Type -AssemblyName System.Drawing;",
+          "$ico = [System.Drawing.Icon]::ExtractAssociatedIcon($env:GS_EXE);",
+          "$hasIcon = ($ico -ne $null -and $ico.Width -gt 0);",
+          "if ($ico -ne $null) { $ico.Dispose() };",
+          "$lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\GameStudio\\GameStudio.lnk';",
+          "$lnkTarget = ''; $lnkIcon = '';",
+          "if (Test-Path -LiteralPath $lnkPath) { $ws = New-Object -ComObject WScript.Shell; $sc = $ws.CreateShortcut($lnkPath); $lnkTarget = [string]$sc.TargetPath; $lnkIcon = [string]$sc.IconLocation };",
+          "$j = @{ productName = $vi.ProductName; fileDescription = $vi.FileDescription; originalFilename = $vi.OriginalFilename; hasIcon = $hasIcon; shortcutExists = (Test-Path -LiteralPath $lnkPath); shortcutTarget = $lnkTarget; shortcutIcon = $lnkIcon } | ConvertTo-Json -Compress;",
+          "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($j))",
+        ].join(" "),
+      ],
+      {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 20_000,
+        env: { ...process.env, GS_EXE: exePath },
+      },
+    );
+    if (peInspectRes.status !== 0) {
+      throw new Error(
+        `Phase A PE/icon/shortcut inspection failed (status=${peInspectRes.status}): ${peInspectRes.stderr}`,
+      );
+    }
+    const peInfo = JSON.parse(
+      Buffer.from((peInspectRes.stdout || "").trim(), "base64").toString("utf8"),
+    );
+    if (peInfo.productName !== "GameStudio") {
+      throw new Error(
+        `Phase A GameStudio.exe VersionInfo.ProductName mismatch: expected GameStudio, got ${String(peInfo.productName)}`,
+      );
+    }
+    if (peInfo.fileDescription !== "GameStudio") {
+      throw new Error(
+        `Phase A GameStudio.exe VersionInfo.FileDescription mismatch: expected GameStudio, got ${String(peInfo.fileDescription)}`,
+      );
+    }
+    if (peInfo.originalFilename !== "GameStudio.exe") {
+      throw new Error(
+        `Phase A GameStudio.exe VersionInfo.OriginalFilename mismatch: expected GameStudio.exe, got ${String(peInfo.originalFilename)}`,
+      );
+    }
+    if (peInfo.hasIcon !== true) {
+      throw new Error(`Phase A GameStudio.exe has no extractable embedded icon`);
+    }
+    const shortcutIconOk =
+      peInfo.shortcutExists === true &&
+      String(peInfo.shortcutTarget || "").toLowerCase() === exePath.toLowerCase() &&
+      String(peInfo.shortcutIcon || "").toLowerCase().includes("gamestudio.exe");
+    if (!shortcutIconOk) {
+      throw new Error(`Phase A Start Menu shortcut invalid: ${JSON.stringify(peInfo)}`);
+    }
+
+    report.phases.phaseA_install = {
+      ok: true,
+      fileCountVerified: requiredFiles.length,
+      iconSizes: installedIcoSizes,
+      peProductName: peInfo.productName,
+      peHasIcon: peInfo.hasIcon,
+      shortcutIconOk,
+    };
 
     // Phase B: Real installed GameStudio.exe launch + healthz/CORS/PNA + CDP diagnostics + UI login + opencode audit + detached survival
     const portB = await getFreePort();
@@ -684,6 +778,35 @@ async function main() {
       throw new Error(`Phase B LoginView showed server error: ${JSON.stringify(loginState)}`);
     }
 
+    // Verify Windows integrated titlebar drag region & theme button clearance on LoginView
+    const loginTitlebarInfo = await cdpB.evalJson(`(() => {
+      const ds = document.documentElement.dataset;
+      const drag = document.querySelector('[data-testid="login-drag-region"]');
+      const themeBtn = document.querySelector('[data-testid="login-theme-toggle"]');
+      const dragStyle = drag ? getComputedStyle(drag) : null;
+      const btnStyle = themeBtn ? getComputedStyle(themeBtn) : null;
+      return {
+        desktopShell: ds.desktopShell || null,
+        desktopPlatform: ds.desktopPlatform || null,
+        dragRegion: dragStyle ? (dragStyle.webkitAppRegion || dragStyle.appRegion || "") : null,
+        dragHeight: drag ? Math.round(drag.getBoundingClientRect().height) : null,
+        btnRegion: btnStyle ? (btnStyle.webkitAppRegion || btnStyle.appRegion || "") : null,
+        btnTop: themeBtn ? Math.round(themeBtn.getBoundingClientRect().top) : null,
+      };
+    })()`);
+    if (
+      loginTitlebarInfo?.desktopShell !== "electron" ||
+      loginTitlebarInfo?.desktopPlatform !== "win32" ||
+      loginTitlebarInfo?.dragRegion !== "drag" ||
+      loginTitlebarInfo?.dragHeight !== 36 ||
+      loginTitlebarInfo?.btnRegion !== "no-drag" ||
+      !(Number(loginTitlebarInfo?.btnTop) >= 36)
+    ) {
+      throw new Error(
+        `Phase B LoginView titlebar check failed: ${JSON.stringify(loginTitlebarInfo)}`,
+      );
+    }
+
     // Perform real UI login form submit
     await cdpB.evalJson(`(() => {
       const input = document.querySelector('#login-password');
@@ -717,6 +840,47 @@ async function main() {
     if (!shellMounted) {
       throw new Error("Phase B AppShell [data-testid=account-menu-trigger] did not mount after login");
     }
+
+    // Verify fused Windows titlebar in AppShell & dynamic titleBarOverlay theme sync
+    let shellTitlebarInfo = null;
+    const tbDeadline = Date.now() + 10_000;
+    while (Date.now() < tbDeadline) {
+      shellTitlebarInfo = await cdpB
+        .evalJson(`(() => {
+          const tb = document.querySelector('[data-testid="windows-titlebar"]');
+          if (!tb) return null;
+          const st = getComputedStyle(tb);
+          return {
+            dragRegion: st.webkitAppRegion || st.appRegion || "",
+            height: Math.round(tb.getBoundingClientRect().height),
+            paddingRight: parseFloat(st.paddingRight || "0"),
+            statusCount: document.querySelectorAll('[data-testid="sidebar-runtime-status"]').length,
+          };
+        })()`)
+        .catch(() => null);
+      if (shellTitlebarInfo) break;
+      await sleep(200);
+    }
+    if (
+      !shellTitlebarInfo ||
+      shellTitlebarInfo.dragRegion !== "drag" ||
+      shellTitlebarInfo.height !== 36 ||
+      !(shellTitlebarInfo.paddingRight >= 120) ||
+      shellTitlebarInfo.statusCount !== 1
+    ) {
+      throw new Error(
+        `Phase B AppShell windows-titlebar check failed: ${JSON.stringify(shellTitlebarInfo)}`,
+      );
+    }
+    await cdpB.evalJson(
+      `window.gsDesktop.invoke("set_window_appearance", { theme: "light", bgHex: "#ffffff", titleBarBgHex: "#f8f8f8" })`,
+      true,
+    );
+    await cdpB.evalJson(
+      `window.gsDesktop.invoke("set_window_appearance", { theme: "dark", bgHex: "#1f1f1f", titleBarBgHex: "#181818" })`,
+      true,
+    );
+
     if (cdpB.consoleErrors.length > 0 || cdpB.exceptions.length > 0) {
       throw new Error(
         `Phase B console/page errors: console=${JSON.stringify(cdpB.consoleErrors)} exceptions=${JSON.stringify(cdpB.exceptions)}`,
@@ -780,6 +944,7 @@ async function main() {
       corsAllowPrivateNetwork: healthB.allowPrivateNetwork,
       opencodeCount: opencodeProcs.length,
       survivedParentExit: true,
+      titlebarVerified: true,
     };
 
     // Phase C1: Replace stale incompatible legacy 0.4.20 server (no CORS header, no pid)
@@ -1005,7 +1170,7 @@ async function main() {
         "-WindowStyle",
         "Hidden",
         "-Command",
-        "$p = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameStudio' -ErrorAction Stop; @{ InstallLocation = $p.InstallLocation; MainBinaryName = $p.MainBinaryName; EstimatedSize = $p.EstimatedSize; DisplayVersion = $p.DisplayVersion } | ConvertTo-Json -Compress",
+        "$p = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameStudio' -ErrorAction Stop; $j = @{ InstallLocation = $p.InstallLocation; MainBinaryName = $p.MainBinaryName; EstimatedSize = $p.EstimatedSize; DisplayVersion = $p.DisplayVersion; DisplayIcon = $p.DisplayIcon } | ConvertTo-Json -Compress; [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($j))",
       ],
       { encoding: "utf8", windowsHide: true, timeout: 15_000 },
     );
@@ -1014,11 +1179,18 @@ async function main() {
         `Phase C3 failed reading HKCU Uninstall\\GameStudio (status=${regReadRes.status}): ${regReadRes.stderr}`,
       );
     }
-    const regInfo = JSON.parse((regReadRes.stdout || "{}").trim());
+    const regInfo = JSON.parse(
+      Buffer.from((regReadRes.stdout || "").trim(), "base64").toString("utf8"),
+    );
     const estimatedSizeKb = Number(regInfo.EstimatedSize || 0);
     if (regInfo.InstallLocation !== installDir) {
       throw new Error(
         `Phase C3 HKCU InstallLocation mismatch: expected ${installDir}, got ${String(regInfo.InstallLocation)}`,
+      );
+    }
+    if (!String(regInfo.DisplayIcon || "").toLowerCase().includes("gamestudio.exe")) {
+      throw new Error(
+        `Phase C3 HKCU DisplayIcon missing GameStudio.exe: ${String(regInfo.DisplayIcon)}`,
       );
     }
     if (regInfo.MainBinaryName !== null && regInfo.MainBinaryName !== undefined) {

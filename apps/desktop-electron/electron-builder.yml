@@ -21,8 +21,12 @@ extraResources:
     to: web-dist
   - from: resources/server-runtime
     to: server-runtime
-  - from: ../desktop/src-tauri/icons/32x32.png
+  - from: assets/tray.png
     to: tray.png
+  - from: assets/icon.png
+    to: icon.png
+  - from: assets/icon.ico
+    to: icon.ico
   - from: ../desktop/src-tauri/icons/icon.icns
     to: icon.icns
 
@@ -38,7 +42,7 @@ win:
   target:
     - target: nsis
       arch: [x64]
-  icon: ../desktop/src-tauri/icons/icon.ico
+  icon: assets/icon.ico
 
 nsis:
   oneClick: false
@@ -48,6 +52,6 @@ nsis:
 linux:
   target:
     - AppImage
-  icon: ../desktop/src-tauri/icons/icon.png
+  icon: assets/icon.png
 
 publish: null # Disabled: custom Minisign Ed25519 updater uses LAN / Mirror / GitHub Releases
