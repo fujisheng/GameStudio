@@ -32,6 +32,8 @@ import {
 } from "../lib/task-report-presentation";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
+import { buildGamePreviewHref } from "../lib/plugins";
+import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
@@ -109,6 +111,7 @@ export interface InspectorTaskReportBodyProps {
   onOpenCoordinatorChat?: () => void;
   onOpenWorkerSession?: (taskId: string) => void;
   onQuoteToChat?: (quote: ChatQuote) => void;
+  onOpenPreview?: () => void;
 }
 
 export function InspectorTaskReportBody({
@@ -131,7 +134,9 @@ export function InspectorTaskReportBody({
   onOpenCoordinatorChat,
   onOpenWorkerSession,
   onQuoteToChat,
+  onOpenPreview,
 }: InspectorTaskReportBodyProps) {
+  const rightDockActions = useOptionalRightDockActions();
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [annotationsExpanded, setAnnotationsExpanded] = useState(false);
   const [annotationRefreshNonce, setAnnotationRefreshNonce] = useState(0);
@@ -1672,6 +1677,35 @@ export function InspectorTaskReportBody({
             </>
           )}
         </section>
+      )}
+
+      {projectId && job?.previewUrl && (
+        <div
+          data-testid="report-footer-preview-bar"
+          className="gs-doc-section flex items-center justify-end pt-2"
+        >
+          <a
+            href={buildGamePreviewHref(projectId)}
+            data-testid="report-footer-preview-link"
+            data-right-dock-preview-link="true"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                return;
+              }
+              e.preventDefault();
+              const href = buildGamePreviewHref(projectId);
+              if (rightDockActions?.openExternalLink?.(href, "report")) {
+                return;
+              }
+              onOpenPreview?.();
+            }}
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition"
+          >
+            <StudioIcon name="gamepad" size="xs" />
+            <span>试玩预览</span>
+            <StudioIcon name="arrow-up-right" size="xs" />
+          </a>
+        </div>
       )}
 
       <MediaLightbox

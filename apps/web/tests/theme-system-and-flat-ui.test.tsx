@@ -460,10 +460,19 @@ describe("4. Flat / No-Box UI & Visual Polish Regression Guards", () => {
       path.join(WEB_ROOT, "src/lib/plugins/builtin/UnityGamePreviewPlugin.tsx"),
       "utf8",
     );
-    const webglIdx = unityPlugin.indexOf("WebGL Sandbox");
-    expect(unityPlugin.slice(Math.max(0, webglIdx - 220), webglIdx + 40)).toContain(
-      "whitespace-nowrap",
-    );
+    expect(unityPlugin).not.toContain("WebGL Sandbox");
+    expect(unityPlugin).not.toContain("gs-terminal-header");
+    for (const testId of [
+      "unity-mode-editor-play",
+      "unity-mode-packaged",
+      "unity-mode-webgl",
+    ]) {
+      const idx = unityPlugin.indexOf(testId);
+      expect(idx).toBeGreaterThan(-1);
+      expect(unityPlugin.slice(Math.max(0, idx - 120), idx + 560)).toContain(
+        "whitespace-nowrap",
+      );
+    }
 
     const lazyRetry = fs.readFileSync(
       path.join(WEB_ROOT, "src/lib/lazy-with-retry.tsx"),

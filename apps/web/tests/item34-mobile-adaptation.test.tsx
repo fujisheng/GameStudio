@@ -503,7 +503,7 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
             [activeBrowserRecord],
             "https://example.com/guide",
             surface,
-          )?.plugin.id,
+          )?.plugin?.id,
         ).toBe(BUILTIN_BROWSER_PLUGIN_ID);
       }
 

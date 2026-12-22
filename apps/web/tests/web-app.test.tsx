@@ -3581,11 +3581,15 @@ describe("@gamestudio/web PWA & Workbench", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByTestId("project-view-tab-preview"));
-    const previewView = await screen.findByTestId("project-preview-view");
+    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    const previewView = await within(previewDrawer).findByTestId("project-preview-view");
+    expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
+    await user.click(within(previewView).getByTestId("preview-start-btn"));
     const previewIframe = await within(previewView).findByTestId("project-preview-iframe");
     expect(previewIframe).toHaveAttribute("sandbox", "allow-scripts");
     const shotsCard = await within(previewView).findByTestId("preview-qa-screenshots");
     expect(within(shotsCard).getByText("01-initial-board.png")).toBeInTheDocument();
+    await user.click(within(previewDrawer).getByTestId("right-dock-close-all"));
     await user.click(screen.getByTestId("project-view-tab-chat"));
 
     // 4b. 默认 Route B 模式下从左侧栏点击「新建游戏」走 /api/dispatch/projects，且顶栏不再堆放重复新建按钮

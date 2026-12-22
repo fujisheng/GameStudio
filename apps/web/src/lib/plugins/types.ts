@@ -50,6 +50,14 @@ export interface GamePreviewViewport {
   showSafeArea?: boolean;
 }
 
+export interface PreviewToolbarSlots {
+  modeEl: HTMLDivElement | null;
+  quickEl: HTMLDivElement | null;
+  overflowEl: HTMLDivElement | null;
+  closeOverflowMenu: () => void;
+  compact: boolean;
+}
+
 export interface GamePreviewStageProps {
   project: Project;
   dispatchState: ProjectDispatchState | null;
@@ -68,6 +76,11 @@ export interface GamePreviewStageProps {
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onExitFullscreen?: () => void;
+  toolbarSlots?: PreviewToolbarSlots;
+  initialMode?: string | null;
+  paneActive?: boolean;
+  layoutVariant?: "page" | "dock";
+  layoutKey?: string;
 }
 
 export interface GamePreviewPlugin {
@@ -76,6 +89,8 @@ export interface GamePreviewPlugin {
   description: string;
   engineTypes: ReadonlyArray<Project["engineType"]>;
   priority?: number;
+  /** When true, the plugin portals its own concise mode switcher into `toolbarSlots.modeEl`. */
+  providesModeSwitcher?: boolean;
   match: (project: Project, record?: StudioPluginRecord | null) => boolean;
   renderStage: (props: GamePreviewStageProps) => ReactNode;
 }
@@ -129,6 +144,7 @@ export interface StudioLinkHandlerContribution {
   priority?: number;
   surfaces?: ReadonlyArray<PluginLinkSurface>;
   desktopOnly?: boolean;
+  match?: (rawUrl: string) => boolean;
   buildOpenPaneInput: (url: string) => {
     kind: string;
     singletonKey?: string | null;

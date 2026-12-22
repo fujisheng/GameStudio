@@ -293,14 +293,15 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     );
     const unityTopBtn = await screen.findByTestId("preview-fullscreen-toggle");
     assertNotHiddenOnMobile(unityTopBtn);
-    const unityLiveBtn = await screen.findByTestId("unity-live-fullscreen-btn");
-    assertNotHiddenOnMobile(unityLiveBtn);
+    expect(screen.queryByTestId("unity-live-fullscreen-btn")).toBeNull();
 
     await user.click(screen.getByTestId("unity-mode-packaged"));
-    expect(await screen.findByTestId("unity-live-fullscreen-btn")).toBeInTheDocument();
     expect(screen.getByTestId("preview-fullscreen-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("unity-live-fullscreen-btn")).toBeNull();
 
     await user.click(screen.getByTestId("unity-mode-webgl"));
+    expect(screen.queryByTestId("unity-preview-iframe")).toBeNull();
+    await user.click(await screen.findByTestId("preview-start-btn"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
     assertNotHiddenOnMobile(screen.getByTestId("preview-fullscreen-toggle"));
     unmountUnity();
@@ -348,6 +349,8 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     );
     const customBtn = await screen.findByTestId("preview-fullscreen-toggle");
     assertNotHiddenOnMobile(customBtn);
+    expect(screen.queryByTestId("custom-plugin-preview-iframe")).toBeNull();
+    await user.click(await screen.findByTestId("preview-start-btn"));
     await screen.findByTestId("custom-plugin-preview-iframe");
     unmountCustom();
   });
@@ -400,14 +403,14 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
       requestFsMock;
 
     expect(screen.getByTestId("preview-qa-screenshots")).toBeInTheDocument();
-    expect(container.querySelector(".gs-terminal-header")).not.toBeNull();
+    expect(container.querySelector(".gs-terminal-header")).toBeNull();
 
-    // Select a landscape profile so 1120px/820px caps would normally apply
+    // Select a landscape profile; 1120px/820px caps are removed to maximize preview canvas
     await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
     await user.click(screen.getByTestId("preview-device-option-desktop-16-9-fhd"));
     const bezelBefore = container.querySelector(".gs-preview-bezel") as HTMLElement;
-    expect(bezelBefore.style.maxHeight).toBe("820px");
-    expect(bezelBefore.style.maxWidth).toBe("1120px");
+    expect(bezelBefore.style.maxHeight).not.toBe("820px");
+    expect(bezelBefore.style.maxWidth).not.toBe("1120px");
 
     // Re-open dropdown, then enter fullscreen -> dropdown closes automatically
     await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
@@ -440,7 +443,7 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     });
     expect(document.documentElement.dataset.gsPreviewFullscreen).toBeUndefined();
     expect(screen.getByTestId("preview-qa-screenshots")).toBeInTheDocument();
-    expect(container.querySelector(".gs-terminal-header")).not.toBeNull();
+    expect(container.querySelector(".gs-terminal-header")).toBeNull();
     expect(screen.queryByTestId("preview-fullscreen-exit-floating")).toBeNull();
   });
 
@@ -544,7 +547,7 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
     await user.click(screen.getByTestId("preview-device-option-phone-iphone-16-pro"));
 
-    await user.click(screen.getByTestId("unity-live-fullscreen-btn"));
+    await user.click(screen.getByTestId("preview-fullscreen-toggle"));
     const fsContainer = screen.getByTestId("project-preview-fullscreen-container");
     expect(fsContainer).toHaveAttribute("data-fullscreen", "true");
 
@@ -685,9 +688,16 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     expect(captureSpy).toHaveBeenCalledWith(9);
     expect(releaseSpy).toHaveBeenCalledWith(9);
     const inputs = ws.sent.filter((m) => m.type === "input").map((m) => m.event as Record<string, unknown>);
-    expect(inputs.map((e) => e.type)).toEqual(["pointer_down", "pointer_move", "pointer_move", "pointer_up"]);
-    expect(inputs[0]).toMatchObject({ type: "pointer_down", x: 0.25, y: 0.25, button: 0 });
-    expect(inputs[1]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
+    expect(inputs.map((e) => e.type)).toEqual([
+      "focus_change",
+      "pointer_down",
+      "pointer_move",
+      "pointer_move",
+      "pointer_up",
+    ]);
+    expect(inputs[0]).toMatchObject({ type: "focus_change", focused: true });
+    expect(inputs[1]).toMatchObject({ type: "pointer_down", x: 0.25, y: 0.25, button: 0 });
+    expect(inputs[2]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
 
     // Exit fullscreen -> syncs rect back even without window.resize
     const updatesBeforeExit = invokeCalls.filter((c) => c.cmd === "unity_native_surface_update_rect").length;
@@ -709,5 +719,8 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
   it("unsets container-type containment on .gs-main-canvas while preview fullscreen is active", () => {
     const css = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     expect(css).toMatch(/html\[data-gs-preview-fullscreen="true"\]\s+\.gs-main-canvas\s*\{[\s\S]*?container-type:\s*normal;/);
+    expect(css).toMatch(
+      /html\[data-gs-preview-fullscreen="true"\]\s+\.gs-execution-drawer\s*\{[\s\S]*?transform:\s*none\s*!important;[\s\S]*?overflow:\s*visible\s*!important;[\s\S]*?z-index:\s*60\s*!important;/,
+    );
   });
 });

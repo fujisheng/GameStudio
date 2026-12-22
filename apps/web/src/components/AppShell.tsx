@@ -43,10 +43,14 @@ import {
 import { syncElectronBrowserBridge } from "../lib/plugins/browser/electron-bridge";
 import { compareSemver } from "@gamestudio/protocol";
 import {
+  buildGamePreviewHref,
   defaultStudioToolPluginRegistry,
   resolveActiveToolPlugins,
   useStudioToolPlugins,
 } from "../lib/plugins";
+import {
+  useOptionalRightDockActions,
+} from "../lib/right-dock";
 import {
   ensureBuiltinRightDockPanesRegistered,
   RightDockHost,
@@ -261,7 +265,10 @@ export function AppShell() {
     isProjectOutcomeUnread,
     isGlobalOutcomeUnread,
     markProjectOutcomeSeen,
+    rightDockOpen = false,
+    activeRightDockTab = null,
     rightDockTabs = [],
+    openRightDockPane,
     executionDrawerOpen,
     selectedExecutionDiffFilePath,
     clearReportFileDiff,
@@ -304,6 +311,8 @@ export function AppShell() {
     setLeftSidebarWidth,
     resetLeftSidebarWidth,
   } = useStudio();
+  const rightDockActions = useOptionalRightDockActions();
+  const openExternalLink = rightDockActions?.openExternalLink;
 
   const [workshopOpen, setWorkshopOpen] = useState(false);
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
@@ -1474,8 +1483,14 @@ export function AppShell() {
                   activeTab === "chat" && isCurrentProject && projectViewMode === "knowledge";
                 const isSkillsActive =
                   activeTab === "chat" && isCurrentProject && projectViewMode === "skills";
+                const activePreviewProjectId =
+                  rightDockOpen && activeRightDockTab?.kind === "game_preview"
+                    ? ((activeRightDockTab.payload as { projectId?: string | null } | undefined)
+                        ?.projectId ?? selectedProjectId)
+                    : null;
                 const isPreviewActive =
-                  activeTab === "chat" && isCurrentProject && projectViewMode === "preview";
+                  activePreviewProjectId === p.id ||
+                  (activeTab === "chat" && isCurrentProject && projectViewMode === "preview");
 
                 const isChatUnread = isProjectSubviewUnread(p.id, "chat");
                 const isBoardUnread = isProjectSubviewUnread(p.id, "board");
@@ -1825,8 +1840,8 @@ export function AppShell() {
                             )}
                           </button>
 
-                          <button
-                            type="button"
+                          <a
+                            href={buildGamePreviewHref(p.id)}
                             tabIndex={isExpanded ? 0 : -1}
                             data-testid={
                               isExpanded
@@ -1837,7 +1852,31 @@ export function AppShell() {
                             }
                             data-active={isPreviewActive ? "true" : "false"}
                             data-unread={isPreviewUnread ? "true" : "false"}
-                            onClick={() => openSubviewAndMarkSeen("preview")}
+                            data-right-dock-preview-link="true"
+                            title="在右侧栏打开游戏预览"
+                            onClick={(e) => {
+                              if (
+                                e.metaKey ||
+                                e.ctrlKey ||
+                                e.shiftKey ||
+                                e.altKey ||
+                                e.button !== 0
+                              ) {
+                                return;
+                              }
+                              e.preventDefault();
+                              markProjectSubviewSeen(p.id, "preview");
+                              const href = buildGamePreviewHref(p.id);
+                              if (!openExternalLink?.(href, "chat")) {
+                                openRightDockPane?.({
+                                  kind: "game_preview",
+                                  singletonKey: `preview:${p.id}`,
+                                  title: `预览 · ${p.name}`,
+                                  payload: { projectId: p.id },
+                                });
+                              }
+                              setMobileDrawerOpen(false);
+                            }}
                             className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
@@ -1861,7 +1900,7 @@ export function AppShell() {
                                 className="gs-sidebar-unread-dot shrink-0"
                               />
                             )}
-                          </button>
+                          </a>
                         </div>
                       </div>
                     </div>
@@ -3064,7 +3103,22 @@ export function AppShell() {
           clearNavigationBackTarget();
         }}
         onSelectProjectChat={openProjectChat}
-        onOpenProjectView={openProjectView}
+        onOpenProjectView={(projectId, mode) => {
+          if (mode === "preview") {
+            const targetProject = projects.find((item) => item.id === projectId);
+            const href = buildGamePreviewHref(projectId);
+            if (!openExternalLink?.(href, "chat")) {
+              openRightDockPane?.({
+                kind: "game_preview",
+                singletonKey: `preview:${projectId}`,
+                title: targetProject?.name ? `预览 · ${targetProject.name}` : undefined,
+                payload: { projectId },
+              });
+            }
+            return;
+          }
+          openProjectView(projectId, mode);
+        }}
         onRefreshRuntime={() => void handleRefreshRuntime()}
         onCreateProject={() => openCreateProjectModal("idea")}
         displayName={user?.displayName || user?.username || "制作人"}

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -396,11 +396,14 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Default mode opens Unity Play 模式 (editor_attach + autoEnterPlay + launchEditor), auto-applies ProjectSettings portrait 9:16, zero Editor prompts
+    // 1. Default mode stays idle until explicit click on 开始预览, auto-applies ProjectSettings portrait 9:16, zero Editor prompts
     const stage = await screen.findByTestId("unity-live-stage");
     expect(screen.getByTestId("unity-mode-editor-play")).toHaveAttribute("data-active", "true");
     expect(screen.getByTestId("unity-mode-packaged")).toHaveAttribute("data-active", "false");
     expect(container.querySelectorAll("select")).toHaveLength(0);
+    expect(startBodies).toHaveLength(0);
+    expect(await screen.findByTestId("preview-idle-start-screen")).toBeInTheDocument();
+    await user.click(screen.getByTestId("unity-live-start-btn"));
     await waitFor(() => expect(startBodies).toHaveLength(1));
     expect(startBodies[0]?.carrier).toBe("editor_attach");
     expect(startBodies[0]?.launchEditor).toBe(true);
@@ -459,7 +462,6 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     });
 
     const canvas = await screen.findByTestId("unity-live-canvas");
-    expect(screen.getByTestId("unity-live-stage")).toHaveTextContent("24 FPS");
     expect(container.querySelectorAll("select")).toHaveLength(0);
 
     // 3. Clicking on canvas forwards pointer_down and pointer_up via WS
@@ -480,26 +482,31 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       ),
     ).toBe(true);
 
-    // 4. Pause, Screenshot, Console Drawer, and Stop controls
-    await user.click(screen.getByTestId("unity-live-pause-btn"));
+    // 4. Pause, Screenshot, Console Drawer (includes FPS/resolution meta), and Stop controls
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    await user.click(await screen.findByTestId("unity-live-pause-btn"));
     await waitFor(() =>
       expect(controlBodies.some((c) => c.action === "pause")).toBe(true),
     );
 
-    await user.click(screen.getByTestId("unity-live-screenshot-btn"));
+    await user.click(await screen.findByTestId("unity-live-screenshot-btn"));
     await waitFor(() => expect(screenshotCalls).toBe(1));
     expect(screen.getByTestId("unity-live-stage")).toHaveTextContent("shot-1.jpg");
 
     await user.click(screen.getByTestId("unity-live-console-toggle"));
     const drawer = await screen.findByTestId("unity-live-console-drawer");
     expect(drawer).toHaveTextContent("Low battery shader");
+    expect(within(drawer).getByTestId("unity-live-resolution-meta")).toHaveTextContent("24 FPS");
 
-    await user.click(screen.getByTestId("unity-live-stop-btn"));
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    await user.click(await screen.findByTestId("unity-live-stop-btn"));
     await waitFor(() => expect(stopCalls).toBe(1));
     expect(await screen.findByTestId("unity-live-stopped-card")).toBeInTheDocument();
 
-    // 5. Switch back to WebGL Sandbox mode cleanly
+    // 5. Switch back to WebGL mode -> requires explicit click before mounting iframe
     await user.click(screen.getByTestId("unity-mode-webgl"));
+    expect(screen.queryByTestId("unity-preview-iframe")).toBeNull();
+    await user.click(await screen.findByTestId("preview-start-btn"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
   });
 
@@ -610,7 +617,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     });
 
     expect(await screen.findByTestId("unity-live-canvas")).toBeInTheDocument();
-    expect(screen.getByTestId("unity-live-transport-badge")).toHaveTextContent(
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    expect(await screen.findByTestId("unity-live-transport-badge")).toHaveTextContent(
       "硬件编码 H.264",
     );
     expect(container.querySelectorAll("select")).toHaveLength(0);
@@ -961,15 +969,17 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       .filter((m) => m.type === "input")
       .map((m) => m.event as Record<string, unknown>);
     expect(slotInputs.map((e) => e.type)).toEqual([
+      "focus_change",
       "pointer_down",
       "pointer_move",
       "pointer_move",
       "pointer_up",
     ]);
-    expect(slotInputs[0]).toMatchObject({ type: "pointer_down", x: 0.25, y: 0.25, button: 0 });
-    expect(slotInputs[1]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
-    expect(slotInputs[2]).toMatchObject({ type: "pointer_move", x: 0.75, y: 0.75, buttons: 1 });
-    expect(slotInputs[3]).toMatchObject({ type: "pointer_up", x: 0.75, y: 0.75, button: 0 });
+    expect(slotInputs[0]).toMatchObject({ type: "focus_change", focused: true });
+    expect(slotInputs[1]).toMatchObject({ type: "pointer_down", x: 0.25, y: 0.25, button: 0 });
+    expect(slotInputs[2]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
+    expect(slotInputs[3]).toMatchObject({ type: "pointer_move", x: 0.75, y: 0.75, buttons: 1 });
+    expect(slotInputs[4]).toMatchObject({ type: "pointer_up", x: 0.75, y: 0.75, button: 0 });
     await waitFor(() =>
       expect(invokeCalls.some((c) => c.cmd === "unity_native_surface_attach")).toBe(
         true,
@@ -1422,6 +1432,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
     expect(screen.getByTestId("unity-mode-editor-play")).toHaveAttribute("data-active", "true");
     await user.click(screen.getByTestId("unity-mode-webgl"));
+    expect(screen.queryByTestId("unity-preview-iframe")).toBeNull();
+    await user.click(await screen.findByTestId("preview-start-btn"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
     view1.unmount();
 
@@ -1454,6 +1466,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         onOpenPluginStore={vi.fn()}
       />,
     );
+    expect(screen.queryByTestId("unity-preview-iframe")).toBeNull();
+    await user.click(await screen.findByTestId("preview-start-btn"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
     await user.click(screen.getByTestId("unity-mode-editor-play"));
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
@@ -1569,15 +1583,17 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       .filter((m) => m.type === "input")
       .map((m) => m.event as Record<string, unknown>);
     expect(inputs.map((e) => e.type)).toEqual([
+      "focus_change",
       "pointer_down",
       "pointer_move",
       "pointer_move",
       "pointer_up",
     ]);
-    expect(inputs[0]).toMatchObject({ type: "pointer_down", x: 0.2, y: 0.2, button: 0 });
-    expect(inputs[1]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
-    expect(inputs[2]).toMatchObject({ type: "pointer_move", x: 0.8, y: 0.8, buttons: 1 });
-    expect(inputs[3]).toMatchObject({ type: "pointer_up", x: 0.8, y: 0.8, button: 0 });
+    expect(inputs[0]).toMatchObject({ type: "focus_change", focused: true });
+    expect(inputs[1]).toMatchObject({ type: "pointer_down", x: 0.2, y: 0.2, button: 0 });
+    expect(inputs[2]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
+    expect(inputs[3]).toMatchObject({ type: "pointer_move", x: 0.8, y: 0.8, buttons: 1 });
+    expect(inputs[4]).toMatchObject({ type: "pointer_up", x: 0.8, y: 0.8, button: 0 });
     expect(canvas).toHaveClass("select-none", "touch-none");
   });
 
@@ -1641,11 +1657,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Switch to 打包构建模式 -> stale rebuild pill appears non-blockingly while streaming, NO Editor prompt visible
+    // 1. Switch to 真机包预览 -> reconnects to already-running standalone_player session without starting a new one
     await user.click(await screen.findByTestId("unity-mode-packaged"));
-    await waitFor(() =>
-      expect(startBodies.some((b) => b.carrier === "standalone_player")).toBe(true),
-    );
+    expect(startBodies).toHaveLength(0);
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
     act(() => {
       ws.emitServerMessage({ type: "state", status: streamingStatus });
@@ -1690,8 +1704,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     const islandCutout = await screen.findByTestId("preview-device-cutout");
     expect(islandCutout).toHaveAttribute("data-cutout-type", "dynamic_island");
 
-    // 3. Toggle safe-area guide overlay and flip orientation to landscape
-    await user.click(screen.getByTestId("preview-safe-area-toggle"));
+    // 3. Toggle safe-area guide overlay (inside unified overflow menu) and flip orientation to landscape
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    await user.click(await screen.findByTestId("preview-safe-area-toggle"));
     expect(await screen.findByTestId("preview-safe-area-guide")).toBeInTheDocument();
     await user.click(screen.getByTestId("preview-viewport-flip"));
     await waitFor(() =>
@@ -1766,7 +1781,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     );
 
     // 5. Clicking stale pill triggers silent rebuildPlayer=true and overflow menu contains ONLY packaged rebuild
-    await user.click(screen.getByTestId("unity-live-more-menu-btn"));
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
     expect(await screen.findByTestId("unity-live-rebuild-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("unity-live-advanced-editor-attach")).toBeNull();
     await user.click(screen.getByTestId("unity-live-stale-rebuild-btn"));
@@ -1775,13 +1790,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     );
     expect(await screen.findByTestId("unity-live-building-card")).toBeInTheDocument();
 
-    // 6. Switch back to Unity Play 模式 and verify domain-reload reconnecting message + Edit mode badge
+    // 6. Switch back to Unity 预览 -> does not auto-start, shows domain-reload reconnecting message once server reports it
     await user.click(screen.getByTestId("unity-mode-editor-play"));
-    await waitFor(() =>
-      expect(
-        startBodies.filter((b) => b.carrier === "editor_attach" && b.autoEnterPlay === true).length,
-      ).toBeGreaterThanOrEqual(1),
-    );
+    expect(startBodies.filter((b) => b.carrier === "editor_attach")).toHaveLength(0);
     act(() => {
       ws.emitServerMessage({
         type: "state",
@@ -1793,7 +1804,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         }),
       });
     });
-    expect(await screen.findByTestId("unity-live-auto-starting")).toHaveTextContent("正在自动重连 Unity Play 模式");
+    expect(await screen.findByTestId("unity-live-connecting")).toHaveTextContent("正在重连 Unity 预览");
 
     // 7. Letterboxed coordinate mapping unit check: 540x960 frame inside 400x400 box & 21:9/32:9 ultra-wide
     const fakeEl = {
@@ -1820,5 +1831,157 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       x: 1,
       y: 1,
     });
+  });
+
+  it("captures full Unity input events (right/middle/double-click/hover/wheel/keys+modifiers/IME/multi-touch/cancel), releases on blur, and never steals sibling input keys", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+    const previewStatus = makePreviewStatus(project);
+    const streamingStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "editor_attach",
+      bridgeConnected: true,
+      isPlaying: true,
+      sceneName: "Main",
+      width: 1280,
+      height: 720,
+      fps: 60,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/unity-preview/live/status")) return createJsonRes(streamingStatus);
+        if (url.includes("/unity-preview/status")) return createJsonRes(previewStatus);
+        return createJsonRes({ ok: true });
+      }),
+    );
+
+    render(
+      <div>
+        <input data-testid="sibling-chat-input" type="text" defaultValue="" />
+        <ProjectPreviewView
+          project={project}
+          dispatchState={null}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenReport={vi.fn()}
+          onBackToChat={vi.fn()}
+          studioPlugins={makeBuiltinRecords()}
+          onOpenPluginStore={vi.fn()}
+        />
+      </div>,
+    );
+
+    const canvas = await screen.findByTestId("unity-live-canvas");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: 200,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: streamingStatus });
+    });
+
+    // Unfocused sibling input must not leak key events to Unity
+    const siblingInput = screen.getByTestId("sibling-chat-input");
+    ws.sent = [];
+    fireEvent.keyDown(siblingInput, { code: "KeyW", key: "w" });
+    expect(ws.sent.filter((m) => m.type === "input")).toHaveLength(0);
+
+    const dispatchPtr = (
+      type: string,
+      opts: Record<string, unknown>,
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, opts);
+      fireEvent(canvas, ev);
+      return ev;
+    };
+
+    // Hover enter/leave (React synthesizes onPointerEnter/Leave from pointerover/pointerout), right/middle click, double click
+    dispatchPtr("pointerover", { pointerId: 1, pointerType: "mouse", clientX: 50, clientY: 25 });
+    dispatchPtr("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 50, clientY: 25, button: 2, buttons: 2, shiftKey: true });
+    dispatchPtr("pointerup", { pointerId: 1, pointerType: "mouse", clientX: 50, clientY: 25, button: 2, buttons: 0 });
+    dispatchPtr("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 60, clientY: 30, button: 1, buttons: 4 });
+    dispatchPtr("pointerup", { pointerId: 1, pointerType: "mouse", clientX: 60, clientY: 30, button: 1, buttons: 0 });
+    dispatchPtr("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 50, button: 0, buttons: 1 });
+    dispatchPtr("pointerup", { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 50, button: 0, buttons: 0 });
+    dispatchPtr("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 50, button: 0, buttons: 1 });
+    dispatchPtr("pointerup", { pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 50, button: 0, buttons: 0 });
+    dispatchPtr("pointerout", { pointerId: 1, pointerType: "mouse", clientX: 199, clientY: 99 });
+
+    // Non-passive wheel preventDefault + deltaX/deltaY/deltaMode/modifiers
+    const wheelEv = new Event("wheel", { bubbles: true, cancelable: true });
+    Object.assign(wheelEv, { deltaX: 12, deltaY: -120, deltaMode: 0, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false });
+    fireEvent(canvas, wheelEv);
+    expect(wheelEv.defaultPrevented).toBe(true);
+
+    // Keyboard modifiers, repeat, gameplay key preventDefault, printable text_input, Escape/Meta preserved
+    const spaceDown = new KeyboardEvent("keydown", {
+      code: "Space",
+      key: " ",
+      repeat: true,
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    canvas.dispatchEvent(spaceDown);
+    expect(spaceDown.defaultPrevented).toBe(true);
+
+    const aDown = new KeyboardEvent("keydown", { code: "KeyA", key: "a", bubbles: true, cancelable: true });
+    canvas.dispatchEvent(aDown);
+    const escDown = new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true, cancelable: true });
+    canvas.dispatchEvent(escDown);
+    expect(escDown.defaultPrevented).toBe(false);
+    const metaDown = new KeyboardEvent("keydown", { code: "KeyK", key: "k", metaKey: true, bubbles: true, cancelable: true });
+    canvas.dispatchEvent(metaDown);
+    expect(metaDown.defaultPrevented).toBe(false);
+
+    // IME composition suppresses keydown during composition and emits text_input on compositionend
+    fireEvent.compositionStart(canvas);
+    canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyZ", key: "z", bubbles: true, cancelable: true }));
+    fireEvent.compositionEnd(canvas, { data: "你好" });
+
+    // 2-finger multi-touch + pointer_cancel
+    dispatchPtr("pointerdown", { pointerId: 11, pointerType: "touch", clientX: 40, clientY: 20, button: 0, buttons: 1, pressure: 0.6 });
+    dispatchPtr("pointerdown", { pointerId: 12, pointerType: "touch", clientX: 160, clientY: 80, button: 0, buttons: 1, pressure: 0.8 });
+    dispatchPtr("pointercancel", { pointerId: 12, pointerType: "touch", clientX: 160, clientY: 80, button: 0, buttons: 0 });
+
+    // Hold a key and mouse button, then blur -> must release held inputs + send focus_change(false)
+    dispatchPtr("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 80, clientY: 40, button: 0, buttons: 1 });
+    canvas.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", bubbles: true, cancelable: true }));
+    fireEvent.blur(canvas);
+
+    const events = ws.sent
+      .filter((m) => m.type === "input")
+      .map((m) => m.event as Record<string, unknown>);
+
+    expect(events.some((e) => e.type === "pointer_enter")).toBe(true);
+    expect(events.some((e) => e.type === "pointer_leave")).toBe(true);
+    expect(events.some((e) => e.type === "pointer_down" && e.button === 1 && e.modifiers === 1)).toBe(true);
+    expect(events.some((e) => e.type === "pointer_down" && e.button === 2)).toBe(true);
+    expect(events.some((e) => e.type === "pointer_down" && e.button === 0 && e.clickCount === 2)).toBe(true);
+    expect(events.some((e) => e.type === "wheel" && e.deltaX === 12 && e.deltaY === -120 && e.deltaMode === 0 && e.modifiers === 2)).toBe(true);
+    expect(events.some((e) => e.type === "key_down" && e.code === "Space" && e.repeat === true && e.ctrlKey === true && e.shiftKey === true)).toBe(true);
+    expect(events.some((e) => e.type === "text_input" && e.text === "a")).toBe(true);
+    expect(events.some((e) => e.type === "text_input" && e.text === "你好")).toBe(true);
+    expect(events.some((e) => e.type === "key_down" && e.code === "KeyZ")).toBe(false);
+    expect(events.some((e) => e.type === "pointer_down" && e.pointerId === 11 && e.pointerType === "touch")).toBe(true);
+    expect(events.some((e) => e.type === "pointer_down" && e.pointerId === 12 && e.pointerType === "touch")).toBe(true);
+    expect(events.some((e) => e.type === "pointer_cancel" && e.pointerId === 12 && e.pointerType === "touch")).toBe(true);
+    expect(events.some((e) => e.type === "key_up" && e.code === "KeyD")).toBe(true);
+    expect(events.some((e) => e.type === "pointer_up" && e.button === 0)).toBe(true);
+    expect(events.some((e) => e.type === "focus_change" && e.focused === false)).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ import {
 import type {
   GamePreviewPlugin,
   PluginLinkSurface,
+  StudioLinkHandlerContribution,
   StudioRightDockUtilityContribution,
   StudioToolPlugin,
 } from "./types";
@@ -205,10 +206,12 @@ export interface ResolvedStudioToolPlugin {
 /** 通用工具类前端插件注册表：严格受插件商店 installed && enabled 状态门禁控制 */
 export class StudioToolPluginRegistry {
   private readonly plugins = new Map<string, StudioToolPlugin>();
+  private readonly coreLinkHandlers = new Map<string, StudioLinkHandlerContribution>();
   private readonly registrationOrder = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private seq = 0;
   private cachedList: StudioToolPlugin[] = [];
+  private cachedCoreLinkHandlers: Array<{ id: string; handler: StudioLinkHandlerContribution }> = [];
 
   private rebuildList(): void {
     this.cachedList = Array.from(this.plugins.values()).sort((a, b) => {
@@ -219,7 +222,28 @@ export class StudioToolPluginRegistry {
       const ob = this.registrationOrder.get(b.id) ?? 0;
       return oa - ob;
     });
+    this.cachedCoreLinkHandlers = Array.from(this.coreLinkHandlers.entries()).map(
+      ([id, handler]) => ({ id, handler }),
+    );
   }
+
+  registerCoreLinkHandler(id: string, handler: StudioLinkHandlerContribution): this {
+    this.coreLinkHandlers.set(id, handler);
+    this.notify();
+    return this;
+  }
+
+  unregisterCoreLinkHandler(id: string): boolean {
+    const removed = this.coreLinkHandlers.delete(id);
+    if (removed) {
+      this.notify();
+    }
+    return removed;
+  }
+
+  listCoreLinkHandlers = (): Array<{ id: string; handler: StudioLinkHandlerContribution }> => {
+    return this.cachedCoreLinkHandlers;
+  };
 
   private notify(): void {
     this.rebuildList();
@@ -368,8 +392,9 @@ export function resolveActiveRightDockUtilities(
 }
 
 export interface ResolvedLinkHandler {
-  plugin: StudioToolPlugin;
-  record: StudioPluginRecord;
+  plugin: StudioToolPlugin | null;
+  record: StudioPluginRecord | null;
+  handlerId?: string;
   openInput: OpenRightDockPaneInput<Record<string, unknown>>;
 }
 
@@ -382,7 +407,7 @@ function extractUrlScheme(rawUrl: string): string | null {
   }
 }
 
-/** 解析可接管目标 URL 的最高优先级已启用插件（无匹配时返回 null，回退原生外链） */
+/** 解析可接管目标 URL 的最高优先级已启用插件或内置核心链接处理器（无匹配时返回 null，回退原生外链） */
 export function resolveActiveLinkHandler(
   registry: StudioToolPluginRegistry,
   records: ReadonlyArray<StudioPluginRecord> | undefined,
@@ -394,9 +419,28 @@ export function resolveActiveLinkHandler(
 
   const candidates: Array<{
     priority: number;
-    plugin: StudioToolPlugin;
-    record: StudioPluginRecord;
+    plugin: StudioToolPlugin | null;
+    record: StudioPluginRecord | null;
+    handlerId: string;
+    handler: StudioLinkHandlerContribution;
   }> = [];
+
+  for (const { id, handler } of registry.listCoreLinkHandlers()) {
+    if (handler.desktopOnly && isCapacitorRuntime()) continue;
+    const schemes = handler.schemes.map((s) => s.toLowerCase());
+    if (!schemes.includes(scheme)) continue;
+    if (surface && handler.surfaces && handler.surfaces.length > 0 && !handler.surfaces.includes(surface)) {
+      continue;
+    }
+    if (handler.match && !handler.match(rawUrl)) continue;
+    candidates.push({
+      priority: handler.priority ?? 100,
+      plugin: null,
+      record: null,
+      handlerId: id,
+      handler,
+    });
+  }
 
   for (const { plugin, record } of resolveActiveToolPlugins(registry, records)) {
     const handler = plugin.linkHandler;
@@ -411,8 +455,9 @@ export function resolveActiveLinkHandler(
     if (surface && surfaces && surfaces.length > 0 && !surfaces.includes(surface)) {
       continue;
     }
+    if (handler.match && !handler.match(rawUrl)) continue;
     const priority = manifestHandler?.priority ?? handler.priority ?? plugin.priority ?? 100;
-    candidates.push({ priority, plugin, record });
+    candidates.push({ priority, plugin, record, handlerId: plugin.id, handler });
   }
 
   if (candidates.length === 0) return null;
@@ -421,7 +466,8 @@ export function resolveActiveLinkHandler(
   return {
     plugin: winner.plugin,
     record: winner.record,
-    openInput: winner.plugin.linkHandler!.buildOpenPaneInput(rawUrl),
+    handlerId: winner.handlerId,
+    openInput: winner.handler.buildOpenPaneInput(rawUrl),
   };
 }
 

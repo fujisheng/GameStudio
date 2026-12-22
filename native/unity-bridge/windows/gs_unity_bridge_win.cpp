@@ -1293,7 +1293,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     float norm_y,
     int32_t button,
     int32_t buttons_mask,
-    float /*delta_x*/,
+    float delta_x,
     float delta_y
 ) {
     EnumWindowsCtx ctx;
@@ -1320,8 +1320,14 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     } else if (event_type == 2) {
         msg = button == 1 ? WM_RBUTTONUP : button == 2 ? WM_MBUTTONUP : WM_LBUTTONUP;
     } else if (event_type == 3) {
-        const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
-        PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        if (std::fabs(delta_y) > 0.0001f || std::fabs(delta_x) <= 0.0001f) {
+            const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
+            PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        }
+        if (std::fabs(delta_x) > 0.0001f) {
+            const short hwheel = static_cast<short>(std::clamp(delta_x * 120.0f, -1200.0f, 1200.0f));
+            PostMessageW(hwnd, WM_MOUSEHWHEEL, MAKEWPARAM(wparam, hwheel), lparam);
+        }
         return 0;
     }
     PostMessageW(hwnd, msg, wparam, lparam);
@@ -1334,7 +1340,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
     float screen_y,
     int32_t button,
     int32_t buttons_mask,
-    float /*delta_x*/,
+    float delta_x,
     float delta_y
 ) {
     POINT pt = { static_cast<LONG>(std::lround(screen_x)), static_cast<LONG>(std::lround(screen_y)) };
@@ -1359,11 +1365,63 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
     } else if (event_type == 2) {
         msg = button == 1 ? WM_RBUTTONUP : button == 2 ? WM_MBUTTONUP : WM_LBUTTONUP;
     } else if (event_type == 3) {
-        const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
-        PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        if (std::fabs(delta_y) > 0.0001f || std::fabs(delta_x) <= 0.0001f) {
+            const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
+            PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        }
+        if (std::fabs(delta_x) > 0.0001f) {
+            const short hwheel = static_cast<short>(std::clamp(delta_x * 120.0f, -1200.0f, 1200.0f));
+            PostMessageW(hwnd, WM_MOUSEHWHEEL, MAKEWPARAM(wparam, hwheel), lparam);
+        }
         return 0;
     }
     PostMessageW(hwnd, msg, wparam, lparam);
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_key(
+    int32_t event_type,
+    int32_t key_code,
+    int32_t /*modifiers_mask*/,
+    int32_t repeat,
+    const char* text_utf8
+) {
+    EnumWindowsCtx ctx;
+    ctx.pid = GetCurrentProcessId();
+    EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+    const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
+    if (targets.empty()) return 1;
+    HWND hwnd = targets[0];
+
+    if (event_type == 2) {
+        if (!text_utf8 || !*text_utf8) return 0;
+        const std::wstring wide = Utf8ToWide(text_utf8);
+        for (wchar_t ch : wide) {
+            PostMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 1);
+        }
+        return 0;
+    }
+    if (key_code <= 0) return 1;
+    const WPARAM vk = static_cast<WPARAM>(key_code);
+    const UINT scan = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+    LPARAM lparam = 1 | (static_cast<LPARAM>(scan & 0xFF) << 16);
+    if (event_type == 1) {
+        lparam |= (1L << 30) | (1L << 31);
+        PostMessageW(hwnd, WM_KEYUP, vk, lparam);
+        return 0;
+    }
+    if (repeat != 0) {
+        lparam |= (1L << 30);
+    }
+    PostMessageW(hwnd, WM_KEYDOWN, vk, lparam);
+    if (text_utf8 && *text_utf8) {
+        const std::wstring wide = Utf8ToWide(text_utf8);
+        for (wchar_t ch : wide) {
+            if (ch >= 0x20) {
+                PostMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 1);
+            }
+        }
+    }
     return 0;
 }
 

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
 import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { type ProjectDispatchState } from "../lib/api";
@@ -22,6 +31,7 @@ import {
   useGamePreviewPlugins,
   useStudioToolPlugins,
   type GamePreviewViewport,
+  type PreviewToolbarSlots,
 } from "../lib/plugins";
 import {
   DEFAULT_RESPONSIVE_VIEWPORT,
@@ -51,6 +61,25 @@ export interface ProjectPreviewViewProps {
   onBackToChat: () => void;
   studioPlugins?: ReadonlyArray<StudioPluginRecord>;
   onOpenPluginStore?: () => void;
+  variant?: "page" | "dock";
+  active?: boolean;
+  wide?: boolean;
+  initialMode?: string | null;
+}
+
+interface FloatingPos {
+  top: number;
+  right: number;
+}
+
+function computeAnchoredRightPos(triggerEl: HTMLElement | null): FloatingPos {
+  if (!triggerEl || typeof window === "undefined") {
+    return { top: 44, right: 8 };
+  }
+  const rect = triggerEl.getBoundingClientRect();
+  const top = Math.max(8, Math.min(window.innerHeight - 80, rect.bottom + 6));
+  const right = Math.max(8, window.innerWidth - rect.right);
+  return { top, right };
 }
 
 export function ProjectPreviewView({
@@ -62,20 +91,38 @@ export function ProjectPreviewView({
   onBackToChat,
   studioPlugins: studioPluginsProp,
   onOpenPluginStore: onOpenPluginStoreProp,
+  variant = "page",
+  active = true,
+  wide = false,
+  initialMode = null,
 }: ProjectPreviewViewProps) {
   const studio =
     typeof useOptionalStudio === "function" ? useOptionalStudio() : null;
   useGamePreviewPlugins(defaultGamePreviewPluginRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [modeSlotEl, setModeSlotEl] = useState<HTMLDivElement | null>(null);
+  const [quickSlotEl, setQuickSlotEl] = useState<HTMLDivElement | null>(null);
+  const [overflowSlotEl, setOverflowSlotEl] = useState<HTMLDivElement | null>(null);
+
   const [viewport, setViewport] = useState<GamePreviewViewport>(() => ({
     ...DEFAULT_RESPONSIVE_VIEWPORT,
   }));
   const [viewportTouched, setViewportTouched] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [deviceMenuPos, setDeviceMenuPos] = useState<FloatingPos>({ top: 44, right: 8 });
+  const [overflowMenuPos, setOverflowMenuPos] = useState<FloatingPos>({ top: 44, right: 8 });
   const [customWidthInput, setCustomWidthInput] = useState("1280");
   const [customHeightInput, setCustomHeightInput] = useState("720");
-  const deviceMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const deviceTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const devicePopoverRef = useRef<HTMLDivElement | null>(null);
+  const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const overflowPopoverRef = useRef<HTMLDivElement | null>(null);
+
   const [reloadNonce, setReloadNonce] = useState(0);
   const [canPreview, setCanPreview] = useState<boolean>(
     project.engineType === "web",
@@ -128,12 +175,40 @@ export function ProjectPreviewView({
     [activePluginMatch, project, studioPlugins],
   );
 
+  const isCompactToolbar =
+    variant === "dock"
+      ? containerWidth === 0
+        ? !wide
+        : containerWidth < 540
+      : containerWidth > 0 && containerWidth < 540;
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const sync = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) {
+        setContainerWidth((prev) => (Math.abs(prev - w) < 2 ? prev : w));
+      }
+    };
+    sync();
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", sync);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, [active, wide]);
+
   useEffect(() => {
     setReloadNonce(0);
     setLightboxIdx(null);
     setViewport({ ...DEFAULT_RESPONSIVE_VIEWPORT });
     setViewportTouched(false);
     setDeviceMenuOpen(false);
+    setOverflowMenuOpen(false);
     setCanPreview(project.engineType === "web");
     setExternalPreviewUrl(null);
     void exitFullscreen();
@@ -142,9 +217,41 @@ export function ProjectPreviewView({
   useEffect(() => {
     if (isFullscreen) {
       setDeviceMenuOpen(false);
+      setOverflowMenuOpen(false);
       setLightboxIdx(null);
     }
   }, [isFullscreen]);
+
+  useEffect(() => {
+    if (!active) {
+      setDeviceMenuOpen(false);
+      setOverflowMenuOpen(false);
+    }
+  }, [active]);
+
+  useLayoutEffect(() => {
+    if (!deviceMenuOpen) return;
+    const update = () => setDeviceMenuPos(computeAnchoredRightPos(deviceTriggerRef.current));
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [deviceMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!overflowMenuOpen) return;
+    const update = () => setOverflowMenuPos(computeAnchoredRightPos(overflowTriggerRef.current));
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [overflowMenuOpen]);
 
   useEffect(() => {
     if (!isFullscreen) {
@@ -173,7 +280,8 @@ export function ProjectPreviewView({
     };
     sync();
     const rafId =
-      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+      typeof window !== "undefined" &&
+      typeof window.requestAnimationFrame === "function"
         ? window.requestAnimationFrame(sync)
         : null;
     const ro =
@@ -204,13 +312,11 @@ export function ProjectPreviewView({
   useEffect(() => {
     if (!deviceMenuOpen) return;
     const onDocMouseDown = (ev: MouseEvent) => {
-      if (
-        deviceMenuRef.current &&
-        ev.target instanceof Node &&
-        !deviceMenuRef.current.contains(ev.target)
-      ) {
-        setDeviceMenuOpen(false);
-      }
+      const target = ev.target;
+      if (!(target instanceof Node)) return;
+      if (deviceTriggerRef.current?.contains(target)) return;
+      if (devicePopoverRef.current?.contains(target)) return;
+      setDeviceMenuOpen(false);
     };
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") setDeviceMenuOpen(false);
@@ -222,6 +328,47 @@ export function ProjectPreviewView({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [deviceMenuOpen]);
+
+  useEffect(() => {
+    if (!overflowMenuOpen) return;
+    const onDocMouseDown = (ev: MouseEvent) => {
+      const target = ev.target;
+      if (!(target instanceof Node)) return;
+      if (overflowTriggerRef.current?.contains(target)) return;
+      if (overflowPopoverRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest('[role="listbox"]') !== null
+      ) {
+        return;
+      }
+      setOverflowMenuOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOverflowMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [overflowMenuOpen]);
+
+  const closeOverflowMenu = useCallback(() => {
+    setOverflowMenuOpen(false);
+  }, []);
+
+  const toolbarSlots = useMemo<PreviewToolbarSlots>(
+    () => ({
+      modeEl: modeSlotEl,
+      quickEl: quickSlotEl,
+      overflowEl: overflowSlotEl,
+      closeOverflowMenu,
+      compact: isCompactToolbar,
+    }),
+    [closeOverflowMenu, isCompactToolbar, modeSlotEl, overflowSlotEl, quickSlotEl],
+  );
 
   const handleSuggestDefaultViewport = useCallback(
     (suggested: GamePreviewViewport) => {
@@ -299,6 +446,7 @@ export function ProjectPreviewView({
   const repoPath = dispatchState?.thread.orcaRepoPath ?? null;
 
   const handleReload = () => {
+    setOverflowMenuOpen(false);
     setReloadNonce((n) => n + 1);
     onRefresh();
   };
@@ -323,7 +471,7 @@ export function ProjectPreviewView({
       ? "w-full h-full"
       : "shrink-0"
     : !effectiveLogicalSize
-      ? "w-full h-full min-h-[440px]"
+      ? "w-full h-full min-h-0"
       : effectiveLogicalSize.width >= effectiveLogicalSize.height
         ? "w-full max-h-full"
         : "h-full max-w-full";
@@ -352,58 +500,351 @@ export function ProjectPreviewView({
         maxHeight: "100%",
       };
     }
-    const landscape = effectiveLogicalSize.width >= effectiveLogicalSize.height;
     return {
       aspectRatio: `${effectiveLogicalSize.width} / ${effectiveLogicalSize.height}`,
-      maxWidth: landscape ? "1120px" : "100%",
-      maxHeight: "820px",
+      maxWidth: "100%",
+      maxHeight: "100%",
     };
   }, [effectiveLogicalSize, fullscreenBodySize, isFullscreen]);
 
-  const headerSubtitle = activePluginMatch
-    ? `${activePluginMatch.plugin.name} · 安全沙箱实时试玩画布`
-    : `${project.engineType.toUpperCase()} 原生引擎工程 · 可检视验收截图与最新构建报告`;
+  const activeToolActions = useMemo(
+    () =>
+      studio?.openPluginDock
+        ? resolveActiveToolPlugins(
+            defaultStudioToolPluginRegistry,
+            studioPlugins,
+          ).filter((entry) => {
+            const action = entry.plugin.previewToolbarAction;
+            if (!action) return false;
+            if (
+              (action.desktopOnly || entry.plugin.desktopOnly) &&
+              isCapacitorRuntime()
+            ) {
+              return false;
+            }
+            return true;
+          })
+        : [],
+    [studio?.openPluginDock, studioPlugins],
+  );
+
+  const deviceDropdownPortal =
+    deviceMenuOpen &&
+    activePluginMatch &&
+    canPreview &&
+    typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={devicePopoverRef}
+            data-testid="preview-device-dropdown-menu"
+            data-gs-overlay="true"
+            role="listbox"
+            aria-label="设备与分辨率预设"
+            className="gs-select-popover z-[65] flex flex-col overflow-hidden w-[360px] max-w-[calc(100vw-24px)] max-h-[min(540px,calc(100vh-148px))] p-2 text-xs"
+            style={{
+              position: "fixed",
+              top: `${deviceMenuPos.top}px`,
+              right: `${deviceMenuPos.right}px`,
+            }}
+          >
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane pr-0.5">
+              {responsiveProfile && (
+                <div className="mb-2 border-b border-[var(--gs-border-subtle)] pb-1.5">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={viewport.profileId === "responsive"}
+                    aria-label={formatProfileOptionLabel(responsiveProfile)}
+                    data-testid="preview-device-option-responsive"
+                    onClick={() => {
+                      setViewportTouched(true);
+                      setViewport(
+                        createViewportForProfile(
+                          responsiveProfile.id,
+                          Boolean(viewport.showSafeArea),
+                        ),
+                      );
+                      setDeviceMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                      viewport.profileId === "responsive"
+                        ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
+                        : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                    }`}
+                  >
+                    <span className="truncate">{responsiveProfile.label}</span>
+                    <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
+                      {responsiveProfile.ratioLabel}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {PREVIEW_DEVICE_GROUPS.map((group) => {
+                const items = PREVIEW_DEVICE_PROFILES.filter(
+                  (p) => p.group === group.id && p.id !== "responsive",
+                );
+                return (
+                  <div key={group.id} className="mb-2 last:mb-0">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide gs-text-muted">
+                      {group.label}
+                    </div>
+                    <div className="space-y-0.5">
+                      {items.map((profile) => {
+                        const selected = viewport.profileId === profile.id;
+                        const sizeLabel =
+                          profile.width && profile.height
+                            ? `${profile.width}×${profile.height}`
+                            : "自适应";
+                        return (
+                          <button
+                            key={profile.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            aria-label={formatProfileOptionLabel(profile)}
+                            data-testid={`preview-device-option-${profile.id}`}
+                            onClick={() => {
+                              setViewportTouched(true);
+                              setViewport(
+                                createViewportForProfile(
+                                  profile.id,
+                                  Boolean(viewport.showSafeArea),
+                                ),
+                              );
+                              setDeviceMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                              selected
+                                ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
+                                : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate">{profile.label}</span>
+                              {profile.cutoutType !== "none" && (
+                                <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
+                                  {getCutoutLabel(profile.cutoutType)}
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
+                              {sizeLabel} · {profile.ratioLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="shrink-0 mt-2 border-t border-[var(--gs-border-subtle)] pt-2 px-1 space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide gs-text-muted px-1">
+                自定义分辨率
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={160}
+                  max={PREVIEW_CUSTOM_MAX_DIMENSION}
+                  data-testid="preview-custom-width-input"
+                  aria-label="自定义宽度"
+                  value={customWidthInput}
+                  onChange={(e) => setCustomWidthInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleApplyCustomResolution();
+                  }}
+                  className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
+                />
+                <span className="gs-text-muted text-[11px]">×</span>
+                <input
+                  type="number"
+                  min={120}
+                  max={PREVIEW_CUSTOM_MAX_DIMENSION}
+                  data-testid="preview-custom-height-input"
+                  aria-label="自定义高度"
+                  value={customHeightInput}
+                  onChange={(e) => setCustomHeightInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleApplyCustomResolution();
+                  }}
+                  className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
+                />
+                <button
+                  type="button"
+                  data-testid="preview-custom-apply-btn"
+                  onClick={handleApplyCustomResolution}
+                  className="gs-btn-primary h-7 flex-1 rounded-md px-2.5 text-[11px] font-medium"
+                >
+                  应用
+                </button>
+              </div>
+              {renderScaleNote && (
+                <div
+                  data-testid="preview-render-scale-note"
+                  className="px-1 text-[10px] gs-text-muted"
+                >
+                  {renderScaleNote}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  const overflowMenuPortal =
+    overflowMenuOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={overflowPopoverRef}
+            data-testid="preview-overflow-menu"
+            data-gs-overlay="true"
+            role="menu"
+            aria-label="更多预览选项"
+            style={{
+              position: "fixed",
+              top: `${overflowMenuPos.top}px`,
+              right: `${overflowMenuPos.right}px`,
+            }}
+            className="gs-select-popover z-[65] w-60 max-w-[calc(100vw-24px)] p-1.5 text-xs space-y-1"
+          >
+            <div
+              ref={setOverflowSlotEl}
+              className="empty:hidden space-y-1 pb-1 mb-1 border-b border-[var(--gs-border-subtle)]"
+            />
+
+            {activePluginMatch && canPreview && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                data-testid="preview-safe-area-toggle"
+                aria-checked={Boolean(viewport.showSafeArea)}
+                aria-pressed={Boolean(viewport.showSafeArea)}
+                onClick={() => {
+                  setViewport((prev) => ({
+                    ...prev,
+                    showSafeArea: !prev.showSafeArea,
+                  }));
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <StudioIcon name="sliders" size="xs" tone="muted" />
+                  <span className="truncate">安全区参考线</span>
+                </span>
+                {viewport.showSafeArea && (
+                  <StudioIcon name="check" size="xs" tone="primary" />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="preview-reload-button"
+              onClick={handleReload}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+            >
+              <StudioIcon name="refresh" size="xs" spin={loading} tone="muted" />
+              <span className="truncate">重新加载</span>
+            </button>
+
+            {activePluginMatch && canPreview && externalPreviewUrl && (
+              <a
+                href={externalPreviewUrl}
+                target="_blank"
+                rel="noreferrer"
+                role="menuitem"
+                data-testid="preview-open-new-tab"
+                onClick={() => setOverflowMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              >
+                <StudioIcon name="external-link" size="xs" tone="muted" />
+                <span className="truncate">新窗口打开</span>
+              </a>
+            )}
+
+            {activeToolActions.map(({ plugin }) => {
+              const action = plugin.previewToolbarAction!;
+              return (
+                <button
+                  key={plugin.id}
+                  type="button"
+                  role="menuitem"
+                  data-testid={action.testId}
+                  onClick={() => {
+                    const payload = action.buildPayload
+                      ? action.buildPayload({ externalPreviewUrl })
+                      : null;
+                    studio?.openPluginDock?.(plugin.id, payload);
+                    setOverflowMenuOpen(false);
+                  }}
+                  title={action.title}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                >
+                  <StudioIcon name={action.icon} size="xs" tone="muted" />
+                  <span className="truncate">{action.label}</span>
+                </button>
+              );
+            })}
+
+            {latestJob && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="preview-open-latest-report"
+                onClick={() => {
+                  setOverflowMenuOpen(false);
+                  onOpenReport(latestJob.id);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              >
+                <StudioIcon name="file-text" size="xs" tone="muted" />
+                <span className="truncate">最新报告</span>
+              </button>
+            )}
+          </div>,
+          document.body,
+        )
+      : null;
 
   return (
     <div
+      ref={rootRef}
       data-testid="project-preview-view"
-      className="flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden"
+      data-preview-variant={variant}
+      className="flex flex-1 min-h-0 min-w-0 flex-col w-full h-full overflow-hidden"
     >
-      {/* 顶部预览工作台工具条 */}
-      <div className="gs-wiki-header shrink-0 flex flex-wrap items-center justify-between gap-2 lg:gap-3 px-3.5 py-2.5 lg:px-5 lg:py-3">
-        <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
-            <StudioIcon name="gamepad" size="md" weight="duotone" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <h1
-                title={`${project.name} · 实时预览`}
-                className="min-w-0 flex-1 text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] truncate"
-              >
-                {project.name} · 实时预览
-              </h1>
-              <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10px] uppercase">
-                {project.engineType}
+      {/* 极简单行预览工具栏（36–40px）：仅保留模式、分辨率、横竖、日志快捷入口、全屏与更多菜单 */}
+      <div
+        data-testid="preview-toolbar"
+        className="gs-preview-toolbar shrink-0 flex items-center justify-between gap-1.5 border-b px-2 h-9 sm:h-10 min-w-0 max-w-full"
+      >
+        <div className="flex items-center gap-1 min-w-0 shrink">
+          <div ref={setModeSlotEl} className="flex items-center gap-1 min-w-0 empty:hidden" />
+          {!activePluginMatch?.plugin.providesModeSwitcher && (
+            <span
+              data-testid="preview-mode-label"
+              className="inline-flex items-center gap-1.5 min-w-0 text-[11.5px] font-medium text-[var(--gs-text)] px-1"
+            >
+              <StudioIcon name="gamepad" size="xs" tone="muted" className="shrink-0" />
+              <span className="truncate">
+                {activePluginMatch
+                  ? activePluginMatch.plugin.name
+                  : `${project.engineType.toUpperCase()} 预览`}
               </span>
-            </div>
-            <div className="text-[11px] gs-text-muted truncate">
-              {headerSubtitle}
-            </div>
-          </div>
+            </span>
+          )}
         </div>
 
-        <span className="lg:hidden shrink-0">
-          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] uppercase">
-            {project.engineType}
-          </span>
-        </span>
-
-        {/* 分辨率 / 设备预设下拉菜单 + 横竖屏翻转 + 安全区参考线 */}
-        {activePluginMatch && canPreview && (
-          <div className="hidden md:inline-flex items-center gap-1">
-            <div ref={deviceMenuRef} className="relative">
+        <div className="flex items-center gap-1 shrink-0">
+          {activePluginMatch && canPreview && (
+            <>
               <button
+                ref={deviceTriggerRef}
                 type="button"
                 data-testid="preview-device-dropdown-trigger"
                 aria-label="选择预览设备或分辨率"
@@ -414,8 +855,13 @@ export function ProjectPreviewView({
                     ? `${viewportSummary}（${renderScaleNote}）`
                     : viewportSummary
                 }
-                onClick={() => setDeviceMenuOpen((prev) => !prev)}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11.5px] font-medium max-w-[290px]"
+                onClick={() => {
+                  setOverflowMenuOpen(false);
+                  setDeviceMenuOpen((prev) => !prev);
+                }}
+                className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md bg-[var(--gs-surface-subtle)] px-1.5 sm:px-2 text-[11px] font-medium ${
+                  isCompactToolbar ? "max-w-[88px]" : "max-w-[200px] xl:max-w-[240px]"
+                }`}
               >
                 <StudioIcon
                   name={
@@ -427,211 +873,35 @@ export function ProjectPreviewView({
                         : "layers"
                   }
                   size="xs"
+                  className="shrink-0"
                 />
                 <span className="truncate">{viewportSummary}</span>
-                <StudioIcon name="chevron-down" size="xs" />
+                <StudioIcon name="chevron-down" size="xs" className="shrink-0" />
               </button>
 
-              {deviceMenuOpen && (
-                <div
-                  data-testid="preview-device-dropdown-menu"
-                  data-gs-overlay="true"
-                  role="listbox"
-                  aria-label="设备与分辨率预设"
-                  className="gs-select-popover flex flex-col overflow-hidden absolute right-0 xl:left-0 xl:right-auto top-full z-50 mt-1.5 w-[360px] max-w-[calc(100vw-24px)] max-h-[min(540px,calc(100vh-148px))] p-2 text-xs"
-                >
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane pr-0.5">
-                    {responsiveProfile && (
-                      <div className="mb-2 border-b border-[var(--gs-border-subtle)] pb-1.5">
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={viewport.profileId === "responsive"}
-                          aria-label={formatProfileOptionLabel(responsiveProfile)}
-                          data-testid="preview-device-option-responsive"
-                          onClick={() => {
-                            setViewportTouched(true);
-                            setViewport(
-                              createViewportForProfile(
-                                responsiveProfile.id,
-                                Boolean(viewport.showSafeArea),
-                              ),
-                            );
-                            setDeviceMenuOpen(false);
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
-                            viewport.profileId === "responsive"
-                              ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
-                              : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                          }`}
-                        >
-                          <span className="truncate">{responsiveProfile.label}</span>
-                          <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
-                            {responsiveProfile.ratioLabel}
-                          </span>
-                        </button>
-                      </div>
-                    )}
+              <button
+                type="button"
+                data-testid="preview-viewport-flip"
+                disabled={viewport.profileId === "responsive"}
+                title={
+                  viewport.profileId === "responsive"
+                    ? "选择固定设备或自定义分辨率后可切换横竖屏"
+                    : "切换横竖屏"
+                }
+                aria-label="切换横竖屏"
+                onClick={() => {
+                  setViewportTouched(true);
+                  setViewport((prev) => flipPreviewViewportOrientation(prev));
+                }}
+                className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition"
+              >
+                <StudioIcon name="arrow-up-down" size="xs" />
+              </button>
+            </>
+          )}
 
-                    {PREVIEW_DEVICE_GROUPS.map((group) => {
-                      const items = PREVIEW_DEVICE_PROFILES.filter(
-                        (p) => p.group === group.id && p.id !== "responsive",
-                      );
-                      return (
-                        <div key={group.id} className="mb-2 last:mb-0">
-                          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide gs-text-muted">
-                            {group.label}
-                          </div>
-                          <div className="space-y-0.5">
-                            {items.map((profile) => {
-                              const selected = viewport.profileId === profile.id;
-                              const sizeLabel =
-                                profile.width && profile.height
-                                  ? `${profile.width}×${profile.height}`
-                                  : "自适应";
-                              return (
-                                <button
-                                  key={profile.id}
-                                  type="button"
-                                  role="option"
-                                  aria-selected={selected}
-                                  aria-label={formatProfileOptionLabel(profile)}
-                                  data-testid={`preview-device-option-${profile.id}`}
-                                  onClick={() => {
-                                    setViewportTouched(true);
-                                    setViewport(
-                                      createViewportForProfile(
-                                        profile.id,
-                                        Boolean(viewport.showSafeArea),
-                                      ),
-                                    );
-                                    setDeviceMenuOpen(false);
-                                  }}
-                                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
-                                    selected
-                                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
-                                      : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                                  }`}
-                                >
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <span className="truncate">{profile.label}</span>
-                                    {profile.cutoutType !== "none" && (
-                                      <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
-                                        {getCutoutLabel(profile.cutoutType)}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
-                                    {sizeLabel} · {profile.ratioLabel}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+          <div ref={setQuickSlotEl} className="flex items-center gap-1 shrink-0 empty:hidden" />
 
-                  <div className="shrink-0 mt-2 border-t border-[var(--gs-border-subtle)] pt-2 px-1 space-y-1.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide gs-text-muted px-1">
-                      自定义分辨率
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={160}
-                        max={PREVIEW_CUSTOM_MAX_DIMENSION}
-                        data-testid="preview-custom-width-input"
-                        aria-label="自定义宽度"
-                        value={customWidthInput}
-                        onChange={(e) => setCustomWidthInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleApplyCustomResolution();
-                        }}
-                        className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
-                      />
-                      <span className="gs-text-muted text-[11px]">×</span>
-                      <input
-                        type="number"
-                        min={120}
-                        max={PREVIEW_CUSTOM_MAX_DIMENSION}
-                        data-testid="preview-custom-height-input"
-                        aria-label="自定义高度"
-                        value={customHeightInput}
-                        onChange={(e) => setCustomHeightInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleApplyCustomResolution();
-                        }}
-                        className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
-                      />
-                      <button
-                        type="button"
-                        data-testid="preview-custom-apply-btn"
-                        onClick={handleApplyCustomResolution}
-                        className="gs-btn-primary h-7 flex-1 rounded-md px-2.5 text-[11px] font-medium"
-                      >
-                        应用
-                      </button>
-                    </div>
-                    {renderScaleNote && (
-                      <div
-                        data-testid="preview-render-scale-note"
-                        className="px-1 text-[10px] gs-text-muted"
-                      >
-                        {renderScaleNote}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              data-testid="preview-viewport-flip"
-              disabled={viewport.profileId === "responsive"}
-              title={
-                viewport.profileId === "responsive"
-                  ? "选择固定设备或自定义分辨率后可切换横竖屏"
-                  : "切换横竖屏"
-              }
-              aria-label="切换横竖屏"
-              onClick={() => {
-                setViewportTouched(true);
-                setViewport((prev) => flipPreviewViewportOrientation(prev));
-              }}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <StudioIcon name="arrow-up-down" size="xs" />
-              <span>横竖</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="preview-safe-area-toggle"
-              aria-pressed={Boolean(viewport.showSafeArea)}
-              title="显示 / 隐藏安全区参考线与异形屏边距"
-              onClick={() => {
-                setViewport((prev) => ({
-                  ...prev,
-                  showSafeArea: !prev.showSafeArea,
-                }));
-              }}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
-                viewport.showSafeArea
-                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
-                  : "gs-btn-ghost"
-              }`}
-            >
-              <StudioIcon name="sliders" size="xs" />
-              <span>安全区</span>
-            </button>
-          </div>
-        )}
-
-        {/* 右侧操作簇 */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {activePluginMatch && canPreview && (
             <button
               type="button"
@@ -640,88 +910,41 @@ export function ProjectPreviewView({
               aria-pressed={isFullscreen}
               title={isFullscreen ? "退出全屏 (Esc)" : "全屏预览"}
               onClick={() => void toggleFullscreen()}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+              className="gs-icon-btn inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-1.5 sm:px-2 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
             >
               <StudioIcon
                 name={isFullscreen ? "minimize" : "maximize"}
                 size="xs"
               />
-              <span>{isFullscreen ? "退出全屏" : "全屏"}</span>
+              {!isCompactToolbar && <span>{isFullscreen ? "退出" : "全屏"}</span>}
             </button>
           )}
 
           <button
+            ref={overflowTriggerRef}
             type="button"
-            data-testid="preview-reload-button"
-            onClick={handleReload}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+            data-testid="preview-overflow-menu-trigger"
+            aria-label="更多预览选项"
+            aria-haspopup="menu"
+            aria-expanded={overflowMenuOpen}
+            title="更多"
+            onClick={() => {
+              setDeviceMenuOpen(false);
+              setOverflowMenuOpen((prev) => !prev);
+            }}
+            className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent transition ${
+              overflowMenuOpen
+                ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                : "text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+            }`}
           >
-            <StudioIcon name="refresh" size="xs" spin={loading} />
-            <span>重新加载</span>
+            <StudioIcon name="more-horizontal" size="xs" />
           </button>
-
-          {activePluginMatch && canPreview && externalPreviewUrl && (
-            <a
-              href={externalPreviewUrl}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="preview-open-new-tab"
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-            >
-              <StudioIcon name="external-link" size="xs" />
-              <span>新窗口</span>
-            </a>
-          )}
-
-          {studio?.openPluginDock &&
-            resolveActiveToolPlugins(
-              defaultStudioToolPluginRegistry,
-              studioPlugins,
-            )
-              .filter((entry) => {
-                const action = entry.plugin.previewToolbarAction;
-                if (!action) return false;
-                if ((action.desktopOnly || entry.plugin.desktopOnly) && isCapacitorRuntime()) {
-                  return false;
-                }
-                return true;
-              })
-              .map(({ plugin }) => {
-                const action = plugin.previewToolbarAction!;
-                const isDesktopOnly = Boolean(action.desktopOnly || plugin.desktopOnly);
-                return (
-                  <button
-                    key={plugin.id}
-                    type="button"
-                    data-testid={action.testId}
-                    onClick={() => {
-                      const payload = action.buildPayload
-                        ? action.buildPayload({ externalPreviewUrl })
-                        : null;
-                      studio.openPluginDock(plugin.id, payload);
-                    }}
-                    className={`${isDesktopOnly ? "hidden lg:inline-flex" : "inline-flex"} gs-btn-ghost items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium`}
-                    title={action.title}
-                  >
-                    <StudioIcon name={action.icon} size="xs" />
-                    <span>{action.label}</span>
-                  </button>
-                );
-              })}
-
-          {latestJob && (
-            <button
-              type="button"
-              data-testid="preview-open-latest-report"
-              onClick={() => onOpenReport(latestJob.id)}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-            >
-              <StudioIcon name="file-text" size="xs" />
-              <span>最新报告</span>
-            </button>
-          )}
         </div>
       </div>
+
+      {deviceDropdownPortal}
+      {overflowMenuPortal}
 
       {/* 主舞台区：通过游戏预览插件注册表动态分发 */}
       <div
@@ -773,7 +996,7 @@ export function ProjectPreviewView({
           className={
             isFullscreen
               ? "gs-preview-fullscreen-body relative flex-1 min-h-0 w-full h-full overflow-hidden p-0 flex items-center justify-center"
-              : "flex-1 min-h-0 overflow-auto gs-scroll-pane p-2.5 sm:p-6 flex items-center justify-center"
+              : "flex-1 min-h-0 overflow-hidden p-1.5 sm:p-2 flex items-center justify-center"
           }
         >
           {activePluginMatch ? (
@@ -799,27 +1022,31 @@ export function ProjectPreviewView({
                 isFullscreen,
                 onToggleFullscreen: () => void toggleFullscreen(),
                 onExitFullscreen: () => void exitFullscreen(),
+                toolbarSlots,
+                initialMode,
+                paneActive: active,
+                layoutVariant: variant,
+                layoutKey: `${variant}:${wide ? "wide" : "normal"}:${containerWidth}`,
               })}
             </PluginErrorBoundary>
           ) : disabledMatchingPlugin ? (
             <div
               data-testid="preview-plugin-disabled-card"
-              className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
+              className="gs-wiki-paper max-w-md w-full rounded-2xl p-5 text-center flex flex-col items-center gap-3"
             >
-              <span className="gs-empty-medallion h-12 w-12">
-                <StudioIcon name="blocks" size="lg" tone="warning" />
+              <span className="gs-empty-medallion h-10 w-10">
+                <StudioIcon name="blocks" size="md" tone="warning" />
               </span>
-              <div className="space-y-1.5">
-                <h2 className="text-[14.5px] font-semibold text-[var(--gs-text)]">
+              <div className="space-y-1">
+                <h2 className="text-[13.5px] font-semibold text-[var(--gs-text)]">
                   「{disabledMatchingPlugin.manifest.name}」
                   {disabledMatchingPlugin.installed ? "已禁用" : "未安装"}
                 </h2>
-                <p className="text-xs gs-text-muted leading-relaxed">
-                  当前项目类型为 {project.engineType.toUpperCase()}，需在设置中心的插件 Store 安装并启用「
-                  {disabledMatchingPlugin.manifest.name}」后才能进行应用内预览。
+                <p className="text-[11.5px] gs-text-muted leading-relaxed">
+                  {project.engineType.toUpperCase()} 预览需在插件 Store 启用该插件。
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   data-testid="preview-open-plugin-store"
@@ -827,63 +1054,57 @@ export function ProjectPreviewView({
                   className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
                 >
                   <StudioIcon name="settings" size="xs" />
-                  <span>前往插件 Store 启用</span>
+                  <span>前往插件 Store</span>
                 </button>
                 <button
                   type="button"
                   onClick={onBackToChat}
                   className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium"
                 >
-                  <StudioIcon name="message" size="xs" />
-                  <span>返回对话</span>
+                  <span>返回</span>
                 </button>
               </div>
             </div>
           ) : (
-            <div className="gs-wiki-paper max-w-lg w-full rounded-2xl p-6 space-y-5 text-left">
-              <div className="flex items-start gap-3.5">
-                <span className="gs-empty-medallion h-11 w-11 shrink-0">
-                  <StudioIcon name="gamepad" size="lg" />
+            <div className="gs-wiki-paper max-w-md w-full rounded-2xl p-5 space-y-4 text-left">
+              <div className="flex items-center gap-3">
+                <span className="gs-empty-medallion h-10 w-10 shrink-0">
+                  <StudioIcon name="gamepad" size="md" />
                 </span>
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[15px] font-semibold text-[var(--gs-text)]">
-                      {project.engineType.toUpperCase()} 原生引擎工程
-                    </h2>
-                    <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
-                      本地编辑器运行
-                    </span>
-                  </div>
-                  <p className="text-xs gs-text-muted leading-relaxed">
-                    当前暂无匹配的「{project.engineType.toUpperCase()}」预览插件。你可以在本地编辑器试玩，或前往设置中心插件 Store 注册新的游戏预览插件。
+                <div className="min-w-0">
+                  <h2 className="text-[14px] font-semibold text-[var(--gs-text)] truncate">
+                    {project.engineType.toUpperCase()} 原生引擎工程
+                  </h2>
+                  <p className="text-[11.5px] gs-text-muted truncate">
+                    暂无匹配的预览插件
                   </p>
                 </div>
               </div>
 
               <div className="gs-inspector-meta-cell flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[10px] gs-text-muted">绑定工程路径</div>
+                  <div className="text-[10px] gs-text-muted">工程路径</div>
                   <div className="mt-0.5 font-mono text-xs text-[var(--gs-text)] truncate">
-                    {repoPath ?? "尚未绑定本地工程路径"}
+                    {repoPath ?? "未绑定"}
                   </div>
                 </div>
                 {repoPath && (
                   <button
                     type="button"
                     onClick={() => void handleCopyPath()}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium shrink-0"
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium shrink-0"
                   >
                     <StudioIcon
                       name={copiedPath ? "check" : "copy"}
                       size="xs"
                     />
-                    <span>{copiedPath ? "已复制" : "复制路径"}</span>
+                    <span>{copiedPath ? "已复制" : "复制"}</span>
                   </button>
                 )}
               </div>
 
               {latestJob && (
-                <div className="gs-surface-subtle rounded-xl border p-3.5 flex items-center justify-between gap-3">
+                <div className="gs-surface-subtle rounded-xl border p-3 flex items-center justify-between gap-3">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5">
                       <span
@@ -895,16 +1116,13 @@ export function ProjectPreviewView({
                         {latestJob.taskTitle}
                       </span>
                     </div>
-                    <div className="text-[11px] gs-text-muted truncate">
-                      最新执行 · {latestJob.roleLabel} ({latestJob.agentId})
-                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onOpenReport(latestJob.id)}
-                    className="gs-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold shrink-0"
+                    className="gs-btn-primary rounded-lg px-2.5 py-1 text-xs font-semibold shrink-0"
                   >
-                    查看报告
+                    报告
                   </button>
                 </div>
               )}
@@ -917,29 +1135,26 @@ export function ProjectPreviewView({
                   className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
                 >
                   <StudioIcon name="blocks" size="xs" />
-                  <span>前往插件 Store 扩展</span>
+                  <span>插件 Store</span>
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* 底部 QA 验收截图画廊条 */}
+        {/* 底部 QA 验收截图画廊条（紧凑显示） */}
         {!isFullscreen && galleryItems.length > 0 && (
           <div
             data-testid="preview-qa-screenshots"
-            className="gs-surface shrink-0 border-t px-3.5 py-2.5 sm:px-5 sm:py-3 space-y-2 sm:space-y-2.5"
+            className="gs-surface shrink-0 border-t px-2.5 py-1.5 space-y-1.5"
           >
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
-                <StudioIcon name="image" size="sm" tone="secondary" />
-                <span>验收截图与视觉产出 ({galleryItems.length})</span>
-              </span>
-              <span className="hidden sm:inline text-[11px] gs-text-muted">
-                点击缩略图放大检视
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text)]">
+                <StudioIcon name="image" size="xs" tone="secondary" />
+                <span>截图 ({galleryItems.length})</span>
               </span>
             </div>
-            <div className="flex gap-2.5 overflow-x-auto pb-1 gs-scroll-pane">
+            <div className="flex gap-2 overflow-x-auto pb-0.5 gs-scroll-pane">
               {galleryItems.map((shot, idx) => (
                 <InlineMediaThumbnail
                   key={shot.id}

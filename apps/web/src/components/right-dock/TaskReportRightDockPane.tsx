@@ -187,8 +187,11 @@ export function TaskReportRightDockPane({
         onOpenPreview={
           projectId
             ? () => {
-                openProjectView(projectId, "preview", { navigationMode: "drill" });
-                if (isMobileViewport) closeDock();
+                openPane({
+                  kind: "game_preview",
+                  singletonKey: `preview:${projectId}`,
+                  payload: { projectId },
+                });
               }
             : undefined
         }
@@ -256,6 +259,17 @@ export function TaskReportRightDockPane({
             })
           }
           onQuoteToChat={handleQuoteToChat}
+          onOpenPreview={
+            projectId
+              ? () => {
+                  openPane({
+                    kind: "game_preview",
+                    singletonKey: `preview:${projectId}`,
+                    payload: { projectId },
+                  });
+                }
+              : undefined
+          }
         />
       </div>
     </div>
