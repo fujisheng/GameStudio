@@ -495,6 +495,8 @@ interface StudioContextValue {
   clearAuthNotice: () => void;
   desktopServerStatusNotice: string | null;
   desktopServerError: string | null;
+  desktopServerLogPath: string | null;
+  localServerRecoveredSeq: number;
   retryDesktopLocalServer: () => Promise<boolean>;
   connectionChannel: ConnectionChannel;
   connectionSwitching: boolean;
@@ -792,6 +794,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const serverRestartAbortRef = useRef<AbortController | null>(null);
   const serverRestartClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
+  const [desktopServerLogPath, setDesktopServerLogPath] = useState<string | null>(null);
+  const [localServerRecoveredSeq, setLocalServerRecoveredSeq] = useState(0);
   const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
     () => getActiveConnectionChannel(),
   );
@@ -3439,10 +3443,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         error: err instanceof Error ? err.message : String(err),
       }));
       const ok = Boolean(res?.localServerRunning ?? res?.localServerAvailable);
+      if (res && "serverLogPath" in res && res.serverLogPath) {
+        setDesktopServerLogPath(res.serverLogPath);
+      }
       if (ok) {
         setDesktopServerError(null);
       } else if (res?.error) {
         setDesktopServerError(res.error);
+      } else {
+        setDesktopServerError("本地控制面服务未能启动，请点击重试或查看日志");
       }
       return ok;
     },
@@ -4360,6 +4369,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return subscribeDesktopServerRecovered(() => {
       setDesktopServerError(null);
       setDesktopServerStatusNotice(null);
+      setLocalServerRecoveredSeq((n) => n + 1);
       if (authStatusRef.current === "authenticated") {
         void recoverConnectionAndSync("online");
         return;
@@ -4474,6 +4484,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
     const bootstrap = async () => {
       const runtimeInfo = await bootstrapDesktopRuntime();
+      if (active && runtimeInfo?.serverLogPath) {
+        setDesktopServerLogPath(runtimeInfo.serverLogPath);
+      }
       if (active && runtimeInfo?.lastServerError) {
         setDesktopServerError(runtimeInfo.lastServerError);
       }
@@ -5963,6 +5976,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearAuthNotice,
       desktopServerStatusNotice,
       desktopServerError,
+      desktopServerLogPath,
+      localServerRecoveredSeq,
       retryDesktopLocalServer,
       connectionChannel,
       connectionSwitching,
@@ -6197,6 +6212,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearAuthNotice,
       desktopServerStatusNotice,
       desktopServerError,
+      desktopServerLogPath,
+      localServerRecoveredSeq,
       retryDesktopLocalServer,
       connectionChannel,
       connectionSwitching,

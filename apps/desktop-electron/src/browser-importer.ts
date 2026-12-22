@@ -301,11 +301,16 @@ function defaultWindowsDpapiUnwrap(encryptedKey: Buffer): Buffer | null {
   try {
     const b64 = encryptedKey.toString("base64");
     const ps = `Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String('${b64}'); $u=[System.Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser'); [Convert]::ToBase64String($u)`;
-    const out = execFileSync("powershell", ["-NoProfile", "-Command", ps], {
-      encoding: "utf8",
-      timeout: 15_000,
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
+    const out = execFileSync(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      {
+        encoding: "utf8",
+        timeout: 15_000,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    ).trim();
     return out ? Buffer.from(out, "base64") : null;
   } catch {
     return null;

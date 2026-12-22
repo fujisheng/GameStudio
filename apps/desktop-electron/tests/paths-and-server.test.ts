@@ -7,9 +7,12 @@ import {
   buildEnrichedPathWith,
   compareSemverStrings,
   findNodeBinaryForRootWith,
+  getEnvCaseInsensitive,
+  mergeEnvCaseInsensitive,
   parseIso8601UtcMs,
   parseNodeSemver,
   resolveDataDirWith,
+  resolveHomeDir,
   resolveServerPort,
   resolveStudioRootWith,
   resolveUserDataDir,
@@ -24,6 +27,7 @@ import {
   plistProgramArgumentsExist,
   probeLocalServerInfo,
   readLaunchFailureExcerpt,
+  resolveLocalServerSpawnOptions,
   shouldAttemptServerReviveWithUpdate,
   shouldRestartLocalServerForUpdate,
   writePendingServerUpgradeMarker,
@@ -274,7 +278,10 @@ describe("server lifecycle logic & live ServerManager", () => {
   it("probes healthy vs occupied servers and avoids spawning duplicates", async () => {
     const healthySrv = http.createServer((req, res) => {
       if (req.url === "/healthz") {
-        res.writeHead(200, { "Content-Type": "application/json" });
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "gamestudio://localhost",
+        });
         res.end(
           JSON.stringify({
             status: "ok",
@@ -298,6 +305,7 @@ describe("server lifecycle logic & live ServerManager", () => {
     const dataDir = mkTempDir("gs-mgr-healthy-");
     const mgr = new ServerManager({
       appVersion: "0.4.20",
+      cwd: dataDir,
       env: {
         GAMESTUDIO_PORT: String(healthyPort),
         STUDIO_DATA_DIR: dataDir,
@@ -409,5 +417,276 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const crashRes = await crashMgr.ensureLocalServer();
     expect(crashRes.started).toBe(false);
     expect(crashRes.runtimeInfo.lastServerError).toContain("BOOM_EARLY_CRASH");
+  }, 20_000);
+
+  it("handles Windows home resolution, case-insensitive env merge, resources fallback, and spawn options", () => {
+    expect(
+      getEnvCaseInsensitive({ Path: "C:\\Windows\\System32" }, "PATH"),
+    ).toBe("C:\\Windows\\System32");
+
+    // On Windows, prefer USERPROFILE over POSIX MSYS HOME
+    expect(
+      resolveHomeDir(
+        {
+          HOME: "/c/Users/msys-user",
+          UserProfile: "C:\\Users\\Alice",
+        },
+        true,
+      ),
+    ).toBe("C:\\Users\\Alice");
+    expect(
+      resolveHomeDir(
+        {
+          HOME: "/c/Users/msys-user",
+          HOMEDRIVE: "C:",
+          HOMEPATH: "\\Users\\Bob",
+        },
+        true,
+      ),
+    ).toBe("C:\\Users\\Bob");
+    expect(
+      resolveHomeDir(
+        {
+          HOME: "/Users/alice",
+          USERPROFILE: "C:\\Users\\Alice",
+        },
+        false,
+      ),
+    ).toBe("/Users/alice");
+
+    // Case-insensitive env merge replaces mixed-case Path with single PATH
+    const mergedWin = mergeEnvCaseInsensitive(
+      { Path: "C:\\Old", SystemRoot: "C:\\Windows", AppData: "C:\\Roaming" },
+      { PATH: "C:\\New;C:\\Old", STUDIO_PORT: "3900" },
+      true,
+    );
+    expect(mergedWin.Path).toBeUndefined();
+    expect(mergedWin.PATH).toBe("C:\\New;C:\\Old");
+    expect(mergedWin.SystemRoot).toBe("C:\\Windows");
+    expect(mergedWin.STUDIO_PORT).toBe("3900");
+
+    // resolveStudioRootWith & resolveWebDistDir find <exeDir>/resources/* when resourceDir is null
+    const winFiles = new Set([
+      "C:/Users/Alice/AppData/Local/Programs/GameStudio/resources/server-runtime/apps/server/dist/index.js",
+      "C:/Users/Alice/AppData/Local/Programs/GameStudio/resources/web-dist/index.html",
+    ]);
+    const isWinFile = (p: string) => winFiles.has(p.replace(/\\/g, "/"));
+    expect(
+      resolveStudioRootWith({
+        exePath: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+        resourceDir: null,
+        isFile: isWinFile,
+      }),
+    ).toEqual({
+      root: path.win32.join(
+        "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio",
+        "resources",
+        "server-runtime",
+      ),
+      source: "bundled",
+    });
+    expect(
+      resolveWebDistDir({
+        exePath: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+        resourceDir: null,
+        isFile: isWinFile,
+      }),
+    ).toBe(
+      path.win32.join(
+        "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio",
+        "resources",
+        "web-dist",
+      ),
+    );
+
+    // resolveLocalServerSpawnOptions disables detached on Windows so CREATE_NO_WINDOW works
+    const winSpawn = resolveLocalServerSpawnOptions({
+      env: {
+        Path: "C:\\Windows\\System32",
+        AppData: "C:\\Users\\Alice\\AppData\\Roaming",
+        LocalAppData: "C:\\Users\\Alice\\AppData\\Local",
+      },
+      launch: {
+        root: "C:\\GS\\resources\\server-runtime",
+        nodeBin: "C:\\GS\\resources\\server-runtime\\bin\\node.exe",
+        entryJs: "C:\\GS\\resources\\server-runtime\\apps\\server\\dist\\index.js",
+        webDist: "C:\\GS\\resources\\server-runtime\\apps\\web\\dist",
+        dataDir: "C:\\Users\\Alice\\.gamestudio",
+      },
+      port: 3900,
+      isWindows: true,
+    });
+    expect(winSpawn.detached).toBe(false);
+    expect(winSpawn.windowsHide).toBe(true);
+    expect(winSpawn.env.Path).toBeUndefined();
+    expect(winSpawn.env.PATH).toContain("C:\\GS\\resources\\server-runtime\\bin");
+    expect(winSpawn.env.PATH).toContain("C:\\Users\\Alice\\AppData\\Roaming\\npm");
+
+    const macSpawn = resolveLocalServerSpawnOptions({
+      env: { PATH: "/usr/bin" },
+      launch: {
+        root: "/app/Resources/server-runtime",
+        nodeBin: "/app/Resources/server-runtime/bin/node",
+        entryJs: "/app/Resources/server-runtime/apps/server/dist/index.js",
+        webDist: "/app/Resources/server-runtime/apps/web/dist",
+        dataDir: "/Users/alice/.gamestudio",
+      },
+      port: 3900,
+      isWindows: false,
+    });
+    expect(macSpawn.detached).toBe(true);
+    expect(macSpawn.windowsHide).toBe(true);
+  });
+
+  it("checks Electron CORS header in /healthz probe, triggers upgrade restart on missing CORS, and parses localized netstat", async () => {
+    let seenOrigin = "";
+    const corsOkSrv = http.createServer((req, res) => {
+      seenOrigin = String(req.headers.origin ?? "");
+      if (req.url === "/healthz") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "gamestudio://localhost",
+        });
+        res.end(JSON.stringify({ status: "ok", serverVersion: "0.5.0", pid: 12345 }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    servers.push(corsOkSrv);
+    await new Promise<void>((r) => corsOkSrv.listen(0, "127.0.0.1", r));
+    const corsOkPort = (corsOkSrv.address() as { port: number }).port;
+
+    const okInfo = await probeLocalServerInfo(corsOkPort);
+    expect(seenOrigin).toBe("gamestudio://localhost");
+    expect(okInfo.corsAllowsElectron).toBe(true);
+    expect(okInfo.serverPid).toBe(12345);
+
+    const legacySrv = http.createServer((req, res) => {
+      if (req.url === "/healthz") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.20" }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    servers.push(legacySrv);
+    await new Promise<void>((r) => legacySrv.listen(0, "127.0.0.1", r));
+    const legacyPort = (legacySrv.address() as { port: number }).port;
+
+    const legacyInfo = await probeLocalServerInfo(legacyPort);
+    expect(legacyInfo.corsAllowsElectron).toBe(false);
+    expect(
+      shouldRestartLocalServerForUpdate(legacyInfo, "0.5.0", null, false),
+    ).toBe(true);
+    // Strict downgrade guard still wins even if corsAllowsElectron is false
+    expect(
+      shouldRestartLocalServerForUpdate(
+        makeHealthyProbe({ serverVersion: "0.6.0", corsAllowsElectron: false }),
+        "0.5.0",
+        null,
+        false,
+      ),
+    ).toBe(false);
+
+    // Localized Windows netstat state column (e.g. non-English LISTENING) with 0.0.0.0:0 / [::]:0
+    const localizedNetstat = [
+      "  TCP    0.0.0.0:3900   0.0.0.0:0   监听中   7777",
+      "  TCP    [::]:3900      [::]:0      监听中   7777",
+      "  TCP    127.0.0.1:3900 127.0.0.1:50123 ESTABLISHED 8888",
+    ].join("\n");
+    expect(parseWindowsNetstatListeningPids(localizedNetstat, 3900)).toEqual([7777]);
+  });
+
+  it("coalesces concurrent ensureLocalServer calls, exposes log paths, and reports unkillable stale server error", async () => {
+    const dir = mkTempDir("gs-mgr-coalesce-");
+    const dataDir = path.join(dir, "data");
+    const entryDir = path.join(dir, "apps", "server", "dist");
+    const countFile = path.join(dir, "spawn-count.txt");
+    fs.mkdirSync(entryDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(entryDir, "index.js"),
+      `import fs from "node:fs";
+import http from "node:http";
+fs.appendFileSync(${JSON.stringify(countFile)}, "1\\n");
+const port = Number(process.env.STUDIO_PORT);
+setTimeout(() => {
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/healthz") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "gamestudio://localhost",
+      });
+      res.end(JSON.stringify({ status: "ok", serverVersion: "0.5.0", pid: process.pid }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  srv.listen(port, "127.0.0.1");
+  process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+}, 350);
+`,
+      "utf8",
+    );
+
+    const probeSrv = http.createServer();
+    await new Promise<void>((r) => probeSrv.listen(0, "127.0.0.1", r));
+    const port = (probeSrv.address() as { port: number }).port;
+    await new Promise<void>((r) => probeSrv.close(() => r()));
+
+    const mgr = new ServerManager({
+      appVersion: "0.5.0",
+      cwd: dir,
+      env: {
+        GAMESTUDIO_PORT: String(port),
+        STUDIO_DATA_DIR: dataDir,
+        GAMESTUDIO_ROOT: dir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 5000,
+    });
+
+    try {
+      const [r1, r2] = await Promise.all([mgr.ensureLocalServer(), mgr.ensureLocalServer()]);
+      expect(r1.runtimeInfo.localServerRunning).toBe(true);
+      expect(r2.runtimeInfo.localServerRunning).toBe(true);
+      expect(r1.runtimeInfo.serverLogPath).toBe(path.join(dataDir, "server-daemon.log"));
+      expect(r1.runtimeInfo.launchLogPath).toBe(path.join(dataDir, "desktop-launch.log"));
+      const spawnCount = fs
+        .readFileSync(countFile, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean).length;
+      expect(spawnCount).toBe(1);
+    } finally {
+      await mgr.stopDaemonServerGracefully();
+    }
+
+    // Unkillable stale server needing upgrade must surface explicit lastServerError instead of silently returning null
+    const staleDir = mkTempDir("gs-mgr-stale-");
+    fs.mkdirSync(path.join(staleDir, "apps", "server", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(staleDir, "apps", "server", "dist", "index.js"), "", "utf8");
+    const staleMgr = new ServerManager({
+      appVersion: "0.5.0",
+      cwd: staleDir,
+      env: {
+        GAMESTUDIO_PORT: "3998",
+        STUDIO_DATA_DIR: path.join(staleDir, "data"),
+        GAMESTUDIO_ROOT: staleDir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+      },
+      probeFn: async () =>
+        makeHealthyProbe({
+          serverVersion: "0.4.20",
+          corsAllowsElectron: false,
+          serverPid: null,
+        }),
+    });
+    const staleRes = await staleMgr.ensureLocalServer();
+    expect(staleRes.started).toBe(false);
+    expect(staleRes.runtimeInfo.lastServerError).toContain("0.4.20");
+    expect(staleRes.runtimeInfo.lastServerError).toContain("server-daemon.log");
   }, 20_000);
 });

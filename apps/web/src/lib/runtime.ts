@@ -463,6 +463,8 @@ export interface DesktopRuntimeInfo {
   canLaunchLocalServer?: boolean;
   serverSource?: string | null;
   lastServerError?: string | null;
+  serverLogPath?: string | null;
+  launchLogPath?: string | null;
   installDirWritable?: boolean;
   installBundlePath?: string | null;
 }
@@ -725,6 +727,8 @@ export async function ensureDesktopLocalServer(): Promise<{
   localServerRunning?: boolean;
   serverUrl?: string;
   error?: string | null;
+  serverLogPath?: string | null;
+  launchLogPath?: string | null;
   canLaunchLocalServer?: boolean;
   serverSource?: string | null;
 } | null> {
@@ -764,6 +768,8 @@ export async function ensureDesktopLocalServer(): Promise<{
     localServerRunning: running,
     ...(typeof res.serverUrl === "string" ? { serverUrl: res.serverUrl } : {}),
     error: res.lastServerError ?? null,
+    serverLogPath: res.serverLogPath ?? null,
+    launchLogPath: res.launchLogPath ?? null,
     ...(typeof res.canLaunchLocalServer === "boolean"
       ? { canLaunchLocalServer: res.canLaunchLocalServer }
       : {}),

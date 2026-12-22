@@ -121,5 +121,18 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     expect(script).toContain("IfSilent 0 skip_silent_launch");
     expect(script).toContain("/NORUN");
     expect(script).toContain("--replace-existing");
+
+    // Must stop detached bundled node.exe processes under $INSTDIR in both Install and Uninstall sections
+    const installSection = script.slice(
+      script.indexOf('Section "Install"'),
+      script.indexOf('Section "Uninstall"'),
+    );
+    const uninstallSection = script.slice(script.indexOf('Section "Uninstall"'));
+    for (const sec of [installSection, uninstallSection]) {
+      expect(sec).toContain("-WindowStyle Hidden");
+      expect(sec).toContain("$$_.Name");
+      expect(sec).toContain("node.exe");
+      expect(sec).toContain("$INSTDIR");
+    }
   });
 });

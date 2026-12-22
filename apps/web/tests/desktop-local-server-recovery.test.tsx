@@ -734,4 +734,67 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
 
     expect(await screen.findByText("桌面控制面已就绪。")).toBeInTheDocument();
   });
+
+  it("Case G: LoginView surfaces serverLogPath and real desktopServerError on submit failure, and clears stale errorMsg on recovery", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      loginAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    let recoveredHandler: (() => void) | null = null;
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn((event: string, handler: (ev: { event: string; payload: unknown }) => void) => {
+        if (event === "local-server-recovered") {
+          recoveredHandler = () => handler({ event, payload: { port: 3900 } });
+        }
+        return () => {};
+      }),
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info" || cmd === "ensure_local_server") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.5.0",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            lastServerError: "本机服务端启动后立即退出（code=1）：BOOM_WINDOWS_LOG",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const diagBox = await screen.findByTestId("desktop-local-server-error");
+    expect(diagBox).toHaveTextContent("BOOM_WINDOWS_LOG");
+    expect(diagBox).toHaveTextContent("C:\\Users\\Alice\\.gamestudio\\server-daemon.log");
+
+    const pwdInput = await screen.findByLabelText("登录口令");
+    await user.type(pwdInput, "gamestudio");
+    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("BOOM_WINDOWS_LOG");
+    expect(alert).not.toHaveTextContent("请检查地址和端口");
+
+    act(() => {
+      recoveredHandler?.();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+  });
 });

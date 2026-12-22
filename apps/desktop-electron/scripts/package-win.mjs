@@ -72,8 +72,9 @@ ${iconLines}
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Section "Install"
-  ; Ensure any running GameStudio.exe exits before overwriting files during passive /S upgrades.
+  ; Ensure any running GameStudio.exe and detached bundled node.exe exit before overwriting files during passive /S upgrades.
   nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
+  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq \"node.exe\" -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith(\"$INSTDIR\", [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   Sleep 800
 
   SetOutPath "$INSTDIR"
@@ -110,6 +111,7 @@ SectionEnd
 
 Section "Uninstall"
   nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
+  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq \"node.exe\" -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith(\"$INSTDIR\", [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   Sleep 500
   Delete "$DESKTOP\\${escapeNsis(productName)}.lnk"
   RMDir /r "$SMPROGRAMS\\${escapeNsis(productName)}"

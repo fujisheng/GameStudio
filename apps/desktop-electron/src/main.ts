@@ -108,13 +108,18 @@ async function bootstrap(): Promise<void> {
   await app.whenReady();
 
   const resourceDir = app.isPackaged ? process.resourcesPath : null;
-  const resolvedRoot = resolveStudioRoot({ resourceDir, env: process.env });
+  const resolvedRoot = resolveStudioRoot({
+    resourceDir,
+    exePath: process.execPath,
+    env: process.env,
+  });
   const webDevUrl = process.env.GAMESTUDIO_WEB_DEV_URL?.trim() || "";
   const webDistDir = resolveWebDistDir({
     explicitEnv: process.env.GAMESTUDIO_WEB_DIST_DIR ?? null,
     resourceDir,
     studioRoot: resolvedRoot?.root ?? null,
     appDir: APP_DIR,
+    exePath: process.execPath,
   });
 
   if (!webDevUrl && webDistDir) {
@@ -425,7 +430,7 @@ async function bootstrap(): Promise<void> {
   void serverManager
     .ensureLocalServer()
     .then((res) => {
-      if (res.started) {
+      if (res.started || res.runtimeInfo.localServerRunning) {
         windowController.emitEvent("local-server-recovered", {
           port: serverManager.getPort(),
         });

@@ -42,7 +42,10 @@ export function LoginView() {
     loginWithSessionToken,
     authNotice,
     clearAuthNotice,
+    desktopServerStatusNotice,
     desktopServerError,
+    desktopServerLogPath,
+    localServerRecoveredSeq,
     retryDesktopLocalServer,
     theme,
     toggleTheme,
@@ -234,6 +237,12 @@ export function LoginView() {
     };
   }, [activeLanPairing, loginWithSessionToken]);
 
+  useEffect(() => {
+    if (localServerRecoveredSeq > 0) {
+      setErrorMsg(null);
+    }
+  }, [localServerRecoveredSeq]);
+
   const handleApplyPairingString = (raw: string) => {
     setPairingString(raw);
     if (!raw.trim()) {
@@ -331,6 +340,16 @@ export function LoginView() {
         );
       } else if (err instanceof Error && connectionMode === "relay" && err.message) {
         setErrorMsg(err.message);
+      } else if (
+        isDesktopRuntime() &&
+        connectionMode === "direct" &&
+        desktopServerError
+      ) {
+        const logSuffix =
+          desktopServerLogPath && !desktopServerError.includes(desktopServerLogPath)
+            ? `（日志: ${desktopServerLogPath}）`
+            : "";
+        setErrorMsg(`${desktopServerError}${logSuffix}`);
       } else {
         setErrorMsg(
           connectionMode === "relay"
@@ -399,6 +418,20 @@ export function LoginView() {
           </div>
         )}
 
+        {isDesktopRuntime() &&
+          connectionMode === "direct" &&
+          desktopServerStatusNotice &&
+          !desktopServerError && (
+            <div
+              data-testid="desktop-local-server-status"
+              role="status"
+              className="gs-callout gs-callout-neutral mb-4 rounded-xl px-3.5 py-2.5 text-xs flex items-center gap-2"
+            >
+              <StudioIcon name="loader" size="xs" spin />
+              <span>{desktopServerStatusNotice}</span>
+            </div>
+          )}
+
         {isDesktopRuntime() && connectionMode === "direct" && desktopServerError && (
           <div
             data-testid="desktop-local-server-error"
@@ -406,6 +439,12 @@ export function LoginView() {
             className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs space-y-2"
           >
             <div className="leading-relaxed">{desktopServerError}</div>
+            {desktopServerLogPath &&
+              !desktopServerError.includes(desktopServerLogPath) && (
+                <div className="font-mono text-[11px] gs-text-muted break-all">
+                  日志: {desktopServerLogPath}
+                </div>
+              )}
             <div className="flex items-center gap-2">
               <button
                 type="button"

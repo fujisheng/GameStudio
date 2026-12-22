@@ -195,13 +195,70 @@ export function resolveServerPort(env: NodeJS.ProcessEnv = process.env): number 
   return DEFAULT_PORT;
 }
 
-export function resolveHomeDir(env: NodeJS.ProcessEnv = process.env): string | null {
+export function getEnvCaseInsensitive(
+  env: NodeJS.ProcessEnv,
+  key: string,
+): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(env, key)) {
+    return env[key];
+  }
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
+export function mergeEnvCaseInsensitive(
+  baseEnv: NodeJS.ProcessEnv,
+  overrides: Record<string, string | undefined>,
+  isWindows: boolean = process.platform === "win32",
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...baseEnv };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (isWindows) {
+      const lower = key.toLowerCase();
+      for (const existingKey of Object.keys(merged)) {
+        if (existingKey.toLowerCase() === lower) {
+          delete merged[existingKey];
+        }
+      }
+    }
+    if (value !== undefined) {
+      merged[key] = value;
+    } else if (!isWindows) {
+      delete merged[key];
+    }
+  }
+  return merged;
+}
+
+export function resolveHomeDir(
+  env: NodeJS.ProcessEnv = process.env,
+  isWindows: boolean = process.platform === "win32",
+): string | null {
+  if (isWindows) {
+    const userProfile = getEnvCaseInsensitive(env, "USERPROFILE")?.trim();
+    if (userProfile) return userProfile;
+    const drive = getEnvCaseInsensitive(env, "HOMEDRIVE")?.trim();
+    const homePath = getEnvCaseInsensitive(env, "HOMEPATH")?.trim();
+    if (drive && homePath) {
+      return `${drive}${homePath}`;
+    }
+    const home = getEnvCaseInsensitive(env, "HOME")?.trim();
+    // Skip MSYS/Git Bash POSIX paths like `/c/Users/...` when running on Win32
+    if (home && !home.startsWith("/")) return home;
+    return null;
+  }
+
   for (const key of ["HOME", "USERPROFILE"]) {
-    const val = env[key]?.trim();
+    const val = getEnvCaseInsensitive(env, key)?.trim();
     if (val) return val;
   }
-  const drive = env.HOMEDRIVE?.trim();
-  const homePath = env.HOMEPATH?.trim();
+  const drive = getEnvCaseInsensitive(env, "HOMEDRIVE")?.trim();
+  const homePath = getEnvCaseInsensitive(env, "HOMEPATH")?.trim();
   if (drive && homePath) {
     return `${drive}${homePath}`;
   }
@@ -452,7 +509,7 @@ export function findNodeBinaryForRootWith(opts: {
   if (isWindows) {
     const env = opts.env ?? process.env;
     for (const key of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "NVM_SYMLINK"]) {
-      const base = env[key]?.trim();
+      const base = getEnvCaseInsensitive(env, key)?.trim();
       if (!base) continue;
       for (const candidate of [
         path.join(base, "nodejs", "node.exe"),
@@ -479,8 +536,8 @@ export function findNodeBinaryForRoot(
       : ["/opt/homebrew/bin/node", "/usr/local/bin/node"];
   return findNodeBinaryForRootWith({
     studioRoot,
-    explicitNodeEnv: env.GAMESTUDIO_NODE_BIN ?? null,
-    pathEnv: env.PATH ?? null,
+    explicitNodeEnv: getEnvCaseInsensitive(env, "GAMESTUDIO_NODE_BIN") ?? null,
+    pathEnv: getEnvCaseInsensitive(env, "PATH") ?? null,
     homeDir: resolveHomeDir(env),
     staticCandidates,
     env,
@@ -499,9 +556,19 @@ function collectAncestors(startPath: string, limit: number): string[] {
   return result;
 }
 
+function dirnameForPath(rawPath: string): string {
+  const isWinPath = /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+  return isWinPath ? path.win32.dirname(rawPath) : path.dirname(rawPath);
+}
+
+function joinForPath(base: string, ...segments: string[]): string {
+  const isWinPath = /^[A-Za-z]:[\\/]/.test(base) || base.startsWith("\\\\");
+  return isWinPath ? path.win32.join(base, ...segments) : path.join(base, ...segments);
+}
+
 function hasServerEntry(dir: string, isFile: (p: string) => boolean): boolean {
   const clean = normalizeWindowsVerbatimPath(dir);
-  return isFile(path.join(clean, "apps", "server", "dist", "index.js"));
+  return isFile(joinForPath(clean, "apps", "server", "dist", "index.js"));
 }
 
 export function resolveStudioRootWith(opts: {
@@ -545,13 +612,17 @@ export function resolveStudioRootWith(opts: {
 
   if (opts.exePath) {
     const cleanExe = normalizeWindowsVerbatimPath(opts.exePath);
-    const exeParent = path.dirname(cleanExe);
-    const contentsDir = path.dirname(exeParent);
-    const macBundled = path.join(contentsDir, "Resources", "server-runtime");
+    const exeParent = dirnameForPath(cleanExe);
+    const contentsDir = dirnameForPath(exeParent);
+    const macBundled = joinForPath(contentsDir, "Resources", "server-runtime");
     if (hasServerEntry(macBundled, isFile)) {
       return { root: macBundled, source: "bundled" };
     }
-    const siblingBundled = path.join(exeParent, "server-runtime");
+    const winResourcesBundled = joinForPath(exeParent, "resources", "server-runtime");
+    if (hasServerEntry(winResourcesBundled, isFile)) {
+      return { root: winResourcesBundled, source: "bundled" };
+    }
+    const siblingBundled = joinForPath(exeParent, "server-runtime");
     if (hasServerEntry(siblingBundled, isFile)) {
       return { root: siblingBundled, source: "bundled" };
     }
@@ -682,6 +753,7 @@ export function resolveWebDistDir(opts: {
   resourceDir?: string | null;
   studioRoot?: string | null;
   appDir?: string | null;
+  exePath?: string | null;
   isFile?: (p: string) => boolean;
 }): string | null {
   const isFile = opts.isFile ?? isFileDefault;
@@ -692,14 +764,19 @@ export function resolveWebDistDir(opts: {
     candidates.push(path.join(cleanRes, "web-dist"));
     candidates.push(path.join(cleanRes, "server-runtime", "apps", "web", "dist"));
   }
+  if (opts.exePath) {
+    const exeParent = dirnameForPath(normalizeWindowsVerbatimPath(opts.exePath));
+    candidates.push(joinForPath(exeParent, "resources", "web-dist"));
+    candidates.push(joinForPath(exeParent, "resources", "server-runtime", "apps", "web", "dist"));
+  }
   if (opts.studioRoot) {
-    candidates.push(path.join(normalizeWindowsVerbatimPath(opts.studioRoot), "apps", "web", "dist"));
+    candidates.push(joinForPath(normalizeWindowsVerbatimPath(opts.studioRoot), "apps", "web", "dist"));
   }
   if (opts.appDir) {
     candidates.push(path.resolve(opts.appDir, "../web/dist"));
   }
   for (const dir of candidates) {
-    if (isFile(path.join(dir, "index.html"))) {
+    if (isFile(joinForPath(dir, "index.html"))) {
       return dir;
     }
   }

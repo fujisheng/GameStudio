@@ -74,6 +74,8 @@ export interface DesktopRuntimeInfo {
   canLaunchLocalServer: boolean;
   serverSource: string | null;
   lastServerError: string | null;
+  serverLogPath?: string | null;
+  launchLogPath?: string | null;
   installDirWritable: boolean;
   installBundlePath: string | null;
 }
