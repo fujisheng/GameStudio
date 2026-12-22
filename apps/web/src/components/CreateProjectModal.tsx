@@ -4,7 +4,7 @@ import type {
   ProjectEngineType,
   ProjectWorkspaceMode,
   RepoKind,
-  type OrgTemplate,
+  OrgTemplate,
 } from "@gamestudio/protocol";
 import {
   ApiError,

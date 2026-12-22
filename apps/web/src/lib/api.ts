@@ -85,7 +85,6 @@ import type {
   OrgTemplateExportBundle,
   ProjectOrgMember,
   ProjectOrgSettings,
-  Task,
   TemplateFieldDiff,
   TransitionWorkItemInput,
   UpdateMemberTemplateInput,

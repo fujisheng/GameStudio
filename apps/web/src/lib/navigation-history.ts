@@ -71,6 +71,7 @@ const SUBVIEW_SHORT_LABEL: Readonly<Record<ProjectViewMode, string>> = {
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
+  team: "团队",
 };
 
 const TAB_SHORT_LABEL: Readonly<Record<StudioTab, string>> = {
@@ -87,6 +88,7 @@ const TAB_SHORT_LABEL: Readonly<Record<StudioTab, string>> = {
   board: "研发看板",
   chats: "AI 会话",
   capabilities: "通用能力库",
+  member_templates: "成员模板",
   workflows: "工作流编排",
   users: "账号权限",
   nodes: "算力治理",
