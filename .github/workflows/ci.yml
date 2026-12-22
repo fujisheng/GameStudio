@@ -50,10 +50,10 @@ jobs:
       - run: npm run build
       - run: npm run desktop:electron:build
       - run: npm run typecheck
-      - name: Stage Windows bundled server runtime
-        run: node scripts/stage-desktop-server.mjs --target x86_64-pc-windows-msvc --output apps/desktop-electron/resources/server-runtime
       - name: Build Windows Unity native bridge DLL
         run: node scripts/build-unity-native-bridge.mjs --arch x64
+      - name: Stage Windows bundled server runtime
+        run: node scripts/stage-desktop-server.mjs --target x86_64-pc-windows-msvc --output apps/desktop-electron/resources/server-runtime
       - name: Smoke test staged Windows bundled server (node.exe + healthz + login)
         env:
           TMPDIR: ${{ runner.temp }}
