@@ -133,6 +133,7 @@ export function CreateProjectModal() {
     setSelectedProjectId,
     setActiveTab,
     proMode,
+    studioSettings,
   } = useStudio();
 
   // Tab 1: 新建项目（支持选择目标存放目录）
@@ -216,7 +217,10 @@ export function CreateProjectModal() {
       setStandardizeOnImport(true);
       setStandardizationMode("non_destructive");
       setShowAdvancedImport(false);
-      setOrgTemplateSlug("starter-solo");
+      setOrgTemplateSlug(
+        studioSettings?.orgSettings?.defaultNewProjectOrgTemplateSlug ||
+          "starter-solo",
+      );
       void api
         .listOrgTemplates()
         .then((res) => setOrgTemplates(res.templates ?? []))

@@ -13,6 +13,7 @@ import {
   registerOnboardingSlot,
   resetOnboardingRegistryForTests,
 } from "../src/components/onboarding/registry";
+import { ensureBuiltinOnboardingSlotsRegistered } from "../src/components/onboarding/registerBuiltinSlots";
 import { searchSettingsCatalog } from "../src/lib/settings-catalog";
 import { selectStudioOption } from "./helpers/select-helper";
 
@@ -646,5 +647,27 @@ describe("First-Run Onboarding Wizard", () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it("wires built-in account.avatar and project.orgTemplate slots cleanly", async () => {
+    installMockBackend({
+      onboarding: { required: true, currentStep: "account" },
+      mustChangePassword: false,
+    });
+    ensureBuiltinOnboardingSlotsRegistered();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByTestId("onboarding-step-account");
+    expect(await screen.findByTestId("avatar-picker")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("onboarding-next-button"));
+    await screen.findByTestId("onboarding-step-runtime");
+    await user.click(screen.getByTestId("onboarding-next-button"));
+    await screen.findByTestId("onboarding-step-appearance");
+    await user.click(screen.getByTestId("onboarding-next-button"));
+    await screen.findByTestId("onboarding-step-project");
+    expect(await screen.findByTestId("onboarding-org-template-picker")).toBeInTheDocument();
+    expect(screen.getByTestId("onboarding-org-template-select")).toBeInTheDocument();
   });
 });

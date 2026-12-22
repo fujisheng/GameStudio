@@ -6,6 +6,7 @@ import { App } from "./App";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
+import { ensureBuiltinOnboardingSlotsRegistered } from "./components/onboarding/registerBuiltinSlots";
 import {
   applyStudioThemeAttributes,
   readInitialStudioThemeId,
@@ -29,6 +30,7 @@ try {
 }
 
 installGlobalChunkPreloadRecovery();
+ensureBuiltinOnboardingSlotsRegistered();
 registerStudioServiceWorker();
 void notifyMobileAppReady();
 
