@@ -10,6 +10,7 @@ import {
   extractThoughtLevelConfig,
   pickPreferredSubscriptionModel,
   resolveProviderFailoverProfile,
+  shouldDeferLiveAcpProbeOnPassiveDiscovery,
   type AcpProviderDescriptor,
 } from "./acp-provider-registry.js";
 import { resolveModelSwitchMode } from "./model-failover.js";
@@ -47,6 +48,9 @@ export interface AcpRuntimeDriverOptions {
   mcpGateway: SchedulingMcpGateway;
   maxWarmCoordinatorTurns?: number;
   resolveProjectRoot?: (projectId: string) => string | null;
+  deferLiveProbeOnPassive?: boolean;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface WarmCoordinatorEntry {
@@ -304,6 +308,7 @@ function buildStdioBridgeServerConfig(
 export class AcpRuntimeDriver implements AgentRuntimeDriver {
   readonly driverName = "acp";
   private readonly registry: AcpProviderRegistry;
+  private readonly deferLiveProbeOnPassive: boolean;
   private readonly warmCoordinators = new Map<string, WarmCoordinatorEntry>();
   private readonly pendingWarmups = new Map<string, Promise<WarmCoordinatorEntry>>();
   private readonly inflightWarmClients = new Set<AcpClient>();
@@ -318,6 +323,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
 
   constructor(private readonly options: AcpRuntimeDriverOptions) {
     this.registry = options.registry ?? new AcpProviderRegistry();
+    this.deferLiveProbeOnPassive = shouldDeferLiveAcpProbeOnPassiveDiscovery({
+      explicit: options.deferLiveProbeOnPassive,
+      platform: options.platform,
+      env: options.env,
+    });
   }
 
   getRegistry(): AcpProviderRegistry {
@@ -329,15 +339,20 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
   }
 
   async listProviders(forceRefresh = false): Promise<DiscoveredProviderInfo[]> {
-    return this.registry.discoverAll({ forceRefresh });
+    return this.registry.discoverAll({
+      forceRefresh,
+      skipLiveProbe: !forceRefresh && this.deferLiveProbeOnPassive,
+    });
   }
 
   getCachedProviders(): DiscoveredProviderInfo[] | null {
-    return this.registry.getCachedProviders({ triggerBackgroundRefresh: true });
+    return this.registry.getCachedProviders({
+      triggerBackgroundRefresh: !this.deferLiveProbeOnPassive,
+    });
   }
 
   async checkHealth(forceRefresh = false): Promise<RuntimeHealthStatus> {
-    const providers = await this.registry.discoverAll({ forceRefresh });
+    const providers = await this.listProviders(forceRefresh);
     const anyAvailable = providers.some((p) => p.available);
     return {
       reachable: anyAvailable,
@@ -1115,6 +1130,29 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       );
       const resolvedModelId =
         effectiveModel ?? extractedModels.currentModelId ?? null;
+      const coordModeOpt = sess.configOptions.find(
+        (c) => c.id === "mode" || c.category === "mode",
+      );
+      const coordModes = coordModeOpt?.options
+        ?.map((o) => o.value)
+        .filter((v): v is string => typeof v === "string");
+      this.registry.recordLiveDiscovery(providerId, {
+        resolvedPath: binPath,
+        version: init.agentInfo?.version ?? null,
+        supportsHttpMcp: init.supportsHttpMcp,
+        supportsImagePrompt: init.supportsImagePrompt,
+        modes: coordModes,
+        defaultModelId: resolvedModelId ?? extractedModels.currentModelId ?? null,
+        thoughtConfigOptionId:
+          effortApplied.thoughtConfigOptionId ??
+          extractedModels.thoughtConfigOptionId ??
+          undefined,
+        supportsEffort:
+          extractedModels.models.some((m) => (m.supportedEfforts?.length ?? 0) > 0)
+            ? true
+            : undefined,
+        models: extractedModels.models.length > 0 ? extractedModels.models : undefined,
+      });
       const usesSetModelApi =
         !extractedModels.configOptionId &&
         Array.isArray(sess.models?.availableModels) &&
@@ -1319,6 +1357,26 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       const modeOpt = sess.configOptions.find(
         (c) => c.id === "mode" || c.category === "mode",
       );
+      const sessionModes = modeOpt?.options
+        ?.map((o) => o.value)
+        .filter((v): v is string => typeof v === "string");
+      this.registry.recordLiveDiscovery(spec.providerId, {
+        resolvedPath: binPath,
+        version: init.agentInfo?.version ?? null,
+        supportsHttpMcp: init.supportsHttpMcp,
+        supportsImagePrompt: init.supportsImagePrompt,
+        modes: sessionModes,
+        defaultModelId: resolvedModelId ?? extractedModels.currentModelId ?? null,
+        thoughtConfigOptionId:
+          workerEffortApplied.thoughtConfigOptionId ??
+          extractedModels.thoughtConfigOptionId ??
+          undefined,
+        supportsEffort:
+          extractedModels.models.some((m) => (m.supportedEfforts?.length ?? 0) > 0)
+            ? true
+            : undefined,
+        models: extractedModels.models.length > 0 ? extractedModels.models : undefined,
+      });
       if (modeOpt?.options) {
         if (spec.role === "peer" || spec.role === "explorer") {
           const readOnlyMode =

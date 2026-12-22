@@ -1,17 +1,23 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
 import {
   AcpProviderRegistry,
   getBuiltinProviderCandidatePaths,
   resolveExecutablePath,
+  shouldDeferLiveAcpProbeOnPassiveDiscovery,
   writeOpenCodeCoordinatorConfig,
 } from "../src/scheduling/acp-provider-registry.js";
+import { AcpRuntimeDriver } from "../src/scheduling/acp-runtime-driver.js";
+import { WORKER_SANDBOX_POLICY } from "../src/scheduling/runtime-driver.js";
 import { shouldEnableStartupWarmup } from "../src/scheduling/scheduling-orchestrator.js";
-import { createCachedQuotaProbe } from "../src/services/subscription-quota-probes.js";
+import {
+  createAntigravityQuotaProbe,
+  createCachedQuotaProbe,
+} from "../src/services/subscription-quota-probes.js";
 import { FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
 const tmpRoots: string[] = [];
@@ -602,5 +608,346 @@ process.exit(1);
     } finally {
       await server.close();
     }
+  });
+
+  it("defers live ACP subprocess probes on passive discovery by default on Windows", () => {
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({ platform: "win32", env: {} }),
+    ).toBe(true);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({
+        platform: "win32",
+        env: { STUDIO_ENABLE_PASSIVE_ACP_PROBE: "1" },
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({
+        platform: "win32",
+        env: { STUDIO_ENABLE_STARTUP_WARMUP: "1" },
+      }),
+    ).toBe(false);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({ platform: "darwin", env: {} }),
+    ).toBe(false);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({
+        platform: "darwin",
+        env: { STUDIO_DEFER_PASSIVE_ACP_PROBE: "1" },
+      }),
+    ).toBe(true);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({
+        explicit: true,
+        platform: "darwin",
+        env: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldDeferLiveAcpProbeOnPassiveDiscovery({
+        explicit: false,
+        platform: "win32",
+        env: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("spawns zero opencode ACP probes during Windows passive startup/HTTP polling while preserving explicit refresh & on-demand sessions", async () => {
+    const root = makeTempDir("gs-win-defer-acp-");
+    const spawnLog = path.join(root, "spawns.jsonl");
+    const fakeOcScript = path.join(root, "canary-opencode.mjs");
+    fs.writeFileSync(
+      fakeOcScript,
+      `import fs from "node:fs";
+import readline from "node:readline";
+fs.appendFileSync(${JSON.stringify(spawnLog)}, JSON.stringify({
+  args: process.argv.slice(2),
+  OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT || "",
+  OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG || "",
+  OPENCODE_DISABLE_DEFAULT_PLUGINS: process.env.OPENCODE_DISABLE_DEFAULT_PLUGINS || "",
+  OPENCODE_DISABLE_LSP_DOWNLOAD: process.env.OPENCODE_DISABLE_LSP_DOWNLOAD || "",
+  OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE || "",
+}) + "\\n");
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: req.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "opencode", version: "2.1.0" },
+        agentCapabilities: {},
+      },
+    }) + "\\n");
+  } else if (req.method === "session/new") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: req.id,
+      result: {
+        sessionId: "sess-win-1",
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            currentValue: "opencode-go/glm-5.3-flash",
+            options: [{ value: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" }],
+          },
+        ],
+      },
+    }) + "\\n");
+  } else if (req.method === "session/prompt") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: req.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "on-demand-ok" },
+        },
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: req.id,
+      result: { stopReason: "end_turn" },
+    }) + "\\n");
+  } else if (req.id !== undefined) {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: {} }) + "\\n");
+  }
+});
+`,
+      "utf8",
+    );
+
+    const readSpawns = () =>
+      fs.existsSync(spawnLog)
+        ? fs
+            .readFileSync(spawnLog, "utf8")
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as Record<string, unknown>)
+        : [];
+
+    const registry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    registry.registerProvider({
+      id: "opencode2",
+      displayName: "OpenCode ACP",
+      command: process.execPath,
+      args: [fakeOcScript],
+      preferredMcpTransport: "stdio",
+      probeTimeoutMs: 5000,
+    });
+
+    const stubGateway = {
+      getHttpMcpUrl: () => "http://127.0.0.1:0/mcp",
+      issueToken: () => "tok-defer",
+      revokeToken: () => {},
+      waitForToolsListed: async () => false,
+    };
+    const driver = new AcpRuntimeDriver({
+      dataDir: path.join(root, "driver-data"),
+      registry,
+      mcpGateway: stubGateway as never,
+      platform: "win32",
+      env: {},
+    });
+
+    // Passive driver checks & full server HTTP idle endpoints must trigger 0 spawns
+    const passiveHealth = await driver.checkHealth(false);
+    expect(passiveHealth.reachable).toBe(true);
+    expect(passiveHealth.providers[0]?.available).toBe(true);
+    const passiveList = await driver.listProviders(false);
+    expect(passiveList[0]?.available).toBe(true);
+    expect(driver.getCachedProviders()?.[0]?.available).toBe(true);
+    expect(readSpawns()).toHaveLength(0);
+
+    const server = await buildServer(
+      loadServerConfig({
+        STUDIO_DATA_DIR: path.join(root, "server-data"),
+        STUDIO_ADMIN_PASSWORD: "defer-test-password",
+        STUDIO_DISCOVERY_ENABLED: "false",
+      }),
+      {
+        runtimeDriver: driver,
+        enableStartupWarmup: false,
+      },
+    );
+    try {
+      const loginRes = await server.app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username: "admin", password: "defer-test-password" },
+      });
+      expect(loginRes.statusCode).toBe(200);
+      const rawSetCookie = loginRes.headers["set-cookie"];
+      const cookie = (Array.isArray(rawSetCookie) ? rawSetCookie[0] : rawSetCookie)?.split(";")[0] ?? "";
+      expect(cookie).not.toBe("");
+      const headers = { Cookie: cookie };
+
+      const statusRes = await server.app.inject({
+        method: "GET",
+        url: "/api/runtime/status",
+        headers,
+      });
+      expect(statusRes.statusCode).toBe(200);
+      expect((statusRes.json() as { status: { reachable: boolean } }).status.reachable).toBe(
+        true,
+      );
+
+      const provRes = await server.app.inject({
+        method: "GET",
+        url: "/api/runtime/providers",
+        headers,
+      });
+      expect(provRes.statusCode).toBe(200);
+      expect(
+        (provRes.json() as { providers: Array<{ available: boolean }> }).providers[0]?.available,
+      ).toBe(true);
+
+      const catRes = await server.app.inject({
+        method: "GET",
+        url: "/api/runtime/model-catalog",
+        headers,
+      });
+      expect(catRes.statusCode).toBe(200);
+
+      const usageRes = await server.app.inject({
+        method: "GET",
+        url: "/api/runtime/usage",
+        headers,
+      });
+      expect(usageRes.statusCode).toBe(200);
+
+      // Still ZERO opencode spawns across startup + login + all passive endpoints
+      expect(readSpawns()).toHaveLength(0);
+
+      // Explicit ?refresh=1 triggers a live probe once with strict OpenCode isolation env vars
+      const refreshRes = await server.app.inject({
+        method: "GET",
+        url: "/api/runtime/status?refresh=1",
+        headers,
+      });
+      expect(refreshRes.statusCode).toBe(200);
+      const spawnsAfterRefresh = readSpawns();
+      expect(spawnsAfterRefresh).toHaveLength(1);
+      expect(spawnsAfterRefresh[0]?.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("true");
+      expect(String(spawnsAfterRefresh[0]?.OPENCODE_CONFIG_CONTENT || "")).toContain('"lsp":false');
+      expect(String(spawnsAfterRefresh[0]?.OPENCODE_CONFIG_CONTENT || "")).toContain('"plugin":[]');
+
+      const refreshedStatus = refreshRes.json() as {
+        status: { providers: Array<{ version?: string | null; models?: Array<{ id: string }> }> };
+      };
+      expect(refreshedStatus.status.providers[0]?.version).toBe("2.1.0");
+      expect(refreshedStatus.status.providers[0]?.models?.[0]?.id).toBe(
+        "opencode-go/glm-5.3-flash",
+      );
+
+      // Subsequent passive calls preserve discovered metadata without spawning again
+      const afterPassive = await driver.listProviders(false);
+      expect(afterPassive[0]?.version).toBe("2.1.0");
+      expect(afterPassive[0]?.models?.[0]?.id).toBe("opencode-go/glm-5.3-flash");
+      expect(readSpawns()).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+
+    // Fresh driver with deferLiveProbeOnPassive=true still supports on-demand session launch and backfills live discovery
+    const freshRegistry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    freshRegistry.registerProvider({
+      id: "opencode2",
+      displayName: "OpenCode ACP",
+      command: process.execPath,
+      args: [fakeOcScript],
+      preferredMcpTransport: "stdio",
+      probeTimeoutMs: 5000,
+    });
+    const freshDriver = new AcpRuntimeDriver({
+      dataDir: path.join(root, "fresh-driver-data"),
+      registry: freshRegistry,
+      mcpGateway: stubGateway as never,
+      deferLiveProbeOnPassive: true,
+    });
+    const spawnsBeforeSession = readSpawns().length;
+    const handle = await freshDriver.startSession({
+      projectId: "proj-1",
+      ticketId: "t-1",
+      assignmentId: "a-1",
+      role: "worker",
+      providerId: "opencode2",
+      cwd: root,
+      sandboxPolicy: { ...WORKER_SANDBOX_POLICY, allowedWorkspaceRoot: root },
+      initialPrompt: "hello",
+    });
+    expect(handle.sessionId).toBe("sess-win-1");
+    expect(readSpawns().length).toBe(spawnsBeforeSession + 1);
+    await freshDriver.stopSession(handle.sessionId);
+
+    const backfilled = await freshDriver.listProviders(false);
+    expect(backfilled[0]?.version).toBe("2.1.0");
+    expect(backfilled[0]?.models?.[0]?.id).toBe("opencode-go/glm-5.3-flash");
+    expect(readSpawns().length).toBe(spawnsBeforeSession + 1);
+
+    // Coordinator config also sets plugin: [] and OPENCODE_DISABLE_PROJECT_CONFIG=true
+    const coordDir = path.join(root, "coord-cfg");
+    const coordCfg = writeOpenCodeCoordinatorConfig(coordDir, "gs-coord");
+    expect(coordCfg.extraEnv.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("true");
+    const coordJson = JSON.parse(
+      fs.readFileSync(path.join(coordDir, "opencode.json"), "utf8"),
+    ) as { plugin?: unknown[]; plugins?: unknown[] };
+    expect(coordJson.plugin).toEqual([]);
+    expect(coordJson.plugins).toEqual([]);
+  });
+
+  it("defers Antigravity CLI quota subprocess probe on passive Windows calls and executes on forceRefresh", async () => {
+    const execSpy = vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        status: "SUCCESS",
+        command: {
+          name: "usage",
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  {
+                    id: "gemini-5h",
+                    name: "Five Hour Limit Remaining",
+                    window: "5h",
+                    remaining_fraction: 0.75,
+                    reset_time: "2026-12-23T12:00:00Z",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+      stderr: "",
+    }));
+
+    const probe = createAntigravityQuotaProbe({
+      resolveBinary: () => "C:\\bin\\agy.exe",
+      execCli: execSpy,
+      platform: "win32",
+      deferOnPassive: true,
+      cacheTtlMs: 60_000,
+    });
+
+    expect(await probe.probe({ forceRefresh: false })).toBeNull();
+    expect(execSpy).not.toHaveBeenCalled();
+
+    const refreshed = await probe.probe({ forceRefresh: true });
+    expect(refreshed?.used).toBe(25);
+    expect(execSpy).toHaveBeenCalledTimes(1);
+
+    // Cached value is returned on subsequent passive calls without re-executing
+    const cached = await probe.probe({ forceRefresh: false });
+    expect(cached?.used).toBe(25);
+    expect(execSpy).toHaveBeenCalledTimes(1);
   });
 });
