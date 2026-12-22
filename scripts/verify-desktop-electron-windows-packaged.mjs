@@ -100,6 +100,23 @@ function isPidAlive(pid) {
   }
 }
 
+function killPidOnly(pid) {
+  if (!pid || pid <= 0) return;
+  try {
+    spawnSync("taskkill", ["/PID", String(pid), "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 8000,
+    });
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function killPidForce(pid) {
   if (!pid || pid <= 0) return;
   try {
@@ -625,10 +642,10 @@ async function main() {
       throw new Error(`Phase B desktop-launch.log missing spawnMode=win32_native_create_no_window`);
     }
 
-    // Close CDP + kill GameStudio.exe and confirm detached node.exe survives
+    // Close CDP + terminate GameStudio.exe alone (no /T tree kill) and confirm detached node.exe survives
     cdpB.ws.close();
     if (appB.proc.pid) {
-      killPidForce(appB.proc.pid);
+      killPidOnly(appB.proc.pid);
       await waitPidExit(appB.proc.pid, 6000);
     }
     await sleep(800);
