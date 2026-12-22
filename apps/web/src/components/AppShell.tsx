@@ -125,6 +125,11 @@ const WorkflowsView = lazyWithRetry(() =>
 const LaunchWorkflowModal = lazyWithRetry(() =>
   import("./WorkflowsView").then((m) => ({ default: m.LaunchWorkflowModal })),
 );
+const OnboardingWizard = lazyWithRetry(() =>
+  import("./onboarding/OnboardingWizard").then((m) => ({
+    default: m.OnboardingWizard,
+  })),
+);
 
 function ToolPluginSidebarEntries({
   studioPlugins,
@@ -276,6 +281,7 @@ export function AppShell() {
     setCreateProjectModalOpen,
     accountModalOpen,
     setAccountModalOpen,
+    onboardingOpen = false,
     launchWorkflowModalState,
     setLaunchWorkflowModalState,
     loadingData,
@@ -3068,6 +3074,11 @@ export function AppShell() {
       <RightDockHost />
       <RightDockUtilityRail />
       </div>
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingWizard />
+        </Suspense>
+      )}
       <CreateProjectModal />
       <AccountSecurityModal />
       <Suspense fallback={null}>
