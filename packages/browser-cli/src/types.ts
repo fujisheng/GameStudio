@@ -1,4 +1,4 @@
-export const BROWSER_CLI_VERSION = "0.4.20";
+export const BROWSER_CLI_VERSION = "0.5.1";
 
 export const EXIT_CODES = {
   OK: 0,

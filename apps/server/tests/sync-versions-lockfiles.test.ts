@@ -38,6 +38,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     write("apps/web/package.json", JSON.stringify({ name: "@gamestudio/web", version: "0.4.18" }, null, 2));
     write("apps/desktop/package.json", JSON.stringify({ name: "@gamestudio/desktop", version: "0.4.18" }, null, 2));
     write("apps/desktop-electron/package.json", JSON.stringify({ name: "@gamestudio/desktop-electron", version: "0.4.11" }, null, 2));
+    write("packages/browser-cli/package.json", JSON.stringify({ name: "@gamestudio/browser-cli", version: "0.4.20" }, null, 2));
     write(
       "apps/desktop/src-tauri/tauri.conf.json",
       JSON.stringify({ productName: "GameStudio", version: "0.4.18" }, null, 2),
@@ -74,6 +75,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
             "apps/desktop": { name: "@gamestudio/desktop", version: "0.4.11" },
             "apps/desktop-electron": { name: "@gamestudio/desktop-electron", version: "0.4.11" },
             "apps/mobile": { name: "@gamestudio/mobile", version: "0.4.11" },
+            "packages/browser-cli": { name: "@gamestudio/browser-cli", version: "0.4.20" },
           },
         },
         null,
@@ -100,6 +102,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     expect(before.inSync).toBe(false);
     expect(before.versions.desktopCargoLock).toBe("0.4.11");
     expect(before.versions.desktopElectronPackage).toBe("0.4.11");
+    expect(before.versions.browserCliPackage).toBe("0.4.20");
     expect(before.versions.packageLockRoot).toBe("0.4.11");
 
     const synced = syncRepoVersions({
@@ -110,6 +113,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     expect(synced.after.inSync).toBe(true);
     expect(synced.after.versions.desktopCargoLock).toBe("0.4.19");
     expect(synced.after.versions.desktopElectronPackage).toBe("0.4.19");
+    expect(synced.after.versions.browserCliPackage).toBe("0.4.19");
     expect(synced.after.versions.packageLockRoot).toBe("0.4.19");
 
     const cargoLock = fs.readFileSync(
@@ -129,6 +133,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     expect(pkgLock.packages["apps/desktop"]?.version).toBe("0.4.19");
     expect(pkgLock.packages["apps/desktop-electron"]?.version).toBe("0.4.19");
     expect(pkgLock.packages["apps/mobile"]?.version).toBe("0.4.19");
+    expect(pkgLock.packages["packages/browser-cli"]?.version).toBe("0.4.19");
   });
 
   it("2. release.yml builds macOS aarch64 and x64 on native runners so Apple Silicon server-runtime is never empty", () => {

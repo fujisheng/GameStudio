@@ -90,6 +90,7 @@ const PACKAGE_LOCK_WORKSPACE_KEYS = [
   "apps/desktop",
   "apps/desktop-electron",
   "apps/mobile",
+  "packages/browser-cli",
 ];
 
 function readPackageLockVersions(pkgLockPath) {
@@ -166,6 +167,10 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
   const desktopElectronPkg = fs.existsSync(desktopElectronPkgPath)
     ? readJson(desktopElectronPkgPath)
     : null;
+  const browserCliPkgPath = path.join(repoRoot, "packages/browser-cli/package.json");
+  const browserCliPkg = fs.existsSync(browserCliPkgPath)
+    ? readJson(browserCliPkgPath)
+    : null;
   const desktopTauri = readJson(
     path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"),
   );
@@ -187,6 +192,7 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     web: webPkg.version ?? null,
     desktopPackage: desktopPkg.version ?? null,
     ...(desktopElectronPkg ? { desktopElectronPackage: desktopElectronPkg.version ?? null } : {}),
+    ...(browserCliPkg ? { browserCliPackage: browserCliPkg.version ?? null } : {}),
     desktopTauri: desktopTauri.version ?? null,
     desktopCargo,
     ...(desktopCargoLock !== null ? { desktopCargoLock } : {}),
@@ -207,6 +213,7 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     versions.web,
     versions.desktopPackage,
     ...(desktopElectronPkg ? [versions.desktopElectronPackage] : []),
+    ...(browserCliPkg ? [versions.browserCliPackage] : []),
     versions.desktopTauri,
     versions.desktopCargo,
     ...(desktopCargoLock !== null ? [desktopCargoLock] : []),
@@ -275,6 +282,9 @@ export function syncRepoVersions(options) {
   ];
   if (fs.existsSync(path.join(repoRoot, "apps/desktop-electron/package.json"))) {
     jsonTargets.push("apps/desktop-electron/package.json");
+  }
+  if (fs.existsSync(path.join(repoRoot, "packages/browser-cli/package.json"))) {
+    jsonTargets.push("packages/browser-cli/package.json");
   }
   for (const rel of jsonTargets) {
     const abs = path.join(repoRoot, rel);

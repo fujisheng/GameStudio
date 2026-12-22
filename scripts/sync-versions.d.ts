@@ -7,8 +7,12 @@ export interface RepoVersionInspection {
     server: string | null;
     web: string | null;
     desktopPackage: string | null;
+    desktopElectronPackage?: string | null;
+    browserCliPackage?: string | null;
     desktopTauri: string | null;
     desktopCargo: string | null;
+    desktopCargoLock?: string | null;
+    packageLockRoot?: string | null;
     mobilePackage: string | null;
     mobileAndroidVersionCode: number | null;
     iosMarketingVersion: string | null;
