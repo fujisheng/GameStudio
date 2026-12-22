@@ -134,6 +134,33 @@ function killPidForce(pid) {
   }
 }
 
+function killProcessesUnderDir(dirPath) {
+  if (!dirPath) return;
+  const ps = [
+    "$dir = ($env:GS_KILL_DIR).TrimEnd([char]92);",
+    "if (-not $dir) { exit 0 };",
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {",
+    "  $n = [string]$_.Name;",
+    "  $ep = [string]$_.ExecutablePath;",
+    "  ($n -ieq 'GameStudio.exe' -or $n -ieq 'node.exe') -and $ep -and $ep.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase)",
+    "} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+  ].join(" ");
+  try {
+    spawnSync(
+      "powershell",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 10_000,
+        env: { ...process.env, GS_KILL_DIR: dirPath },
+      },
+    );
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
 async function waitPidExit(pid, timeoutMs = 6000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -173,7 +200,7 @@ function runSilentNsis(exePath, argsString, timeoutMs = 120_000) {
     "powershell",
     ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
     {
-      encoding: "utf8",
+      stdio: "ignore",
       windowsHide: true,
       timeout: timeoutMs,
       env: {
@@ -418,7 +445,7 @@ async function main() {
     const installRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
     if (installRes.status !== 0) {
       throw new Error(
-        `NSIS silent install failed (status=${installRes.status}): stdout=${installRes.stdout} stderr=${installRes.stderr}`,
+        `NSIS silent install failed (status=${installRes.status}): error=${installRes.error?.message || ""}`,
       );
     }
 
@@ -660,6 +687,7 @@ async function main() {
       await waitPidExit(serverPidB, 5000);
     }
     await waitForPortClosed(portB, 5000);
+    killProcessesUnderDir(installDir);
 
     report.phases.phaseB_launchAndLogin = {
       ok: true,
@@ -809,7 +837,7 @@ async function main() {
     const upgradeRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
     if (upgradeRes.status !== 0) {
       throw new Error(
-        `Phase C2 NSIS silent upgrade failed (status=${upgradeRes.status}): stdout=${upgradeRes.stdout} stderr=${upgradeRes.stderr}`,
+        `Phase C2 NSIS silent upgrade failed (status=${upgradeRes.status}): error=${upgradeRes.error?.message || ""}`,
       );
     }
     const instKilled = await waitPidExit(instNodeProc.pid, 5000);
@@ -933,10 +961,12 @@ async function main() {
     for (const pid of trackedPids) {
       if (isPidAlive(pid)) killPidForce(pid);
     }
+    killProcessesUnderDir(installDir);
+    killProcessesUnderDir(path.join(workDir, "legacy-tauri"));
     const uninstaller = path.join(installDir, "Uninstall.exe");
     if (fs.existsSync(uninstaller)) {
       try {
-        runSilentNsis(uninstaller, "/S", 30_000);
+        runSilentNsis(uninstaller, `/S _?=${installDir}`, 30_000);
         await sleep(1000);
       } catch {
         // ignore
@@ -954,6 +984,7 @@ async function main() {
         // ignore cleanup warnings
       }
     }
+    console.error("[verify-desktop-electron-windows-packaged] cleanup complete, exiting");
   }
 }
 
