@@ -311,25 +311,27 @@ export function resolveLocalFallbackDataDir(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string {
+  const joinForPlatform = platform === "win32" ? path.win32.join : path.posix.join;
   const homeDir = resolveHomeDir(env, platform === "win32");
   if (platform === "darwin") {
     return homeDir
-      ? path.join(homeDir, "Library", "Application Support", "GameStudio")
-      : path.join(os.tmpdir(), "gamestudio-fallback");
+      ? joinForPlatform(homeDir, "Library", "Application Support", "GameStudio")
+      : joinForPlatform(os.tmpdir(), "gamestudio-fallback");
   }
   if (platform === "win32") {
     const base =
       getEnvCaseInsensitive(env, "LOCALAPPDATA")?.trim() || homeDir || os.tmpdir();
-    return path.join(base, "GameStudio");
+    return joinForPlatform(base, "GameStudio");
   }
-  return path.join(homeDir || os.tmpdir(), ".gamestudio");
+  return joinForPlatform(homeDir || os.tmpdir(), ".gamestudio");
 }
 
 export function resolveLocalFallbackUserDataDir(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  return path.join(resolveLocalFallbackDataDir(env, platform), "desktop-electron");
+  const joinForPlatform = platform === "win32" ? path.win32.join : path.posix.join;
+  return joinForPlatform(resolveLocalFallbackDataDir(env, platform), "desktop-electron");
 }
 
 export type DirectoryProbeResult =
@@ -400,6 +402,7 @@ export function resolveAccessibleStoragePaths(opts: {
 } = {}): AccessibleStorageResolution {
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
+  const joinForPlatform = platform === "win32" ? path.win32.join : path.posix.join;
   const probeDir = opts.probeDir ?? probeDirectoryReadWrite;
   const legacyDirExists =
     opts.legacyDirExists ?? fs.existsSync(LEGACY_LOCAL_DATA_DIR);
@@ -409,7 +412,10 @@ export function resolveAccessibleStoragePaths(opts: {
     homeDir: resolveHomeDir(env, platform === "win32"),
     legacyDirExists,
   });
-  const originalUserDataDir = resolveUserDataDir(env, originalDataDir);
+  const explicitUserDataRaw = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
+  const originalUserDataDir = explicitUserDataRaw
+    ? resolveUserDataDir(env, originalDataDir)
+    : joinForPlatform(originalDataDir, "desktop-electron");
 
   let dataDir = originalDataDir;
   let userDataDir = originalUserDataDir;
@@ -425,10 +431,10 @@ export function resolveAccessibleStoragePaths(opts: {
     );
     const localFallback = resolveLocalFallbackDataDir(env, platform);
     const fbProbe = probeDir(localFallback);
-    dataDir = fbProbe.ok ? localFallback : path.join(os.tmpdir(), "gamestudio-fallback");
+    dataDir = fbProbe.ok ? localFallback : joinForPlatform(os.tmpdir(), "gamestudio-fallback");
   }
 
-  const explicitUserData = Boolean(env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim());
+  const explicitUserData = Boolean(explicitUserDataRaw);
   const shouldProbeUserData = !dataDirFallbackUsed || explicitUserData;
   if (shouldProbeUserData) {
     const udProbe = probeDir(originalUserDataDir);
@@ -441,11 +447,11 @@ export function resolveAccessibleStoragePaths(opts: {
       const fbUdProbe = probeDir(localUdFallback);
       userDataDir = fbUdProbe.ok
         ? localUdFallback
-        : path.join(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
+        : joinForPlatform(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
     }
   } else {
     userDataDirFallbackUsed = true;
-    userDataDir = path.join(dataDir, "desktop-electron");
+    userDataDir = joinForPlatform(dataDir, "desktop-electron");
     probeDir(userDataDir);
   }
 

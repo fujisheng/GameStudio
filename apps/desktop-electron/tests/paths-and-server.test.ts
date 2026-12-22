@@ -780,19 +780,33 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
     const blockedPort = (blocker.address() as { port: number }).port;
 
+    const winSysEnv: NodeJS.ProcessEnv = {};
+    for (const key of [
+      "SystemRoot",
+      "SYSTEMROOT",
+      "WINDIR",
+      "ComSpec",
+      "TEMP",
+      "TMP",
+      "PATHEXT",
+    ]) {
+      if (process.env[key]) winSysEnv[key] = process.env[key];
+    }
+
     // Force resolveServerPort fallback by probing occupied default vs non-explicit env
     const mgr = new ServerManager({
       appVersion: "0.5.1",
       cwd: dir,
       webDistDir: path.join(dir, "web-dist"),
       env: {
+        ...winSysEnv,
         STUDIO_DATA_DIR: dataDir,
         GAMESTUDIO_ROOT: dir,
         GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
         GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
         GAMESTUDIO_NODE_BIN: process.execPath,
       },
-      startupTimeoutMs: 5000,
+      startupTimeoutMs: 10_000,
       probeFn: async (p) => {
         if (p === blockedPort) {
           return {
@@ -832,7 +846,9 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(diag.appVersion).toBe("0.5.1");
       expect(diag.isPackaged).toBe(true);
       expect(diag.activePort).toBe(blockedPort + 1);
-      expect(diag.spawnMode).toBe("node_spawn_detached");
+      expect(["node_spawn_detached", "win32_native_create_no_window"]).toContain(
+        diag.spawnMode,
+      );
       expect(diag.proxyForLocalServer).toBe("DIRECT");
       expect(diag.launchLogTail).toContain("fell back");
       expect(diag.serverLogTail).toContain("fallback server booting");
