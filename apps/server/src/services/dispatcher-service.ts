@@ -11,8 +11,11 @@ import {
   normalizeCapabilityPoolsConfig,
   normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
+  normalizeOrgSettings,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  type OrgFeatureFlags,
+  type OrgSettings,
   type ActivityRoutingConfig,
   type ApplyProjectStandardizationBody,
   type CapabilityPoolsConfig,
@@ -213,6 +216,7 @@ export interface StudioSettings {
   modelCatalogOverrides: ModelCatalogOverrides;
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
+  orgSettings: OrgSettings;
   updatedAt: number;
 }
 
@@ -494,6 +498,7 @@ interface SettingsRow {
   capability_pools_json?: string;
   activity_routing_json?: string;
   dispatch_preset?: string;
+  org_settings_json?: string;
   updated_at: number;
 }
 
@@ -670,6 +675,11 @@ function mapSettingsRow(row: SettingsRow): StudioSettings {
     modelCatalogOverrides: effectiveV2.modelCatalogOverrides,
     capabilityPools: effectiveV2.capabilityPools,
     activityRouting: effectiveV2.activityRouting,
+    orgSettings: normalizeOrgSettings(
+      row.org_settings_json
+        ? parseJson<Record<string, unknown>>(row.org_settings_json, {})
+        : {},
+    ),
     updatedAt: row.updated_at,
   };
 }
@@ -932,6 +942,13 @@ export class DispatcherService {
       modelCatalogOverrides: ModelCatalogOverrides;
       capabilityPools: CapabilityPoolsConfig;
       activityRouting: ActivityRoutingConfig;
+      orgSettings: Partial<{
+        featureFlags: Partial<OrgFeatureFlags>;
+        defaultNewProjectOrgTemplateSlug: string;
+        autoCreateItemForL1Tickets: boolean;
+        maxOrgDepth: number;
+        maxBots: number;
+      }>;
     }>,
   ): StudioSettings {
     const previous = this.getSettings();
@@ -993,6 +1010,17 @@ export class DispatcherService {
         : upgradingToV2 && previous.dispatchSchemaVersion === 1
           ? previous.activityRouting
           : undefined;
+    const mergedOrgSettings =
+      patch.orgSettings !== undefined
+        ? normalizeOrgSettings({
+            ...previous.orgSettings,
+            ...patch.orgSettings,
+            featureFlags: {
+              ...previous.orgSettings.featureFlags,
+              ...(patch.orgSettings.featureFlags ?? {}),
+            },
+          })
+        : undefined;
     const nextSchemaVersion =
       patch.dispatchSchemaVersion !== undefined
         ? patch.dispatchSchemaVersion
@@ -1111,6 +1139,12 @@ export class DispatcherService {
         "activity_routing_json",
         mergedActivityRouting !== undefined
           ? JSON.stringify(mergedActivityRouting)
+          : undefined,
+      ],
+      [
+        "org_settings_json",
+        mergedOrgSettings !== undefined
+          ? JSON.stringify(mergedOrgSettings)
           : undefined,
       ],
       ["updated_at", Date.now()],
@@ -1731,8 +1765,9 @@ export class DispatcherService {
   getGlobalBoard(
     allowedProjectIds: Set<string> | null,
     query?: Partial<StudioGlobalBoardQuery>,
+    actorMemberId?: string | null,
   ): StudioGlobalBoardResponse {
-    return this.globalBoardService.getGlobalBoard(allowedProjectIds, query);
+    return this.globalBoardService.getGlobalBoard(allowedProjectIds, query, actorMemberId);
   }
 
   private mapGlobalMessageRow(row: {
@@ -3855,9 +3890,16 @@ export class DispatcherService {
         filter?: { onlyArchived?: boolean },
       ) => Array<{ id: string; [key: string]: unknown }>;
     },
+    workItemService?: {
+      listWorkItems: (
+        projectId: string,
+        filter?: { onlyArchived?: boolean },
+      ) => Array<{ id: string; [key: string]: unknown }>;
+    },
   ): {
     jobs: OrcaWorkerJob[];
     dagTasks: Array<{ id: string; [key: string]: unknown }>;
+    workItems?: Array<{ id: string; [key: string]: unknown }>;
   } {
     this.projectService.requireProjectById(projectId);
     const jobs = (
@@ -3870,7 +3912,10 @@ export class DispatcherService {
         .all(projectId) as WorkerJobRow[]
     ).map(mapJobRow);
     const dagTasks = taskService.listTasks(projectId, { onlyArchived: true });
-    return { jobs, dagTasks };
+    const workItems = workItemService
+      ? workItemService.listWorkItems(projectId, { onlyArchived: true })
+      : undefined;
+    return workItems !== undefined ? { jobs, dagTasks, workItems } : { jobs, dagTasks };
   }
 
   async batchCleanupBoardItems(
@@ -3878,6 +3923,7 @@ export class DispatcherService {
     input: {
       jobIds: string[];
       dagTaskIds: string[];
+      workItemIds?: string[];
       mode: "archive" | "permanent";
       reason?: string;
     },
@@ -3888,14 +3934,28 @@ export class DispatcherService {
         opts?: { mode?: "archive" | "permanent"; reason?: string },
       ) => unknown;
     },
+    workItemService?: {
+      getWorkItem: (
+        projectId: string,
+        id: string,
+      ) => { id: string; status: string; archivedAt: number | null } | null;
+      archiveOrDeleteWorkItem: (
+        projectId: string,
+        id: string,
+        opts?: { mode?: "archive" | "permanent"; reason?: string },
+        actor?: { userId?: string | null; memberId?: string | null },
+      ) => void;
+    },
   ): Promise<{
     ok: true;
     mode: "archive" | "permanent";
     cleanedJobIds: string[];
     cleanedDagTaskIds: string[];
+    cleanedWorkItemIds?: string[];
     skippedJobIds: string[];
     skippedDagTaskIds: string[];
-    failedItems: Array<{ kind: "job" | "dag"; id: string; error: string }>;
+    skippedWorkItemIds?: string[];
+    failedItems: Array<{ kind: "job" | "dag" | "work_item"; id: string; error: string }>;
     totalCleaned: number;
   }> {
     this.projectService.requireProjectById(projectId);
@@ -3903,7 +3963,9 @@ export class DispatcherService {
     const skippedJobIds: string[] = [];
     const cleanedDagTaskIds: string[] = [];
     const skippedDagTaskIds: string[] = [];
-    const failedItems: Array<{ kind: "job" | "dag"; id: string; error: string }> = [];
+    const cleanedWorkItemIds: string[] = [];
+    const skippedWorkItemIds: string[] = [];
+    const failedItems: Array<{ kind: "job" | "dag" | "work_item"; id: string; error: string }> = [];
 
     const uniqueJobIds = Array.from(new Set(input.jobIds));
     for (const jobId of uniqueJobIds) {
@@ -3981,34 +4043,72 @@ export class DispatcherService {
       }
     }
 
+    const uniqueWorkItemIds = Array.from(new Set(input.workItemIds ?? []));
+    if (workItemService) {
+      for (const itemId of uniqueWorkItemIds) {
+        const item = workItemService.getWorkItem(projectId, itemId);
+        if (!item) {
+          skippedWorkItemIds.push(itemId);
+          continue;
+        }
+        if (item.status === "done" || item.status === "in_progress") {
+          skippedWorkItemIds.push(itemId);
+          continue;
+        }
+        if (input.mode === "archive" && item.archivedAt !== null) {
+          skippedWorkItemIds.push(itemId);
+          continue;
+        }
+        try {
+          workItemService.archiveOrDeleteWorkItem(projectId, itemId, {
+            mode: input.mode,
+            reason: input.reason,
+          });
+          cleanedWorkItemIds.push(itemId);
+        } catch (err) {
+          failedItems.push({
+            kind: "work_item",
+            id: itemId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
     return {
       ok: true,
       mode: input.mode,
       cleanedJobIds,
       cleanedDagTaskIds,
+      ...(uniqueWorkItemIds.length > 0 ? { cleanedWorkItemIds, skippedWorkItemIds } : {}),
       skippedJobIds,
       skippedDagTaskIds,
       failedItems,
-      totalCleaned: cleanedJobIds.length + cleanedDagTaskIds.length,
+      totalCleaned: cleanedJobIds.length + cleanedDagTaskIds.length + cleanedWorkItemIds.length,
     };
   }
 
   async batchRestoreBoardItems(
     projectId: string,
-    input: { jobIds: string[]; dagTaskIds: string[] },
+    input: { jobIds: string[]; dagTaskIds: string[]; workItemIds?: string[] },
     taskService: {
       getTaskById: (id: string) => { id: string; projectId: string } | null;
       restoreTask: (id: string) => unknown;
+    },
+    workItemService?: {
+      restoreWorkItem: (projectId: string, id: string) => unknown;
     },
   ): Promise<{
     ok: true;
     restoredJobIds: string[];
     restoredDagTaskIds: string[];
+    restoredWorkItemIds?: string[];
     totalRestored: number;
   }> {
     this.projectService.requireProjectById(projectId);
     const restoredJobIds: string[] = [];
     const restoredDagTaskIds: string[] = [];
+    const restoredWorkItemIds: string[] = [];
 
     for (const jobId of Array.from(new Set(input.jobIds))) {
       const row = this.db
@@ -4028,11 +4128,25 @@ export class DispatcherService {
       restoredDagTaskIds.push(taskId);
     }
 
+    const requestedWorkItemIds = Array.from(new Set(input.workItemIds ?? []));
+    if (workItemService) {
+      for (const itemId of requestedWorkItemIds) {
+        try {
+          workItemService.restoreWorkItem(projectId, itemId);
+          restoredWorkItemIds.push(itemId);
+        } catch {
+          // ignore missing item during batch restore
+        }
+      }
+    }
+
     return {
       ok: true,
       restoredJobIds,
       restoredDagTaskIds,
-      totalRestored: restoredJobIds.length + restoredDagTaskIds.length,
+      ...(requestedWorkItemIds.length > 0 ? { restoredWorkItemIds } : {}),
+      totalRestored:
+        restoredJobIds.length + restoredDagTaskIds.length + restoredWorkItemIds.length,
     };
   }
 

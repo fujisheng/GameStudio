@@ -119,6 +119,7 @@ export class GlobalBoardService {
   getGlobalBoard(
     allowedProjectIds: Set<string> | null,
     query: Partial<StudioGlobalBoardQuery> = {},
+    actorMemberId?: string | null,
   ): StudioGlobalBoardResponse {
     reconcileStaleDecisionCards(this.db);
     const now = Date.now();
@@ -155,6 +156,8 @@ export class GlobalBoardService {
            j.agent_id, j.model_id, j.model_tier, j.model_source, j.runtime_detected_model,
            j.status, j.last_error, j.result_summary, j.blocked_reason,
            j.depends_on_job_ids_json, j.created_at, j.updated_at, j.finished_at,
+           COALESCE(t.owner_member_id, j.owner_member_id) AS owner_member_id,
+           COALESCE(t.item_id, j.item_id) AS item_id,
            t.status AS ticket_status, t.origin_scope, t.origin_global_message_id,
            t.dependency_blocked_json,
            tr.executive_summary AS report_summary, tr.updated_at AS report_updated_at
@@ -164,7 +167,90 @@ export class GlobalBoardService {
          WHERE j.archived_at IS NULL
          ORDER BY j.updated_at DESC, j.created_at DESC`,
       )
-      .all() as GlobalJobRow[];
+      .all() as Array<GlobalJobRow & { owner_member_id?: string | null; item_id?: string | null }>;
+
+    const activeWorkItemRows = this.db
+      .prepare(
+        `SELECT w.id, w.project_id, w.number, w.title, w.item_type, w.status, w.priority,
+                w.owner_member_id, w.assignee_member_id, w.due_at, w.blocked_reason,
+                w.created_at, w.updated_at, w.completed_at,
+                (SELECT COUNT(*) FROM work_item_links l WHERE l.item_id = w.id AND l.kind = 'ticket') AS link_cnt
+         FROM work_items w
+         WHERE w.archived_at IS NULL
+         ORDER BY w.updated_at DESC, w.created_at DESC`,
+      )
+      .all() as Array<{
+      id: string;
+      project_id: string;
+      number: number;
+      title: string;
+      item_type: string;
+      status: string;
+      priority: "p0" | "p1" | "p2" | "p3";
+      owner_member_id: string;
+      assignee_member_id: string | null;
+      due_at: number | null;
+      blocked_reason: string | null;
+      created_at: number;
+      updated_at: number;
+      completed_at: number | null;
+      link_cnt: number;
+    }>;
+
+    const visibleWorkItemRows = activeWorkItemRows.filter((w) =>
+      projectById.has(w.project_id),
+    );
+    const activeWorkItemIds = new Set(visibleWorkItemRows.map((w) => w.id));
+
+    const linkedTicketIds = new Set<string>();
+    const ticketCountByItem = new Map<string, number>();
+    const linkPairs = this.db
+      .prepare(
+        `SELECT l.item_id, l.ref FROM work_item_links l
+         JOIN work_items w ON w.id = l.item_id
+         WHERE w.archived_at IS NULL AND l.kind = 'ticket'`,
+      )
+      .all() as Array<{ item_id: string; ref: string }>;
+    for (const lp of linkPairs) {
+      if (activeWorkItemIds.has(lp.item_id)) {
+        linkedTicketIds.add(lp.ref);
+        ticketCountByItem.set(lp.item_id, (ticketCountByItem.get(lp.item_id) ?? 0) + 1);
+      }
+    }
+    for (const j of allJobRows) {
+      if (j.item_id && activeWorkItemIds.has(j.item_id)) {
+        linkedTicketIds.add(j.id);
+        ticketCountByItem.set(j.item_id, (ticketCountByItem.get(j.item_id) ?? 0) + 1);
+      }
+    }
+
+    const memberIdsToHydrate = new Set<string>();
+    for (const j of allJobRows) {
+      if (j.owner_member_id) memberIdsToHydrate.add(j.owner_member_id);
+    }
+    for (const w of visibleWorkItemRows) {
+      memberIdsToHydrate.add(w.owner_member_id);
+      if (w.assignee_member_id) memberIdsToHydrate.add(w.assignee_member_id);
+    }
+    const memberInfoById = new Map<
+      string,
+      { displayName: string; kind: "human" | "bot" | "agent" | "pipeline" }
+    >();
+    if (memberIdsToHydrate.size > 0) {
+      const mIds = Array.from(memberIdsToHydrate);
+      const mRows = this.db
+        .prepare(
+          `SELECT id, display_name, kind FROM members WHERE id IN (${mIds.map(() => "?").join(", ")})`,
+        )
+        .all(...mIds) as Array<{
+        id: string;
+        display_name: string;
+        kind: "human" | "bot" | "agent" | "pipeline";
+      }>;
+      for (const mr of mRows) {
+        memberInfoById.set(mr.id, { displayName: mr.display_name, kind: mr.kind });
+      }
+    }
 
     // Global capacity reflects studio-wide worker slot pressure
     const capacityUsed = allJobRows.filter((j) =>
@@ -284,14 +370,88 @@ export class GlobalBoardService {
 
     const filterProjectId = query.projectId?.trim() || null;
     const filterStatus = query.status ?? "all";
+    const filterMember = query.memberFilter ?? "all";
+    const filterMemberId = query.memberId?.trim() || null;
     const searchLower = query.q?.trim().toLowerCase() ?? "";
     const includeRecentDone = query.includeRecentDone ?? true;
     const recentDoneLimit = query.recentDoneLimit ?? 3;
     const limit = query.limit ?? 100;
 
-    const allMappedTasks: StudioGlobalBoardTaskItem[] = visibleJobRows.map(
+    const mapWorkItemStatusToGlobal = (
+      s: string,
+    ): StudioGlobalBoardTaskStatus => {
+      switch (s) {
+        case "planned":
+          return "queued";
+        case "in_progress":
+          return "running";
+        case "needs_you":
+        case "waiting":
+        case "blocked":
+          return "needs_input";
+        case "done":
+          return "done";
+        case "canceled":
+          return "stopped";
+        default:
+          return "queued";
+      }
+    };
+
+    const mappedWorkItems: StudioGlobalBoardTaskItem[] = visibleWorkItemRows.map((w) => {
+      const project = projectById.get(w.project_id)!;
+      const owner = memberInfoById.get(w.owner_member_id);
+      const assignee = w.assignee_member_id
+        ? memberInfoById.get(w.assignee_member_id)
+        : undefined;
+      return {
+        id: w.id,
+        projectId: w.project_id,
+        projectName: project.name,
+        projectSlug: project.slug,
+        title: `#${w.number} ${w.title}`,
+        roleLabel: w.item_type,
+        status: mapWorkItemStatusToGlobal(w.status),
+        ticketStatus: null,
+        dependencyProgress: null,
+        dependencyBlocked: null,
+        originScope: "project",
+        originGlobalMessageId: null,
+        agentId: assignee?.kind === "human" ? "human" : "org",
+        modelId: null,
+        blockedReason: w.blocked_reason,
+        lastError: null,
+        resultSummary: null,
+        hasReport: false,
+        reportSummary: null,
+        isStale: false,
+        staleReason: null,
+        entryKind: "work_item",
+        workItemId: w.id,
+        workItemNumber: w.number,
+        ownerMemberId: w.owner_member_id,
+        ownerDisplayName: owner?.displayName ?? null,
+        ownerKind: owner?.kind ?? null,
+        assigneeMemberId: w.assignee_member_id,
+        assigneeDisplayName: assignee?.displayName ?? null,
+        assigneeKind: assignee?.kind ?? null,
+        dueAt: w.due_at,
+        priority: w.priority,
+        linkedTicketsCount: ticketCountByItem.get(w.id) ?? 0,
+        createdAt: w.created_at,
+        updatedAt: w.updated_at,
+        finishedAt: w.completed_at,
+      };
+    });
+
+    const mappedStandaloneJobs: StudioGlobalBoardTaskItem[] = visibleJobRows
+      .filter((row) => !linkedTicketIds.has(row.id))
+      .map(
       (row) => {
         const project = projectById.get(row.project_id)!;
+        const owner = row.owner_member_id
+          ? memberInfoById.get(row.owner_member_id)
+          : undefined;
         const runtime = resolveWorkerRuntime({
           agentId: row.agent_id,
           modelId: row.model_id,
@@ -363,12 +523,21 @@ export class GlobalBoardService {
           reportSummary: row.report_summary?.trim() || null,
           isStale: staleness.isStale,
           staleReason: staleness.reason,
+          entryKind: "standalone_ticket",
+          ownerMemberId: row.owner_member_id ?? null,
+          ownerDisplayName: owner?.displayName ?? null,
+          ownerKind: owner?.kind ?? null,
           createdAt: row.created_at,
           updatedAt: row.updated_at,
           finishedAt: row.finished_at,
         };
       },
     );
+
+    const allMappedTasks: StudioGlobalBoardTaskItem[] = [
+      ...mappedWorkItems,
+      ...mappedStandaloneJobs,
+    ].sort((a, b) => b.updatedAt - a.updatedAt);
 
     const matchesTaskFilter = (t: StudioGlobalBoardTaskItem): boolean => {
       if (filterProjectId && t.projectId !== filterProjectId) return false;
@@ -379,8 +548,33 @@ export class GlobalBoardService {
       } else if (filterStatus === "done") {
         if (t.status !== "done") return false;
       }
+      if (filterMemberId) {
+        if (
+          t.assigneeMemberId !== filterMemberId &&
+          t.ownerMemberId !== filterMemberId
+        ) {
+          return false;
+        }
+      } else if (filterMember === "mine" && actorMemberId) {
+        if (
+          t.assigneeMemberId !== actorMemberId &&
+          t.ownerMemberId !== actorMemberId
+        ) {
+          return false;
+        }
+      } else if (filterMember === "unclaimed") {
+        if (t.entryKind !== "work_item" || Boolean(t.assigneeMemberId)) {
+          return false;
+        }
+      } else if (filterMember === "human") {
+        const kind = t.assigneeKind ?? t.ownerKind;
+        if (kind !== "human") return false;
+      } else if (filterMember === "bot") {
+        const kind = t.assigneeKind ?? t.ownerKind;
+        if (kind !== "bot" && kind !== "agent") return false;
+      }
       if (searchLower) {
-        const hay = `${t.projectName} ${t.title} ${t.roleLabel} ${t.resultSummary ?? ""} ${t.reportSummary ?? ""}`.toLowerCase();
+        const hay = `${t.projectName} ${t.title} ${t.roleLabel} ${t.ownerDisplayName ?? ""} ${t.assigneeDisplayName ?? ""} ${t.resultSummary ?? ""} ${t.reportSummary ?? ""}`.toLowerCase();
         if (!hay.includes(searchLower)) return false;
       }
       return true;

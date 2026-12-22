@@ -71,6 +71,7 @@ import {
   type ResolveDispatchDecisionInput,
   type SchedulingInteraction,
   type SchedulingTaskType,
+  SchedulingTaskTypeSchema,
   type SprintContract,
   type StandingRuleProposal,
   type SubscriptionUsageSummary,
@@ -12277,6 +12278,37 @@ export class SchedulingOrchestrator {
     this.deps.onBroadcastDispatchUpdated?.(projectId);
     this.effects.kick();
     return { plan: updated, queued: true };
+  }
+
+  /** Dispatches a direct CLI ticket linked to a Work Item (Phase 1A human/API delegation). */
+  createDirectTicketForWorkItem(input: {
+    projectId: string;
+    itemId: string;
+    title: string;
+    mandate: string;
+    roleLabel?: string;
+    taskType?: string;
+    providerId?: string;
+    modelId?: string | null;
+    ownerMemberId: string;
+  }): { ticketId: string } {
+    const validTaskType = SchedulingTaskTypeSchema.safeParse(input.taskType);
+    const created = this.engine.createDirectTicketForItem({
+      projectId: input.projectId,
+      itemId: input.itemId,
+      title: input.title,
+      mandate: input.mandate,
+      roleLabel: input.roleLabel,
+      taskType: validTaskType.success ? validTaskType.data : undefined,
+      providerId: input.providerId,
+      modelId: input.modelId,
+      ownerMemberId: input.ownerMemberId,
+    });
+    this.syncTicketProjection(created.ticketId);
+    this.syncProjectThreadState(input.projectId);
+    this.deps.onBroadcastDispatchUpdated?.(input.projectId);
+    this.effects.kick();
+    return created;
   }
 
   private finalizeSerialMergedTicket(

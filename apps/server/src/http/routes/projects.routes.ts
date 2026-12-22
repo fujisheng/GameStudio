@@ -72,6 +72,7 @@ const QuickSetupProjectBodySchema = z.object({
   standardizeOnImport: z.boolean().default(true),
   standardizationMode: StandardizationModeSchema.default("non_destructive"),
   standardizationOptions: ApplyProjectStandardizationBodySchema.partial().optional(),
+  orgTemplateSlug: z.string().trim().min(1).max(80).nullable().optional(),
 });
 
 const SyncLocalSkillsBodySchema = z.object({
@@ -87,6 +88,7 @@ const CreateFromIdeaBodySchema = z.object({
   runnerId: z.string().trim().min(1).optional(),
   parentDir: z.string().trim().min(1).optional(),
   autoStartResearch: z.boolean().default(true),
+  orgTemplateSlug: z.string().trim().min(1).max(80).nullable().optional(),
 });
 
 function buildUniqueGameSlug(
@@ -154,10 +156,31 @@ export async function registerProjectRoutes(
 
   app.post("/api/projects", { preHandler: userGuard }, async (req, reply) => {
     assertUserPermission(ctx, req.authUser!, "project_manage");
-    const project = ctx.projectService.createProject(
-      (req.body ?? {}) as CreateProjectInput,
-    );
+    const rawBody = (req.body ?? {}) as CreateProjectInput & {
+      orgTemplateSlug?: string | null;
+    };
+    const explicitSlug = rawBody.orgTemplateSlug;
+    const project = ctx.projectService.createProject(rawBody);
     ctx.authService.grantProjectAccessIfScoped(req.authUser!.id, project.id);
+    const targetSlug =
+      explicitSlug === null
+        ? "starter-blank"
+        : explicitSlug?.trim() ||
+          ctx.orgSettingsService.getOrgSettings().defaultNewProjectOrgTemplateSlug ||
+          "starter-solo";
+    if (explicitSlug !== undefined) {
+      ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+        ownerUserId: req.authUser!.id,
+      });
+    } else {
+      try {
+        ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+          ownerUserId: req.authUser!.id,
+        });
+      } catch {
+        // Fallback safely if studio default template was archived/removed
+      }
+    }
     return reply.status(201).send({ project });
   });
 
@@ -211,6 +234,25 @@ export async function registerProjectRoutes(
         },
       });
       ctx.authService.grantProjectAccessIfScoped(req.authUser!.id, project.id);
+      {
+        const targetSlug =
+          body.orgTemplateSlug === null
+            ? "starter-blank"
+            : body.orgTemplateSlug?.trim() ||
+              ctx.orgSettingsService.getOrgSettings().defaultNewProjectOrgTemplateSlug ||
+              "starter-solo";
+        if (body.orgTemplateSlug !== undefined) {
+          ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+            ownerUserId: req.authUser!.id,
+          });
+        } else {
+          try {
+            ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+              ownerUserId: req.authUser!.id,
+            });
+          } catch {}
+        }
+      }
       await ctx.dispatcherService.bindLocalWorkspace(
         project.id,
         scaffold.dirPath,
@@ -339,6 +381,25 @@ export async function registerProjectRoutes(
         gitRemote: body.gitRemote,
       });
       ctx.authService.grantProjectAccessIfScoped(req.authUser!.id, project.id);
+      {
+        const targetSlug =
+          body.orgTemplateSlug === null
+            ? "starter-blank"
+            : body.orgTemplateSlug?.trim() ||
+              ctx.orgSettingsService.getOrgSettings().defaultNewProjectOrgTemplateSlug ||
+              "starter-solo";
+        if (body.orgTemplateSlug !== undefined) {
+          ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+            ownerUserId: req.authUser!.id,
+          });
+        } else {
+          try {
+            ctx.memberTemplateService.applyOrgTemplate(project.id, targetSlug, {
+              ownerUserId: req.authUser!.id,
+            });
+          } catch {}
+        }
+      }
 
       let binding: RunnerProjectBinding | null = null;
       let syncedSkills: Skill[] = [];

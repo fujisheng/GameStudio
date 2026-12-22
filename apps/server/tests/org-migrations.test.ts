@@ -74,6 +74,61 @@ describe("Org migrations 001..038+ (idempotency, FK integrity & backfill)", () =
     ).map((c) => c.name);
     expect(jobCols).toContain("owner_member_id");
     expect(jobCols).toContain("item_id");
+
+    // Verify migration 039 tables and starter seeds (zero auto-added project_members)
+    const tables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>
+    ).map((t) => t.name);
+    for (const name of [
+      "archetypes",
+      "member_templates",
+      "member_template_versions",
+      "org_templates",
+      "work_items",
+      "work_item_dependencies",
+      "work_item_checklists",
+      "work_item_watchers",
+      "work_item_events",
+      "work_item_links",
+    ]) {
+      expect(tables).toContain(name);
+    }
+
+    const archetypes = db.prepare("SELECT slug FROM archetypes").all() as Array<{ slug: string }>;
+    expect(archetypes.map((a) => a.slug).sort()).toEqual([
+      "director",
+      "manager",
+      "observer",
+      "specialist",
+    ]);
+
+    const memberTemplates = db
+      .prepare("SELECT slug FROM member_templates WHERE source = 'system'")
+      .all() as Array<{ slug: string }>;
+    expect(memberTemplates.map((t) => t.slug).sort()).toEqual([
+      "starter-director",
+      "starter-human-collaborator",
+      "starter-qa-reviewer-bot",
+      "starter-specialist-bot",
+    ]);
+
+    const orgTemplates = db
+      .prepare("SELECT slug FROM org_templates WHERE source = 'system'")
+      .all() as Array<{ slug: string }>;
+    expect(orgTemplates.map((t) => t.slug).sort()).toEqual([
+      "starter-blank",
+      "starter-solo",
+    ]);
+
+    const pmCount = (
+      db.prepare("SELECT COUNT(*) AS cnt FROM project_members").get() as { cnt: number }
+    ).cnt;
+    expect(pmCount).toBe(0);
+
+    const settingsCols = (
+      db.pragma("table_info(studio_settings)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(settingsCols).toContain("org_settings_json");
   });
 
   it("upgrades an existing pre-038 DB preserving existing FKs and backfilling human members for users", () => {

@@ -385,6 +385,98 @@ export class SchedulingEngine {
       .run(...vals);
   }
 
+  /** Creates a direct worker ticket linked to a Work Item without coordinator boundary routing. */
+  createDirectTicketForItem(input: {
+    projectId: string;
+    title: string;
+    mandate: string;
+    roleLabel?: string;
+    taskType?: SchedulingTaskType;
+    providerId?: string;
+    modelId?: string | null;
+    ownerMemberId: string;
+    itemId: string;
+  }): { ticketId: string } {
+    const now = Date.now();
+    const ticketId = shortId("tkt");
+    const assignmentId = shortId("asg");
+    const inputId = shortId("inp");
+    const roleLabel = input.roleLabel?.trim() || "开发";
+    const dispatchCtx = this.resolveDispatchContext?.();
+    const liveRouting = resolveWorkerRouting({
+      explicitTaskType: input.taskType,
+      roleLabel,
+      taskTitle: input.title.trim(),
+      goalMd: input.mandate.trim(),
+      attemptNo: 1,
+      explicitProviderId: input.providerId,
+      explicitModelId: input.modelId,
+      settings: this.getLiveRoutingSettings(),
+      providers: dispatchCtx?.providers,
+      profilesByProvider: dispatchCtx?.profilesByProvider,
+      cooldowns: dispatchCtx?.cooldowns,
+    });
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_tickets (
+             id, project_id, title, mandate, producer_verbatim, coordinator_summary,
+             role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
+             status, workspace_mode, depends_on_json, active_assignment_id,
+             provider_id, model_id, model_effort, model_tier, model_source,
+             owner_member_id, item_id, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'isolated_worktree', '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          ticketId,
+          input.projectId,
+          input.title.trim(),
+          input.mandate.trim(),
+          input.mandate.trim(),
+          input.title.trim(),
+          roleLabel,
+          liveRouting.taskType,
+          liveRouting.activityId ?? "",
+          liveRouting.taskDifficulty ?? "medium",
+          JSON.stringify(liveRouting.requiredCapabilities ?? []),
+          liveRouting.dispatchDecision ? JSON.stringify(liveRouting.dispatchDecision) : null,
+          assignmentId,
+          liveRouting.providerId,
+          liveRouting.modelId,
+          liveRouting.modelEffort ?? "",
+          liveRouting.modelTier,
+          liveRouting.modelSource,
+          input.ownerMemberId,
+          input.itemId,
+          now,
+          now,
+        );
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_assignments (
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, 1, 'worker', ?, ?, ?, 'pending', ?)`,
+        )
+        .run(assignmentId, ticketId, liveRouting.providerId, liveRouting.modelId, liveRouting.modelEffort ?? "", now);
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_inputs (
+             id, ticket_id, trigger_id, kind, from_human, text, created_at
+           ) VALUES (?, ?, ?, 'origin', 1, ?, ?)`,
+        )
+        .run(inputId, ticketId, `wi-${input.itemId}`, input.mandate.trim(), now);
+      this.effects.enqueue("launch_assignment", ticketId, {
+        projectId: input.projectId,
+        ticketId,
+        assignmentId,
+        priorityHuman: true,
+      });
+      this.onTicketChanged?.(ticketId);
+    })();
+    return { ticketId };
+  }
+
   private hasImageAttachmentsForTriggers(
     projectId: string,
     triggerIds: ReadonlyArray<string | null | undefined>,
