@@ -339,7 +339,10 @@ describe("server lifecycle logic & live ServerManager", () => {
 const port = Number(process.env.STUDIO_PORT);
 const srv = http.createServer((req, res) => {
   if (req.url === "/healthz") {
-    res.writeHead(200, { "Content-Type": "application/json" });
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
     res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.20", pid: process.pid }));
     return;
   }
@@ -703,8 +706,137 @@ setTimeout(() => {
     });
     const staleRes = await staleMgr.ensureLocalServer();
     expect(staleRes.started).toBe(false);
+    expect(staleRes.runtimeInfo.localServerRunning).toBe(false);
+    expect(staleRes.runtimeInfo.localServerAvailable).toBe(false);
+    expect(staleRes.runtimeInfo.corsAllowsElectron).toBe(false);
     expect(staleRes.runtimeInfo.lastServerError).toContain("0.4.20");
     expect(staleRes.runtimeInfo.lastServerError).toContain("server-daemon.log");
+  }, 20_000);
+
+  it("strips ELECTRON_RUN_AS_NODE and NODE_OPTIONS and aligns Windows TEMP/TMP in resolveLocalServerSpawnOptions", () => {
+    const winOpts = resolveLocalServerSpawnOptions({
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        electron_run_as_node: "1",
+        NODE_OPTIONS: "--max-old-space-size=4096",
+        node_options: "--inspect",
+        Path: "C:\\Windows\\System32",
+      },
+      launch: {
+        root: "C:\\Program Files\\GameStudio\\resources\\server-runtime",
+        nodeBin: "C:\\Program Files\\GameStudio\\resources\\server-runtime\\bin\\node.exe",
+        entryJs: "C:\\Program Files\\GameStudio\\resources\\server-runtime\\apps\\server\\dist\\index.js",
+        webDist: "C:\\Program Files\\GameStudio\\resources\\server-runtime\\apps\\web\\dist",
+        dataDir: "C:\\Users\\Alice\\.gamestudio",
+      },
+      port: 3900,
+      isWindows: true,
+      tmpDir: "C:\\Users\\Alice\\.gamestudio\\tmp",
+    });
+
+    const keysLower = Object.keys(winOpts.env).map((k) => k.toLowerCase());
+    expect(keysLower).not.toContain("electron_run_as_node");
+    expect(keysLower).not.toContain("node_options");
+    expect(winOpts.env.TMPDIR).toBe("C:\\Users\\Alice\\.gamestudio\\tmp");
+    expect(winOpts.env.TEMP).toBe("C:\\Users\\Alice\\.gamestudio\\tmp");
+    expect(winOpts.env.TMP).toBe("C:\\Users\\Alice\\.gamestudio\\tmp");
+  });
+
+  it("falls back to next free port when default port is occupied by another service and collects rich diagnostics", async () => {
+    const dir = mkTempDir("gs-mgr-fallback-");
+    const dataDir = path.join(dir, "data");
+    const entryDir = path.join(dir, "apps", "server", "dist");
+    fs.mkdirSync(entryDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(entryDir, "index.js"),
+      `import http from "node:http";
+const port = Number(process.env.STUDIO_PORT);
+console.log("fallback server booting on " + port);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.5.1", pid: process.pid }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+
+    // Occupy port P with a non-GameStudio HTTP server (returns 404)
+    const blocker = http.createServer((_req, res) => {
+      res.writeHead(404).end("other app");
+    });
+    servers.push(blocker);
+    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
+    const blockedPort = (blocker.address() as { port: number }).port;
+
+    // Force resolveServerPort fallback by probing occupied default vs non-explicit env
+    const mgr = new ServerManager({
+      appVersion: "0.5.1",
+      cwd: dir,
+      webDistDir: path.join(dir, "web-dist"),
+      env: {
+        STUDIO_DATA_DIR: dataDir,
+        GAMESTUDIO_ROOT: dir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 5000,
+      probeFn: async (p) => {
+        if (p === blockedPort) {
+          return {
+            probe: "port_occupied_by_other",
+            serverVersion: null,
+            webBuildId: null,
+            webBuiltAtMs: null,
+            serverCodeStale: false,
+            serverDistStale: null,
+            serverSourceAhead: false,
+            pendingMigrationsCount: 0,
+            buildMismatch: false,
+            corsAllowsElectron: null,
+            serverPid: null,
+          };
+        }
+        return probeLocalServerInfo(p);
+      },
+    });
+    // Temporarily align initial port to blockedPort via private field for deterministic CI without touching real 3900
+    (mgr as unknown as { activePort: number }).activePort = blockedPort;
+
+    try {
+      const res = await mgr.ensureLocalServer();
+      expect(res.started).toBe(true);
+      expect(mgr.getPort()).toBe(blockedPort + 1);
+      expect(res.runtimeInfo.serverUrl).toBe(`http://127.0.0.1:${blockedPort + 1}`);
+      expect(res.runtimeInfo.activePort).toBe(blockedPort + 1);
+      expect(res.runtimeInfo.localServerRunning).toBe(true);
+
+      const diag = await mgr.collectDiagnostics({
+        isPackaged: true,
+        electronVersion: "45.8.2",
+        chromeVersion: "156.0.0.0",
+        proxyForLocalServer: "DIRECT",
+      });
+      expect(diag.appVersion).toBe("0.5.1");
+      expect(diag.isPackaged).toBe(true);
+      expect(diag.activePort).toBe(blockedPort + 1);
+      expect(diag.spawnMode).toBe("node_spawn_detached");
+      expect(diag.proxyForLocalServer).toBe("DIRECT");
+      expect(diag.launchLogTail).toContain("fell back");
+      expect(diag.serverLogTail).toContain("fallback server booting");
+      expect(diag.probe.corsAllowsElectron).toBe(true);
+    } finally {
+      await mgr.stopDaemonServerGracefully();
+    }
   }, 20_000);
 
   it("uses native hidden process spawner when available, catches early exit, and falls back cleanly on error", async () => {

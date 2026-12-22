@@ -64,6 +64,29 @@ jobs:
         run: node scripts/verify-desktop-electron-server-manager-smoke.mjs --runtime-dir apps/desktop-electron/resources/server-runtime
       - name: Render Windows Electron NSIS installer script (dry-run)
         run: node apps/desktop-electron/scripts/package-win.mjs --dry-run-nsi --output artifacts/ci-win-nsi
+      - name: Install Electron binary & ensure NSIS makensis is available
+        shell: pwsh
+        run: |
+          npm run desktop:electron:install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build Windows Electron NSIS installer & run packaged E2E verification
+        shell: pwsh
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          node apps/desktop-electron/scripts/package-win.mjs --server-runtime apps/desktop-electron/resources/server-runtime --output artifacts/ci-win-pkg --skip-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Get-ChildItem -Path "artifacts/ci-win-pkg" -Filter "GameStudio_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $installer) {
+            Write-Error "Built NSIS installer not found under artifacts/ci-win-pkg"
+            exit 1
+          }
+          node scripts/verify-desktop-electron-windows-packaged.mjs --installer $installer.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Windows cross-platform Vitest suites
         env:
           TMPDIR: ${{ runner.temp }}
@@ -74,6 +97,7 @@ jobs:
         run: |
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue apps/desktop-electron/resources/server-runtime
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue artifacts/ci-win-nsi
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue artifacts/ci-win-pkg
 
   verify-macos-electron-native:
     name: macOS Electron Native Addon & Package Sanity

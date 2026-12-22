@@ -716,6 +716,7 @@ export async function buildServer(
       );
       if (allowedOrigin) {
         reply.header("Access-Control-Allow-Origin", allowedOrigin);
+        reply.header("Access-Control-Allow-Private-Network", "true");
         reply.header("Vary", "Origin");
         reply.header("Access-Control-Allow-Credentials", "true");
         reply.header(

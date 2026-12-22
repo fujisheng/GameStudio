@@ -6,6 +6,8 @@ import {
   app,
   ipcMain,
   protocol,
+  session,
+  shell,
 } from "electron";
 import { ElectronBrowserBridgeServer } from "./browser-bridge-server.js";
 import {
@@ -76,6 +78,21 @@ app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
+// Ensure loopback control-plane traffic bypasses env-level HTTP proxies.
+for (const key of ["NO_PROXY", "no_proxy"] as const) {
+  const existing = (process.env[key] ?? "").trim();
+  const parts = existing
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  for (const host of ["127.0.0.1", "localhost", "::1"]) {
+    if (!parts.some((p) => p.toLowerCase() === host)) {
+      parts.push(host);
+    }
+  }
+  process.env[key] = parts.join(",");
+}
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "gamestudio",
@@ -131,9 +148,24 @@ async function bootstrap(): Promise<void> {
   const serverManager = new ServerManager({
     appVersion,
     resourceDir,
+    webDistDir,
     env: process.env,
     execPath: process.execPath,
     cwd: process.cwd(),
+  });
+
+  const resolveLoopbackProxy = async (): Promise<string> => {
+    try {
+      return await session.defaultSession.resolveProxy(
+        `http://127.0.0.1:${serverManager.getPort()}`,
+      );
+    } catch {
+      return "unknown";
+    }
+  };
+  serverManager.logStartupEnvironment({
+    isPackaged: app.isPackaged,
+    proxyForLocalServer: await resolveLoopbackProxy(),
   });
   const unitySurface = new UnityNativeSurfaceController({
     resourceDir,
@@ -246,9 +278,11 @@ async function bootstrap(): Promise<void> {
 
   const triggerRestartServer = async () => {
     const info = await serverManager.restartLocalServer();
-    windowController.emitEvent("local-server-recovered", {
-      port: serverManager.getPort(),
-    });
+    if (info.localServerRunning && !info.lastServerError) {
+      windowController.emitEvent("local-server-recovered", {
+        port: serverManager.getPort(),
+      });
+    }
     return info;
   };
 
@@ -273,7 +307,11 @@ async function bootstrap(): Promise<void> {
     getRuntimeInfo: () => serverManager.buildRuntimeInfo(),
     ensureLocalServer: async () => {
       const res = await serverManager.ensureLocalServer();
-      if (res.started) {
+      if (
+        res.started &&
+        res.runtimeInfo.localServerRunning &&
+        !res.runtimeInfo.lastServerError
+      ) {
         windowController.emitEvent("local-server-recovered", {
           port: serverManager.getPort(),
         });
@@ -287,6 +325,26 @@ async function bootstrap(): Promise<void> {
         dataDir: DATA_DIR,
         releaseInstanceLock: releaseLock,
       });
+    },
+    getDesktopDiagnostics: async () =>
+      serverManager.collectDiagnostics({
+        isPackaged: app.isPackaged,
+        electronVersion: process.versions.electron || "",
+        chromeVersion: process.versions.chrome || "",
+        proxyForLocalServer: await resolveLoopbackProxy(),
+      }),
+    openLogDirectory: async () => {
+      try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        const errMsg = await shell.openPath(DATA_DIR);
+        return { ok: !errMsg, path: DATA_DIR, error: errMsg || null };
+      } catch (err) {
+        return {
+          ok: false,
+          path: DATA_DIR,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     },
     checkDesktopUpdate: (endpoints) =>
       checkDesktopUpdate(endpoints, { currentVersion: appVersion }),
@@ -430,7 +488,7 @@ async function bootstrap(): Promise<void> {
   void serverManager
     .ensureLocalServer()
     .then((res) => {
-      if (res.started || res.runtimeInfo.localServerRunning) {
+      if (res.runtimeInfo.localServerRunning && !res.runtimeInfo.lastServerError) {
         windowController.emitEvent("local-server-recovered", {
           port: serverManager.getPort(),
         });

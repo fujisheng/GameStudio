@@ -141,20 +141,25 @@ describe("Windows desktop server startup resilience & CI verification closure (T
     const verifyWinSection = ciYml.slice(winSectionStart, macSectionStart);
     expect(verifyWinSection).not.toContain("rm -rf");
     expect(verifyWinSection).toContain("scripts/build-unity-native-bridge.mjs");
+    expect(verifyWinSection).toContain("verify-desktop-electron-windows-packaged.mjs");
 
-    // Release build-desktop-windows must run Electron build and bundled server smoke BEFORE package-win.mjs
+    // Release build-desktop-windows must run Electron build and bundled server smoke BEFORE package-win.mjs,
+    // and packaged E2E verification AFTER package-win.mjs.
     const winJobIdx = releaseYml.indexOf("build-desktop-windows:");
     expect(winJobIdx).toBeGreaterThan(-1);
     const winJobSection = releaseYml.slice(winJobIdx);
     const electronBuildIdx = winJobSection.indexOf("npm run desktop:electron:build");
     const smokeIdx = winJobSection.indexOf("verify-desktop-server-smoke.mjs");
     const packageWinIdx = winJobSection.indexOf("apps/desktop-electron/scripts/package-win.mjs");
+    const packagedVerifyIdx = winJobSection.indexOf("verify-desktop-electron-windows-packaged.mjs");
 
     expect(electronBuildIdx).toBeGreaterThan(-1);
     expect(smokeIdx).toBeGreaterThan(-1);
     expect(packageWinIdx).toBeGreaterThan(-1);
+    expect(packagedVerifyIdx).toBeGreaterThan(-1);
     expect(electronBuildIdx).toBeLessThan(packageWinIdx);
     expect(smokeIdx).toBeLessThan(packageWinIdx);
+    expect(packagedVerifyIdx).toBeGreaterThan(packageWinIdx);
   });
 
   it("runs scripts/verify-desktop-server-smoke.mjs successfully against a freshly staged standalone runtime", async () => {

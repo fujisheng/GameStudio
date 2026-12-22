@@ -63,9 +63,14 @@ export const session = {
     cookies: {
       flushStore: async () => {},
     },
+    resolveProxy: async () => "DIRECT",
   },
   fromPath: () => ({}),
   fromPartition: () => ({}),
+};
+
+export const shell = {
+  openPath: async () => "",
 };
 
 export const safeStorage = {

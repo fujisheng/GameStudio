@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildServer } from "../src/app.js";
+import { loadServerConfig } from "../src/config.js";
 import {
   AcpProviderRegistry,
   getBuiltinProviderCandidatePaths,
@@ -10,6 +12,7 @@ import {
 } from "../src/scheduling/acp-provider-registry.js";
 import { shouldEnableStartupWarmup } from "../src/scheduling/scheduling-orchestrator.js";
 import { createCachedQuotaProbe } from "../src/services/subscription-quota-probes.js";
+import { FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
 const tmpRoots: string[] = [];
 
@@ -469,5 +472,135 @@ process.exit(1);
     expect(
       shouldEnableStartupWarmup({ explicit: false, platform: "darwin", env: {} }),
     ).toBe(false);
+  });
+
+  it("never unwraps npm opencode.cmd to sibling node.exe or shell runtimes, and rejects Start-Process launchers", () => {
+    const root = makeTempDir("gs-win-npm-node-");
+
+    // 1. Standard npm opencode.cmd containing `IF EXIST "%dp0%\node.exe"` WITH sibling node.exe AND native opencode.exe
+    const npmWithNative = path.join(root, "npm-native");
+    const nativeExe = path.join(
+      npmWithNative,
+      "node_modules",
+      "opencode-ai",
+      "node_modules",
+      "opencode-windows-x64-avx2",
+      "bin",
+      "opencode.exe",
+    );
+    fs.mkdirSync(path.dirname(nativeExe), { recursive: true });
+    fs.writeFileSync(path.join(npmWithNative, "node.exe"), makeMinimalPeBinary(3));
+    fs.writeFileSync(nativeExe, makeMinimalPeBinary(3));
+    fs.writeFileSync(
+      path.join(npmWithNative, "opencode.cmd"),
+      [
+        "@ECHO off",
+        "GOTO start",
+        ":find_dp0",
+        "SET dp0=%~dp0",
+        "EXIT /b",
+        ":start",
+        "SETLOCAL",
+        "CALL :find_dp0",
+        'IF EXIST "%dp0%\\node.exe" (',
+        '  SET "_prog=%dp0%\\node.exe"',
+        ") ELSE (",
+        '  SET "_prog=node"',
+        ")",
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%" "%dp0%\\node_modules\\opencode-ai\\bin\\opencode" %*',
+        "",
+      ].join("\r\n"),
+    );
+
+    expect(
+      resolveExecutablePath("opencode", [], npmWithNative, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(nativeExe);
+
+    // 2. Standard npm opencode.cmd with sibling node.exe and NO native opencode.exe -> MUST keep opencode.cmd (NEVER node.exe)
+    const npmNoNative = path.join(root, "npm-no-native");
+    fs.mkdirSync(npmNoNative, { recursive: true });
+    const cmdPath = path.join(npmNoNative, "opencode.cmd");
+    fs.writeFileSync(path.join(npmNoNative, "node.exe"), makeMinimalPeBinary(3));
+    fs.writeFileSync(
+      cmdPath,
+      [
+        "@ECHO off",
+        'IF EXIST "%dp0%\\node.exe" (',
+        '  "%dp0%\\node.exe" "%dp0%\\node_modules\\opencode-ai\\bin\\opencode" %*',
+        ")",
+        "",
+      ].join("\r\n"),
+    );
+
+    expect(
+      resolveExecutablePath("opencode", [], npmNoNative, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(cmdPath);
+
+    // 3. Batch shim calling PowerShell Start-Process without -NoNewWindow/-WindowStyle Hidden must be rejected
+    const badPsDir = path.join(root, "bad-ps-start");
+    fs.mkdirSync(badPsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(badPsDir, "opencode.cmd"),
+      '@echo off\r\npowershell -Command "Start-Process opencode-gui.exe"\r\n',
+    );
+    expect(
+      resolveExecutablePath("opencode", [], badPsDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+  });
+
+  it("emits Access-Control-Allow-Private-Network: true for Electron gamestudio://localhost CORS and PNA preflights", async () => {
+    const dataDir = makeTempDir("gs-cors-pna-");
+    const server = await buildServer(
+      loadServerConfig({
+        STUDIO_DATA_DIR: dataDir,
+        STUDIO_ADMIN_PASSWORD: "pna-test-password",
+        STUDIO_DISCOVERY_ENABLED: "false",
+      }),
+      {
+        runtimeDriver: new FakeAcpDriver(),
+        enableStartupWarmup: false,
+      },
+    );
+    try {
+      const preflight = await server.app.inject({
+        method: "OPTIONS",
+        url: "/api/auth/login",
+        headers: {
+          origin: "gamestudio://localhost",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type,x-gamestudio-client",
+          "access-control-request-private-network": "true",
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe("gamestudio://localhost");
+      expect(preflight.headers["access-control-allow-private-network"]).toBe("true");
+
+      const healthz = await server.app.inject({
+        method: "GET",
+        url: "/healthz",
+        headers: { origin: "gamestudio://localhost" },
+      });
+      expect(healthz.statusCode).toBe(200);
+      expect(healthz.headers["access-control-allow-origin"]).toBe("gamestudio://localhost");
+      expect(healthz.headers["access-control-allow-private-network"]).toBe("true");
+    } finally {
+      await server.close();
+    }
   });
 });

@@ -933,8 +933,28 @@ function readScoopShimInfo(
   }
 }
 
+const BATCH_WRAPPER_RUNTIME_EXES = new Set([
+  "node.exe",
+  "cmd.exe",
+  "powershell.exe",
+  "pwsh.exe",
+  "wscript.exe",
+  "cscript.exe",
+  "sh.exe",
+  "bash.exe",
+  "env.exe",
+]);
+
 const NPM_OPENCODE_NATIVE_EXE_RELS = [
   ["node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  [
+    "node_modules",
+    "opencode-ai",
+    "node_modules",
+    "opencode-windows-x64-avx2",
+    "bin",
+    "opencode.exe",
+  ],
   [
     "node_modules",
     "opencode-ai",
@@ -944,9 +964,12 @@ const NPM_OPENCODE_NATIVE_EXE_RELS = [
     "opencode.exe",
   ],
   ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "@opencode-ai", "cli", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
   ["node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
   ["node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
   ["node_modules", "opencode-ai", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
 ] as const;
 
 function inspectWindowsBatchShim(
@@ -969,12 +992,21 @@ function inspectWindowsBatchShim(
     }
   }
 
-  // Reject batch wrappers that explicitly launch detached visible windows via `start`
+  // Reject batch wrappers that explicitly launch detached visible windows via `start` or `Start-Process`
   if (
     /^\s*(?:call\s+)?start\b/im.test(content) ||
     /\bcmd(?:\.exe)?\s+[^\r\n]*\/c\s+start\b/i.test(content)
   ) {
     return { rejected: true, unwrappedExe: null };
+  }
+  for (const line of content.split(/\r?\n/)) {
+    if (
+      /\bstart-process\b/i.test(line) &&
+      !/-nonewwindow\b/i.test(line) &&
+      !/-windowstyle\s+["']?hidden\b/i.test(line)
+    ) {
+      return { rejected: true, unwrappedExe: null };
+    }
   }
 
   const batchDir = path.dirname(batchPath);
@@ -984,6 +1016,10 @@ function inspectWindowsBatchShim(
   while ((m = dp0ExeRe.exec(content)) !== null) {
     if (m[1]) {
       const rel = m[1].replace(/[\\/]+/g, path.sep);
+      const baseName = path.basename(rel).toLowerCase();
+      if (BATCH_WRAPPER_RUNTIME_EXES.has(baseName)) {
+        continue;
+      }
       directExeRefs.push(path.join(batchDir, rel));
     }
   }

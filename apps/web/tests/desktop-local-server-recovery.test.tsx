@@ -797,4 +797,238 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
   });
+
+  it("Case H: submit surfaces fresh ensure_local_server failure without stale React closure fallback", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      loginAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    let ensureCalls = 0;
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn(() => () => {}),
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.5.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            lastServerError: null,
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        if (cmd === "ensure_local_server") {
+          ensureCalls += 1;
+          if (ensureCalls === 1) {
+            return {
+              serverUrl: "http://127.0.0.1:3900",
+              managedServer: true,
+              appVersion: "0.5.1",
+              localServerAvailable: true,
+              localServerRunning: true,
+              canLaunchLocalServer: true,
+              corsAllowsElectron: true,
+              lastServerError: null,
+              serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+              launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+            };
+          }
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.5.1",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            lastServerError: "STALE_CLOSURE_REAL_ERROR_42",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const pwdInput = await screen.findByLabelText("登录口令");
+    expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+    await user.type(pwdInput, "gamestudio");
+    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+
+    await waitFor(() => {
+      expect(ensureCalls).toBe(2);
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("STALE_CLOSURE_REAL_ERROR_42");
+    expect(alert).not.toHaveTextContent("请检查地址和端口");
+  });
+
+  it("Case I: surfaces proxy interception from get_desktop_diagnostics and supports copy diagnostics + open logs actions", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      loginAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    const writeText = vi.fn(async (_text: string) => undefined);
+    const invokeCalls: string[] = [];
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn(() => () => {}),
+      invoke: vi.fn(async (cmd: string) => {
+        invokeCalls.push(cmd);
+        if (cmd === "get_desktop_runtime_info" || cmd === "ensure_local_server") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.5.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            corsAllowsElectron: true,
+            lastServerError: null,
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        if (cmd === "get_desktop_diagnostics") {
+          return {
+            appVersion: "0.5.1",
+            platform: "win32",
+            arch: "x64",
+            electronVersion: "45.8.2",
+            chromeVersion: "156.0.0.0",
+            nodeVersion: "22.24.0",
+            isPackaged: true,
+            execPath: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+            resourceDir: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources",
+            resolvedStudioRoot: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime",
+            resolvedStudioSource: "bundled",
+            nodeBin: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\bin\\node.exe",
+            webDistDir: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\web-dist",
+            dataDir: "C:\\Users\\Alice\\.gamestudio",
+            serverUrl: "http://127.0.0.1:3900",
+            activePort: 3900,
+            managedServer: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            serverSource: "bundled",
+            spawnMode: "win32_native_create_no_window",
+            nativeSpawnerAvailable: true,
+            nativeSpawnerError: null,
+            proxyForLocalServer: "PROXY 127.0.0.1:7890",
+            probe: {
+              probe: "healthy",
+              serverVersion: "0.5.1",
+              serverPid: 4321,
+              corsAllowsElectron: true,
+              error: null,
+            },
+            lastServerError: null,
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+            launchLogTail: "spawnMode=win32_native_create_no_window",
+            serverLogTail: "listening 3900",
+          };
+        }
+        if (cmd === "open_log_directory") {
+          return { ok: true, path: "C:\\Users\\Alice\\.gamestudio", error: null };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<App />);
+
+    const pwdInput = await screen.findByLabelText("登录口令");
+    await user.type(pwdInput, "gamestudio");
+    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("PROXY 127.0.0.1:7890");
+    expect(alert).toHaveTextContent("127.0.0.1");
+
+    const copyBtn = await screen.findByTestId("desktop-copy-diagnostics");
+    await user.click(copyBtn);
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copied = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(copied).toContain("win32_native_create_no_window");
+    expect(copied).toContain("PROXY 127.0.0.1:7890");
+    expect(copied).toContain("server-daemon.log");
+
+    const openLogsBtn = screen.getByTestId("desktop-open-logs");
+    await user.click(openLogsBtn);
+    await waitFor(() => {
+      expect(invokeCalls).toContain("open_log_directory");
+    });
+  });
+
+  it("Case J: does NOT clear desktopServerError when localServerRunning is true alongside error or corsAllowsElectron=false", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn(() => () => {}),
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info" || cmd === "ensure_local_server") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.5.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            corsAllowsElectron: false,
+            lastServerError: "旧版服务端未允许跨域访问",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        return null;
+      }),
+    };
+
+    render(<App />);
+
+    const diagBox = await screen.findByTestId("desktop-local-server-error");
+    expect(diagBox).toHaveTextContent("旧版服务端未允许跨域访问");
+  });
 });

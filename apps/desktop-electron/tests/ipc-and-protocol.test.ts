@@ -39,7 +39,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     }
   });
 
-  it("dispatches all 37 commands, unwraps Tauri/direct envelopes, and rejects unknown commands", async () => {
+  it("dispatches all desktop commands (incl. diagnostics & log dir), unwraps Tauri/direct envelopes, and rejects unknown commands", async () => {
     const handlers: DesktopCommandHandlers = {
       getRuntimeInfo: vi.fn(async () => ({
         serverUrl: "http://127.0.0.1:3900",
@@ -249,6 +249,49 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         passwordsSkipped: 0,
         warnings: [],
       })),
+      getDesktopDiagnostics: vi.fn(async () => ({
+        appVersion: "0.5.1",
+        platform: "win32",
+        arch: "x64",
+        electronVersion: "45.8.2",
+        chromeVersion: "156.0.0.0",
+        nodeVersion: "22.24.0",
+        isPackaged: true,
+        execPath: "C:\\App\\GameStudio.exe",
+        resourceDir: "C:\\App\\resources",
+        resolvedStudioRoot: "C:\\App\\resources\\server-runtime",
+        resolvedStudioSource: "bundled",
+        nodeBin: "C:\\App\\resources\\server-runtime\\bin\\node.exe",
+        webDistDir: "C:\\App\\resources\\web-dist",
+        dataDir: "C:\\Users\\Alice\\.gamestudio",
+        serverUrl: "http://127.0.0.1:3900",
+        activePort: 3900,
+        managedServer: true,
+        localServerRunning: false,
+        canLaunchLocalServer: true,
+        serverSource: "bundled",
+        spawnMode: "win32_native_create_no_window",
+        nativeSpawnerAvailable: true,
+        nativeSpawnerError: null,
+        proxyForLocalServer: "DIRECT",
+        probe: {
+          probe: "down",
+          serverVersion: null,
+          serverPid: null,
+          corsAllowsElectron: null,
+          error: null,
+        },
+        lastServerError: "boom",
+        serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+        launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+        launchLogTail: "launch tail",
+        serverLogTail: "server tail",
+      })),
+      openLogDirectory: vi.fn(async () => ({
+        ok: true,
+        path: "C:\\Users\\Alice\\.gamestudio",
+        error: null,
+      })),
     };
 
     const dispatch = createDesktopCommandDispatcher(handlers);
@@ -319,6 +362,11 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("browser_import_detect");
     await dispatch("browser_import_execute", { browserId: "chrome", profileDirName: "Default", includeBookmarks: true });
     await dispatch("browser_import_files", { passwordsCsv: "url,username,password\n" });
+    await dispatch("get_desktop_diagnostics");
+    await dispatch("open_log_directory");
+
+    expect(handlers.getDesktopDiagnostics).toHaveBeenCalledTimes(1);
+    expect(handlers.openLogDirectory).toHaveBeenCalledTimes(1);
 
     expect(handlers.browserSubmitHttpAuth).toHaveBeenCalledTimes(1);
     expect(handlers.browserVaultSetLockTimeout).toHaveBeenCalledWith(15);

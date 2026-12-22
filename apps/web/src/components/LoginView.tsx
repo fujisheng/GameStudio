@@ -13,15 +13,19 @@ import {
 } from "../lib/lan-discovery";
 import {
   clearRelayConnectionConfig,
+  formatDesktopDiagnosticsReport,
   getAppPlatformLabel,
+  getDesktopDiagnostics,
   getRelayAccessToken,
   getRelayConnectionMeta,
   getServerBaseUrl,
   isCapacitorRuntime,
   isDesktopRuntime,
   isNativeAppRuntime,
+  openDesktopLogDirectory,
   setRelayConnectionConfig,
   setServerBaseUrl,
+  type DesktopDiagnosticsInfo,
 } from "../lib/runtime";
 import { useStudio } from "../lib/store";
 
@@ -45,6 +49,7 @@ export function LoginView() {
     desktopServerStatusNotice,
     desktopServerError,
     desktopServerLogPath,
+    desktopLaunchLogPath,
     localServerRecoveredSeq,
     retryDesktopLocalServer,
     theme,
@@ -87,6 +92,9 @@ export function LoginView() {
   const [submitting, setSubmitting] = useState(false);
   const [retryingServer, setRetryingServer] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [desktopDiag, setDesktopDiag] = useState<DesktopDiagnosticsInfo | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [openLogsError, setOpenLogsError] = useState<string | null>(null);
   const platformLabel = getAppPlatformLabel();
 
   // 局域网自发现与桌面配对授权状态
@@ -100,6 +108,7 @@ export function LoginView() {
     useState<ActiveLanPairingState | null>(null);
   const [lanPairingError, setLanPairingError] = useState<string | null>(null);
   const autoScanStartedRef = useRef(false);
+  const serverUrlEditedRef = useRef(false);
 
   const startLanPairingForServer = useCallback(
     async (
@@ -240,8 +249,67 @@ export function LoginView() {
   useEffect(() => {
     if (localServerRecoveredSeq > 0) {
       setErrorMsg(null);
+      setDesktopDiag(null);
+      if (connectionMode === "direct" && !serverUrlEditedRef.current) {
+        setServerUrl(getServerBaseUrl());
+      }
     }
-  }, [localServerRecoveredSeq]);
+  }, [connectionMode, localServerRecoveredSeq]);
+
+  const handleCopyDiagnostics = useCallback(async () => {
+    const diag = await getDesktopDiagnostics().catch(() => null);
+    if (diag) {
+      setDesktopDiag(diag);
+    }
+    const text = diag
+      ? formatDesktopDiagnosticsReport(diag, {
+          clientError: errorMsg ?? desktopServerError,
+          targetServerUrl: serverUrl.trim() || diag.serverUrl,
+        })
+      : [
+          "GameStudio Desktop Diagnostics (IPC unavailable)",
+          `Target URL: ${serverUrl.trim() || getServerBaseUrl()}`,
+          `Error: ${desktopServerError ?? errorMsg ?? "unknown"}`,
+          `ServerLog: ${desktopServerLogPath ?? "unknown"}`,
+          `LaunchLog: ${desktopLaunchLogPath ?? "unknown"}`,
+        ].join("\n");
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    setCopyFeedback(copied ? "已复制诊断信息" : "复制失败，请打开日志目录");
+    setTimeout(() => setCopyFeedback(null), 2500);
+  }, [desktopLaunchLogPath, desktopServerError, desktopServerLogPath, errorMsg, serverUrl]);
+
+  const handleOpenLogs = useCallback(async () => {
+    setOpenLogsError(null);
+    const res = await openDesktopLogDirectory().catch((err) => ({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    if (!res.ok) {
+      setOpenLogsError(res.error || "无法打开日志目录");
+    }
+  }, []);
 
   const handleApplyPairingString = (raw: string) => {
     setPairingString(raw);
@@ -326,7 +394,14 @@ export function LoginView() {
         });
       } else {
         clearRelayConnectionConfig();
-        setServerBaseUrl(serverUrl);
+        const effectiveUrl =
+          !serverUrlEditedRef.current && isDesktopRuntime()
+            ? getServerBaseUrl() || serverUrl
+            : serverUrl;
+        setServerBaseUrl(effectiveUrl);
+        if (effectiveUrl !== serverUrl) {
+          setServerUrl(effectiveUrl);
+        }
       }
       await login(password, username.trim() || undefined);
     } catch (err) {
@@ -342,14 +417,55 @@ export function LoginView() {
         setErrorMsg(err.message);
       } else if (
         isDesktopRuntime() &&
-        connectionMode === "direct" &&
-        desktopServerError
+        connectionMode === "direct"
       ) {
-        const logSuffix =
-          desktopServerLogPath && !desktopServerError.includes(desktopServerLogPath)
-            ? `（日志: ${desktopServerLogPath}）`
-            : "";
-        setErrorMsg(`${desktopServerError}${logSuffix}`);
+        const freshErr =
+          (err as Error & { desktopServerError?: string | null })?.desktopServerError ??
+          desktopServerError;
+        const freshLogPath =
+          (err as Error & { desktopServerLogPath?: string | null })?.desktopServerLogPath ??
+          desktopServerLogPath;
+        if (freshErr) {
+          const logSuffix =
+            freshLogPath && !freshErr.includes(freshLogPath)
+              ? `（日志: ${freshLogPath}）`
+              : "";
+          setErrorMsg(`${freshErr}${logSuffix}`);
+        } else {
+          const diag = await getDesktopDiagnostics().catch(() => null);
+          if (diag) {
+            setDesktopDiag(diag);
+          }
+          if (diag?.lastServerError) {
+            const logSuffix =
+              diag.serverLogPath && !diag.lastServerError.includes(diag.serverLogPath)
+                ? `（日志: ${diag.serverLogPath}）`
+                : "";
+            setErrorMsg(`${diag.lastServerError}${logSuffix}`);
+          } else if (
+            diag?.proxyForLocalServer &&
+            !diag.proxyForLocalServer.toUpperCase().startsWith("DIRECT") &&
+            diag.proxyForLocalServer.toLowerCase() !== "unknown"
+          ) {
+            setErrorMsg(
+              `检测到系统代理拦截了本机回环地址（${diag.proxyForLocalServer}），导致无法连接 ${diag.serverUrl}。请在代理软件中将 127.0.0.1 和 localhost 加入绕过列表后重试。`,
+            );
+          } else if (diag?.probe?.corsAllowsElectron === false) {
+            setErrorMsg(
+              `端口 ${diag.activePort} 上运行着旧版不兼容服务端（v${diag.probe.serverVersion ?? "unknown"}${diag.probe.serverPid ? `, PID=${diag.probe.serverPid}` : ""}），未允许桌面端跨域访问。请点击「重试拉起本地服务」或结束旧 node.exe 进程后重试。`,
+            );
+          } else if (diag?.localServerRunning) {
+            setErrorMsg(
+              `本地服务端（${diag.serverUrl}）已启动，但桌面界面请求失败（${err instanceof Error ? err.message : "网络错误"}）。请点击「复制诊断信息」或检查防火墙/代理设置。`,
+            );
+          } else {
+            setErrorMsg(
+              serverUrl.trim()
+                ? `暂时无法连接工作台服务端（${serverUrl.trim()}），请检查地址和端口或点击「复制诊断信息」`
+                : "暂时无法连接本机工作台服务，请确认服务已启动",
+            );
+          }
+        }
       } else {
         setErrorMsg(
           connectionMode === "relay"
@@ -445,7 +561,7 @@ export function LoginView() {
                   日志: {desktopServerLogPath}
                 </div>
               )}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="desktop-local-server-retry"
@@ -463,7 +579,28 @@ export function LoginView() {
                 <StudioIcon name="refresh" size="xs" spin={retryingServer} />
                 <span>{retryingServer ? "正在启动..." : "重试拉起本地服务"}</span>
               </button>
+              <button
+                type="button"
+                data-testid="desktop-copy-diagnostics"
+                onClick={() => void handleCopyDiagnostics()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+              >
+                <StudioIcon name={copyFeedback === "已复制诊断信息" ? "check" : "copy"} size="xs" />
+                <span>{copyFeedback ?? "复制诊断信息"}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="desktop-open-logs"
+                onClick={() => void handleOpenLogs()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+              >
+                <StudioIcon name="folder-open" size="xs" />
+                <span>打开日志目录</span>
+              </button>
             </div>
+            {openLogsError && (
+              <div className="text-[11px] gs-text-muted">{openLogsError}</div>
+            )}
           </div>
         )}
 
@@ -689,11 +826,58 @@ export function LoginView() {
           )}
 
           {errorMsg && (
-            <div
-              role="alert"
-              className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs"
-            >
-              {errorMsg}
+            <div className="space-y-2">
+              <div
+                role="alert"
+                className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+              >
+                {errorMsg}
+              </div>
+              {isDesktopRuntime() &&
+                connectionMode === "direct" &&
+                !desktopServerError &&
+                desktopDiag && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="desktop-local-server-retry"
+                      disabled={retryingServer}
+                      onClick={async () => {
+                        setRetryingServer(true);
+                        try {
+                          await retryDesktopLocalServer();
+                        } finally {
+                          setRetryingServer(false);
+                        }
+                      }}
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                    >
+                      <StudioIcon name="refresh" size="xs" spin={retryingServer} />
+                      <span>{retryingServer ? "正在启动..." : "重试拉起本地服务"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="desktop-copy-diagnostics"
+                      onClick={() => void handleCopyDiagnostics()}
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <StudioIcon name={copyFeedback === "已复制诊断信息" ? "check" : "copy"} size="xs" />
+                      <span>{copyFeedback ?? "复制诊断信息"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="desktop-open-logs"
+                      onClick={() => void handleOpenLogs()}
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <StudioIcon name="folder-open" size="xs" />
+                      <span>打开日志目录</span>
+                    </button>
+                    {openLogsError && (
+                      <div className="w-full text-[11px] gs-text-muted">{openLogsError}</div>
+                    )}
+                  </div>
+                )}
             </div>
           )}
 
@@ -773,7 +957,10 @@ export function LoginView() {
                         data-testid="server-url-input"
                         tabIndex={showServerUrl ? 0 : -1}
                         value={serverUrl}
-                        onChange={(e) => setServerUrl(e.target.value)}
+                        onChange={(e) => {
+                          serverUrlEditedRef.current = true;
+                          setServerUrl(e.target.value);
+                        }}
                         placeholder={
                           platformLabel === "mobile"
                             ? "例如 http://192.168.1.8:3900"

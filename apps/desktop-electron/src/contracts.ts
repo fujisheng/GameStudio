@@ -7,11 +7,13 @@ export const DEFAULT_MINISIGN_PUBKEY_B64 =
   "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEQ0EzQjU5Mjc1QzQ5RUEKUldUcVNWd25XVHZLN2JqZkxMbVdPTW9zTlVQWm1BcHgxK0htd2hFbkM3azJsQ2tEZWh5ZkJzOVIK";
 
 export const DESKTOP_COMMAND_NAMES = [
-  // Lifecycle / local server (4)
+  // Lifecycle / local server (6)
   "get_desktop_runtime_info",
   "ensure_local_server",
   "restart_local_server",
   "relaunch_client_only",
+  "get_desktop_diagnostics",
+  "open_log_directory",
   // Update / UI (6)
   "check_desktop_update",
   "install_desktop_update",
@@ -76,8 +78,54 @@ export interface DesktopRuntimeInfo {
   lastServerError: string | null;
   serverLogPath?: string | null;
   launchLogPath?: string | null;
+  corsAllowsElectron?: boolean | null;
+  serverVersion?: string | null;
+  serverPid?: number | null;
+  spawnMode?: string | null;
+  activePort?: number;
   installDirWritable: boolean;
   installBundlePath: string | null;
+}
+
+export interface DesktopDiagnosticsProbe {
+  probe: "down" | "healthy" | "port_occupied_by_other";
+  serverVersion: string | null;
+  serverPid: number | null;
+  corsAllowsElectron: boolean | null;
+  error: string | null;
+}
+
+export interface DesktopDiagnosticsInfo {
+  appVersion: string;
+  platform: string;
+  arch: string;
+  electronVersion: string;
+  chromeVersion: string;
+  nodeVersion: string;
+  isPackaged: boolean;
+  execPath: string;
+  resourceDir: string | null;
+  resolvedStudioRoot: string | null;
+  resolvedStudioSource: string | null;
+  nodeBin: string | null;
+  webDistDir: string | null;
+  dataDir: string;
+  serverUrl: string;
+  activePort: number;
+  managedServer: boolean;
+  localServerRunning: boolean;
+  canLaunchLocalServer: boolean;
+  serverSource: string | null;
+  spawnMode: string | null;
+  nativeSpawnerAvailable: boolean | null;
+  nativeSpawnerError: string | null;
+  proxyForLocalServer: string | null;
+  probe: DesktopDiagnosticsProbe;
+  lastServerError: string | null;
+  serverLogPath: string;
+  launchLogPath: string;
+  launchLogTail: string;
+  serverLogTail: string;
 }
 
 export interface DesktopUpdateCheckResult {

@@ -1,6 +1,7 @@
 import {
   ALLOWED_DESKTOP_COMMANDS,
   type AttachNativeSurfaceParams,
+  type DesktopDiagnosticsInfo,
   type DesktopRuntimeInfo,
   type DesktopUpdateCheckResult,
   type ElectronBrowserBridgeInfo,
@@ -32,6 +33,8 @@ export interface DesktopCommandHandlers {
   ensureLocalServer: () => Promise<DesktopRuntimeInfo>;
   restartLocalServer: () => Promise<DesktopRuntimeInfo>;
   relaunchClientOnly: () => Promise<void>;
+  getDesktopDiagnostics?: () => Promise<DesktopDiagnosticsInfo>;
+  openLogDirectory?: () => Promise<{ ok: boolean; path: string; error?: string | null }>;
   checkDesktopUpdate: (endpoints: string[]) => Promise<DesktopUpdateCheckResult>;
   installDesktopUpdate: (args: {
     endpoints: string[];
@@ -121,6 +124,18 @@ export function createDesktopCommandDispatcher(
       case "relaunch_client_only":
         await handlers.relaunchClientOnly();
         return undefined;
+
+      case "get_desktop_diagnostics":
+        if (!handlers.getDesktopDiagnostics) {
+          throw new Error("Desktop diagnostics unavailable");
+        }
+        return handlers.getDesktopDiagnostics();
+
+      case "open_log_directory":
+        if (!handlers.openLogDirectory) {
+          return { ok: false, path: "", error: "Log directory action unavailable" };
+        }
+        return handlers.openLogDirectory();
 
       case "check_desktop_update": {
         const endpoints = Array.isArray(args.endpoints)

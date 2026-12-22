@@ -6,6 +6,7 @@ import {
   DEFAULT_PORT,
   LAUNCH_AGENT_LABEL,
   LEGACY_LOCAL_DATA_DIR,
+  type DesktopDiagnosticsInfo,
   type DesktopRuntimeInfo,
 } from "./contracts.js";
 import {
@@ -54,6 +55,7 @@ export interface LocalServerProbeInfo {
   buildMismatch: boolean;
   corsAllowsElectron?: boolean | null;
   serverPid?: number | null;
+  error?: string | null;
 }
 
 export interface LocalServerSpawnOptions {
@@ -85,6 +87,8 @@ export function resolveLocalServerSpawnOptions(opts: {
     STUDIO_HOST: "0.0.0.0",
     STUDIO_PORT: String(opts.port),
     PATH: enrichedPath,
+    ELECTRON_RUN_AS_NODE: undefined,
+    NODE_OPTIONS: undefined,
   };
   if (fs.existsSync(path.join(opts.launch.webDist, "index.html"))) {
     overrides.STUDIO_WEB_DIST_DIR = opts.launch.webDist;
@@ -99,10 +103,16 @@ export function resolveLocalServerSpawnOptions(opts: {
         });
   if (tmpDir) {
     const cleanTmp = normalizeWindowsVerbatimPath(tmpDir);
-    try {
-      fs.mkdirSync(cleanTmp, { recursive: true });
-    } catch {}
+    if (process.platform === "win32" || !/^[A-Za-z]:[\\/]/.test(cleanTmp)) {
+      try {
+        fs.mkdirSync(cleanTmp, { recursive: true });
+      } catch {}
+    }
     overrides.TMPDIR = cleanTmp;
+    if (isWindows) {
+      overrides.TEMP = cleanTmp;
+      overrides.TMP = cleanTmp;
+    }
   }
 
   return {
@@ -250,6 +260,27 @@ export function plistProgramArgumentsExist(
   return existsFn(args[0]!) && existsFn(args[1]!);
 }
 
+export function isProbeUsableForDesktop(probe: LocalServerProbeInfo): boolean {
+  return probe.probe === "healthy" && probe.corsAllowsElectron !== false;
+}
+
+export function isPortBindFailureMessage(message: string): boolean {
+  if (/数据目录|server\.lock/i.test(message)) {
+    return false;
+  }
+  return /\bEACCES\b|\bEADDRINUSE\b|端口\s*\d+\s*已被其他|不可用/i.test(message);
+}
+
+function readLogLinesTail(logPath: string, maxLines: number): string {
+  try {
+    const raw = fs.readFileSync(logPath, "utf8");
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    return lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
+  } catch {
+    return "";
+  }
+}
+
 export function readLogTail(logPath: string, maxLines: number): string {
   let raw: string;
   try {
@@ -381,6 +412,7 @@ function emptyProbe(probe: LocalServerProbe): LocalServerProbeInfo {
     buildMismatch: false,
     corsAllowsElectron: null,
     serverPid: null,
+    error: null,
   };
 }
 
@@ -432,7 +464,7 @@ export function probeLocalServerInfo(
         });
         res.on("end", () => {
           if (status !== 200) {
-            finish(emptyProbe("port_occupied_by_other"));
+            finish({ ...emptyProbe("port_occupied_by_other"), error: `HTTP ${status}` });
             return;
           }
           const body = Buffer.concat(chunks).toString("utf8").trim();
@@ -486,21 +518,32 @@ export function probeLocalServerInfo(
             });
             return;
           }
-          finish(emptyProbe("port_occupied_by_other"));
+          finish({
+            ...emptyProbe("port_occupied_by_other"),
+            error: "Unexpected /healthz response body",
+          });
         });
-        res.on("error", () => finish(emptyProbe("port_occupied_by_other")));
+        res.on("error", (err) =>
+          finish({ ...emptyProbe("port_occupied_by_other"), error: err.message }),
+        );
       },
     );
 
     const connectTimer = setTimeout(() => {
       req.destroy();
-      finish(emptyProbe(connected ? "port_occupied_by_other" : "down"));
+      finish({
+        ...emptyProbe(connected ? "port_occupied_by_other" : "down"),
+        error: connected ? "Timed out reading /healthz" : "Connection timeout",
+      });
     }, connectMs + readMs);
 
     const readTimer = setTimeout(() => {
       if (connected) {
         req.destroy();
-        finish(emptyProbe("port_occupied_by_other"));
+        finish({
+          ...emptyProbe("port_occupied_by_other"),
+          error: "Timed out reading /healthz",
+        });
       }
     }, connectMs + readMs);
 
@@ -516,9 +559,12 @@ export function probeLocalServerInfo(
         err.code === "ENOTFOUND" ||
         err.code === "EHOSTUNREACH"
       ) {
-        finish(emptyProbe("down"));
+        finish({ ...emptyProbe("down"), error: err.code ?? err.message });
       } else {
-        finish(emptyProbe(connected ? "port_occupied_by_other" : "down"));
+        finish({
+          ...emptyProbe(connected ? "port_occupied_by_other" : "down"),
+          error: err.code ?? err.message,
+        });
       }
     });
 
@@ -597,7 +643,48 @@ function readDaemonPidForPort(dataDir: string, expectedPort: number): number | n
   return null;
 }
 
-function isGameStudioPid(pid: number): boolean {
+function getWindowsProcessImageName(pid: number): string | null {
+  if (process.platform !== "win32" || !Number.isInteger(pid) || pid <= 0) {
+    return null;
+  }
+  const res = spawnSync(
+    "tasklist",
+    ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"],
+    { encoding: "utf8", windowsHide: true, timeout: 5000 },
+  );
+  if (res.status !== 0 || !res.stdout) return null;
+  const line = res.stdout.trim().split(/\r?\n/)[0] ?? "";
+  const match = /^"([^"]+)"/.exec(line);
+  return match?.[1]?.trim() || null;
+}
+
+export function describeListeningPid(pid: number | null | undefined): string {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) {
+    return "未知 PID";
+  }
+  if (process.platform === "win32") {
+    const image = getWindowsProcessImageName(pid);
+    const res = spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CommandLine`,
+      ],
+      { encoding: "utf8", windowsHide: true, timeout: 5000 },
+    );
+    const cmd = res.status === 0 ? (res.stdout || "").trim().slice(0, 180) : "";
+    return [`PID=${pid}`, image || null, cmd || null].filter(Boolean).join(", ");
+  }
+  const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+  const cmd = res.status === 0 ? (res.stdout || "").trim().slice(0, 180) : "";
+  return cmd ? `PID=${pid}, ${cmd}` : `PID=${pid}`;
+}
+
+function isGameStudioPid(pid: number, trustHealthyNode = false): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (process.platform === "win32") {
     const res = spawnSync(
@@ -608,18 +695,24 @@ function isGameStudioPid(pid: number): boolean {
         "-WindowStyle",
         "Hidden",
         "-Command",
-        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`,
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CommandLine`,
       ],
-      { encoding: "utf8", windowsHide: true, timeout: 5000 },
+      { encoding: "utf8", windowsHide: true, timeout: 8000 },
     );
-    if (res.status !== 0) return false;
-    const cmd = (res.stdout || "").toLowerCase();
-    return (
-      cmd.includes("apps\\server\\dist\\index.js") ||
-      cmd.includes("apps/server/dist/index.js") ||
-      cmd.includes("server-runtime") ||
-      cmd.includes("gamestudio")
-    );
+    const cmd = res.status === 0 ? (res.stdout || "").trim().toLowerCase() : "";
+    if (cmd) {
+      return (
+        cmd.includes("apps\\server\\dist\\index.js") ||
+        cmd.includes("apps/server/dist/index.js") ||
+        cmd.includes("server-runtime") ||
+        cmd.includes("gamestudio")
+      );
+    }
+    if (trustHealthyNode) {
+      const image = getWindowsProcessImageName(pid)?.toLowerCase() ?? "";
+      return image === "node.exe" || image === "node";
+    }
+    return false;
   }
   const res = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
   if (res.status !== 0) return false;
@@ -627,19 +720,25 @@ function isGameStudioPid(pid: number): boolean {
   return cmd.includes("apps/server/dist/index.js") || cmd.includes("gamestudio");
 }
 
-export function findListeningGameStudioPid(port: number, dataDir: string): number | null {
+export function findListeningGameStudioPid(
+  port: number,
+  dataDir: string,
+  trustHealthyListener = false,
+): number | null {
   if (process.platform === "win32") {
     const recorded = readDaemonPidForPort(dataDir, port);
     const locked = readServerLockPidForPort(dataDir, port);
-    const res = spawnSync("netstat", ["-ano", "-p", "TCP"], {
+    const res = spawnSync("netstat", ["-ano"], {
       encoding: "utf8",
       windowsHide: true,
-      timeout: 5000,
+      timeout: 8000,
     });
     if (res.status === 0) {
       const pids = parseWindowsNetstatListeningPids(res.stdout || "", port);
       for (const pid of pids) {
-        if (recorded === pid || locked === pid || isGameStudioPid(pid)) return pid;
+        if (recorded === pid || locked === pid || isGameStudioPid(pid, trustHealthyListener)) {
+          return pid;
+        }
       }
     }
     const psRes = spawnSync(
@@ -652,7 +751,7 @@ export function findListeningGameStudioPid(port: number, dataDir: string): numbe
         "-Command",
         `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique`,
       ],
-      { encoding: "utf8", windowsHide: true, timeout: 5000 },
+      { encoding: "utf8", windowsHide: true, timeout: 8000 },
     );
     if (psRes.status === 0 && psRes.stdout) {
       for (const line of psRes.stdout.split(/\r?\n/)) {
@@ -660,7 +759,7 @@ export function findListeningGameStudioPid(port: number, dataDir: string): numbe
         if (
           Number.isInteger(pid) &&
           pid > 0 &&
-          (recorded === pid || locked === pid || isGameStudioPid(pid))
+          (recorded === pid || locked === pid || isGameStudioPid(pid, trustHealthyListener))
         ) {
           return pid;
         }
@@ -675,7 +774,7 @@ export function findListeningGameStudioPid(port: number, dataDir: string): numbe
   if (res.status !== 0 || !res.stdout) return null;
   for (const line of res.stdout.split(/\r?\n/)) {
     const pid = Number.parseInt(line.trim(), 10);
-    if (Number.isInteger(pid) && pid > 0 && isGameStudioPid(pid)) {
+    if (Number.isInteger(pid) && pid > 0 && isGameStudioPid(pid, trustHealthyListener)) {
       return pid;
     }
   }
@@ -685,6 +784,7 @@ export function findListeningGameStudioPid(port: number, dataDir: string): numbe
 export interface ServerManagerOptions {
   appVersion: string;
   resourceDir?: string | null;
+  webDistDir?: string | null;
   env?: NodeJS.ProcessEnv;
   execPath?: string;
   cwd?: string;
@@ -696,6 +796,7 @@ export interface ServerManagerOptions {
 export class ServerManager {
   private readonly appVersion: string;
   private readonly resourceDir: string | null;
+  private readonly webDistDir: string | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly execPath: string;
   private readonly cwd: string;
@@ -703,12 +804,16 @@ export class ServerManager {
   private readonly probeFn: (port: number) => Promise<LocalServerProbeInfo>;
   private readonly nativeProcessSpawner: WindowsHiddenProcessSpawner | null | undefined;
 
+  private activePort: number | null = null;
   private daemonPid: number | null = null;
   private managedServer = false;
   private userStoppedServer = false;
   private updating = false;
   private lastServerError: string | null = null;
   private serverSource: string | null = null;
+  private lastSpawnMode: string | null = null;
+  private lastNativeSpawnerAvailable: boolean | null = null;
+  private lastNativeSpawnerError: string | null = null;
   private spawnLock: Promise<unknown> = Promise.resolve();
   private inFlightEnsure: Promise<{ started: boolean; runtimeInfo: DesktopRuntimeInfo }> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -720,6 +825,7 @@ export class ServerManager {
   constructor(opts: ServerManagerOptions) {
     this.appVersion = opts.appVersion;
     this.resourceDir = opts.resourceDir ?? null;
+    this.webDistDir = opts.webDistDir ?? null;
     this.env = opts.env ?? process.env;
     this.execPath = opts.execPath ?? process.execPath;
     this.cwd = opts.cwd ?? process.cwd();
@@ -730,7 +836,11 @@ export class ServerManager {
   }
 
   getPort(): number {
-    return resolveServerPort(this.env);
+    return this.activePort ?? resolveServerPort(this.env);
+  }
+
+  isPortExplicitlyConfigured(): boolean {
+    return Boolean(this.env.GAMESTUDIO_PORT?.trim() || this.env.STUDIO_PORT?.trim());
   }
 
   getDataDir(): string {
@@ -894,11 +1004,14 @@ export class ServerManager {
     if (initial.probe === "healthy") {
       if (opts?.requireFreshSpawn) {
         const logPath = daemonLogPath(this.getDataDir());
+        const holderPid =
+          initial.serverPid ?? findListeningGameStudioPid(port, this.getDataDir(), true);
+        const holderDesc = holderPid ? `（${describeListeningPid(holderPid)}）` : "";
         throw new Error(
-          `旧版服务端 (v${initial.serverVersion ?? "unknown"}) 未能停止并仍占用端口 ${port}，请检查并结束残留 node 进程后重试（日志: ${logPath}）`,
+          `旧版服务端 (v${initial.serverVersion ?? "unknown"}) 未能停止并仍占用端口 ${port}${holderDesc}，请检查并结束残留 node 进程（必要时以管理员权限）后重试（日志: ${logPath}）`,
         );
       }
-      this.daemonPid = initial.serverPid ?? findListeningGameStudioPid(port, this.getDataDir());
+      this.daemonPid = initial.serverPid ?? findListeningGameStudioPid(port, this.getDataDir(), true);
       this.managedServer = false;
       this.serverSource = "already_running";
       this.lastServerError = null;
@@ -951,12 +1064,16 @@ export class ServerManager {
     let nativeSpawner: WindowsHiddenProcessSpawner | null = null;
     if (typeof this.nativeProcessSpawner === "function") {
       nativeSpawner = this.nativeProcessSpawner;
+      this.lastNativeSpawnerAvailable = true;
+      this.lastNativeSpawnerError = null;
     } else if (this.nativeProcessSpawner !== null && process.platform === "win32") {
       const loaded = tryLoadWindowsProcessSpawner({
         resourceDir: this.resourceDir,
         exePath: this.execPath,
       });
       nativeSpawner = loaded.spawner;
+      this.lastNativeSpawnerAvailable = Boolean(loaded.spawner);
+      this.lastNativeSpawnerError = loaded.error ?? null;
       if (!nativeSpawner && loaded.error) {
         appendDesktopLaunchLog(
           launch.dataDir,
@@ -1043,6 +1160,7 @@ export class ServerManager {
     this.daemonPid = spawnedPid;
     this.managedServer = true;
     this.serverSource = resolved.source;
+    this.lastSpawnMode = spawnMode;
 
     const deadline = Date.now() + startupTimeoutMs;
     while (Date.now() < deadline) {
@@ -1146,7 +1264,7 @@ export class ServerManager {
         : null;
     const targetPid =
       validKnownPid ??
-      findListeningGameStudioPid(port, dataDir) ??
+      findListeningGameStudioPid(port, dataDir, true) ??
       this.daemonPid ??
       readDaemonPidForPort(dataDir, port) ??
       readServerLockPidForPort(dataDir, port);
@@ -1247,9 +1365,9 @@ export class ServerManager {
       const needsRestart =
         resolvedRoot !== null &&
         shouldRestartLocalServerForUpdate(probeInfo, this.appVersion, bundledFp, pendingUpgrade);
-      if (!needsRestart) {
+      if (!needsRestart && isProbeUsableForDesktop(probeInfo)) {
         if (this.daemonPid === null) {
-          this.daemonPid = probeInfo.serverPid ?? findListeningGameStudioPid(port, dataDir);
+          this.daemonPid = probeInfo.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
         }
         if (this.serverSource === null) {
           this.serverSource = "already_running";
@@ -1270,7 +1388,7 @@ export class ServerManager {
         const needsRestart =
           resolvedRoot !== null &&
           shouldRestartLocalServerForUpdate(recheck, this.appVersion, bundledFp, pendingRecheck);
-        if (!needsRestart) {
+        if (!needsRestart && isProbeUsableForDesktop(recheck)) {
           this.lastServerError = null;
           this.consecutiveReviveFailures = 0;
           started = false;
@@ -1290,7 +1408,7 @@ export class ServerManager {
             isServerVersionOlderThanApp(after.serverVersion, this.appVersion);
           if (!shouldBootout) {
             clearPendingServerUpgradeMarker(dataDir);
-            this.daemonPid = after.serverPid ?? findListeningGameStudioPid(port, dataDir);
+            this.daemonPid = after.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
             this.managedServer = false;
             this.serverSource = "launch_agent";
             this.lastServerError = null;
@@ -1317,7 +1435,7 @@ export class ServerManager {
           isServerVersionOlderThanApp(launched.serverVersion, this.appVersion);
         if (!shouldBootout) {
           clearPendingServerUpgradeMarker(dataDir);
-          this.daemonPid = launched.serverPid ?? findListeningGameStudioPid(port, dataDir);
+          this.daemonPid = launched.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
           this.managedServer = false;
           this.serverSource = "launch_agent";
           this.lastServerError = null;
@@ -1330,7 +1448,66 @@ export class ServerManager {
         await this.stopDaemonServerGracefully(launched.serverPid);
       }
 
+      const tryFallbackPorts = async (reason: string): Promise<boolean> => {
+        if (this.isPortExplicitlyConfigured()) {
+          return false;
+        }
+        appendDesktopLaunchLog(
+          dataDir,
+          `port :${port} unavailable (${reason}); scanning fallback ports ${port + 1}..${port + 20}`,
+        );
+        for (let offset = 1; offset <= 20; offset += 1) {
+          const candidate = port + offset;
+          if (candidate > 65535) break;
+          const candProbe = await this.probeFn(candidate);
+          if (isProbeUsableForDesktop(candProbe)) {
+            this.activePort = candidate;
+            this.daemonPid = candProbe.serverPid ?? findListeningGameStudioPid(candidate, dataDir, true);
+            this.managedServer = false;
+            this.serverSource = "already_running";
+            this.lastServerError = null;
+            this.consecutiveReviveFailures = 0;
+            appendDesktopLaunchLog(
+              dataDir,
+              `fell back from :${port} to existing healthy server on :${candidate}`,
+            );
+            return true;
+          }
+          if (candProbe.probe !== "down") {
+            continue;
+          }
+          try {
+            const spawned = await this.spawnLocalServerOnPort(candidate, this.startupTimeoutMs, {
+              requireFreshSpawn: false,
+            });
+            this.activePort = candidate;
+            clearPendingServerUpgradeMarker(dataDir);
+            this.lastServerError = null;
+            this.consecutiveReviveFailures = 0;
+            appendDesktopLaunchLog(
+              dataDir,
+              `fell back from :${port} to :${candidate} (started=${spawned})`,
+            );
+            return true;
+          } catch (candErr) {
+            const candMsg = candErr instanceof Error ? candErr.message : String(candErr);
+            if (isPortBindFailureMessage(candMsg)) {
+              continue;
+            }
+            throw candErr;
+          }
+        }
+        return false;
+      };
+
       try {
+        if (recheck.probe === "port_occupied_by_other" && !this.isPortExplicitlyConfigured()) {
+          const fellBack = await tryFallbackPorts(recheck.error ?? "port_occupied_by_other");
+          if (fellBack) {
+            started = true;
+            return;
+          }
+        }
         started = await this.spawnLocalServerOnPort(port, this.startupTimeoutMs, {
           requireFreshSpawn,
         });
@@ -1340,6 +1517,22 @@ export class ServerManager {
         appendDesktopLaunchLog(dataDir, `local server ready on :${port} (started=${started})`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (!requireFreshSpawn && !this.isPortExplicitlyConfigured() && isPortBindFailureMessage(msg)) {
+          try {
+            const fellBack = await tryFallbackPorts(msg);
+            if (fellBack) {
+              started = true;
+              return;
+            }
+          } catch (fbErr) {
+            const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+            this.lastServerError = fbMsg;
+            this.consecutiveReviveFailures += 1;
+            appendDesktopLaunchLog(dataDir, `fallback port launch failed: ${fbMsg}`);
+            started = false;
+            return;
+          }
+        }
         this.lastServerError = msg;
         this.consecutiveReviveFailures += 1;
         appendDesktopLaunchLog(dataDir, `failed to start local server on :${port}: ${msg}`);
@@ -1396,24 +1589,124 @@ export class ServerManager {
     });
   }
 
+  logStartupEnvironment(extra: {
+    isPackaged: boolean;
+    proxyForLocalServer?: string | null;
+  }): void {
+    const dataDir = this.getDataDir();
+    const resolved = this.resolveRoot();
+    const nodeBin = resolved ? findNodeBinaryForRoot(resolved.root, this.env) : null;
+    let nativeStatus = "not_applicable";
+    if (typeof this.nativeProcessSpawner === "function") {
+      nativeStatus = "injected";
+      this.lastNativeSpawnerAvailable = true;
+      this.lastNativeSpawnerError = null;
+    } else if (process.platform === "win32" && this.nativeProcessSpawner !== null) {
+      const loaded = tryLoadWindowsProcessSpawner({
+        resourceDir: this.resourceDir,
+        exePath: this.execPath,
+      });
+      this.lastNativeSpawnerAvailable = Boolean(loaded.spawner);
+      this.lastNativeSpawnerError = loaded.error ?? null;
+      nativeStatus = loaded.spawner
+        ? `ok(${loaded.addonPath})`
+        : `unavailable(${loaded.error ?? "unknown"})`;
+    }
+    appendDesktopLaunchLog(
+      dataDir,
+      `startup env: version=${this.appVersion}, platform=${process.platform}/${process.arch}, packaged=${extra.isPackaged}, port=${this.getPort()}, exe=${this.execPath}, resourceDir=${this.resourceDir ?? "null"}, resolvedRoot=${resolved?.root ?? "null"} (${resolved?.source ?? "none"}), nodeBin=${nodeBin ?? "null"}, webDistDir=${this.webDistDir ?? "null"}, dataDir=${dataDir}, nativeSpawner=${nativeStatus}, proxy=${extra.proxyForLocalServer ?? "unknown"}`,
+    );
+  }
+
+  async collectDiagnostics(extra: {
+    isPackaged: boolean;
+    electronVersion?: string;
+    chromeVersion?: string;
+    proxyForLocalServer?: string | null;
+  }): Promise<DesktopDiagnosticsInfo> {
+    const port = this.getPort();
+    const dataDir = this.getDataDir();
+    const resolved = this.resolveRoot();
+    const nodeBin = resolved ? findNodeBinaryForRoot(resolved.root, this.env) : null;
+    const probe = await this.probeFn(port);
+    if (this.lastNativeSpawnerAvailable === null && process.platform === "win32" && this.nativeProcessSpawner !== null) {
+      const loaded = tryLoadWindowsProcessSpawner({
+        resourceDir: this.resourceDir,
+        exePath: this.execPath,
+      });
+      this.lastNativeSpawnerAvailable = Boolean(loaded.spawner);
+      this.lastNativeSpawnerError = loaded.error ?? null;
+    }
+    const usable = isProbeUsableForDesktop(probe) && !this.lastServerError;
+    const logPath = daemonLogPath(dataDir);
+    const launchPath = desktopLaunchLogPath(dataDir);
+    return {
+      appVersion: this.appVersion,
+      platform: process.platform,
+      arch: process.arch,
+      electronVersion: extra.electronVersion ?? (process.versions.electron || ""),
+      chromeVersion: extra.chromeVersion ?? (process.versions.chrome || ""),
+      nodeVersion: process.versions.node || "",
+      isPackaged: extra.isPackaged,
+      execPath: this.execPath,
+      resourceDir: this.resourceDir,
+      resolvedStudioRoot: resolved?.root ?? null,
+      resolvedStudioSource: resolved?.source ?? null,
+      nodeBin,
+      webDistDir: this.webDistDir,
+      dataDir,
+      serverUrl: `http://127.0.0.1:${port}`,
+      activePort: port,
+      managedServer: this.managedServer,
+      localServerRunning: usable,
+      canLaunchLocalServer: resolved !== null || this.launchAgentHasValidPlist(),
+      serverSource: this.serverSource,
+      spawnMode: this.lastSpawnMode,
+      nativeSpawnerAvailable: this.lastNativeSpawnerAvailable,
+      nativeSpawnerError: this.lastNativeSpawnerError,
+      proxyForLocalServer: extra.proxyForLocalServer ?? null,
+      probe: {
+        probe: probe.probe,
+        serverVersion: probe.serverVersion,
+        serverPid: probe.serverPid ?? null,
+        corsAllowsElectron: probe.corsAllowsElectron ?? null,
+        error: probe.error ?? null,
+      },
+      lastServerError: this.lastServerError,
+      serverLogPath: logPath,
+      launchLogPath: launchPath,
+      launchLogTail: readLogLinesTail(launchPath, 30),
+      serverLogTail: readLogLinesTail(logPath, 40),
+    };
+  }
+
   async buildRuntimeInfo(): Promise<DesktopRuntimeInfo> {
     const port = this.getPort();
     const dataDir = this.getDataDir();
     const probe = await this.probeFn(port);
-    const running = probe.probe === "healthy";
+    const usable = isProbeUsableForDesktop(probe) && !this.lastServerError;
     const canLaunch = this.resolveRoot() !== null || this.launchAgentHasValidPlist();
     const bundlePath = resolveCurrentAppBundlePath(this.execPath);
+    const incompatibleError =
+      probe.probe === "healthy" && probe.corsAllowsElectron === false && !this.lastServerError
+        ? `端口 ${port} 上运行着旧版不兼容服务端（v${probe.serverVersion ?? "unknown"}${probe.serverPid ? `, PID=${probe.serverPid}` : ""}），未允许桌面端跨域访问，请点击重试或结束旧 node.exe 进程后重试（日志: ${daemonLogPath(dataDir)}）`
+        : null;
     return {
       serverUrl: `http://127.0.0.1:${port}`,
       managedServer: this.managedServer,
       appVersion: this.appVersion,
-      localServerAvailable: running,
-      localServerRunning: running,
+      localServerAvailable: usable,
+      localServerRunning: usable,
       canLaunchLocalServer: canLaunch,
       serverSource: this.serverSource,
-      lastServerError: this.lastServerError,
+      lastServerError: this.lastServerError ?? incompatibleError,
       serverLogPath: daemonLogPath(dataDir),
       launchLogPath: desktopLaunchLogPath(dataDir),
+      corsAllowsElectron: probe.corsAllowsElectron ?? null,
+      serverVersion: probe.serverVersion,
+      serverPid: probe.serverPid ?? this.daemonPid,
+      spawnMode: this.lastSpawnMode,
+      activePort: port,
       installDirWritable: isInstallDirWritable(bundlePath),
       installBundlePath: bundlePath,
     };

@@ -496,6 +496,7 @@ interface StudioContextValue {
   desktopServerStatusNotice: string | null;
   desktopServerError: string | null;
   desktopServerLogPath: string | null;
+  desktopLaunchLogPath: string | null;
   localServerRecoveredSeq: number;
   retryDesktopLocalServer: () => Promise<boolean>;
   connectionChannel: ConnectionChannel;
@@ -795,6 +796,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const serverRestartClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
   const [desktopServerLogPath, setDesktopServerLogPath] = useState<string | null>(null);
+  const [desktopLaunchLogPath, setDesktopLaunchLogPath] = useState<string | null>(null);
+  const desktopServerErrorRef = useRef<string | null>(null);
+  const desktopServerLogPathRef = useRef<string | null>(null);
   const [localServerRecoveredSeq, setLocalServerRecoveredSeq] = useState(0);
   const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
     () => getActiveConnectionChannel(),
@@ -3423,39 +3427,101 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [executeRefreshAllOnce],
   );
 
-  const maybeWakeDesktopLocalServer = useCallback(
-    async (force: boolean): Promise<boolean> => {
+  const wakeDesktopLocalServerDetailed = useCallback(
+    async (
+      force: boolean,
+    ): Promise<{
+      ok: boolean;
+      error: string | null;
+      serverLogPath: string | null;
+      launchLogPath: string | null;
+      serverUrl: string | null;
+    }> => {
       if (
         !isDesktopRuntime() ||
         Boolean(getRelayAccessToken()) ||
         !isLocalLoopbackServerUrl()
       ) {
-        return false;
+        return {
+          ok: false,
+          error: null,
+          serverLogPath: desktopServerLogPathRef.current,
+          launchLogPath: null,
+          serverUrl: null,
+        };
       }
       const now = Date.now();
       if (!force && now - lastDesktopServerWakeAtRef.current < 15_000) {
-        return false;
+        return {
+          ok: false,
+          error: desktopServerErrorRef.current,
+          serverLogPath: desktopServerLogPathRef.current,
+          launchLogPath: null,
+          serverUrl: null,
+        };
       }
       lastDesktopServerWakeAtRef.current = now;
       const res = await ensureDesktopLocalServer().catch((err) => ({
         localServerAvailable: false,
         localServerRunning: false,
         error: err instanceof Error ? err.message : String(err),
+        serverLogPath: null,
+        launchLogPath: null,
+        corsAllowsElectron: null,
+        serverVersion: null,
+        serverUrl: undefined,
       }));
-      const ok = Boolean(res?.localServerRunning ?? res?.localServerAvailable);
-      if (res && "serverLogPath" in res && res.serverLogPath) {
-        setDesktopServerLogPath(res.serverLogPath);
+      const serverLogPath = res && "serverLogPath" in res ? (res.serverLogPath ?? null) : null;
+      const launchLogPath = res && "launchLogPath" in res ? (res.launchLogPath ?? null) : null;
+      if (serverLogPath) {
+        desktopServerLogPathRef.current = serverLogPath;
+        setDesktopServerLogPath(serverLogPath);
       }
+      if (launchLogPath) {
+        setDesktopLaunchLogPath(launchLogPath);
+      }
+      const corsBlocked =
+        Boolean(res && "corsAllowsElectron" in res && res.corsAllowsElectron === false);
+      const explicitErr = res?.error ?? null;
+      const ok =
+        Boolean(res?.localServerRunning ?? res?.localServerAvailable) &&
+        !explicitErr &&
+        !corsBlocked;
       if (ok) {
+        desktopServerErrorRef.current = null;
         setDesktopServerError(null);
-      } else if (res?.error) {
-        setDesktopServerError(res.error);
-      } else {
-        setDesktopServerError("本地控制面服务未能启动，请点击重试或查看日志");
+        return {
+          ok: true,
+          error: null,
+          serverLogPath: serverLogPath ?? desktopServerLogPathRef.current,
+          launchLogPath,
+          serverUrl: res?.serverUrl ?? null,
+        };
       }
-      return ok;
+      const errText =
+        explicitErr ||
+        (corsBlocked
+          ? `检测到旧版不兼容服务端（v${(res && "serverVersion" in res && res.serverVersion) || "unknown"}），未允许桌面端跨域访问，请点击重试或结束旧 node.exe 进程后重试`
+          : "本地控制面服务未能启动，请点击重试或查看日志");
+      desktopServerErrorRef.current = errText;
+      setDesktopServerError(errText);
+      return {
+        ok: false,
+        error: errText,
+        serverLogPath: serverLogPath ?? desktopServerLogPathRef.current,
+        launchLogPath,
+        serverUrl: res?.serverUrl ?? null,
+      };
     },
     [],
+  );
+
+  const maybeWakeDesktopLocalServer = useCallback(
+    async (force: boolean): Promise<boolean> => {
+      const result = await wakeDesktopLocalServerDetailed(force);
+      return result.ok;
+    },
+    [wakeDesktopLocalServerDetailed],
   );
 
   const retryDesktopLocalServer = useCallback(async (): Promise<boolean> => {
@@ -4367,6 +4433,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     return subscribeDesktopServerRecovered(() => {
+      desktopServerErrorRef.current = null;
       setDesktopServerError(null);
       setDesktopServerStatusNotice(null);
       setLocalServerRecoveredSeq((n) => n + 1);
@@ -4485,9 +4552,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const bootstrap = async () => {
       const runtimeInfo = await bootstrapDesktopRuntime();
       if (active && runtimeInfo?.serverLogPath) {
+        desktopServerLogPathRef.current = runtimeInfo.serverLogPath;
         setDesktopServerLogPath(runtimeInfo.serverLogPath);
       }
+      if (active && runtimeInfo?.launchLogPath) {
+        setDesktopLaunchLogPath(runtimeInfo.launchLogPath);
+      }
       if (active && runtimeInfo?.lastServerError) {
+        desktopServerErrorRef.current = runtimeInfo.lastServerError;
         setDesktopServerError(runtimeInfo.lastServerError);
       }
       let attemptedDesktopWake = false;
@@ -4686,16 +4758,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl()
         ) {
-          const woke = await maybeWakeDesktopLocalServer(true);
-          if (woke) {
+          const wake = await wakeDesktopLocalServerDetailed(true);
+          if (wake.ok) {
             res = await api.login(password, username);
           } else {
-            throw err;
+            const enriched = err instanceof Error ? err : new Error(String(err));
+            Object.assign(enriched, {
+              desktopServerError: wake.error ?? desktopServerErrorRef.current,
+              desktopServerLogPath: wake.serverLogPath ?? desktopServerLogPathRef.current,
+            });
+            throw enriched;
           }
         } else {
           throw err;
         }
       }
+      desktopServerErrorRef.current = null;
       setDesktopServerError(null);
       setAuthNotice(null);
       userRef.current = res.user;
@@ -4707,7 +4785,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await refreshAll(res.user);
       await refreshLanDiscoveryStatus().catch(() => undefined);
     },
-    [maybeWakeDesktopLocalServer, refreshAll, refreshLanDiscoveryStatus, setAuthStatus],
+    [refreshAll, refreshLanDiscoveryStatus, setAuthStatus, wakeDesktopLocalServerDetailed],
   );
 
   const loginWithSessionToken = useCallback(
@@ -5977,6 +6055,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       desktopServerStatusNotice,
       desktopServerError,
       desktopServerLogPath,
+      desktopLaunchLogPath,
       localServerRecoveredSeq,
       retryDesktopLocalServer,
       connectionChannel,
@@ -6213,6 +6292,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       desktopServerStatusNotice,
       desktopServerError,
       desktopServerLogPath,
+      desktopLaunchLogPath,
       localServerRecoveredSeq,
       retryDesktopLocalServer,
       connectionChannel,

@@ -133,6 +133,9 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
       expect(sec).toContain("$$_.Name");
       expect(sec).toContain("node.exe");
       expect(sec).toContain("$INSTDIR");
+      expect(sec).toContain("server-runtime");
+      expect(sec).toContain("server.lock");
+      expect(sec).toContain("gamestudio-server.pid");
     }
   });
 });

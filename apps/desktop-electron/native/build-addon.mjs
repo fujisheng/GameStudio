@@ -174,7 +174,7 @@ async function buildWindows(opts) {
         "/nologo",
         "/std:c++17",
         "/O2",
-        "/MD",
+        "/MT",
         "/LD",
         "/EHsc",
         "/DUNICODE",

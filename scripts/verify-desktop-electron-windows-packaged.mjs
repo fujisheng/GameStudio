@@ -1,0 +1,944 @@
+#!/usr/bin/env node
+/**
+ * End-to-end Windows packaged-app verification harness (runs on win32 CI / Windows hosts).
+ *
+ * Covers the real user install + launch + upgrade path:
+ * - Phase A: Silent NSIS install into a Unicode + space path (`/S /NORUN /D=...`), verifying
+ *            every required payload under `resources/app`, `resources/web-dist`, and
+ *            `resources/server-runtime`.
+ * - Phase B: Launch installed `GameStudio.exe` with isolated Unicode `STUDIO_DATA_DIR`,
+ *            verify `/healthz` CORS + Private-Network headers, CDP `get_desktop_diagnostics`
+ *            (`spawnMode=win32_native_create_no_window`, `isPackaged=true`), LoginView renders
+ *            with no connection error, real UI form login mounts AppShell with 0 console/page
+ *            errors, no `opencode` process is spawned, and detached `node.exe` survives parent exit.
+ * - Phase C: Legacy server upgrade:
+ *            (C1) Replace an incompatible legacy `0.4.20` server lacking Electron CORS headers;
+ *            (C2) Re-run silent NSIS upgrade and confirm both `$INSTDIR\...\node.exe` and
+ *                 `server-runtime\apps\server\dist\index.js` processes are killed.
+ * - Phase D: Port-3900 occupation fallback via compiled installed `ServerManager`.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function parseCliArgs(argv) {
+  const opts = {
+    installer: null,
+    workDir: null,
+    timeoutMs: 35_000,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--installer" && argv[i + 1]) {
+      opts.installer = path.resolve(argv[++i]);
+    } else if (arg === "--work-dir" && argv[i + 1]) {
+      opts.workDir = path.resolve(argv[++i]);
+    } else if (arg === "--timeout-ms" && argv[i + 1]) {
+      opts.timeoutMs = Number(argv[++i]) || 35_000;
+    }
+  }
+  return opts;
+}
+
+function getTempBase() {
+  return process.env.RUNNER_TEMP?.trim() || process.env.TMPDIR?.trim() || os.tmpdir();
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close(() => reject(new Error("Failed to allocate free TCP port")));
+        return;
+      }
+      const { port } = addr;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+function isPortFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, "127.0.0.1", () => {
+      srv.close(() => resolve(true));
+    });
+  });
+}
+
+function readTail(filePath, maxLines = 50) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const lines = raw.split(/\r?\n/);
+    return lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
+  } catch {
+    return "(missing or unreadable)";
+  }
+}
+
+function isPidAlive(pid) {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killPidForce(pid) {
+  if (!pid || pid <= 0) return;
+  try {
+    spawnSync("taskkill", ["/PID", String(pid), "/F", "/T"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 8000,
+    });
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function waitPidExit(pid, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return true;
+    await sleep(150);
+  }
+  return !isPidAlive(pid);
+}
+
+function listWin32Processes() {
+  const ps = [
+    "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |",
+    "Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine |",
+    "ConvertTo-Json -Compress -Depth 2",
+  ].join(" ");
+  const res = spawnSync(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+    { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 },
+  );
+  if (res.status !== 0 || !res.stdout?.trim()) return [];
+  try {
+    const parsed = JSON.parse(res.stdout.trim());
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+}
+
+function runSilentNsis(exePath, argsString, timeoutMs = 120_000) {
+  const ps = [
+    "$p = Start-Process -FilePath $env:GS_NSIS_EXE -ArgumentList $env:GS_NSIS_ARGS -Wait -PassThru -WindowStyle Hidden;",
+    "if ($null -eq $p) { exit 99 };",
+    "exit $p.ExitCode",
+  ].join(" ");
+  const res = spawnSync(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: timeoutMs,
+      env: {
+        ...process.env,
+        GS_NSIS_EXE: exePath,
+        GS_NSIS_ARGS: argsString,
+      },
+    },
+  );
+  return res;
+}
+
+async function fetchHealthz(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/healthz`, {
+    cache: "no-store",
+    headers: { Origin: "gamestudio://localhost" },
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return {
+    status: res.status,
+    allowOrigin: res.headers.get("access-control-allow-origin"),
+    allowPrivateNetwork: res.headers.get("access-control-allow-private-network"),
+    body: json,
+    text,
+  };
+}
+
+async function waitForHealthz(port, predicate, timeoutMs = 35_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    try {
+      const h = await fetchHealthz(port);
+      last = h;
+      if (predicate(h)) return h;
+    } catch (err) {
+      last = { error: err instanceof Error ? err.message : String(err) };
+    }
+    await sleep(250);
+  }
+  throw new Error(
+    `Timed out waiting for /healthz on 127.0.0.1:${port}; last=${JSON.stringify(last)}`,
+  );
+}
+
+async function waitForPortClosed(port, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/healthz`, { cache: "no-store" });
+    } catch {
+      return true;
+    }
+    await sleep(150);
+  }
+  return false;
+}
+
+async function connectCdp(cdpPort, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let target = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+      if (res.ok) {
+        const list = await res.json();
+        target =
+          list.find((t) => t.type === "page" && String(t.url).startsWith("gamestudio://")) ||
+          list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (target?.webSocketDebuggerUrl) break;
+      }
+    } catch {
+      // retry
+    }
+    await sleep(200);
+  }
+  if (!target?.webSocketDebuggerUrl) {
+    throw new Error(`No Electron CDP page target found on port ${cdpPort}`);
+  }
+
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("CDP WS open timeout")), 6000);
+    ws.addEventListener(
+      "open",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+    ws.addEventListener(
+      "error",
+      (err) => {
+        clearTimeout(timer);
+        reject(new Error(`CDP WS error: ${err?.message || "unknown"}`));
+      },
+      { once: true },
+    );
+  });
+
+  let nextId = 0;
+  const pending = new Map();
+  const consoleErrors = [];
+  const exceptions = [];
+
+  ws.addEventListener("message", (evt) => {
+    const msg = JSON.parse(String(evt.data));
+    if (typeof msg.id === "number" && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+      else p.resolve(msg.result ?? {});
+      return;
+    }
+    if (msg.method === "Runtime.exceptionThrown") {
+      exceptions.push(
+        msg.params?.exceptionDetails?.exception?.description ||
+          msg.params?.exceptionDetails?.text ||
+          "Uncaught exception",
+      );
+    } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+      const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
+      if (text.trim()) consoleErrors.push(text.trim());
+    }
+  });
+
+  const cdp = (method, params = {}, timeout = 15_000) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP timeout: ${method}`));
+      }, timeout);
+      pending.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  const evalJson = async (expression, awaitPromise = true) => {
+    const res = await cdp("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(
+        `Renderer eval error: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`,
+      );
+    }
+    return res.result?.value;
+  };
+
+  await cdp("Page.enable");
+  await cdp("Runtime.enable");
+  return { ws, cdp, evalJson, consoleErrors, exceptions };
+}
+
+function assertFileExists(filePath, label) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing packaged artifact (${label}): ${filePath}`);
+  }
+}
+
+function spawnTrackedExe(exePath, args, env, cwd) {
+  let stderr = "";
+  let stdout = "";
+  const proc = spawn(exePath, args, {
+    cwd,
+    env,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  proc.stdout?.on("data", (d) => {
+    stdout += d.toString();
+    if (stdout.length > 32_000) stdout = stdout.slice(-32_000);
+  });
+  proc.stderr?.on("data", (d) => {
+    stderr += d.toString();
+    if (stderr.length > 32_000) stderr = stderr.slice(-32_000);
+  });
+  return {
+    proc,
+    getStdout: () => stdout,
+    getStderr: () => stderr,
+  };
+}
+
+async function main() {
+  if (process.platform !== "win32") {
+    throw new Error(
+      `verify-desktop-electron-windows-packaged.mjs must run on win32 (got ${process.platform})`,
+    );
+  }
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (!opts.installer || !fs.existsSync(opts.installer)) {
+    throw new Error(`Missing --installer path or file does not exist: ${String(opts.installer)}`);
+  }
+
+  const baseTmp = getTempBase();
+  fs.mkdirSync(baseTmp, { recursive: true });
+  const workDir = opts.workDir
+    ? opts.workDir
+    : fs.mkdtempSync(path.join(baseTmp, "gs-win-pkg-e2e-"));
+  const ownedWorkDir = !opts.workDir;
+  const installDir = path.join(workDir, "测试 安装", "GameStudio");
+  const unicodeDataDir = path.join(workDir, "用户 数据", ".gamestudio");
+  const userDataDir = path.join(workDir, "用户 数据", "electron-user-data");
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.mkdirSync(unicodeDataDir, { recursive: true });
+  fs.mkdirSync(userDataDir, { recursive: true });
+
+  const trackedPids = new Set();
+  const cdpSessions = [];
+  const activeServers = [];
+  const report = {
+    ok: false,
+    installer: opts.installer,
+    installDir,
+    phases: {},
+  };
+
+  let lastDataDirForLogs = unicodeDataDir;
+  let lastElectronHandle = null;
+
+  try {
+    // Phase A: Silent NSIS clean install to Unicode + space directory
+    const installRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
+    if (installRes.status !== 0) {
+      throw new Error(
+        `NSIS silent install failed (status=${installRes.status}): stdout=${installRes.stdout} stderr=${installRes.stderr}`,
+      );
+    }
+
+    const requiredFiles = [
+      ["GameStudio.exe", "GameStudio.exe"],
+      ["Uninstall.exe", "Uninstall.exe"],
+      ["resources/app/package.json", "app package.json"],
+      ["resources/app/dist/main.js", "electron main.js"],
+      ["resources/app/dist/preload.cjs", "electron preload.cjs"],
+      ["resources/app/native/gs_unity_surface.node", "native addon"],
+      ["resources/web-dist/index.html", "web-dist index.html"],
+      ["resources/server-runtime/apps/server/dist/index.js", "server dist index.js"],
+      ["resources/server-runtime/bin/node.exe", "bundled node.exe"],
+      [
+        "resources/server-runtime/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+        "better_sqlite3.node",
+      ],
+      ["resources/server-runtime/packages/browser-cli/dist/cli.js", "browser-cli dist"],
+      [
+        "resources/server-runtime/apps/server/dist/native-plugins/unity-bridge/windows/GameStudioUnityBridge.dll",
+        "GameStudioUnityBridge.dll",
+      ],
+      ["resources/server-runtime/runtime-manifest.json", "runtime-manifest.json"],
+    ];
+    for (const [rel, label] of requiredFiles) {
+      assertFileExists(path.join(installDir, rel), label);
+    }
+    report.phases.phaseA_install = { ok: true, fileCountVerified: requiredFiles.length };
+
+    const exePath = path.join(installDir, "GameStudio.exe");
+    const bundledNode = path.join(installDir, "resources", "server-runtime", "bin", "node.exe");
+
+    // Phase B: Real installed GameStudio.exe launch + healthz/CORS/PNA + CDP diagnostics + UI login + opencode audit + detached survival
+    const portB = await getFreePort();
+    const cdpPortB = await getFreePort();
+    const adminPassword = "win-e2e-pass";
+    const envB = {
+      ...process.env,
+      STUDIO_DATA_DIR: unicodeDataDir,
+      GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDir,
+      GAMESTUDIO_PORT: String(portB),
+      STUDIO_ADMIN_PASSWORD: adminPassword,
+      STUDIO_DISCOVERY_ENABLED: "false",
+      GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+      GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+      GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+    };
+    const appB = spawnTrackedExe(
+      exePath,
+      [`--remote-debugging-port=${cdpPortB}`],
+      envB,
+      workDir,
+    );
+    lastElectronHandle = appB;
+    if (appB.proc.pid) trackedPids.add(appB.proc.pid);
+
+    const healthB = await waitForHealthz(
+      portB,
+      (h) => h.status === 200 && h.body?.status === "ok",
+      opts.timeoutMs,
+    );
+    if (healthB.allowOrigin !== "gamestudio://localhost") {
+      throw new Error(
+        `Phase B expected Access-Control-Allow-Origin: gamestudio://localhost, got ${String(healthB.allowOrigin)}`,
+      );
+    }
+    if (healthB.allowPrivateNetwork !== "true") {
+      throw new Error(
+        `Phase B expected Access-Control-Allow-Private-Network: true, got ${String(healthB.allowPrivateNetwork)}`,
+      );
+    }
+    const serverPidB = typeof healthB.body?.pid === "number" ? healthB.body.pid : null;
+    if (serverPidB) trackedPids.add(serverPidB);
+
+    const cdpB = await connectCdp(cdpPortB, 25_000);
+    cdpSessions.push(cdpB);
+
+    // Wait for bridge
+    let bridgeB = null;
+    const bridgeDeadline = Date.now() + 20_000;
+    while (Date.now() < bridgeDeadline) {
+      bridgeB = await cdpB
+        .evalJson(`({
+          href: location.href,
+          runtime: window.gsDesktop?.runtime ?? null,
+          platform: window.gsDesktop?.platform ?? null,
+        })`)
+        .catch(() => null);
+      if (bridgeB?.runtime === "electron" && bridgeB?.platform === "win32") break;
+      await sleep(200);
+    }
+    if (!bridgeB || bridgeB.runtime !== "electron" || bridgeB.platform !== "win32") {
+      throw new Error(`Phase B Electron bridge missing/invalid: ${JSON.stringify(bridgeB)}`);
+    }
+
+    const diagB = await cdpB.evalJson(
+      `window.gsDesktop.invoke("get_desktop_diagnostics")`,
+      true,
+    );
+    if (diagB?.isPackaged !== true) {
+      throw new Error(`Phase B expected isPackaged=true, got ${JSON.stringify(diagB)}`);
+    }
+    if (diagB?.nativeSpawnerAvailable !== true) {
+      throw new Error(
+        `Phase B expected nativeSpawnerAvailable=true, got ${JSON.stringify(diagB)}`,
+      );
+    }
+    if (diagB?.spawnMode !== "win32_native_create_no_window") {
+      throw new Error(
+        `Phase B expected spawnMode=win32_native_create_no_window, got ${String(diagB?.spawnMode)}`,
+      );
+    }
+    if (diagB?.localServerRunning !== true || diagB?.probe?.corsAllowsElectron !== true) {
+      throw new Error(`Phase B server/CORS unhealthy in diagnostics: ${JSON.stringify(diagB)}`);
+    }
+    if (diagB?.lastServerError !== null) {
+      throw new Error(`Phase B unexpected lastServerError: ${String(diagB?.lastServerError)}`);
+    }
+    if (diagB?.resolvedStudioSource !== "bundled") {
+      throw new Error(
+        `Phase B expected resolvedStudioSource=bundled, got ${String(diagB?.resolvedStudioSource)}`,
+      );
+    }
+
+    // Wait for LoginView without connection error
+    let loginState = null;
+    const loginDeadline = Date.now() + 20_000;
+    while (Date.now() < loginDeadline) {
+      loginState = await cdpB
+        .evalJson(`({
+          hasPassword: Boolean(document.querySelector('#login-password')),
+          hasSubmit: Boolean(document.querySelector('form button[type="submit"]')),
+          hasServerErrBox: Boolean(document.querySelector('[data-testid="desktop-local-server-error"]')),
+          text: (document.body?.innerText || "").slice(0, 1200),
+        })`)
+        .catch(() => null);
+      if (
+        loginState?.hasPassword &&
+        loginState?.hasSubmit &&
+        !loginState?.hasServerErrBox &&
+        !String(loginState.text).includes("暂时无法连接工作台服务端")
+      ) {
+        break;
+      }
+      await sleep(200);
+    }
+    if (!loginState?.hasPassword || !loginState?.hasSubmit) {
+      throw new Error(`Phase B LoginView did not mount: ${JSON.stringify(loginState)}`);
+    }
+    if (
+      loginState.hasServerErrBox ||
+      String(loginState.text).includes("暂时无法连接工作台服务端")
+    ) {
+      throw new Error(`Phase B LoginView showed server error: ${JSON.stringify(loginState)}`);
+    }
+
+    // Perform real UI login form submit
+    await cdpB.evalJson(`(() => {
+      const input = document.querySelector('#login-password');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, ${JSON.stringify(adminPassword)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      const btn = document.querySelector('form button[type="submit"]');
+      btn.click();
+      return true;
+    })()`);
+
+    let shellMounted = false;
+    const shellDeadline = Date.now() + 20_000;
+    while (Date.now() < shellDeadline) {
+      const res = await cdpB
+        .evalJson(`({
+          hasTrigger: Boolean(document.querySelector('[data-testid="account-menu-trigger"]')),
+          alertText: document.querySelector('[role="alert"]')?.textContent || null,
+        })`)
+        .catch(() => null);
+      if (res?.hasTrigger) {
+        shellMounted = true;
+        break;
+      }
+      if (res?.alertText) {
+        throw new Error(`Phase B UI login alert shown: ${res.alertText}`);
+      }
+      await sleep(200);
+    }
+    if (!shellMounted) {
+      throw new Error("Phase B AppShell [data-testid=account-menu-trigger] did not mount after login");
+    }
+    if (cdpB.consoleErrors.length > 0 || cdpB.exceptions.length > 0) {
+      throw new Error(
+        `Phase B console/page errors: console=${JSON.stringify(cdpB.consoleErrors)} exceptions=${JSON.stringify(cdpB.exceptions)}`,
+      );
+    }
+
+    // Check no opencode process spawned during launch/login
+    await sleep(1500);
+    const procsB = listWin32Processes();
+    const opencodeProcs = procsB.filter((p) => {
+      const name = String(p?.Name || "").toLowerCase();
+      const cmd = String(p?.CommandLine || "").toLowerCase();
+      if (name === "powershell.exe" || name === "pwsh.exe" || name === "cmd.exe") return false;
+      return name.includes("opencode") || cmd.includes("opencode");
+    });
+    if (opencodeProcs.length > 0) {
+      throw new Error(
+        `Phase B unexpected opencode processes running: ${JSON.stringify(opencodeProcs)}`,
+      );
+    }
+
+    const launchLogB = path.join(unicodeDataDir, "desktop-launch.log");
+    const serverLogB = path.join(unicodeDataDir, "server-daemon.log");
+    if (!fs.existsSync(launchLogB) || fs.statSync(launchLogB).size === 0) {
+      throw new Error(`Phase B missing/empty desktop-launch.log: ${launchLogB}`);
+    }
+    if (!fs.existsSync(serverLogB) || fs.statSync(serverLogB).size === 0) {
+      throw new Error(`Phase B missing/empty server-daemon.log: ${serverLogB}`);
+    }
+    const launchLogTextB = fs.readFileSync(launchLogB, "utf8");
+    if (!launchLogTextB.includes("spawnMode=win32_native_create_no_window")) {
+      throw new Error(`Phase B desktop-launch.log missing spawnMode=win32_native_create_no_window`);
+    }
+
+    // Close CDP + kill GameStudio.exe and confirm detached node.exe survives
+    cdpB.ws.close();
+    if (appB.proc.pid) {
+      killPidForce(appB.proc.pid);
+      await waitPidExit(appB.proc.pid, 6000);
+    }
+    await sleep(800);
+    const healthAfterExit = await fetchHealthz(portB);
+    if (healthAfterExit.status !== 200 || healthAfterExit.body?.status !== "ok") {
+      throw new Error(
+        `Phase B detached server did not survive GameStudio.exe exit: ${JSON.stringify(healthAfterExit)}`,
+      );
+    }
+    if (serverPidB) {
+      killPidForce(serverPidB);
+      await waitPidExit(serverPidB, 5000);
+    }
+    await waitForPortClosed(portB, 5000);
+
+    report.phases.phaseB_launchAndLogin = {
+      ok: true,
+      port: portB,
+      serverVersion: healthB.body?.serverVersion ?? null,
+      spawnMode: diagB.spawnMode,
+      corsAllowOrigin: healthB.allowOrigin,
+      corsAllowPrivateNetwork: healthB.allowPrivateNetwork,
+      opencodeCount: opencodeProcs.length,
+      survivedParentExit: true,
+    };
+
+    // Phase C1: Replace stale incompatible legacy 0.4.20 server (no CORS header, no pid)
+    const legacyDir = path.join(workDir, "legacy-tauri");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyNode = path.join(legacyDir, "node.exe");
+    fs.copyFileSync(bundledNode, legacyNode);
+    const portC1 = await getFreePort();
+    const cdpPortC1 = await getFreePort();
+    const dataDirC1 = path.join(workDir, "data-c1");
+    const userDataDirC1 = path.join(workDir, "ud-c1");
+    fs.mkdirSync(dataDirC1, { recursive: true });
+    fs.mkdirSync(userDataDirC1, { recursive: true });
+    lastDataDirForLogs = dataDirC1;
+
+    const legacyScript = path.join(legacyDir, "legacy-server.js");
+    fs.writeFileSync(
+      legacyScript,
+      [
+        'const http = require("node:http");',
+        "const srv = http.createServer((req, res) => {",
+        '  res.writeHead(200, { "Content-Type": "application/json" });',
+        '  res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.20" }));',
+        "});",
+        `srv.listen(${portC1}, "127.0.0.1");`,
+      ].join("\n"),
+      "utf8",
+    );
+    const legacyProc = spawn(legacyNode, [legacyScript], {
+      cwd: legacyDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    if (legacyProc.pid) trackedPids.add(legacyProc.pid);
+    await waitForHealthz(
+      portC1,
+      (h) => h.status === 200 && h.body?.serverVersion === "0.4.20" && !h.allowOrigin,
+      10_000,
+    );
+
+    const appC1 = spawnTrackedExe(
+      exePath,
+      [`--remote-debugging-port=${cdpPortC1}`],
+      {
+        ...process.env,
+        STUDIO_DATA_DIR: dataDirC1,
+        GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDirC1,
+        GAMESTUDIO_PORT: String(portC1),
+        STUDIO_ADMIN_PASSWORD: adminPassword,
+        STUDIO_DISCOVERY_ENABLED: "false",
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+      },
+      workDir,
+    );
+    lastElectronHandle = appC1;
+    if (appC1.proc.pid) trackedPids.add(appC1.proc.pid);
+
+    const upgradedHealth = await waitForHealthz(
+      portC1,
+      (h) =>
+        h.status === 200 &&
+        h.body?.status === "ok" &&
+        h.body?.serverVersion !== "0.4.20" &&
+        h.allowOrigin === "gamestudio://localhost",
+      opts.timeoutMs + 15_000,
+    );
+    if (typeof upgradedHealth.body?.pid === "number") {
+      trackedPids.add(upgradedHealth.body.pid);
+    }
+    const cdpC1 = await connectCdp(cdpPortC1, 20_000);
+    cdpSessions.push(cdpC1);
+    const diagC1 = await cdpC1.evalJson(
+      `window.gsDesktop.invoke("get_desktop_diagnostics")`,
+      true,
+    );
+    if (
+      diagC1?.localServerRunning !== true ||
+      diagC1?.probe?.corsAllowsElectron !== true ||
+      diagC1?.lastServerError !== null
+    ) {
+      throw new Error(`Phase C1 diagnostics failed after upgrade: ${JSON.stringify(diagC1)}`);
+    }
+    cdpC1.ws.close();
+    if (appC1.proc.pid) {
+      killPidForce(appC1.proc.pid);
+      await waitPidExit(appC1.proc.pid, 5000);
+    }
+    if (legacyProc.pid) {
+      killPidForce(legacyProc.pid);
+      await waitPidExit(legacyProc.pid, 3000);
+    }
+    if (typeof upgradedHealth.body?.pid === "number") {
+      killPidForce(upgradedHealth.body.pid);
+      await waitPidExit(upgradedHealth.body.pid, 5000);
+    }
+    report.phases.phaseC1_legacyReplace = {
+      ok: true,
+      port: portC1,
+      replacedVersion: "0.4.20",
+      newVersion: upgradedHealth.body?.serverVersion ?? null,
+    };
+
+    // Phase C2: NSIS silent upgrade kills $INSTDIR node.exe AND server-runtime index.js node.exe
+    const dummyKeepalive = path.join(workDir, "dummy-keepalive.js");
+    fs.writeFileSync(dummyKeepalive, "setInterval(() => {}, 1000);\n", "utf8");
+    const fakeServerIndex = path.join(
+      workDir,
+      "fake-tauri",
+      "server-runtime",
+      "apps",
+      "server",
+      "dist",
+      "index.js",
+    );
+    fs.mkdirSync(path.dirname(fakeServerIndex), { recursive: true });
+    fs.writeFileSync(fakeServerIndex, "setInterval(() => {}, 1000);\n", "utf8");
+
+    const instNodeProc = spawn(bundledNode, [dummyKeepalive], {
+      cwd: workDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    const fakeRuntimeProc = spawn(legacyNode, [fakeServerIndex], {
+      cwd: legacyDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    if (instNodeProc.pid) trackedPids.add(instNodeProc.pid);
+    if (fakeRuntimeProc.pid) trackedPids.add(fakeRuntimeProc.pid);
+    await sleep(600);
+    if (!isPidAlive(instNodeProc.pid) || !isPidAlive(fakeRuntimeProc.pid)) {
+      throw new Error("Phase C2 dummy node processes failed to stay alive before upgrade");
+    }
+
+    const upgradeRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
+    if (upgradeRes.status !== 0) {
+      throw new Error(
+        `Phase C2 NSIS silent upgrade failed (status=${upgradeRes.status}): stdout=${upgradeRes.stdout} stderr=${upgradeRes.stderr}`,
+      );
+    }
+    const instKilled = await waitPidExit(instNodeProc.pid, 5000);
+    const runtimeKilled = await waitPidExit(fakeRuntimeProc.pid, 5000);
+    if (!instKilled || !runtimeKilled) {
+      throw new Error(
+        `Phase C2 NSIS upgrade failed to kill stale processes: instNodeKilled=${instKilled} fakeRuntimeKilled=${runtimeKilled}`,
+      );
+    }
+    report.phases.phaseC2_nsisUpgradeKillsStale = {
+      ok: true,
+      instNodeKilled: instKilled,
+      fakeRuntimeKilled: runtimeKilled,
+    };
+
+    // Phase D: Port-3900 occupied by non-GameStudio service -> ServerManager falls back
+    if (await isPortFree(3900)) {
+      const dummy3900 = http.createServer((req, res) => {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("other-service");
+      });
+      activeServers.push(dummy3900);
+      await new Promise((resolve, reject) => {
+        dummy3900.once("error", reject);
+        dummy3900.listen(3900, "127.0.0.1", resolve);
+      });
+
+      const dataDirD = path.join(workDir, "data-d");
+      fs.mkdirSync(dataDirD, { recursive: true });
+      lastDataDirForLogs = dataDirD;
+
+      const smUrl = pathToFileURL(
+        path.join(installDir, "resources", "app", "dist", "server-manager.js"),
+      ).href;
+      const { ServerManager } = await import(smUrl);
+      const envD = { ...process.env };
+      delete envD.GAMESTUDIO_PORT;
+      delete envD.STUDIO_PORT;
+      envD.STUDIO_DATA_DIR = dataDirD;
+      envD.STUDIO_ADMIN_PASSWORD = adminPassword;
+      envD.STUDIO_DISCOVERY_ENABLED = "false";
+      envD.GAMESTUDIO_DISABLE_LAUNCH_AGENT = "1";
+      envD.GAMESTUDIO_DISABLE_LEGACY_ROOT = "1";
+
+      const mgrD = new ServerManager({
+        appVersion: "0.5.1",
+        resourceDir: null,
+        execPath: exePath,
+        cwd: workDir,
+        startupTimeoutMs: opts.timeoutMs,
+        env: envD,
+      });
+      const resD = await mgrD.ensureLocalServer();
+      const fallbackPort = resD.runtimeInfo?.activePort ?? mgrD.getPort();
+      const daemonPidD = mgrD.getDaemonPid();
+      if (daemonPidD) trackedPids.add(daemonPidD);
+      try {
+        if (!resD.runtimeInfo?.localServerRunning) {
+          throw new Error(
+            `Phase D fallback server failed to start: ${JSON.stringify(resD.runtimeInfo)}`,
+          );
+        }
+        if (!(fallbackPort > 3900 && fallbackPort <= 3920)) {
+          throw new Error(
+            `Phase D expected fallback port in 3901..3920, got ${String(fallbackPort)}`,
+          );
+        }
+        report.phases.phaseD_portFallback = {
+          ok: true,
+          occupiedPort: 3900,
+          fallbackPort,
+        };
+      } finally {
+        await mgrD.stopDaemonServerGracefully().catch(() => undefined);
+        if (daemonPidD) killPidForce(daemonPidD);
+        await new Promise((resolve) => dummy3900.close(() => resolve()));
+      }
+    } else {
+      report.phases.phaseD_portFallback = {
+        ok: true,
+        skippedReason: "port 3900 was already occupied on runner before Phase D",
+      };
+    }
+
+    report.ok = true;
+    console.log(JSON.stringify(report, null, 2));
+  } catch (err) {
+    const launchLogPath = path.join(lastDataDirForLogs, "desktop-launch.log");
+    const serverLogPath = path.join(lastDataDirForLogs, "server-daemon.log");
+    console.error("[verify-desktop-electron-windows-packaged] FAILED:", err);
+    console.error("--- partial report ---\n", JSON.stringify(report, null, 2));
+    console.error("--- desktop-launch.log tail ---\n", readTail(launchLogPath, 60));
+    console.error("--- server-daemon.log tail ---\n", readTail(serverLogPath, 60));
+    if (lastElectronHandle) {
+      console.error("--- electron stdout ---\n", lastElectronHandle.getStdout());
+      console.error("--- electron stderr ---\n", lastElectronHandle.getStderr());
+    }
+    const procs = listWin32Processes().filter((p) => {
+      const n = String(p?.Name || "").toLowerCase();
+      return n.includes("gamestudio") || n === "node.exe" || n.includes("opencode");
+    });
+    console.error("--- relevant Win32 processes ---\n", JSON.stringify(procs, null, 2));
+    process.exitCode = 1;
+  } finally {
+    for (const s of cdpSessions) {
+      try {
+        s.ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    for (const srv of activeServers) {
+      try {
+        srv.close();
+      } catch {
+        // ignore
+      }
+    }
+    for (const pid of trackedPids) {
+      if (isPidAlive(pid)) killPidForce(pid);
+    }
+    const uninstaller = path.join(installDir, "Uninstall.exe");
+    if (fs.existsSync(uninstaller)) {
+      try {
+        runSilentNsis(uninstaller, "/S", 30_000);
+        await sleep(1000);
+      } catch {
+        // ignore
+      }
+    }
+    if (ownedWorkDir) {
+      try {
+        fs.rmSync(workDir, {
+          recursive: true,
+          force: true,
+          maxRetries: 8,
+          retryDelay: 200,
+        });
+      } catch {
+        // ignore cleanup warnings
+      }
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error("[verify-desktop-electron-windows-packaged] fatal:", err);
+  process.exit(1);
+});

@@ -465,8 +465,52 @@ export interface DesktopRuntimeInfo {
   lastServerError?: string | null;
   serverLogPath?: string | null;
   launchLogPath?: string | null;
+  corsAllowsElectron?: boolean | null;
+  serverVersion?: string | null;
+  serverPid?: number | null;
+  spawnMode?: string | null;
+  activePort?: number;
   installDirWritable?: boolean;
   installBundlePath?: string | null;
+}
+
+export interface DesktopDiagnosticsInfo {
+  appVersion: string;
+  platform: string;
+  arch: string;
+  electronVersion: string;
+  chromeVersion: string;
+  nodeVersion: string;
+  isPackaged: boolean;
+  execPath: string;
+  resourceDir: string | null;
+  resolvedStudioRoot: string | null;
+  resolvedStudioSource: string | null;
+  nodeBin: string | null;
+  webDistDir: string | null;
+  dataDir: string;
+  serverUrl: string;
+  activePort: number;
+  managedServer: boolean;
+  localServerRunning: boolean;
+  canLaunchLocalServer: boolean;
+  serverSource: string | null;
+  spawnMode: string | null;
+  nativeSpawnerAvailable: boolean | null;
+  nativeSpawnerError: string | null;
+  proxyForLocalServer: string | null;
+  probe: {
+    probe: "down" | "healthy" | "port_occupied_by_other";
+    serverVersion: string | null;
+    serverPid: number | null;
+    corsAllowsElectron: boolean | null;
+    error: string | null;
+  };
+  lastServerError: string | null;
+  serverLogPath: string;
+  launchLogPath: string;
+  launchLogTail: string;
+  serverLogTail: string;
 }
 
 let desktopLocalServerPort = "3900";
@@ -564,8 +608,9 @@ export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | nu
       } else if (
         existing &&
         info?.serverUrl &&
-        info.serverUrl !== DEFAULT_TAURI_SERVER_URL &&
-        isLocalLoopbackServerUrl(existing)
+        (isManagedLoopbackFallbackUrl(existing) ||
+          (info.serverUrl !== DEFAULT_TAURI_SERVER_URL &&
+            isLocalLoopbackServerUrl(existing)))
       ) {
         setServerBaseUrl(info.serverUrl);
       }
@@ -574,6 +619,28 @@ export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | nu
     }
   }
   return info ?? null;
+}
+
+function isManagedLoopbackFallbackUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host !== "127.0.0.1" &&
+      host !== "localhost" &&
+      host !== "::1" &&
+      host !== "[::1]"
+    ) {
+      return false;
+    }
+    const portNum = Number.parseInt(
+      parsed.port || (parsed.protocol === "https:" ? "443" : "80"),
+      10,
+    );
+    return Number.isInteger(portNum) && portNum >= 3900 && portNum <= 3920;
+  } catch {
+    return false;
+  }
 }
 
 export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
@@ -729,6 +796,8 @@ export async function ensureDesktopLocalServer(): Promise<{
   error?: string | null;
   serverLogPath?: string | null;
   launchLogPath?: string | null;
+  corsAllowsElectron?: boolean | null;
+  serverVersion?: string | null;
   canLaunchLocalServer?: boolean;
   serverSource?: string | null;
 } | null> {
@@ -753,10 +822,14 @@ export async function ensureDesktopLocalServer(): Promise<{
   if (!res) {
     return null;
   }
-  if (typeof res.serverUrl === "string") {
+  if (typeof res.serverUrl === "string" && res.serverUrl.trim()) {
     const port = extractPortFromUrl(res.serverUrl);
-    if (port) {
+    if (port && isLocalLoopbackServerUrl()) {
       desktopLocalServerPort = port;
+      const current = getServerBaseUrl();
+      if (!current || current !== normalizeServerUrl(res.serverUrl)) {
+        setServerBaseUrl(res.serverUrl);
+      }
     }
   }
   const running =
@@ -770,11 +843,70 @@ export async function ensureDesktopLocalServer(): Promise<{
     error: res.lastServerError ?? null,
     serverLogPath: res.serverLogPath ?? null,
     launchLogPath: res.launchLogPath ?? null,
+    corsAllowsElectron: res.corsAllowsElectron ?? null,
+    serverVersion: res.serverVersion ?? null,
     ...(typeof res.canLaunchLocalServer === "boolean"
       ? { canLaunchLocalServer: res.canLaunchLocalServer }
       : {}),
     serverSource: res.serverSource ?? null,
   };
+}
+
+export async function getDesktopDiagnostics(): Promise<DesktopDiagnosticsInfo | null> {
+  if (!isDesktopRuntime()) {
+    return null;
+  }
+  return invokeDesktopCommand<DesktopDiagnosticsInfo>("get_desktop_diagnostics");
+}
+
+export async function openDesktopLogDirectory(): Promise<{
+  ok: boolean;
+  path?: string;
+  error?: string | null;
+}> {
+  if (!isDesktopRuntime()) {
+    return { ok: false, error: "当前不是桌面应用运行时" };
+  }
+  const res = await invokeDesktopCommandResult<{
+    ok: boolean;
+    path: string;
+    error?: string | null;
+  }>("open_log_directory");
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  return res.data;
+}
+
+export function formatDesktopDiagnosticsReport(
+  diag: DesktopDiagnosticsInfo,
+  extra?: { clientError?: string | null; targetServerUrl?: string | null },
+): string {
+  const lines = [
+    `GameStudio Desktop Diagnostics (v${diag.appVersion})`,
+    `Platform: ${diag.platform}/${diag.arch} | Packaged: ${diag.isPackaged}`,
+    `Versions: Electron=${diag.electronVersion || "n/a"}, Chrome=${diag.chromeVersion || "n/a"}, Node=${diag.nodeVersion || "n/a"}`,
+    `Target URL: ${extra?.targetServerUrl || diag.serverUrl} | Active Port: ${diag.activePort} | Managed: ${diag.managedServer}`,
+    `Exec: ${diag.execPath}`,
+    `ResourceDir: ${diag.resourceDir ?? "null"}`,
+    `StudioRoot: ${diag.resolvedStudioRoot ?? "null"} (source=${diag.resolvedStudioSource ?? "none"})`,
+    `NodeBin: ${diag.nodeBin ?? "null"}`,
+    `WebDist: ${diag.webDistDir ?? "null"}`,
+    `DataDir: ${diag.dataDir}`,
+    `SpawnMode: ${diag.spawnMode ?? "none"} | NativeSpawner: ${String(diag.nativeSpawnerAvailable)}${diag.nativeSpawnerError ? ` (${diag.nativeSpawnerError})` : ""}`,
+    `Proxy(127.0.0.1): ${diag.proxyForLocalServer ?? "unknown"}`,
+    `Probe: status=${diag.probe.probe}, serverVersion=${diag.probe.serverVersion ?? "null"}, pid=${diag.probe.serverPid ?? "null"}, corsAllowsElectron=${String(diag.probe.corsAllowsElectron)}${diag.probe.error ? `, error=${diag.probe.error}` : ""}`,
+    `LocalServerRunning: ${diag.localServerRunning} | ServerSource: ${diag.serverSource ?? "null"}`,
+    `LastServerError: ${diag.lastServerError ?? "none"}`,
+    ...(extra?.clientError ? [`ClientError: ${extra.clientError}`] : []),
+    `LaunchLog: ${diag.launchLogPath}`,
+    `ServerLog: ${diag.serverLogPath}`,
+    `--- desktop-launch.log tail ---`,
+    diag.launchLogTail || "(empty)",
+    `--- server-daemon.log tail ---`,
+    diag.serverLogTail || "(empty)",
+  ];
+  return lines.join("\n");
 }
 
 export interface DesktopUpdateProgressPayload {
@@ -983,10 +1115,22 @@ export function subscribeDesktopUpdateProgress(
 }
 
 export function subscribeDesktopServerRecovered(
-  onRecovered: () => void,
+  onRecovered: (payload?: { port?: number }) => void,
 ): () => void {
-  return subscribeDesktopEvent<unknown>("local-server-recovered", () => {
-    onRecovered();
+  return subscribeDesktopEvent<{ port?: number }>("local-server-recovered", (payload) => {
+    if (
+      payload &&
+      typeof payload.port === "number" &&
+      Number.isInteger(payload.port) &&
+      payload.port > 0 &&
+      payload.port <= 65535 &&
+      !getRelayAccessToken() &&
+      isLocalLoopbackServerUrl()
+    ) {
+      desktopLocalServerPort = String(payload.port);
+      setServerBaseUrl(`http://127.0.0.1:${payload.port}`);
+    }
+    onRecovered(payload);
   });
 }
 

@@ -31,6 +31,37 @@ function escapeNsis(value) {
   return String(value).replace(/\$/g, "$$").replace(/"/g, "$\\\"");
 }
 
+function buildWindowsCleanupStaleServersNsisLine(productName) {
+  const psCommand = [
+    '$$inst = (\\"$INSTDIR\\").TrimEnd([char]92);',
+    '$$pids = New-Object System.Collections.Generic.HashSet[int];',
+    'foreach ($$f in @(\\"$$env:USERPROFILE\\.gamestudio\\gamestudio-server.pid\\", \\"$$env:USERPROFILE\\.gamestudio\\server.lock\\")) {',
+    '  if (Test-Path -LiteralPath $$f) {',
+    '    try {',
+    '      $$raw = (Get-Content -LiteralPath $$f -Raw -ErrorAction SilentlyContinue).Trim();',
+    '      if ([System.Text.RegularExpressions.Regex]::IsMatch($$raw, \\"^\\d+$$\\")) { [void]$$pids.Add([int]$$raw) }',
+    '      elseif ($$raw) { $$j = $$raw | ConvertFrom-Json; if ($$j.pid) { [void]$$pids.Add([int]$$j.pid) } }',
+    '    } catch {}',
+    '  }',
+    '};',
+    'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
+    '  $$n = [string]$$_.Name;',
+    '  $$ep = [string]$$_.ExecutablePath;',
+    '  $$cl = [string]$$_.CommandLine;',
+    '  ($$n -ieq \\"node.exe\\") -and (',
+    '    ($$inst -and $$ep -and $$ep.StartsWith($$inst, [System.StringComparison]::OrdinalIgnoreCase)) -or',
+    '    ($$cl -match \\"server-runtime\\") -or',
+    '    (($$cl -match \\"apps[\\\\/]server[\\\\/]dist[\\\\/]index\\.js\\") -and ($$cl -match \\"gamestudio\\")) -or',
+    '    ($$pids.Contains([int]$$_.ProcessId))',
+    '  )',
+    '} | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }',
+  ].join(" ");
+  return [
+    `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'`,
+    `nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${psCommand}"'`,
+  ].join("\n  ");
+}
+
 export function generateWindowsNsisScript(opts) {
   const version = String(opts.version || "0.4.20");
   const archTag = opts.archTag || "x64";
@@ -45,6 +76,8 @@ export function generateWindowsNsisScript(opts) {
         `!define MUI_UNICON "${escapeNsis(iconPath)}"`,
       ].join("\n")
     : "";
+
+  const cleanupLines = buildWindowsCleanupStaleServersNsisLine(productName);
 
   return `!include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -72,9 +105,8 @@ ${iconLines}
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Section "Install"
-  ; Ensure any running GameStudio.exe and detached bundled node.exe exit before overwriting files during passive /S upgrades.
-  nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
-  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq \"node.exe\" -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith(\"$INSTDIR\", [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  ; Ensure any running GameStudio.exe, bundled node.exe, and legacy Tauri/server-runtime node.exe exit before overwriting files.
+  ${cleanupLines}
   Sleep 800
 
   SetOutPath "$INSTDIR"
@@ -110,8 +142,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
-  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.Name -eq \"node.exe\" -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith(\"$INSTDIR\", [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  ${cleanupLines}
   Sleep 500
   Delete "$DESKTOP\\${escapeNsis(productName)}.lnk"
   RMDir /r "$SMPROGRAMS\\${escapeNsis(productName)}"

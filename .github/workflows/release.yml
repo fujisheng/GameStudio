@@ -310,6 +310,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node apps/desktop-electron/scripts/package-win.mjs --server-runtime $runtimeDir --output $outDir --skip-build --sign
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Get-ChildItem -Path $outDir -Filter "GameStudio_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $installer) {
+            Write-Error "Built signed NSIS installer not found under $outDir"
+            exit 1
+          }
+          node scripts/verify-desktop-electron-windows-packaged.mjs --installer $installer.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -Recurse -Force (Join-Path $outDir "win-unpacked") -ErrorAction SilentlyContinue
           Remove-Item -Force (Join-Path $outDir "GameStudio.nsi") -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
