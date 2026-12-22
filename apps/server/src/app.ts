@@ -30,6 +30,7 @@ import { registerRelayRoutes } from "./http/routes/relay.routes.js";
 import { registerUpdateRoutes } from "./http/routes/updates.routes.js";
 import { registerProjectRoutes } from "./http/routes/projects.routes.js";
 import { registerPluginRoutes } from "./http/routes/plugins.routes.js";
+import { registerOnboardingRoutes } from "./http/routes/onboarding.routes.js";
 import { registerTaskRoutes } from "./http/routes/tasks.routes.js";
 import { registerUserRoutes } from "./http/routes/users.routes.js";
 import { registerWorkflowRoutes } from "./http/routes/workflows.routes.js";
@@ -80,6 +81,7 @@ import { StudioPluginHost } from "./plugins/host.js";
 import { registerLocalServerPlugins } from "./plugins/index.js";
 import { UpdateDistributionService } from "./services/update-distribution-service.js";
 import { SystemFontsService } from "./services/system-fonts-service.js";
+import { OnboardingService } from "./services/onboarding-service.js";
 import { WorkflowService } from "./services/workflow-service.js";
 
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
@@ -900,6 +902,7 @@ export async function buildServer(
       studioPluginService,
     );
     const systemFontsService = new SystemFontsService();
+    const onboardingService = new OnboardingService({ db, config });
     const pluginHost = new StudioPluginHost(config, studioPluginService);
     registerLocalServerPlugins(pluginHost, {
       config,
@@ -957,6 +960,7 @@ export async function buildServer(
       studioPluginService,
       unityPreviewService,
       systemFontsService,
+      onboardingService,
       pluginHost,
       serverStartedAt,
       serverRuntimeMode,
@@ -1085,6 +1089,7 @@ export async function buildServer(
     await registerLanDiscoveryRoutes(app, ctx);
     await registerUpdateRoutes(app, ctx);
     await registerPluginRoutes(app, ctx);
+    await registerOnboardingRoutes(app, ctx);
     registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);
