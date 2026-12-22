@@ -222,6 +222,29 @@ import { WorkerSlots } from "./worker-slots.js";
 import { WorkerStreamStore } from "./worker-stream-store.js";
 import { WorktreeManager } from "./worktree-manager.js";
 
+export function shouldEnableStartupWarmup(opts: {
+  explicit?: boolean;
+  hasCustomDriver?: boolean;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+} = {}): boolean {
+  if (opts.explicit !== undefined) {
+    return Boolean(opts.explicit);
+  }
+  if (opts.hasCustomDriver) {
+    return false;
+  }
+  const env = opts.env ?? process.env;
+  if (env.VITEST) {
+    return false;
+  }
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32") {
+    return env.STUDIO_ENABLE_STARTUP_WARMUP === "1";
+  }
+  return true;
+}
+
 export interface SchedulingResilienceOptions {
   connectivityProbe?: ConnectivityProbe;
   networkBackoffBaseMs?: number;
@@ -2266,8 +2289,9 @@ export class SchedulingOrchestrator {
     }
 
     await this.effects.start();
-    const shouldPrewarmOnStart =
-      this.deps.enableStartupWarmup ?? !process.env.VITEST;
+    const shouldPrewarmOnStart = shouldEnableStartupWarmup({
+      explicit: this.deps.enableStartupWarmup,
+    });
     if (!this.closed && shouldPrewarmOnStart && this.driver.prewarmCoordinator) {
       void this.prewarmGlobalCoordinatorInBackground();
     }

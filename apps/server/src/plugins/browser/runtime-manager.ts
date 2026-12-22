@@ -303,6 +303,9 @@ async function defaultExtractZip(
         "powershell",
         [
           "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
           "-Command",
           `Expand-Archive -LiteralPath '${safeZip}' -DestinationPath '${safeDest}' -Force`,
         ],

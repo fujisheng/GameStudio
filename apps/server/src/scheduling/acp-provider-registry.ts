@@ -689,6 +689,43 @@ export function getBuiltinProviderCandidatePaths(
     raw.push(
       joinWin(home, ".opencode", "bin", "opencode"),
       joinWin(home, ".local", "bin", "opencode"),
+      appData
+        ? joinWin(
+            appData,
+            "npm",
+            "node_modules",
+            "opencode-ai",
+            "node_modules",
+            "opencode-windows-x64",
+            "bin",
+            "opencode.exe",
+          )
+        : null,
+      appData
+        ? joinWin(
+            appData,
+            "npm",
+            "node_modules",
+            "opencode-ai",
+            "node_modules",
+            "opencode-windows-x64-baseline",
+            "bin",
+            "opencode.exe",
+          )
+        : null,
+      appData
+        ? joinWin(
+            appData,
+            "npm",
+            "node_modules",
+            "@opencode",
+            "cli",
+            "node_modules",
+            "opencode-windows-x64",
+            "bin",
+            "opencode.exe",
+          )
+        : null,
       appData ? joinWin(appData, "npm", "opencode") : null,
       pnpmHome ? joinWin(pnpmHome, "opencode") : null,
       localAppData ? joinWin(localAppData, "pnpm", "opencode") : null,
@@ -868,6 +905,120 @@ function getWindowsExtensions(env: NodeJS.ProcessEnv): string[] {
   return [...nativeOrder, ...batchOrder];
 }
 
+function readScoopShimInfo(
+  exePath: string,
+): { targetPath: string; hasArgs: boolean } | null {
+  const dir = path.dirname(exePath);
+  const stem = path.basename(exePath, path.extname(exePath));
+  const shimPath = path.join(dir, `${stem}.shim`);
+  if (!fs.existsSync(shimPath)) {
+    return null;
+  }
+  try {
+    const content = fs.readFileSync(shimPath, "utf8");
+    const pathMatch = /^\s*path\s*=\s*"?([^"\r\n]+)"?\s*$/im.exec(content);
+    if (!pathMatch?.[1]) {
+      return null;
+    }
+    const rawTarget = pathMatch[1].trim();
+    const targetPath =
+      path.isAbsolute(rawTarget) || /^[A-Za-z]:[\\/]/.test(rawTarget)
+        ? rawTarget
+        : path.resolve(dir, rawTarget);
+    const argsMatch = /^\s*args\s*=\s*(.+)$/im.exec(content);
+    const hasArgs = Boolean(argsMatch?.[1]?.trim().replace(/^""$/, ""));
+    return { targetPath, hasArgs };
+  } catch {
+    return null;
+  }
+}
+
+const NPM_OPENCODE_NATIVE_EXE_RELS = [
+  ["node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  [
+    "node_modules",
+    "opencode-ai",
+    "node_modules",
+    "opencode-windows-x64-baseline",
+    "bin",
+    "opencode.exe",
+  ],
+  ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["node_modules", "opencode-ai", "bin", "opencode.exe"],
+] as const;
+
+function inspectWindowsBatchShim(
+  batchPath: string,
+): { rejected: boolean; unwrappedExe: string | null } {
+  let content = "";
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(batchPath, "r");
+    const buf = Buffer.alloc(8192);
+    const read = fs.readSync(fd, buf, 0, buf.length, 0);
+    content = buf.subarray(0, read).toString("utf8");
+  } catch {
+    return { rejected: false, unwrappedExe: null };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+
+  // Reject batch wrappers that explicitly launch detached visible windows via `start`
+  if (
+    /^\s*(?:call\s+)?start\b/im.test(content) ||
+    /\bcmd(?:\.exe)?\s+[^\r\n]*\/c\s+start\b/i.test(content)
+  ) {
+    return { rejected: true, unwrappedExe: null };
+  }
+
+  const batchDir = path.dirname(batchPath);
+  const directExeRefs: string[] = [];
+  const dp0ExeRe = /(?:%~dp0|%dp0%)[\\/]*([^"'\r\n]+?\.exe)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = dp0ExeRe.exec(content)) !== null) {
+    if (m[1]) {
+      const rel = m[1].replace(/[\\/]+/g, path.sep);
+      directExeRefs.push(path.join(batchDir, rel));
+    }
+  }
+  for (const exeRef of directExeRefs) {
+    if (!fs.existsSync(exeRef)) continue;
+    const pe = inspectPeHeader(exeRef);
+    if (pe.isPe && pe.subsystem === PE_SUBSYSTEM_WINDOWS_GUI) {
+      return { rejected: true, unwrappedExe: null };
+    }
+    if (pe.isPe && pe.subsystem !== PE_SUBSYSTEM_WINDOWS_GUI) {
+      return { rejected: false, unwrappedExe: exeRef };
+    }
+  }
+
+  const stem = path.basename(batchPath, path.extname(batchPath)).toLowerCase();
+  if (stem === "opencode") {
+    for (const relSegs of NPM_OPENCODE_NATIVE_EXE_RELS) {
+      const candidate = path.join(batchDir, ...relSegs);
+      if (!fs.existsSync(candidate)) continue;
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile() || stat.size === 0) continue;
+        const pe = inspectPeHeader(candidate);
+        if (pe.isPe && pe.subsystem !== PE_SUBSYSTEM_WINDOWS_GUI) {
+          return { rejected: false, unwrappedExe: candidate };
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return { rejected: false, unwrappedExe: null };
+}
+
 function isExecutable(filePath: string, isWin = process.platform === "win32"): boolean {
   try {
     if (!isWin) {
@@ -875,16 +1026,27 @@ function isExecutable(filePath: string, isWin = process.platform === "win32"): b
       return fs.statSync(filePath).isFile();
     }
     fs.accessSync(filePath, fs.constants.F_OK);
-    if (!fs.statSync(filePath).isFile()) {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
       return false;
     }
     const ext = path.extname(filePath).toLowerCase();
     if (ext === ".exe") {
-      // Reject Windows GUI desktop executables (IMAGE_SUBSYSTEM_WINDOWS_GUI = 2) so probing
-      // `opencode acp` / `agy acp` never accidentally launches GUI app windows in a loop.
-      const pe = inspectPeHeader(filePath);
-      if (pe.isPe && pe.subsystem === PE_SUBSYSTEM_WINDOWS_GUI) {
+      // Reject 0-byte / non-MZ App Execution Aliases (WindowsApps) and GUI desktop executables
+      // (IMAGE_SUBSYSTEM_WINDOWS_GUI = 2) so probing never launches GUI windows.
+      if (stat.size === 0) {
         return false;
+      }
+      const pe = inspectPeHeader(filePath);
+      if (!pe.isPe || pe.subsystem === PE_SUBSYSTEM_WINDOWS_GUI) {
+        return false;
+      }
+      const shim = readScoopShimInfo(filePath);
+      if (shim && fs.existsSync(shim.targetPath)) {
+        const targetPe = inspectPeHeader(shim.targetPath);
+        if (targetPe.isPe && targetPe.subsystem === PE_SUBSYSTEM_WINDOWS_GUI) {
+          return false;
+        }
       }
       return true;
     }
@@ -902,6 +1064,34 @@ function isExecutable(filePath: string, isWin = process.platform === "win32"): b
   }
 }
 
+function unwrapWindowsRunnableCandidate(candidatePath: string): string | null {
+  const ext = path.extname(candidatePath).toLowerCase();
+  if (ext === ".cmd" || ext === ".bat") {
+    const inspected = inspectWindowsBatchShim(candidatePath);
+    if (inspected.rejected) {
+      return null;
+    }
+    return inspected.unwrappedExe ?? candidatePath;
+  }
+  if (ext === ".exe") {
+    const shim = readScoopShimInfo(candidatePath);
+    if (shim && !shim.hasArgs && fs.existsSync(shim.targetPath)) {
+      try {
+        const st = fs.statSync(shim.targetPath);
+        if (st.isFile() && st.size > 0) {
+          const targetPe = inspectPeHeader(shim.targetPath);
+          if (targetPe.isPe && targetPe.subsystem !== PE_SUBSYSTEM_WINDOWS_GUI) {
+            return shim.targetPath;
+          }
+        }
+      } catch {
+        // fall through to shim exe
+      }
+    }
+  }
+  return candidatePath;
+}
+
 function resolveCandidateWithWinExts(
   basePath: string,
   isWin: boolean,
@@ -912,7 +1102,9 @@ function resolveCandidateWithWinExts(
   }
   const ext = path.extname(basePath).toLowerCase();
   if (isWindowsRunnableExtension(ext)) {
-    return isExecutable(basePath, true) ? basePath : null;
+    return isExecutable(basePath, true)
+      ? unwrapWindowsRunnableCandidate(basePath)
+      : null;
   }
   if (ext !== "") {
     return null;
@@ -920,12 +1112,14 @@ function resolveCandidateWithWinExts(
   for (const winExt of winExts) {
     const lowerCandidate = `${basePath}${winExt}`;
     if (isExecutable(lowerCandidate, true)) {
-      return lowerCandidate;
+      const unwrapped = unwrapWindowsRunnableCandidate(lowerCandidate);
+      if (unwrapped) return unwrapped;
     }
     if (process.platform !== "win32") {
       const upperCandidate = `${basePath}${winExt.toUpperCase()}`;
       if (isExecutable(upperCandidate, true)) {
-        return upperCandidate;
+        const unwrapped = unwrapWindowsRunnableCandidate(upperCandidate);
+        if (unwrapped) return unwrapped;
       }
     }
   }
@@ -1028,7 +1222,9 @@ export function resolveExecutablePath(
       : runWindowsWhereFallback(trimmedCmd);
     const runnableHits = whereLines
       .map((line) => line.trim().replace(/^"+|"+$/g, ""))
-      .filter((line) => line.length > 0 && isExecutable(line, true));
+      .filter((line) => line.length > 0 && isExecutable(line, true))
+      .map((line) => unwrapWindowsRunnableCandidate(line))
+      .filter((line): line is string => Boolean(line));
     if (runnableHits.length > 0) {
       runnableHits.sort(
         (a, b) => rankWindowsExecutableTier(a) - rankWindowsExecutableTier(b),
@@ -1072,11 +1268,12 @@ export class AcpProviderRegistry {
   private inFlightDiscover: Promise<DiscoveredProviderInfo[]> | null = null;
 
   constructor(options: AcpProviderRegistryOptions = {}) {
+    this.platform = options.platform ?? process.platform;
     this.cacheTtlMs = options.cacheTtlMs ?? 300_000;
-    this.failureCacheTtlMs = options.failureCacheTtlMs ?? 15_000;
+    this.failureCacheTtlMs =
+      options.failureCacheTtlMs ?? (this.platform === "win32" ? 30_000 : 15_000);
     this.maxFailureBackoffMs = options.maxFailureBackoffMs ?? 15 * 60_000;
     this.nowFn = options.now ?? (() => Date.now());
-    this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
     if (!options.skipDefaultBuiltins) {
       for (const desc of defaultBuiltinProviders({

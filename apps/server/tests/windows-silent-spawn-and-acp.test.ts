@@ -8,6 +8,7 @@ import {
   resolveExecutablePath,
   writeOpenCodeCoordinatorConfig,
 } from "../src/scheduling/acp-provider-registry.js";
+import { shouldEnableStartupWarmup } from "../src/scheduling/scheduling-orchestrator.js";
 import { createCachedQuotaProbe } from "../src/services/subscription-quota-probes.js";
 
 const tmpRoots: string[] = [];
@@ -254,11 +255,12 @@ process.exit(1);
     expect(calls).toBe(3);
   });
 
-  it("static guard: every child_process spawn/execFile/execFileSync call across server, runner, and capability scripts sets windowsHide", () => {
+  it("static guard: every child_process spawn/execFile/execFileSync call across server, runner, desktop-electron, and capability scripts sets windowsHide", () => {
     const repoRoot = path.resolve(import.meta.dirname, "../../..");
     const scanDirs = [
       path.join(repoRoot, "apps/server/src"),
       path.join(repoRoot, "apps/runner/src"),
+      path.join(repoRoot, "apps/desktop-electron/src"),
       path.join(repoRoot, "scripts/capabilities"),
     ];
     const files = scanDirs.flatMap((d) =>
@@ -285,6 +287,19 @@ process.exit(1);
         if (/\b(?:import|function|async\s+function|export)\b/.test(prefixOnLine)) {
           continue;
         }
+        // Skip POSIX-only branches explicitly guarded by process.platform === "darwin" / !== "win32"
+        const prevBlock = src.slice(Math.max(0, startIdx - 420), startIdx);
+        if (
+          /if\s*\(\s*process\.platform\s*===\s*"darwin"/.test(prevBlock) ||
+          /if\s*\(\s*platform\s*===\s*"darwin"/.test(prevBlock) ||
+          /spawnSync\s*\(\s*"(?:ps|lsof|id|launchctl)"/.test(src.slice(startIdx, startIdx + 40)) ||
+          /execFileSync\s*\(\s*"(?:security|ditto|tar)"/.test(src.slice(startIdx, startIdx + 40)) &&
+            relPath.endsWith("updater.ts") ||
+          /execFileSync\s*\(\s*"security"/.test(src.slice(startIdx, startIdx + 40)) ||
+          /spawn\s*\(\s*"\/bin\/sh"/.test(src.slice(startIdx, startIdx + 40))
+        ) {
+          continue;
+        }
         // Inspect the call expression window (up to 900 chars) for windowsHide
         const windowText = src.slice(startIdx, startIdx + 900);
         if (!windowText.includes("windowsHide")) {
@@ -295,5 +310,157 @@ process.exit(1);
     }
 
     expect(violations).toEqual([]);
+
+    // Ensure neither desktop-electron server-manager nor server self-restart uses unconditional detached mode on Windows
+    const stripComments = (src: string) =>
+      src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const serverManagerSrc = stripComments(
+      fs.readFileSync(
+        path.join(repoRoot, "apps/desktop-electron/src/server-manager.ts"),
+        "utf8",
+      ),
+    );
+    expect(serverManagerSrc).not.toMatch(/detached\s*:\s*true/);
+    const serverIndexSrc = stripComments(
+      fs.readFileSync(
+        path.join(repoRoot, "apps/server/src/index.ts"),
+        "utf8",
+      ),
+    );
+    expect(serverIndexSrc).not.toMatch(/detached\s*:\s*true/);
+  });
+
+  it("unwraps npm opencode.cmd and Scoop CUI shims directly to native .exe, and rejects GUI/start shims and 0-byte aliases", () => {
+    const root = makeTempDir("gs-win-shim-");
+
+    // 1. npm-style opencode.cmd with native opencode-windows-x64/bin/opencode.exe (CUI)
+    const npmDir = path.join(root, "npm");
+    const nativeExe = path.join(
+      npmDir,
+      "node_modules",
+      "opencode-ai",
+      "node_modules",
+      "opencode-windows-x64",
+      "bin",
+      "opencode.exe",
+    );
+    fs.mkdirSync(path.dirname(nativeExe), { recursive: true });
+    fs.writeFileSync(path.join(npmDir, "opencode.cmd"), "@echo off\r\nnode \"%dp0%\\node_modules\\opencode-ai\\bin\\opencode\" %*\r\n");
+    fs.writeFileSync(nativeExe, makeMinimalPeBinary(3));
+
+    expect(
+      resolveExecutablePath("opencode", [], npmDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(nativeExe);
+
+    // 2. .cmd wrapper invoking `start ` or referencing a GUI PE .exe must be rejected
+    const badStartDir = path.join(root, "bad-start");
+    fs.mkdirSync(badStartDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(badStartDir, "opencode.cmd"),
+      "@echo off\r\nstart \"\" \"opencode-desktop.exe\" %*\r\n",
+    );
+    expect(
+      resolveExecutablePath("opencode", [], badStartDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+
+    const badGuiCmdDir = path.join(root, "bad-gui-cmd");
+    fs.mkdirSync(badGuiCmdDir, { recursive: true });
+    fs.writeFileSync(path.join(badGuiCmdDir, "opencode-desktop.exe"), makeMinimalPeBinary(2));
+    fs.writeFileSync(
+      path.join(badGuiCmdDir, "opencode.cmd"),
+      "@echo off\r\n\"%~dp0\\opencode-desktop.exe\" %*\r\n",
+    );
+    expect(
+      resolveExecutablePath("opencode", [], badGuiCmdDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+
+    // 3. Scoop shim targeting GUI PE must be rejected; Scoop shim targeting CUI PE unwraps cleanly
+    const scoopGuiDir = path.join(root, "scoop-gui");
+    const realGui = path.join(root, "apps-gui", "opencode.exe");
+    fs.mkdirSync(scoopGuiDir, { recursive: true });
+    fs.mkdirSync(path.dirname(realGui), { recursive: true });
+    fs.writeFileSync(realGui, makeMinimalPeBinary(2));
+    fs.writeFileSync(path.join(scoopGuiDir, "opencode.exe"), makeMinimalPeBinary(3));
+    fs.writeFileSync(path.join(scoopGuiDir, "opencode.shim"), `path = "${realGui}"\r\n`);
+    expect(
+      resolveExecutablePath("opencode", [], scoopGuiDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+
+    const scoopCuiDir = path.join(root, "scoop-cui");
+    const realCui = path.join(root, "apps-cui", "opencode.exe");
+    fs.mkdirSync(scoopCuiDir, { recursive: true });
+    fs.mkdirSync(path.dirname(realCui), { recursive: true });
+    fs.writeFileSync(realCui, makeMinimalPeBinary(3));
+    fs.writeFileSync(path.join(scoopCuiDir, "opencode.exe"), makeMinimalPeBinary(3));
+    fs.writeFileSync(path.join(scoopCuiDir, "opencode.shim"), `path = "${realCui}"\r\n`);
+    expect(
+      resolveExecutablePath("opencode", [], scoopCuiDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(realCui);
+
+    // 4. 0-byte / non-MZ WindowsApps alias must be rejected
+    const aliasDir = path.join(root, "windows-apps");
+    fs.mkdirSync(aliasDir, { recursive: true });
+    fs.writeFileSync(path.join(aliasDir, "opencode.exe"), Buffer.alloc(0));
+    expect(
+      resolveExecutablePath("opencode", [], aliasDir, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+  });
+
+  it("gates startup warmup off by default on Windows unless STUDIO_ENABLE_STARTUP_WARMUP=1", () => {
+    expect(
+      shouldEnableStartupWarmup({ platform: "win32", env: {} }),
+    ).toBe(false);
+    expect(
+      shouldEnableStartupWarmup({
+        platform: "win32",
+        env: { STUDIO_ENABLE_STARTUP_WARMUP: "1" },
+      }),
+    ).toBe(true);
+    expect(
+      shouldEnableStartupWarmup({ platform: "darwin", env: {} }),
+    ).toBe(true);
+    expect(
+      shouldEnableStartupWarmup({ platform: "darwin", env: { VITEST: "true" } }),
+    ).toBe(false);
+    expect(
+      shouldEnableStartupWarmup({
+        explicit: true,
+        platform: "win32",
+        env: { VITEST: "true" },
+      }),
+    ).toBe(true);
+    expect(
+      shouldEnableStartupWarmup({ explicit: false, platform: "darwin", env: {} }),
+    ).toBe(false);
   });
 });

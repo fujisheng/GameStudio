@@ -50,6 +50,7 @@ import { MemberService } from "./services/member-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
+  shouldEnableStartupWarmup,
   type SchedulingResilienceOptions,
 } from "./scheduling/scheduling-orchestrator.js";
 import { ProjectService } from "./services/project-service.js";
@@ -779,9 +780,10 @@ export async function buildServer(
       });
     };
 
-    const enableStartupWarmup =
-      options?.enableStartupWarmup ??
-      (!options?.runtimeDriver && !process.env.VITEST);
+    const enableStartupWarmup = shouldEnableStartupWarmup({
+      explicit: options?.enableStartupWarmup,
+      hasCustomDriver: Boolean(options?.runtimeDriver),
+    });
 
     const schedulingOrchestrator = new SchedulingOrchestrator({
       config,
@@ -795,15 +797,16 @@ export async function buildServer(
       enableStartupWarmup,
       ...options?.schedulingOptions,
     });
+    let subscriptionUsageServiceRef: SubscriptionUsageService | null = null;
     let backgroundServicesStarted = false;
     const startBackgroundServices = async () => {
       if (backgroundServicesStarted) return;
       backgroundServicesStarted = true;
       await schedulingOrchestrator.start();
+      if (enableStartupWarmup) {
+        subscriptionUsageServiceRef?.warmupInBackground();
+      }
     };
-    if (!options?.deferBackgroundStart) {
-      await startBackgroundServices();
-    }
 
     const dispatcherService = new DispatcherService({
       config,
@@ -874,11 +877,12 @@ export async function buildServer(
       listQuotaCooldowns: () => schedulingOrchestrator.listQuotaCooldowns(),
       probes: subscriptionQuotaProbes,
     });
+    subscriptionUsageServiceRef = subscriptionUsageService;
     schedulingOrchestrator.setUsageSummaryProvider(() =>
       Promise.resolve(subscriptionUsageService.getCachedSummaryForHotPath()),
     );
-    if (enableStartupWarmup) {
-      subscriptionUsageService.warmupInBackground();
+    if (!options?.deferBackgroundStart) {
+      await startBackgroundServices();
     }
 
     const updateDistributionService = new UpdateDistributionService({
@@ -1044,6 +1048,7 @@ export async function buildServer(
 
       return {
         status: "ok",
+        pid: process.pid,
         serverVersion: updateDistributionService.serverVersion,
         uptimeSec: Math.floor(process.uptime()),
         runnersOnline: onlineCount,

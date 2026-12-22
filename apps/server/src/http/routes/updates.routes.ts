@@ -7,6 +7,7 @@ import {
   GithubReleaseSyncInputSchema,
   RollbackReleaseInputSchema,
 } from "@gamestudio/protocol";
+import { resolvePlatformSpawnSpec } from "../../scheduling/process-spawn.js";
 import {
   requirePermission,
   validateInput,
@@ -39,10 +40,12 @@ async function runDefaultRepoSelfRebuild(
       if (migRes.stderr) chunks.push(migRes.stderr);
     }
     const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-    const buildRes = await execFileAsync(npmBin, ["run", "build"], {
+    const npmSpec = resolvePlatformSpawnSpec(npmBin, ["run", "build"], { env });
+    const buildRes = await execFileAsync(npmSpec.command, npmSpec.args, {
       cwd: monorepoRoot,
       env,
-      windowsHide: true,
+      windowsHide: npmSpec.windowsHide || true,
+      windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
       timeout: 180_000,
       maxBuffer: 8 * 1024 * 1024,
     });

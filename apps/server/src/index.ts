@@ -83,7 +83,7 @@ async function startMain(): Promise<void> {
               return;
             }
             const child = spawn(nodeBin, [entry], {
-              detached: true,
+              detached: process.platform !== "win32",
               stdio: "ignore",
               windowsHide: true,
               env: process.env,
@@ -98,7 +98,7 @@ async function startMain(): Promise<void> {
             process.execPath,
             ["-e", helperCode, String(process.pid), process.execPath, entryPath],
             {
-              detached: true,
+              detached: process.platform !== "win32",
               stdio: "ignore",
               windowsHide: true,
               env: process.env,
