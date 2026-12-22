@@ -67,6 +67,40 @@ import type {
   LanPairingStatus,
   LanServerInfo,
   ListTaskReportsQuery,
+  Archetype,
+  BatchTimelineScheduleInput,
+  BoardTimelineResponse,
+  BoardWorkEntry,
+  CreateArchetypeInput,
+  CreateMemberTemplateInput,
+  CreateOrgTemplateInput,
+  CreateWorkItemInput,
+  MemberTemplate,
+  MemberTemplateExportBundle,
+  MemberTemplateVersion,
+  OrgFeatureFlags,
+  OrgProjectPermissionsMap,
+  OrgSettings,
+  OrgTemplate,
+  OrgTemplateExportBundle,
+  ProjectOrgMember,
+  ProjectOrgSettings,
+  TemplateFieldDiff,
+  TransitionWorkItemInput,
+  UpdateMemberTemplateInput,
+  UpdateOrgTemplateInput,
+  UpdateWorkItemInput,
+  WorkItem,
+  WorkItemChecklistItem,
+  WorkItemDepType,
+  WorkItemDependency,
+  WorkItemDetail,
+  WorkItemEvent,
+  WorkItemLink,
+  WorkItemLinkKind,
+  WorkItemPriority,
+  WorkItemStatus,
+  WorkItemType,
   LockScope,
   LockWaitQueueItem,
   MandateFidelityMetadata,
@@ -430,6 +464,7 @@ export interface CreateProjectFromIdeaPayload {
   runnerId?: string;
   parentDir?: string;
   autoStartResearch?: boolean;
+  orgTemplateSlug?: string | null;
 }
 
 export interface CreateProjectFromIdeaResponse {
@@ -913,6 +948,7 @@ export interface StudioSettings {
   modelCatalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  orgSettings?: OrgSettings;
   updatedAt: number;
 }
 
@@ -949,6 +985,13 @@ export interface DispatchMessage {
   payload: Record<string, unknown>;
   status: DispatchMessageStatus;
   decisionChoice: string | null;
+  authorUserId?: string | null;
+  authorMemberId?: string | null;
+  authorDisplayName?: string | null;
+  authorKind?: string | null;
+  resolvedByUserId?: string | null;
+  resolvedByMemberId?: string | null;
+  resolvedByDisplayName?: string | null;
   createdAt: number;
   resolvedAt: number | null;
 }
@@ -978,6 +1021,8 @@ export interface WorkerJob {
   intentLane?: IntentLane | null;
   sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
+  ownerMemberId?: string | null;
+  itemId?: string | null;
   ticketStatus?: SchedulingTicket["status"] | null;
   dependencySpec?: TicketDependencySpec | null;
   dependencyBlocked?: TicketDependencyBlockedState | null;
@@ -1508,6 +1553,7 @@ export interface CreateProjectPayload {
   gitRemote?: string;
   artifactRetentionDays?: number;
   settings?: Record<string, unknown>;
+  orgTemplateSlug?: string | null;
 }
 
 export type UpdateProjectPayload = Partial<CreateProjectPayload>;
@@ -1634,6 +1680,7 @@ export interface QuickSetupProjectPayload {
   standardizeOnImport?: boolean;
   standardizationMode?: StandardizationMode;
   standardizationOptions?: Partial<ApplyProjectStandardizationBody>;
+  orgTemplateSlug?: string | null;
 }
 
 export interface CreateUserPayload {
@@ -2078,7 +2125,7 @@ export const api = {
   },
 
   me() {
-    return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me");
+    return requestJson<{ user: User; producerMemberId: string; memberId?: string }>("/api/auth/me");
   },
 
   updateMe(patch: {
@@ -2086,7 +2133,7 @@ export const api = {
     displayName?: string;
     avatarId?: UserAvatarPresetId | null;
   }) {
-    return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me", {
+    return requestJson<{ user: User; producerMemberId: string; memberId?: string }>("/api/auth/me", {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
@@ -3448,6 +3495,13 @@ export const api = {
       modelCatalogOverrides: ModelCatalogOverrides;
       capabilityPools: CapabilityPoolsConfig;
       activityRouting: ActivityRoutingConfig;
+      orgSettings: Partial<{
+        featureFlags: Partial<OrgFeatureFlags>;
+        defaultNewProjectOrgTemplateSlug: string;
+        autoCreateItemForL1Tickets: boolean;
+        maxOrgDepth: number;
+        maxBots: number;
+      }>;
     }>,
   ) {
     return requestJson<{
@@ -3470,6 +3524,12 @@ export const api = {
     }
     if (query.status) {
       params.set("status", query.status);
+    }
+    if (query.memberFilter) {
+      params.set("memberFilter", query.memberFilter);
+    }
+    if (query.memberId) {
+      params.set("memberId", query.memberId);
     }
     if (query.q && query.q.trim()) {
       params.set("q", query.q.trim());
@@ -4851,6 +4911,552 @@ export const api = {
     return requestJson<OnboardingState>("/api/onboarding", {
       method: "PATCH",
       body: JSON.stringify(patch),
+    });
+  },
+
+  // ==================== Multi-Member Org / Templates / Work Items / Gantt ====================
+
+  getOrgFeatureFlags() {
+    return requestJson<{
+      featureFlags: OrgFeatureFlags;
+      defaultNewProjectOrgTemplateSlug: string;
+      autoCreateItemForL1Tickets: boolean;
+      maxOrgDepth: number;
+      maxBots: number;
+    }>("/api/org/feature-flags");
+  },
+
+  getPersonalOrgInbox() {
+    return requestJson<{
+      memberId: string | null;
+      needsYouItems: WorkItem[];
+      assignedToMeItems: WorkItem[];
+      ownedByMeItems: WorkItem[];
+      unclaimedItems: WorkItem[];
+      unreadDecisions: number;
+    }>("/api/org/inbox");
+  },
+
+  listArchetypes(includeArchived = false) {
+    return requestJson<{ archetypes: Archetype[] }>(
+      `/api/archetypes${includeArchived ? "?includeArchived=true" : ""}`,
+    );
+  },
+
+  createArchetype(input: CreateArchetypeInput) {
+    return requestJson<{ archetype: Archetype }>("/api/archetypes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  archiveArchetype(id: string) {
+    return requestJson<{ archetype: Archetype }>(
+      `/api/archetypes/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listMemberTemplates(params?: {
+    scope?: string;
+    projectId?: string;
+    kind?: string;
+    category?: string;
+    includeArchived?: boolean;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.scope) qs.set("scope", params.scope);
+    if (params?.projectId) qs.set("projectId", params.projectId);
+    if (params?.kind) qs.set("kind", params.kind);
+    if (params?.category) qs.set("category", params.category);
+    if (params?.includeArchived) qs.set("includeArchived", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ templates: MemberTemplate[] }>(`/api/member-templates${suffix}`);
+  },
+
+  createMemberTemplate(input: CreateMemberTemplateInput) {
+    return requestJson<{ template: MemberTemplate }>("/api/member-templates", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateMemberTemplate(id: string, patch: UpdateMemberTemplateInput) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/member-templates/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  cloneMemberTemplate(
+    id: string,
+    overrides?: { slug?: string; name?: string; scope?: "studio" | "project"; projectId?: string | null },
+  ) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/member-templates/${encodeURIComponent(id)}/clone`,
+      { method: "POST", body: JSON.stringify(overrides ?? {}) },
+    );
+  },
+
+  archiveMemberTemplate(id: string) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/member-templates/${encodeURIComponent(id)}/archive`,
+      { method: "POST" },
+    );
+  },
+
+  restoreMemberTemplate(id: string) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/member-templates/${encodeURIComponent(id)}/restore`,
+      { method: "POST" },
+    );
+  },
+
+  trustMemberTemplate(id: string) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/member-templates/${encodeURIComponent(id)}/trust`,
+      { method: "POST" },
+    );
+  },
+
+  listMemberTemplateVersions(id: string) {
+    return requestJson<{ versions: MemberTemplateVersion[] }>(
+      `/api/member-templates/${encodeURIComponent(id)}/versions`,
+    );
+  },
+
+  exportMemberTemplate(id: string) {
+    return requestJson<MemberTemplateExportBundle>(
+      `/api/member-templates/${encodeURIComponent(id)}/export`,
+    );
+  },
+
+  importMemberTemplate(bundle: unknown, options?: { scope?: "studio" | "project"; projectId?: string | null }) {
+    return requestJson<{ template: MemberTemplate; warnings: string[] }>(
+      "/api/member-templates/import",
+      { method: "POST", body: JSON.stringify({ bundle, ...options }) },
+    );
+  },
+
+  importTemplateFromLegacyRole(roleProfileId: string, overrides?: { slug?: string; name?: string }) {
+    return requestJson<{ template: MemberTemplate }>(
+      "/api/member-templates/import-from-legacy-role",
+      { method: "POST", body: JSON.stringify({ roleProfileId, ...overrides }) },
+    );
+  },
+
+  listOrgTemplates(params?: { scope?: string; projectId?: string; includeArchived?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.scope) qs.set("scope", params.scope);
+    if (params?.projectId) qs.set("projectId", params.projectId);
+    if (params?.includeArchived) qs.set("includeArchived", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ templates: OrgTemplate[] }>(`/api/org-templates${suffix}`);
+  },
+
+  createOrgTemplate(input: CreateOrgTemplateInput) {
+    return requestJson<{ template: OrgTemplate }>("/api/org-templates", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateOrgTemplate(id: string, patch: UpdateOrgTemplateInput) {
+    return requestJson<{ template: OrgTemplate }>(
+      `/api/org-templates/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  cloneOrgTemplate(id: string, overrides?: { slug?: string; name?: string }) {
+    return requestJson<{ template: OrgTemplate }>(
+      `/api/org-templates/${encodeURIComponent(id)}/clone`,
+      { method: "POST", body: JSON.stringify(overrides ?? {}) },
+    );
+  },
+
+  archiveOrgTemplate(id: string) {
+    return requestJson<{ template: OrgTemplate }>(
+      `/api/org-templates/${encodeURIComponent(id)}/archive`,
+      { method: "POST" },
+    );
+  },
+
+  restoreOrgTemplate(id: string) {
+    return requestJson<{ template: OrgTemplate }>(
+      `/api/org-templates/${encodeURIComponent(id)}/restore`,
+      { method: "POST" },
+    );
+  },
+
+  exportOrgTemplate(id: string) {
+    return requestJson<OrgTemplateExportBundle>(
+      `/api/org-templates/${encodeURIComponent(id)}/export`,
+    );
+  },
+
+  importOrgTemplate(bundle: unknown) {
+    return requestJson<{ template: OrgTemplate }>("/api/org-templates/import", {
+      method: "POST",
+      body: JSON.stringify({ bundle }),
+    });
+  },
+
+  getProjectOrgSettings(projectId: string) {
+    return requestJson<{ orgSettings: ProjectOrgSettings }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/settings`,
+    );
+  },
+
+  updateProjectOrgSettings(
+    projectId: string,
+    patch: Partial<{ orgMode: "solo" | "team"; autoCreateItemForL1Tickets: boolean }>,
+  ) {
+    return requestJson<{ orgSettings: ProjectOrgSettings }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/settings`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  listProjectOrgMembers(projectId: string) {
+    return requestJson<{
+      members: ProjectOrgMember[];
+      orgSettings: ProjectOrgSettings;
+      effectivePermissions: OrgProjectPermissionsMap;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/org/members`);
+  },
+
+  createBlankProjectMember(
+    projectId: string,
+    input: {
+      kind: "human" | "bot";
+      displayName: string;
+      title?: string;
+      orgRole?: string;
+      userId?: string | null;
+      reportsToMemberId?: string | null;
+      permissions?: Partial<OrgProjectPermissionsMap>;
+      saveAsTemplate?: boolean;
+      templateSlug?: string;
+    },
+  ) {
+    return requestJson<{ member: ProjectOrgMember; savedTemplate?: MemberTemplate }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  instantiateProjectMember(
+    projectId: string,
+    input: {
+      templateIdOrSlug: string;
+      displayName?: string;
+      title?: string;
+      kind?: "human" | "bot";
+      userId?: string | null;
+      reportsToMemberId?: string | null;
+      orgRole?: string;
+      permissionsOverride?: Partial<OrgProjectPermissionsMap>;
+    },
+  ) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/instantiate-from-template`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateProjectOrgMember(
+    projectId: string,
+    memberId: string,
+    patch: {
+      displayName?: string;
+      title?: string;
+      orgRole?: string;
+      reportsToMemberId?: string | null;
+      permissions?: Partial<OrgProjectPermissionsMap>;
+      enabled?: boolean;
+    },
+  ) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  removeProjectOrgMember(projectId: string, memberId: string) {
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  getMemberTemplateDiff(projectId: string, memberId: string) {
+    return requestJson<{
+      memberId: string;
+      templateId: string | null;
+      currentVersion: number | null;
+      latestVersion: number | null;
+      diffs: TemplateFieldDiff[];
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/template-diff`,
+    );
+  },
+
+  syncMemberFromTemplate(projectId: string, memberId: string, fields: string[]) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/sync-template`,
+      { method: "POST", body: JSON.stringify({ fields }) },
+    );
+  },
+
+  saveMemberAsTemplate(
+    projectId: string,
+    memberId: string,
+    input?: { scope?: "studio" | "project"; slug?: string; name?: string },
+  ) {
+    return requestJson<{ template: MemberTemplate }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/save-as-template`,
+      { method: "POST", body: JSON.stringify(input ?? {}) },
+    );
+  },
+
+  applyOrgTemplateToProject(projectId: string, orgTemplateIdOrSlug: string, selectedSlotKeys?: string[]) {
+    return requestJson<{ orgTemplate: OrgTemplate; members: ProjectOrgMember[]; orgMode: "solo" | "team" }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/apply-org-template`,
+      { method: "POST", body: JSON.stringify({ orgTemplateIdOrSlug, selectedSlotKeys }) },
+    );
+  },
+
+  saveProjectAsOrgTemplate(
+    projectId: string,
+    input: { slug: string; name: string; description?: string },
+  ) {
+    return requestJson<{ template: OrgTemplate }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/save-as-org-template`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  listWorkItems(
+    projectId: string,
+    params?: {
+      status?: WorkItemStatus | "all";
+      assigneeMemberId?: string;
+      ownerMemberId?: string;
+      unclaimedOnly?: boolean;
+      itemType?: WorkItemType | "all";
+      priority?: WorkItemPriority | "all";
+      phaseName?: string;
+      q?: string;
+      includeArchived?: boolean;
+      onlyArchived?: boolean;
+    },
+  ) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assigneeMemberId) qs.set("assigneeMemberId", params.assigneeMemberId);
+    if (params?.ownerMemberId) qs.set("ownerMemberId", params.ownerMemberId);
+    if (params?.unclaimedOnly) qs.set("unclaimedOnly", "true");
+    if (params?.itemType) qs.set("itemType", params.itemType);
+    if (params?.priority) qs.set("priority", params.priority);
+    if (params?.phaseName) qs.set("phaseName", params.phaseName);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.includeArchived) qs.set("includeArchived", "true");
+    if (params?.onlyArchived) qs.set("onlyArchived", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ items: WorkItem[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items${suffix}`,
+    );
+  },
+
+  getWorkItemDetail(projectId: string, itemId: string) {
+    return requestJson<WorkItemDetail>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}`,
+    );
+  },
+
+  createWorkItem(projectId: string, input: Partial<CreateWorkItemInput> & { title: string }) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateWorkItem(projectId: string, itemId: string, patch: UpdateWorkItemInput) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  claimWorkItem(projectId: string, itemId: string, expectedVersion: number, memberId?: string) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/claim`,
+      { method: "POST", body: JSON.stringify({ expectedVersion, memberId }) },
+    );
+  },
+
+  unclaimWorkItem(projectId: string, itemId: string, expectedVersion: number) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/unclaim`,
+      { method: "POST", body: JSON.stringify({ expectedVersion }) },
+    );
+  },
+
+  assignWorkItem(projectId: string, itemId: string, expectedVersion: number, assigneeMemberId: string | null) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/assign`,
+      { method: "POST", body: JSON.stringify({ expectedVersion, assigneeMemberId }) },
+    );
+  },
+
+  transitionWorkItem(projectId: string, itemId: string, input: TransitionWorkItemInput) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/transition`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  answerWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    input: { choice?: string; freeText?: string },
+  ) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/answer`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  archiveOrDeleteWorkItem(
+    projectId: string,
+    itemId: string,
+    mode: "archive" | "permanent" = "archive",
+    reason?: string,
+  ) {
+    const qs = new URLSearchParams({ mode });
+    if (reason) qs.set("reason", reason);
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}?${qs.toString()}`,
+      { method: "DELETE" },
+    );
+  },
+
+  restoreWorkItem(projectId: string, itemId: string) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/restore`,
+      { method: "POST" },
+    );
+  },
+
+  dispatchTicketFromWorkItem(
+    projectId: string,
+    itemId: string,
+    input?: { title?: string; mandate?: string; roleLabel?: string; taskType?: string },
+  ) {
+    return requestJson<{ item: WorkItem; ticketId: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/dispatch-ticket`,
+      { method: "POST", body: JSON.stringify(input ?? {}) },
+    );
+  },
+
+  addWorkItemChecklist(projectId: string, itemId: string, title: string) {
+    return requestJson<{ checklist: WorkItemChecklistItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/checklists`,
+      { method: "POST", body: JSON.stringify({ title }) },
+    );
+  },
+
+  updateWorkItemChecklist(
+    projectId: string,
+    itemId: string,
+    cid: string,
+    patch: { title?: string; isDone?: boolean },
+  ) {
+    return requestJson<{ checklist: WorkItemChecklistItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/checklists/${encodeURIComponent(cid)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  deleteWorkItemChecklist(projectId: string, itemId: string, cid: string) {
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/checklists/${encodeURIComponent(cid)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  addWorkItemDependency(
+    projectId: string,
+    itemId: string,
+    dependsOnItemId: string,
+    depType: WorkItemDepType = "finish_to_start",
+    lagHours = 0,
+  ) {
+    return requestJson<{ dependency: WorkItemDependency }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/dependencies`,
+      { method: "POST", body: JSON.stringify({ dependsOnItemId, depType, lagHours }) },
+    );
+  },
+
+  removeWorkItemDependency(projectId: string, itemId: string, depId: string) {
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/dependencies/${encodeURIComponent(depId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  addWorkItemComment(projectId: string, itemId: string, bodyMd: string) {
+    return requestJson<{ event: WorkItemEvent }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/events`,
+      { method: "POST", body: JSON.stringify({ bodyMd }) },
+    );
+  },
+
+  addWorkItemLink(projectId: string, itemId: string, kind: WorkItemLinkKind, ref: string) {
+    return requestJson<{ link: WorkItemLink }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/links`,
+      { method: "POST", body: JSON.stringify({ kind, ref }) },
+    );
+  },
+
+  convertTicketToWorkItem(projectId: string, jobId: string) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/from-ticket/${encodeURIComponent(jobId)}`,
+      { method: "POST" },
+    );
+  },
+
+  getProjectBoard(projectId: string, expandLinkedTickets = false) {
+    return requestJson<{
+      entries: BoardWorkEntry<WorkerJob, Task>[];
+      workItems: WorkItem[];
+      jobs: WorkerJob[];
+      dagTasks: Task[];
+      summary: {
+        workItemCount: number;
+        standaloneTicketCount: number;
+        legacyDagTaskCount: number;
+      };
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/board${expandLinkedTickets ? "?expandLinkedTickets=true" : ""}`,
+    );
+  },
+
+  getProjectBoardTimeline(projectId: string) {
+    return requestJson<BoardTimelineResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/board/timeline`,
+    );
+  },
+
+  batchUpdateTimelineSchedule(projectId: string, input: BatchTimelineScheduleInput) {
+    return requestJson<{
+      updatedItems: WorkItem[];
+      cascadedCount: number;
+      timeline: BoardTimelineResponse;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/board/timeline/batch`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
     });
   },
 };

@@ -100,6 +100,9 @@ const BoardView = lazyWithRetry(importBoardView);
 const CapabilitiesView = lazyWithRetry(() =>
   import("./CapabilitiesView").then((m) => ({ default: m.CapabilitiesView })),
 );
+const MemberTemplatesView = lazyWithRetry(() =>
+  import("./team/MemberTemplatesView").then((m) => ({ default: m.MemberTemplatesView })),
+);
 const ChatsView = lazyWithRetry(() =>
   import("./ChatsView").then((m) => ({ default: m.ChatsView })),
 );
@@ -198,6 +201,7 @@ const TAB_TITLES: Readonly<Record<StudioTab, string>> = {
   board: "研发看板 & DAG",
   chats: "AI 执行会话",
   capabilities: "通用能力库",
+  member_templates: "成员模板",
   workflows: "工作流编排",
   users: "账号与权限中心",
   nodes: "本机算力与治理",
@@ -210,12 +214,15 @@ const PROJECT_SUBVIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
+  team: "团队",
 };
 
 export function AppShell() {
   const {
     user,
     can,
+    orgFeatureFlags,
+    orgMembersVersionByProject,
     wsStatus,
     connectionChannel,
     proMode,
@@ -1063,6 +1070,12 @@ export function AppShell() {
         return <ChatsView />;
       case "capabilities":
         return <CapabilitiesView />;
+      case "member_templates":
+        return orgFeatureFlags?.org_member_templates_v1 !== false ? (
+          <MemberTemplatesView />
+        ) : (
+          <CapabilitiesView />
+        );
       case "workflows":
         return <WorkflowsView />;
       case "users":
@@ -1079,7 +1092,45 @@ export function AppShell() {
   const showAdvancedMenu = proMode || workshopOpen;
   const inGlobalView =
     activeTab === "global_board" || activeTab === "global_chat";
-  const inStudioGlobalScope = inGlobalView || activeTab === "capabilities";
+  const inStudioGlobalScope =
+    inGlobalView ||
+    activeTab === "capabilities" ||
+    activeTab === "member_templates";
+  const [teamVisibleByProject, setTeamVisibleByProject] = useState<
+    Record<string, boolean>
+  >({});
+  useEffect(() => {
+    if (
+      !selectedProjectId ||
+      selectedProjectId === "all" ||
+      orgFeatureFlags?.org_member_templates_v1 === false
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listProjectOrgMembers(selectedProjectId)
+      .then((res) => {
+        if (cancelled) return;
+        const shouldShow =
+          res.orgSettings?.orgMode === "team" || (res.members?.length ?? 0) > 2;
+        setTeamVisibleByProject((prev) =>
+          prev[selectedProjectId] === shouldShow
+            ? prev
+            : { ...prev, [selectedProjectId]: shouldShow },
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedProjectId,
+    orgFeatureFlags?.org_member_templates_v1,
+    selectedProjectId !== "all"
+      ? orgMembersVersionByProject?.[selectedProjectId]
+      : 0,
+  ]);
   const globalActiveAndAttentionCount = useMemo(
     () =>
       dispatchOverview.projects.reduce(
@@ -1352,6 +1403,26 @@ export function AppShell() {
                   </span>
                 )}
               </button>
+
+              {orgFeatureFlags?.org_member_templates_v1 !== false && (
+                <button
+                  type="button"
+                  data-testid="nav-global-member-templates"
+                  data-active={activeTab === "member_templates" ? "true" : "false"}
+                  onClick={() => setActiveTab("member_templates")}
+                  className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                    <StudioIcon
+                      name="users"
+                      size="md"
+                      weight={activeTab === "member_templates" ? "bold" : "regular"}
+                      tone={activeTab === "member_templates" ? "primary" : "muted"}
+                    />
+                    <span className="truncate">成员模板</span>
+                  </span>
+                </button>
+              )}
 
               <ToolPluginSidebarEntries
                 studioPlugins={studioPlugins}
@@ -1901,6 +1972,52 @@ export function AppShell() {
                               />
                             )}
                           </a>
+
+                          {orgFeatureFlags?.org_member_templates_v1 !== false &&
+                            Boolean(teamVisibleByProject[p.id]) && (
+                              <button
+                                type="button"
+                                tabIndex={isExpanded ? 0 : -1}
+                                data-testid={
+                                  isExpanded
+                                    ? isCurrentProject
+                                      ? "project-view-tab-team"
+                                      : `project-tree-${p.slug}-team`
+                                    : undefined
+                                }
+                                data-active={
+                                  activeTab === "chat" &&
+                                  isCurrentProject &&
+                                  projectViewMode === "team"
+                                    ? "true"
+                                    : "false"
+                                }
+                                onClick={() => openSubviewAndMarkSeen("team")}
+                                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                                  <StudioIcon
+                                    name="users"
+                                    size="md"
+                                    weight={
+                                      activeTab === "chat" &&
+                                      isCurrentProject &&
+                                      projectViewMode === "team"
+                                        ? "bold"
+                                        : "regular"
+                                    }
+                                    tone={
+                                      activeTab === "chat" &&
+                                      isCurrentProject &&
+                                      projectViewMode === "team"
+                                        ? "primary"
+                                        : "muted"
+                                    }
+                                  />
+                                  <span className="truncate">团队</span>
+                                </span>
+                              </button>
+                            )}
                         </div>
                       </div>
                     </div>
@@ -2661,7 +2778,8 @@ export function AppShell() {
             ) : inGlobalView ||
               activeTab === "triage" ||
               activeTab === "inbox" ||
-              activeTab === "capabilities" ? (
+              activeTab === "capabilities" ||
+              activeTab === "member_templates" ? (
               <>
                 <span
                   data-tauri-drag-region

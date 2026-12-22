@@ -168,6 +168,8 @@ export function StudioSettingsView() {
     setSendShortcut,
     runtimeStatus,
     studioSettings,
+    orgFeatureFlags,
+    refreshOrgFeatureFlags,
     setStudioSettingsSnapshot,
     studioPlugins: rawStudioPlugins,
     refreshStudioPlugins,
@@ -2449,6 +2451,99 @@ export function StudioSettingsView() {
                           commitServerDraftPatch({ workerStallTimeoutSec: next });
                         }}
                         className="w-full sm:w-[170px] max-w-full min-w-0"
+                      />
+                    </SettingsRow>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    id="settings-org-section"
+                    testId="settings-org-card"
+                    title="多成员组织与特性开关"
+                  >
+                    <SettingsRow label="成员与组织模板库">
+                      <SettingsSwitch
+                        testId="settings-org-templates-toggle"
+                        ariaLabel="成员与组织模板库"
+                        checked={orgFeatureFlags?.org_member_templates_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_member_templates_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="统一任务看板 (Work Items)">
+                      <SettingsSwitch
+                        testId="settings-org-board-toggle"
+                        ariaLabel="统一任务看板"
+                        checked={orgFeatureFlags?.org_work_items_board_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_work_items_board_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="甘特图时间线视图">
+                      <SettingsSwitch
+                        testId="settings-org-gantt-toggle"
+                        ariaLabel="甘特图时间线视图"
+                        checked={orgFeatureFlags?.org_gantt_view_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_gantt_view_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="L1 独立工单自动建任务 (OD-10)">
+                      <SettingsSwitch
+                        testId="settings-org-auto-item-l1-toggle"
+                        ariaLabel="L1 独立工单自动建任务"
+                        checked={Boolean(
+                          studioSettings?.orgSettings?.autoCreateItemForL1Tickets,
+                        )}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { autoCreateItemForL1Tickets: checked },
+                          });
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="新建项目默认团队预设">
+                      <StudioSelect
+                        ariaLabel="新建项目默认团队预设"
+                        testId="settings-org-default-template"
+                        value={
+                          studioSettings?.orgSettings
+                            ?.defaultNewProjectOrgTemplateSlug ?? "starter-solo"
+                        }
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              defaultNewProjectOrgTemplateSlug: val,
+                            },
+                          });
+                        }}
+                        options={[
+                          {
+                            value: "starter-solo",
+                            label: "Solo：Owner + 1 总控 Bot",
+                          },
+                          { value: "starter-blank", label: "空白：仅 Owner" },
+                        ]}
+                        className="w-full sm:w-[220px]"
                       />
                     </SettingsRow>
                   </SettingsSection>

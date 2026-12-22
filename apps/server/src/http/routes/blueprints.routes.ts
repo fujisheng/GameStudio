@@ -243,7 +243,10 @@ export async function registerBlueprintRoutes(
 
       const launched = ctx.blueprintService.launchExecutionFromPlan({
         projectId: id,
-        creatorMemberId: ctx.producerMemberId,
+        creatorMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+          req.authUser,
+          ctx.producerMemberId,
+        ),
         actorUserId: req.authUser!.id,
       });
 
@@ -284,7 +287,10 @@ export async function registerBlueprintRoutes(
       }
 
       const result = ctx.blueprintService.applyMidFlightRevision(id, body, {
-        creatorMemberId: ctx.producerMemberId,
+        creatorMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+          req.authUser,
+          ctx.producerMemberId,
+        ),
         getActiveProjectRuns: (projectId): ActiveExecutionRunTarget[] => {
           const rows = ctx.db
             .prepare(
@@ -313,7 +319,10 @@ export async function registerBlueprintRoutes(
           );
           const msg = ctx.conversationService.appendMessage({
             conversationId: conv.id,
-            senderMemberId: ctx.producerMemberId,
+            senderMemberId: ctx.memberIdentityService.resolveMemberIdForUser(
+              req.authUser,
+              ctx.producerMemberId,
+            ),
             senderKind: "human",
             msgType: "spec_change",
             bodyMd: noteMd,

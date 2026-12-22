@@ -20,6 +20,7 @@ export type {
   RightDockTab,
   TaskReportPanePayload,
   TracePanePayload,
+  WorkItemPanePayload,
   WorkerSessionPanePayload,
 } from "./types";
 export {

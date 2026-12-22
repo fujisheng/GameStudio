@@ -1,0 +1,767 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DAY_MS,
+  type BoardTimelineResponse,
+  type BoardTimelineRow,
+  type GanttZoomLevel,
+} from "@gamestudio/protocol";
+import { api } from "../../lib/api";
+import {
+  GANTT_ROW_HEIGHT,
+  GANTT_ZOOM_PX_PER_DAY,
+  bucketTimelineRowsForAgenda,
+  buildGanttTicks,
+  computeDependencyLinkPath,
+  computeGanttBarGeometry,
+  computeGanttCanvasWidth,
+  computeGanttVirtualRange,
+  ganttXToTime,
+  timeToGanttX,
+} from "../../lib/gantt-layout";
+import { StudioIcon } from "../icons";
+import { StudioSelect } from "../ui/StudioSelect";
+
+interface ProjectBoardGanttViewProps {
+  projectId: string;
+  timeline: BoardTimelineResponse | null;
+  loading?: boolean;
+  onRefresh: () => Promise<void> | void;
+  onOpenWorkItem: (itemId: string) => void;
+  onOpenJob?: (jobId: string) => void;
+}
+
+type GroupMode = "none" | "member" | "phase";
+
+interface UndoEntry {
+  itemId: string;
+  expectedVersion: number;
+  prevStartAt: number | null;
+  prevDueAt: number | null;
+  label: string;
+}
+
+const ZOOM_OPTIONS: Array<{ value: GanttZoomLevel; label: string }> = [
+  { value: "day", label: "日" },
+  { value: "week", label: "周" },
+  { value: "month", label: "月" },
+];
+
+const GROUP_OPTIONS = [
+  { value: "none", label: "不分组" },
+  { value: "phase", label: "按阶段" },
+  { value: "member", label: "按成员" },
+];
+
+function fmtShort(ts: number | null): string {
+  if (!ts) return "未排期";
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+export function ProjectBoardGanttView({
+  projectId,
+  timeline,
+  loading = false,
+  onRefresh,
+  onOpenWorkItem,
+  onOpenJob,
+}: ProjectBoardGanttViewProps) {
+  const [zoom, setZoom] = useState<GanttZoomLevel>("week");
+  const [groupBy, setGroupBy] = useState<GroupMode>("none");
+  const [showDeps, setShowDeps] = useState(true);
+  const [cascadeDownstream, setCascadeDownstream] = useState(false);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [isMobile, setIsMobile] = useState(
+    typeof window !== "undefined" ? window.innerWidth < 768 : false,
+  );
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
+  const [dragError, setDragError] = useState<string | null>(null);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const [viewportH, setViewportH] = useState(480);
+  const [viewportW, setViewportW] = useState(720);
+
+  const leftScrollRef = useRef<HTMLDivElement | null>(null);
+  const rightScrollRef = useRef<HTMLDivElement | null>(null);
+  const syncingScrollRef = useRef(false);
+
+  const [dragState, setDragState] = useState<{
+    row: BoardTimelineRow;
+    mode: "move" | "resize_end";
+    startClientX: number;
+    deltaPx: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsMobile(window.innerWidth < 768);
+      if (rightScrollRef.current) {
+        setViewportH(rightScrollRef.current.clientHeight || 480);
+        setViewportW(rightScrollRef.current.clientWidth || 720);
+      }
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const scheduledRows = timeline?.rows ?? [];
+  const unscheduledRows = timeline?.unscheduledRows ?? [];
+  const links = timeline?.links ?? [];
+  const nowMs = timeline?.nowMs ?? Date.now();
+  const rangeStartAt = timeline?.rangeStartAt ?? nowMs - 7 * DAY_MS;
+  const rangeEndAt = timeline?.rangeEndAt ?? nowMs + 21 * DAY_MS;
+  const pxPerDay = GANTT_ZOOM_PX_PER_DAY[zoom];
+  const canvasWidth = computeGanttCanvasWidth(rangeStartAt, rangeEndAt, zoom);
+  const ticks = useMemo(
+    () => buildGanttTicks(rangeStartAt, rangeEndAt, zoom),
+    [rangeStartAt, rangeEndAt, zoom],
+  );
+
+  // Build flat display rows with optional group headers
+  const displayRows = useMemo(() => {
+    if (groupBy === "none") {
+      return scheduledRows.map((row) => ({ kind: "row" as const, key: row.id, row }));
+    }
+    const groups = new Map<string, BoardTimelineRow[]>();
+    for (const row of scheduledRows) {
+      const key =
+        groupBy === "phase"
+          ? row.phaseName?.trim() || "未分阶段"
+          : row.assignee?.displayName || row.owner?.displayName || "未指派";
+      const list = groups.get(key) ?? [];
+      list.push(row);
+      groups.set(key, list);
+    }
+    const flat: Array<
+      | { kind: "group"; key: string; label: string; count: number }
+      | { kind: "row"; key: string; row: BoardTimelineRow }
+    > = [];
+    for (const [gKey, rows] of groups.entries()) {
+      flat.push({ kind: "group", key: gKey, label: gKey, count: rows.length });
+      if (!collapsedGroups[gKey]) {
+        for (const r of rows) {
+          flat.push({ kind: "row", key: r.id, row: r });
+        }
+      }
+    }
+    return flat;
+  }, [scheduledRows, groupBy, collapsedGroups]);
+
+  const virtual = computeGanttVirtualRange(displayRows.length, scrollTop, viewportH);
+
+  const rowBarMap = useMemo(() => {
+    const map = new Map<string, { x: number; width: number; centerY: number }>();
+    displayRows.forEach((entry, idx) => {
+      if (entry.kind !== "row") return;
+      const r = entry.row;
+      if (r.startAt == null || r.dueAt == null) return;
+      const geom = computeGanttBarGeometry({
+        startAt: r.startAt,
+        dueAt: r.dueAt,
+        isMilestone: r.isMilestone,
+        rangeStartAt,
+        pxPerDay,
+        rowIndex: idx,
+        scrollLeft: 0,
+        viewportWidth: canvasWidth + 1000,
+      });
+      map.set(r.id, { x: geom.x, width: geom.width, centerY: geom.centerY });
+    });
+    return map;
+  }, [displayRows, rangeStartAt, pxPerDay, canvasWidth]);
+
+  const syncRightScroll = useCallback((el: HTMLDivElement) => {
+    if (syncingScrollRef.current) return;
+    syncingScrollRef.current = true;
+    setScrollTop(el.scrollTop);
+    setScrollLeft(el.scrollLeft);
+    setViewportH(el.clientHeight || 480);
+    setViewportW(el.clientWidth || 720);
+    if (leftScrollRef.current) {
+      leftScrollRef.current.scrollTop = el.scrollTop;
+    }
+    syncingScrollRef.current = false;
+  }, []);
+
+  const syncLeftScroll = useCallback((el: HTMLDivElement) => {
+    if (syncingScrollRef.current) return;
+    syncingScrollRef.current = true;
+    setScrollTop(el.scrollTop);
+    if (rightScrollRef.current) {
+      rightScrollRef.current.scrollTop = el.scrollTop;
+    }
+    syncingScrollRef.current = false;
+  }, []);
+
+  const commitScheduleChange = useCallback(
+    async (
+      row: BoardTimelineRow,
+      nextStartAt: number | null,
+      nextDueAt: number | null,
+      recordUndo = true,
+    ) => {
+      if (!row.canEditSchedule || row.kind !== "work_item") return;
+      setDragError(null);
+      try {
+        const res = await api.batchUpdateTimelineSchedule(projectId, {
+          cascadeDownstream,
+          updates: [
+            {
+              itemId: row.id,
+              expectedVersion: row.version,
+              startAt: nextStartAt,
+              dueAt: nextDueAt,
+            },
+          ],
+        });
+        const updated = res.updatedItems.find((i) => i.id === row.id);
+        if (recordUndo && updated) {
+          setUndoEntry({
+            itemId: row.id,
+            expectedVersion: updated.version,
+            prevStartAt: row.startAt,
+            prevDueAt: row.dueAt,
+            label: `已调整「${row.title}」排期`,
+          });
+        }
+        await onRefresh();
+      } catch (err) {
+        setDragError(err instanceof Error ? err.message : "排期保存失败");
+      }
+    },
+    [projectId, cascadeDownstream, onRefresh],
+  );
+
+  // Pointer drag reschedule
+  useEffect(() => {
+    if (!dragState) return;
+    const onMove = (ev: PointerEvent) => {
+      setDragState((prev) =>
+        prev ? { ...prev, deltaPx: ev.clientX - prev.startClientX } : null,
+      );
+    };
+    const onUp = () => {
+      const ds = dragState;
+      setDragState(null);
+      if (Math.abs(ds.deltaPx) < 4) return;
+      const deltaMs = ganttXToTime(ds.deltaPx, 0, pxPerDay);
+      const daySnap = Math.round(deltaMs / DAY_MS) * DAY_MS;
+      if (daySnap === 0 || ds.row.startAt == null || ds.row.dueAt == null) return;
+      if (ds.mode === "move") {
+        void commitScheduleChange(
+          ds.row,
+          ds.row.startAt + daySnap,
+          ds.row.dueAt + daySnap,
+        );
+      } else {
+        const nextDue = Math.max(ds.row.startAt + DAY_MS, ds.row.dueAt + daySnap);
+        void commitScheduleChange(ds.row, ds.row.startAt, nextDue);
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [dragState, pxPerDay, commitScheduleChange]);
+
+  const handleJumpToday = () => {
+    if (!rightScrollRef.current) return;
+    const x = timeToGanttX(nowMs, rangeStartAt, pxPerDay);
+    rightScrollRef.current.scrollLeft = Math.max(0, x - viewportW / 3);
+  };
+
+  const handleQuickScheduleToday = (row: BoardTimelineRow) => {
+    const start = new Date(nowMs);
+    start.setHours(0, 0, 0, 0);
+    void commitScheduleChange(row, start.getTime(), start.getTime() + DAY_MS);
+  };
+
+  const handleUndo = async () => {
+    if (!undoEntry) return;
+    const u = undoEntry;
+    setUndoEntry(null);
+    await api.batchUpdateTimelineSchedule(projectId, {
+      cascadeDownstream: false,
+      updates: [
+        {
+          itemId: u.itemId,
+          expectedVersion: u.expectedVersion,
+          startAt: u.prevStartAt,
+          dueAt: u.prevDueAt,
+        },
+      ],
+    });
+    await onRefresh();
+  };
+
+  if (loading && !timeline) {
+    return (
+      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-8 text-center text-xs text-[var(--gs-text-muted)]">
+        加载时间线中…
+      </div>
+    );
+  }
+
+  // Mobile (<768px) vertical Agenda Timeline fallback
+  if (isMobile) {
+    const buckets = bucketTimelineRowsForAgenda(scheduledRows, unscheduledRows, nowMs);
+    return (
+      <div className="space-y-3" data-testid="gantt-mobile-agenda">
+        {buckets.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-6 text-center text-xs text-[var(--gs-text-muted)]">
+            暂无排期任务。
+          </div>
+        ) : (
+          buckets.map((bucket) => (
+            <section
+              key={bucket.key}
+              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3"
+            >
+              <h4 className="mb-2 text-xs font-semibold text-[var(--gs-text-secondary)]">
+                {bucket.label} ({bucket.rows.length})
+              </h4>
+              <div className="space-y-2">
+                {bucket.rows.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() =>
+                      row.kind === "work_item"
+                        ? onOpenWorkItem(row.id)
+                        : onOpenJob?.(row.id)
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-left text-xs"
+                  >
+                    <span className="truncate font-medium text-[var(--gs-text)]">
+                      {row.number ? `#${row.number} ` : ""}
+                      {row.title}
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+                      {fmtShort(row.dueAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
+    );
+  }
+
+  const todayX = timeToGanttX(nowMs, rangeStartAt, pxPerDay);
+
+  return (
+    <div
+      className="flex flex-col rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden"
+      data-testid="board-gantt-view"
+    >
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
+            {ZOOM_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setZoom(opt.value)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  zoom === opt.value
+                    ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
+                    : "text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={handleJumpToday}
+            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+          >
+            今日
+          </button>
+          <div className="w-28">
+            <StudioSelect
+              value={groupBy}
+              onChange={(v) => setGroupBy(v as GroupMode)}
+              options={GROUP_OPTIONS}
+              size="sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-secondary)]">
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showDeps}
+              onChange={(e) => setShowDeps(e.target.checked)}
+            />
+            依赖连线
+          </label>
+          <label className="inline-flex items-center gap-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cascadeDownstream}
+              onChange={(e) => setCascadeDownstream(e.target.checked)}
+            />
+            级联后移
+          </label>
+        </div>
+      </div>
+
+      {dragError && (
+        <div className="border-b border-[var(--gs-border)] bg-[var(--gs-danger-soft)] px-3 py-1.5 text-xs text-[var(--gs-danger)]">
+          {dragError}
+        </div>
+      )}
+
+      {/* Split frozen left tree + right SVG/bars canvas */}
+      <div className="flex max-h-[520px] min-h-[260px]">
+        {/* Left frozen tree */}
+        <div className="w-[240px] shrink-0 border-r border-[var(--gs-border)] flex flex-col">
+          <div className="h-9 shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 flex items-center text-[11px] font-medium text-[var(--gs-text-muted)]">
+            任务 ({scheduledRows.length})
+          </div>
+          <div
+            ref={leftScrollRef}
+            onScroll={(e) => syncLeftScroll(e.currentTarget)}
+            className="flex-1 overflow-y-auto overflow-x-hidden"
+          >
+            <div style={{ height: virtual.totalHeight, position: "relative" }}>
+              <div style={{ transform: `translateY(${virtual.topOffset}px)` }}>
+                {displayRows.slice(virtual.startIndex, virtual.endIndex).map((entry) => {
+                  if (entry.kind === "group") {
+                    const collapsed = Boolean(collapsedGroups[entry.key]);
+                    return (
+                      <button
+                        key={`grp-${entry.key}`}
+                        type="button"
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({
+                            ...prev,
+                            [entry.key]: !prev[entry.key],
+                          }))
+                        }
+                        style={{ height: GANTT_ROW_HEIGHT }}
+                        className="flex w-full items-center gap-1.5 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 text-left text-[11px] font-medium text-[var(--gs-text-secondary)]"
+                      >
+                        <StudioIcon
+                          name={collapsed ? "chevron-right" : "chevron-down"}
+                          className="h-3 w-3"
+                        />
+                        <span className="truncate">{entry.label}</span>
+                        <span className="text-[10px] text-[var(--gs-text-muted)]">
+                          ({entry.count})
+                        </span>
+                      </button>
+                    );
+                  }
+                  const r = entry.row;
+                  return (
+                    <button
+                      key={`l-${r.id}`}
+                      type="button"
+                      onClick={() =>
+                        r.kind === "work_item"
+                          ? onOpenWorkItem(r.id)
+                          : onOpenJob?.(r.id)
+                      }
+                      style={{ height: GANTT_ROW_HEIGHT }}
+                      className="flex w-full items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 text-left text-xs hover:bg-[var(--gs-surface-subtle)]"
+                    >
+                      <span className="truncate text-[var(--gs-text)]">
+                        {r.number ? (
+                          <span className="mr-1 font-mono text-[10px] text-[var(--gs-text-muted)]">
+                            #{r.number}
+                          </span>
+                        ) : null}
+                        {r.title}
+                      </span>
+                      {r.isMilestone && (
+                        <span className="text-[10px] text-[var(--gs-accent)]">◆</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right timeline canvas */}
+        <div
+          ref={rightScrollRef}
+          onScroll={(e) => syncRightScroll(e.currentTarget)}
+          className="flex-1 overflow-auto relative"
+        >
+          <div style={{ width: canvasWidth, position: "relative" }}>
+            {/* Tick header */}
+            <div className="sticky top-0 z-10 h-9 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] flex items-center relative">
+              {ticks.map((t) => (
+                <div
+                  key={t.key}
+                  style={{ left: t.x, width: t.width }}
+                  className={`absolute top-0 bottom-0 border-r border-[var(--gs-border)] px-1.5 flex items-center text-[10px] tabular-nums ${
+                    t.isMajor
+                      ? "font-medium text-[var(--gs-text-secondary)]"
+                      : "text-[var(--gs-text-muted)]"
+                  }`}
+                >
+                  <span className="truncate">{t.label}</span>
+                </div>
+              ))}
+            </div>
+
+            {/* Bars + SVG dependency layer */}
+            <div style={{ height: virtual.totalHeight, position: "relative" }}>
+              {/* Vertical grid + weekend shading */}
+              {ticks.map((t) => (
+                <div
+                  key={`g-${t.key}`}
+                  style={{ left: t.x, width: t.width }}
+                  className={`pointer-events-none absolute top-0 bottom-0 border-r border-[var(--gs-border)]/60 ${
+                    t.isWeekend ? "bg-[var(--gs-surface-subtle)]/50" : ""
+                  }`}
+                />
+              ))}
+
+              {/* Today reference line */}
+              {todayX >= 0 && todayX <= canvasWidth && (
+                <div
+                  style={{ left: todayX }}
+                  className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-[var(--gs-danger)]"
+                />
+              )}
+
+              {/* Dependency SVG (no data-studio-icon, valid custom viewBox) */}
+              {showDeps && links.length > 0 && (
+                <svg
+                  className="pointer-events-none absolute inset-0"
+                  width={canvasWidth}
+                  height={Math.max(1, virtual.totalHeight)}
+                  viewBox={`0 0 ${canvasWidth} ${Math.max(1, virtual.totalHeight)}`}
+                >
+                  {links.map((link) => {
+                    const d = computeDependencyLinkPath(link, rowBarMap);
+                    if (!d) return null;
+                    return (
+                      <path
+                        key={link.id}
+                        d={d}
+                        fill="none"
+                        stroke={
+                          link.violated ? "var(--gs-danger)" : "var(--gs-border-strong)"
+                        }
+                        strokeWidth={link.violated ? 1.5 : 1}
+                        strokeDasharray={link.violated ? "4 2" : undefined}
+                      />
+                    );
+                  })}
+                </svg>
+              )}
+
+              {/* Virtualized bar rows */}
+              {displayRows.slice(virtual.startIndex, virtual.endIndex).map((entry, localIdx) => {
+                const rowIndex = virtual.startIndex + localIdx;
+                if (entry.kind === "group") {
+                  return (
+                    <div
+                      key={`rg-${entry.key}`}
+                      style={{ top: rowIndex * GANTT_ROW_HEIGHT, height: GANTT_ROW_HEIGHT }}
+                      className="absolute left-0 right-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/60"
+                    />
+                  );
+                }
+                const r = entry.row;
+                if (r.startAt == null || r.dueAt == null) return null;
+                const geom = computeGanttBarGeometry({
+                  startAt: r.startAt,
+                  dueAt: r.dueAt,
+                  isMilestone: r.isMilestone,
+                  rangeStartAt,
+                  pxPerDay,
+                  rowIndex,
+                  scrollLeft,
+                  viewportWidth: viewportW,
+                });
+                const isDraggingThis = dragState?.row.id === r.id;
+                const dragOffsetX =
+                  isDraggingThis && dragState.mode === "move" ? dragState.deltaPx : 0;
+                const dragDeltaW =
+                  isDraggingThis && dragState.mode === "resize_end" ? dragState.deltaPx : 0;
+                const isDashed =
+                  r.barSource === "estimated" || r.barSource === "inferred_dependency";
+                const overdue = r.healthFlags?.includes("overdue");
+
+                return (
+                  <div
+                    key={`rr-${r.id}`}
+                    style={{ top: rowIndex * GANTT_ROW_HEIGHT, height: GANTT_ROW_HEIGHT }}
+                    className="absolute left-0 right-0 border-b border-[var(--gs-border)]/70"
+                  >
+                    {geom.visible &&
+                      (r.isMilestone ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWorkItem(r.id)}
+                          title={`${r.title} (${fmtShort(r.dueAt)})`}
+                          style={{ left: geom.x + dragOffsetX, top: 11 }}
+                          className="absolute h-3.5 w-3.5 rotate-45 border border-[var(--gs-accent)] bg-[var(--gs-accent)]"
+                        />
+                      ) : (
+                        <div
+                          onPointerDown={(e) => {
+                            if (!r.canEditSchedule) return;
+                            e.preventDefault();
+                            setDragState({
+                              row: r,
+                              mode: "move",
+                              startClientX: e.clientX,
+                              deltaPx: 0,
+                            });
+                          }}
+                          onClick={() => {
+                            if (r.kind === "work_item") onOpenWorkItem(r.id);
+                            else onOpenJob?.(r.id);
+                          }}
+                          style={{
+                            left: geom.x + dragOffsetX,
+                            width: Math.max(16, geom.width + dragDeltaW),
+                            top: 7,
+                            height: 22,
+                          }}
+                          className={`group absolute flex items-center rounded-md px-2 text-[10px] font-medium select-none ${
+                            r.canEditSchedule ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                          } ${
+                            isDashed
+                              ? "border border-dashed border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
+                              : overdue
+                                ? "border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
+                                : "border border-[var(--gs-accent)]/50 bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                          }`}
+                        >
+                          {/* Progress fill */}
+                          {r.progressPct > 0 && !isDashed && (
+                            <span
+                              className="pointer-events-none absolute inset-y-0 left-0 rounded-l-md bg-[var(--gs-accent)]/25"
+                              style={{ width: `${Math.min(100, r.progressPct)}%` }}
+                            />
+                          )}
+                          <span className="relative truncate">{r.title}</span>
+
+                          {/* Actual CLI execution micro-track */}
+                          {r.executions.length > 0 && (
+                            <span className="pointer-events-none absolute -bottom-1 left-0 right-0 h-1 rounded-full bg-[var(--gs-success)]/60" />
+                          )}
+
+                          {/* Right resize handle */}
+                          {r.canEditSchedule && (
+                            <span
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                setDragState({
+                                  row: r,
+                                  mode: "resize_end",
+                                  startClientX: e.clientX,
+                                  deltaPx: 0,
+                                });
+                              }}
+                              className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize rounded-r-md hover:bg-[var(--gs-accent)]/30"
+                            />
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Collapsible bottom unscheduled tray (OD-4) */}
+      <div className="border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]">
+        <button
+          type="button"
+          data-testid="gantt-unscheduled-tray-toggle"
+          onClick={() => setTrayOpen((v) => !v)}
+          className="flex w-full items-center justify-between px-3 py-2 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+        >
+          <span>未排期任务 ({unscheduledRows.length})</span>
+          <StudioIcon
+            name={trayOpen ? "chevron-down" : "chevron-right"}
+            className="h-3.5 w-3.5"
+          />
+        </button>
+        {trayOpen && (
+          <div className="max-h-40 overflow-y-auto border-t border-[var(--gs-border)] divide-y divide-[var(--gs-border)]">
+            {unscheduledRows.length === 0 ? (
+              <div className="px-3 py-2 text-xs text-[var(--gs-text-muted)]">
+                所有任务均已排期。
+              </div>
+            ) : (
+              unscheduledRows.map((row) => (
+                <div
+                  key={row.id}
+                  className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorkItem(row.id)}
+                    className="truncate text-[var(--gs-text)] hover:text-[var(--gs-accent)]"
+                  >
+                    {row.number ? `#${row.number} ` : ""}
+                    {row.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickScheduleToday(row)}
+                    className="shrink-0 rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+                  >
+                    设为今日起 (+1天)
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Undo toast */}
+      {undoEntry && (
+        <div
+          data-testid="gantt-undo-toast"
+          className="flex items-center justify-between gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs"
+        >
+          <span className="text-[var(--gs-text)]">{undoEntry.label}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleUndo()}
+              className="inline-flex items-center gap-1 rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text)]"
+            >
+              <StudioIcon name="undo" className="h-3 w-3" />
+              撤销
+            </button>
+            <button
+              type="button"
+              onClick={() => setUndoEntry(null)}
+              className="text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

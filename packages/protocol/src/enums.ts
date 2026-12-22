@@ -110,7 +110,7 @@ export const RoleTierSchema = z.enum(["lead", "specialist"]);
 export type RoleTier = z.infer<typeof RoleTierSchema>;
 
 /** 成员种类枚举 */
-export const MemberKindSchema = z.enum(["human", "agent", "pipeline"]);
+export const MemberKindSchema = z.enum(["human", "bot", "agent", "pipeline"]);
 export type MemberKind = z.infer<typeof MemberKindSchema>;
 
 /** 任务工作区隔离模式枚举 */

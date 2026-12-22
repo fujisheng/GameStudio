@@ -12,7 +12,8 @@ export type ProjectSubviewKey =
   | "reports"
   | "knowledge"
   | "skills"
-  | "preview";
+  | "preview"
+  | "team";
 
 export const PROJECT_SUBVIEW_KEYS: readonly ProjectSubviewKey[] = [
   "chat",
@@ -21,6 +22,7 @@ export const PROJECT_SUBVIEW_KEYS: readonly ProjectSubviewKey[] = [
   "knowledge",
   "skills",
   "preview",
+  "team",
 ];
 
 /**

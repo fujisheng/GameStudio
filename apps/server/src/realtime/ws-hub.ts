@@ -667,6 +667,25 @@ export class WsHub {
     }
   }
 
+  /** 按目标用户 ID 精确推送实时事件（不广播给其他用户，适用于按人收件箱与 @ 提醒） */
+  broadcastToUser(userId: string, ev: ServerToWebEvent): void {
+    let payload: string | null = null;
+    for (const [ws, state] of this.clientSockets) {
+      if (ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (state.userId !== userId) {
+        continue;
+      }
+      if (payload === null) {
+        payload = JSON.stringify(ev);
+      }
+      this.safeWsSend(ws, payload, () => {
+        this.clientSockets.delete(ws);
+      });
+    }
+  }
+
   /** 将当前可出队的就绪任务及等待中 Run 派发给对应在线 Runner */
   dispatchReadyRuns(): DispatchedRunPlan[] {
     const plans: DispatchedRunPlan[] = [];

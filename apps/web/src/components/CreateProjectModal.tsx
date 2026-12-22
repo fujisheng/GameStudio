@@ -4,6 +4,7 @@ import type {
   ProjectEngineType,
   ProjectWorkspaceMode,
   RepoKind,
+  OrgTemplate,
 } from "@gamestudio/protocol";
 import {
   ApiError,
@@ -142,6 +143,8 @@ export function CreateProjectModal() {
   const [genre, setGenre] = useState<StarterGameGenre>("tower_defense");
   const [artStyle, setArtStyle] = useState<string>("明快现代风");
   const [ideaParentDir, setIdeaParentDir] = useState("");
+  const [orgTemplates, setOrgTemplates] = useState<OrgTemplate[]>([]);
+  const [orgTemplateSlug, setOrgTemplateSlug] = useState("starter-solo");
 
   // Tab 2: 导入本地已有工程（先选工作区目录）
   const [name, setName] = useState("");
@@ -213,6 +216,11 @@ export function CreateProjectModal() {
       setStandardizeOnImport(true);
       setStandardizationMode("non_destructive");
       setShowAdvancedImport(false);
+      setOrgTemplateSlug("starter-solo");
+      void api
+        .listOrgTemplates()
+        .then((res) => setOrgTemplates(res.templates ?? []))
+        .catch(() => undefined);
       setInspection(null);
       setStructureAudit(null);
       setDuplicateProjects([]);
@@ -374,6 +382,7 @@ export function CreateProjectModal() {
           idea: ideaText.trim(),
           genre,
           artStyle,
+          orgTemplateSlug,
           ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
         });
         await refreshAll();
@@ -424,6 +433,7 @@ export function CreateProjectModal() {
           .filter(Boolean),
         syncLocalSkills,
         standardizeOnImport,
+        orgTemplateSlug,
         standardizationMode: standardizeOnImport
           ? standardizationMode
           : "audit_only",
@@ -579,6 +589,36 @@ export function CreateProjectModal() {
                     </code>
                   </div>
                 )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-semibold text-[var(--gs-text)]">
+                  初始团队预设（默认 Solo，可按需扩展）
+                </div>
+                <StudioSelect
+                  ariaLabel="初始团队预设"
+                  testId="create-project-org-template-select"
+                  size="sm"
+                  value={orgTemplateSlug}
+                  onChange={setOrgTemplateSlug}
+                  options={
+                    orgTemplates.length > 0
+                      ? orgTemplates.map((ot) => ({
+                          value: ot.slug,
+                          label:
+                            ot.slug === "starter-solo"
+                              ? `${ot.name}（默认）`
+                              : ot.name,
+                        }))
+                      : [
+                          {
+                            value: "starter-solo",
+                            label: "单人模式：Owner + 1 总控 Bot（默认）",
+                          },
+                          { value: "starter-blank", label: "空白模式：仅 Owner" },
+                        ]
+                  }
+                />
               </div>
 
               <div className="space-y-2">

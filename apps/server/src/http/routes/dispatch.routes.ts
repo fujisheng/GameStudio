@@ -93,6 +93,21 @@ const UpdateStudioSettingsSchema = z.object({
   modelCatalogOverrides: z.record(z.string(), ModelCatalogOverrideSchema).optional(),
   capabilityPools: CapabilityPoolsConfigSchema.optional(),
   activityRouting: ActivityRoutingConfigSchema.optional(),
+  orgSettings: z
+    .object({
+      featureFlags: z
+        .object({
+          org_member_templates_v1: z.boolean().optional(),
+          org_work_items_board_v1: z.boolean().optional(),
+          org_gantt_view_v1: z.boolean().optional(),
+        })
+        .optional(),
+      defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).optional(),
+      autoCreateItemForL1Tickets: z.boolean().optional(),
+      maxOrgDepth: z.number().int().min(1).max(4).optional(),
+      maxBots: z.number().int().min(1).max(32).optional(),
+    })
+    .optional(),
 });
 
 const PatchModelCatalogBodySchema = z.object({
@@ -419,7 +434,11 @@ export async function registerDispatchRoutes(
         assertProjectVisible(ctx, req.authUser!, query.projectId);
         assertUserPermission(ctx, req.authUser!, "view", query.projectId);
       }
-      return ctx.dispatcherService.getGlobalBoard(allowed, query);
+      const actorMemberId = ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser!,
+        ctx.producerMemberId,
+      );
+      return ctx.dispatcherService.getGlobalBoard(allowed, query, actorMemberId);
     },
   );
 
@@ -724,13 +743,15 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "discuss", projectId);
       const body = validateInput(SendDispatchMessageSchema, req.body);
-      const sendOpts =
-        body.mode !== undefined || body.quotes?.length
-          ? {
-              ...(body.mode !== undefined ? { mode: body.mode } : {}),
-              ...(body.quotes?.length ? { quotes: body.quotes } : {}),
-            }
-          : undefined;
+      const authorMemberId = ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      );
+      const sendOpts = {
+        ...(body.mode !== undefined ? { mode: body.mode } : {}),
+        ...(body.quotes?.length ? { quotes: body.quotes } : {}),
+        author: { userId: req.authUser!.id, memberId: authorMemberId },
+      };
       const result = ctx.dispatcherService.sendUserMessage(
         projectId,
         body.text,
@@ -752,10 +773,16 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "discuss", projectId);
       const body = validateInput(ResolveDispatchDecisionSchema, req.body);
+      const actorMemberId = ctx.memberIdentityService.resolveMemberIdForUser(
+        req.authUser,
+        ctx.producerMemberId,
+      );
       return ctx.dispatcherService.resolveDecision(
         projectId,
         messageId,
         body,
+        undefined,
+        { userId: req.authUser!.id, memberId: actorMemberId },
       );
     },
   );
@@ -1126,6 +1153,7 @@ export async function registerDispatchRoutes(
       return ctx.dispatcherService.listArchivedBoardItems(
         projectId,
         ctx.taskService,
+        ctx.workItemService,
       );
     },
   );
@@ -1142,6 +1170,7 @@ export async function registerDispatchRoutes(
         projectId,
         body,
         ctx.taskService,
+        ctx.workItemService,
       );
     },
   );
@@ -1158,6 +1187,7 @@ export async function registerDispatchRoutes(
         projectId,
         body,
         ctx.taskService,
+        ctx.workItemService,
       );
     },
   );

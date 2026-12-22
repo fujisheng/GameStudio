@@ -31,6 +31,7 @@ import { registerUpdateRoutes } from "./http/routes/updates.routes.js";
 import { registerProjectRoutes } from "./http/routes/projects.routes.js";
 import { registerPluginRoutes } from "./http/routes/plugins.routes.js";
 import { registerOnboardingRoutes } from "./http/routes/onboarding.routes.js";
+import { registerOrgRoutes } from "./http/routes/org.routes.js";
 import { registerTaskRoutes } from "./http/routes/tasks.routes.js";
 import { registerUserRoutes } from "./http/routes/users.routes.js";
 import { registerWorkflowRoutes } from "./http/routes/workflows.routes.js";
@@ -48,6 +49,12 @@ import { GateService } from "./services/gate-service.js";
 import { LockService } from "./services/lock-service.js";
 import { McpDispatcher } from "./services/mcp-dispatcher.js";
 import { MemberService } from "./services/member-service.js";
+import { MemberIdentityService } from "./org/member-identity-service.js";
+import { OrgSettingsService } from "./org/org-settings-service.js";
+import { MemberOrgAclService } from "./org/member-org-acl.js";
+import { MemberTemplateService } from "./org/member-template-service.js";
+import { WorkItemService } from "./org/work-item-service.js";
+import { BoardTimelineService } from "./org/board-timeline-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
@@ -546,6 +553,9 @@ export async function buildServer(
       listProjectWorkspaceRoots: () => listAllBoundProjectWorkspaceRoots(db),
     });
     const memberService = new MemberService(db);
+    const memberIdentityService = new MemberIdentityService(db);
+    const orgSettingsService = new OrgSettingsService(db);
+    const memberOrgAclService = new MemberOrgAclService(db, authService, memberIdentityService);
     const dagService = new DagService(db);
 
     const wsHubRef: { current: WsHub | null } = { current: null };
@@ -824,6 +834,136 @@ export async function buildServer(
     schedulingOrchestrator.setProjectCreator((input, userId) =>
       dispatcherService.createCraftProject(input, userId),
     );
+    const memberTemplateService = new MemberTemplateService(
+      db,
+      memberIdentityService,
+      orgSettingsService,
+      {
+        onMemberUpdated: (projectId, memberId) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.member.updated",
+            projectId,
+            memberId,
+            ts: Date.now(),
+          });
+        },
+      },
+    );
+    const workItemService = new WorkItemService(
+      db,
+      memberIdentityService,
+      memberTemplateService,
+      {
+        onWorkItemUpdated: (item) => {
+          wsHub.broadcastToWeb(item.projectId, {
+            type: "work_item.updated",
+            projectId: item.projectId,
+            itemId: item.id,
+            status: item.status,
+            version: item.version,
+            ts: Date.now(),
+          });
+        },
+        onInboxUpdated: (userId) => {
+          const user = authService.getUserById(userId);
+          if (!user) return;
+          const memberId = memberIdentityService.resolveMemberIdForUser(user, producerMemberId);
+          const allowed = authService.getAccessibleProjectIds(user);
+          const inbox = workItemService.listPersonalInbox(user, memberId, allowed);
+          wsHub.broadcastToUser(userId, {
+            type: "org.inbox.updated",
+            userId,
+            unreadDecisions: inbox.unreadDecisions,
+            unreadMentions: 0,
+            ts: Date.now(),
+          });
+        },
+        dispatchTicketForWorkItem: (input) =>
+          schedulingOrchestrator.createDirectTicketForWorkItem({
+            projectId: input.projectId,
+            itemId: input.item.id,
+            title: input.title,
+            mandate: input.mandate,
+            roleLabel: input.roleLabel,
+            taskType: input.taskType,
+            providerId: input.providerId,
+            modelId: input.modelId,
+            ownerMemberId: input.ownerMemberId,
+          }),
+        resolveDecisionCard: (input) =>
+          schedulingOrchestrator.resolveDecision(
+            input.projectId,
+            input.messageId,
+            {
+              choice: input.choice ?? undefined,
+              freeText: input.freeText ?? undefined,
+            },
+            undefined,
+            {
+              userId: input.actor.userId ?? null,
+              memberId: input.actor.memberId ?? null,
+            },
+          ),
+      },
+    );
+    const boardTimelineService = new BoardTimelineService(
+      db,
+      workItemService,
+      dispatcherService,
+      taskService,
+      memberOrgAclService,
+    );
+    schedulingOrchestrator.setOrgLifecycleHooks({
+      resolveDefaultOwnerMemberId: (projectId, onBehalfOfMemberId) =>
+        memberTemplateService.resolveDefaultOwnerMemberId(
+          projectId,
+          onBehalfOfMemberId ?? producerMemberId,
+        ),
+      onTicketAccepted: (ticket) => {
+        // OD-10: L1 standalone tickets do NOT auto-create Work Items unless setting is enabled.
+        if (ticket.itemId) return;
+        const projOrg = orgSettingsService.getProjectOrgConfig(ticket.projectId);
+        if (!projOrg.autoCreateItemForL1Tickets) return;
+        const created = workItemService.createWorkItem(
+          ticket.projectId,
+          {
+            title: ticket.title,
+            descriptionMd: ticket.mandate,
+            itemType: "task",
+            ownerMemberId:
+              ticket.ownerMemberId ??
+              memberTemplateService.resolveDefaultOwnerMemberId(
+                ticket.projectId,
+                producerMemberId,
+              ) ??
+              producerMemberId,
+            progressMode: "auto_tickets",
+          },
+          { memberId: ticket.ownerMemberId ?? producerMemberId },
+        );
+        schedulingOrchestrator.engine.attachTicketOrgMetadata(ticket.id, {
+          itemId: created.id,
+        });
+        db.prepare("UPDATE orca_worker_jobs SET item_id = ? WHERE id = ?").run(
+          created.id,
+          ticket.id,
+        );
+        workItemService.addLink(
+          ticket.projectId,
+          created.id,
+          "ticket",
+          ticket.id,
+          { source: "auto_l1" },
+          { memberId: ticket.ownerMemberId ?? producerMemberId },
+        );
+      },
+      onTicketChanged: (ticketId) => {
+        workItemService.onTicketChanged(ticketId);
+      },
+      onDecisionResolved: (event) => {
+        workItemService.onDecisionResolved(event);
+      },
+    });
     const evolutionService = dispatcherService.getEvolutionService();
 
     const resolveLocalPort = () => {
@@ -936,6 +1076,12 @@ export async function buildServer(
       skillService,
       capabilityRunnerService,
       memberService,
+      memberIdentityService,
+      orgSettingsService,
+      memberOrgAclService,
+      memberTemplateService,
+      workItemService,
+      boardTimelineService,
       dagService,
       taskService,
       schedulerService,
@@ -1090,6 +1236,7 @@ export async function buildServer(
     await registerUpdateRoutes(app, ctx);
     await registerPluginRoutes(app, ctx);
     await registerOnboardingRoutes(app, ctx);
+    await registerOrgRoutes(app, ctx);
     registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);

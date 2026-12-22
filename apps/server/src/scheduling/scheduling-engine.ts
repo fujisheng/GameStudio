@@ -106,6 +106,8 @@ interface TicketRow {
   dependency_blocked_json?: string | null;
   drain_defer_count?: number | null;
   origin_message_id: string | null;
+  owner_member_id?: string | null;
+  item_id?: string | null;
   active_assignment_id: string | null;
   provider_id: string;
   model_id: string | null;
@@ -250,6 +252,8 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     drainDeferCount:
       typeof row.drain_defer_count === "number" ? row.drain_defer_count : 0,
     originMessageId: row.origin_message_id,
+    ownerMemberId: row.owner_member_id ?? null,
+    itemId: row.item_id ?? null,
     activeAssignmentId: row.active_assignment_id,
     providerId: row.provider_id,
     modelId: row.model_id,
@@ -357,6 +361,120 @@ export class SchedulingEngine {
       defaults.shouldRunSerialPostReviewOrApproval;
     this.onTicketChanged = defaults.onTicketChanged;
     this.onDependencyActions = defaults.onDependencyActions;
+  }
+
+  attachTicketOrgMetadata(
+    ticketId: string,
+    patch: { ownerMemberId?: string | null; itemId?: string | null },
+  ): void {
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (patch.ownerMemberId !== undefined) {
+      sets.push("owner_member_id = ?");
+      vals.push(patch.ownerMemberId);
+    }
+    if (patch.itemId !== undefined) {
+      sets.push("item_id = ?");
+      vals.push(patch.itemId);
+    }
+    if (sets.length === 0) return;
+    sets.push("updated_at = ?");
+    vals.push(Date.now(), ticketId);
+    this.db
+      .prepare(`UPDATE scheduling_tickets SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...vals);
+  }
+
+  /** Creates a direct worker ticket linked to a Work Item without coordinator boundary routing. */
+  createDirectTicketForItem(input: {
+    projectId: string;
+    title: string;
+    mandate: string;
+    roleLabel?: string;
+    taskType?: SchedulingTaskType;
+    providerId?: string;
+    modelId?: string | null;
+    ownerMemberId: string;
+    itemId: string;
+  }): { ticketId: string } {
+    const now = Date.now();
+    const ticketId = shortId("tkt");
+    const assignmentId = shortId("asg");
+    const inputId = shortId("inp");
+    const roleLabel = input.roleLabel?.trim() || "开发";
+    const dispatchCtx = this.resolveDispatchContext?.();
+    const liveRouting = resolveWorkerRouting({
+      explicitTaskType: input.taskType,
+      roleLabel,
+      taskTitle: input.title.trim(),
+      goalMd: input.mandate.trim(),
+      attemptNo: 1,
+      explicitProviderId: input.providerId,
+      explicitModelId: input.modelId,
+      settings: this.getLiveRoutingSettings(),
+      providers: dispatchCtx?.providers,
+      profilesByProvider: dispatchCtx?.profilesByProvider,
+      cooldowns: dispatchCtx?.cooldowns,
+    });
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_tickets (
+             id, project_id, title, mandate, producer_verbatim, coordinator_summary,
+             role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
+             status, workspace_mode, depends_on_json, active_assignment_id,
+             provider_id, model_id, model_effort, model_tier, model_source,
+             owner_member_id, item_id, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'isolated_worktree', '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          ticketId,
+          input.projectId,
+          input.title.trim(),
+          input.mandate.trim(),
+          input.mandate.trim(),
+          input.title.trim(),
+          roleLabel,
+          liveRouting.taskType,
+          liveRouting.activityId ?? "",
+          liveRouting.taskDifficulty ?? "medium",
+          JSON.stringify(liveRouting.requiredCapabilities ?? []),
+          liveRouting.dispatchDecision ? JSON.stringify(liveRouting.dispatchDecision) : null,
+          assignmentId,
+          liveRouting.providerId,
+          liveRouting.modelId,
+          liveRouting.modelEffort ?? "",
+          liveRouting.modelTier,
+          liveRouting.modelSource,
+          input.ownerMemberId,
+          input.itemId,
+          now,
+          now,
+        );
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_assignments (
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, 1, 'worker', ?, ?, ?, 'pending', ?)`,
+        )
+        .run(assignmentId, ticketId, liveRouting.providerId, liveRouting.modelId, liveRouting.modelEffort ?? "", now);
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_inputs (
+             id, ticket_id, trigger_id, kind, from_human, text, created_at
+           ) VALUES (?, ?, ?, 'origin', 1, ?, ?)`,
+        )
+        .run(inputId, ticketId, `wi-${input.itemId}`, input.mandate.trim(), now);
+      this.effects.enqueue("launch_assignment", ticketId, {
+        projectId: input.projectId,
+        ticketId,
+        assignmentId,
+        priorityHuman: true,
+      });
+      this.onTicketChanged?.(ticketId);
+    })();
+    return { ticketId };
   }
 
   private hasImageAttachmentsForTriggers(
@@ -1401,6 +1519,8 @@ export class SchedulingEngine {
           : null;
         const explorePlanIdVal = item.explorePlanId ?? null;
         const hookDepthVal = typeof item.hookDepth === "number" ? item.hookDepth : 0;
+        const ownerMemberIdVal = item.ownerMemberId ?? null;
+        const itemIdVal = item.itemId ?? null;
         const hasCustomDepSpec = Boolean(item.dependencySpec);
         const depSpecJson =
           hasCustomDepSpec || depSpec.barrier !== "none"
@@ -1463,8 +1583,9 @@ export class SchedulingEngine {
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+                 owner_member_id, item_id,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -1497,6 +1618,8 @@ export class SchedulingEngine {
               sprintContractJson,
               explorePlanIdVal,
               hookDepthVal,
+              ownerMemberIdVal,
+              itemIdVal,
               now,
               now,
             );

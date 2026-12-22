@@ -17,10 +17,11 @@ export const BatchCleanupBoardItemsSchema = z
   .object({
     jobIds: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
     dagTaskIds: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
+    workItemIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
     mode: TaskBoardDeleteModeSchema.default("archive"),
     reason: z.string().trim().max(300).optional(),
   })
-  .refine((v) => v.jobIds.length + v.dagTaskIds.length > 0, {
+  .refine((v) => v.jobIds.length + v.dagTaskIds.length + (v.workItemIds?.length ?? 0) > 0, {
     message: "请至少选择一个需要清理的任务",
     path: ["jobIds"],
   });
@@ -33,8 +34,9 @@ export const RestoreBoardItemsSchema = z
   .object({
     jobIds: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
     dagTaskIds: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
+    workItemIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
   })
-  .refine((v) => v.jobIds.length + v.dagTaskIds.length > 0, {
+  .refine((v) => v.jobIds.length + v.dagTaskIds.length + (v.workItemIds?.length ?? 0) > 0, {
     message: "请至少选择一个需要恢复的任务",
     path: ["jobIds"],
   });
@@ -42,7 +44,7 @@ export type RestoreBoardItemsInput = z.infer<typeof RestoreBoardItemsSchema>;
 
 /** 批量清理单条失败明细（部分失败隔离汇报） */
 export const BoardCleanupFailedItemSchema = z.object({
-  kind: z.enum(["job", "dag"]),
+  kind: z.enum(["job", "dag", "work_item"]),
   id: z.string().min(1),
   error: z.string(),
 });
