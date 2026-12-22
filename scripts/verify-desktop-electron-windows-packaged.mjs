@@ -915,7 +915,7 @@ async function main() {
       shellTitlebarInfo.dragRegion !== "drag" ||
       shellTitlebarInfo.height !== 36 ||
       !(shellTitlebarInfo.paddingRight >= 120) ||
-      shellTitlebarInfo.statusCount !== 1
+      shellTitlebarInfo.statusCount !== 0
     ) {
       throw new Error(
         `Phase B AppShell windows-titlebar check failed: ${JSON.stringify(shellTitlebarInfo)}`,

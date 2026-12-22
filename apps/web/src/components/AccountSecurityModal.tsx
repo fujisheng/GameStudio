@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
+import { AvatarPicker } from "./AvatarPicker";
+import { UserAvatar } from "./UserAvatar";
 import { ApiError, api } from "../lib/api";
 import { PERMISSION_LABELS } from "../lib/format";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
@@ -118,9 +120,11 @@ export function AccountSecurityModal() {
       >
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)]">
-              <StudioIcon name="user-cog" size="md" />
-            </div>
+            <UserAvatar
+              user={user}
+              size="lg"
+              testId="account-modal-avatar"
+            />
             <div>
               <h2 className="text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
                 账号资料与安全设置
@@ -154,6 +158,14 @@ export function AccountSecurityModal() {
               </div>
             </div>
           )}
+
+          {/* 个人头像 */}
+          <div className="gs-card rounded-xl border p-4 space-y-3">
+            <div className="text-xs font-semibold text-[var(--gs-text)]">
+              个人头像
+            </div>
+            <AvatarPicker user={user} onUserUpdated={setUser} compact />
+          </div>
 
           {/* 基本资料 */}
           <form

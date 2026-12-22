@@ -14,7 +14,6 @@ import { useBackOverlay } from "../lib/back-overlay-registry";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import { WorkspaceDirectoryPicker } from "./WorkspaceDirectoryPicker";
 import {
   CHAT_CANVAS_SCROLL_CLASS,
   CHAT_LOAD_OLDER_PILL_CLASS,
@@ -265,10 +264,8 @@ export function ProjectDispatcherChatView({
     refreshProjectDag,
     refreshRuntimeAndDispatch,
     markDecisionResolved,
-    openProjectChat,
     queuedChatQuotesByProject,
     consumeQueuedProjectChatQuotes,
-    openCreateProjectModal,
     can,
     loadingData,
     syncStatus,
@@ -345,21 +342,6 @@ export function ProjectDispatcherChatView({
   >({});
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
-
-  // 空项目引导创建表单状态
-  const [newGameName, setNewGameName] = useState("");
-  const [newGameIdea, setNewGameIdea] = useState("");
-  const [newGameParentDir, setNewGameParentDir] = useState(() => {
-    try {
-      return (
-        window.localStorage.getItem("gamestudio_last_new_project_parent_dir")?.trim() ?? ""
-      );
-    } catch {
-      return "";
-    }
-  });
-  const [emptyDirPickerOpen, setEmptyDirPickerOpen] = useState(false);
-  const [creatingGame, setCreatingGame] = useState(false);
   const [recoveringTurn, setRecoveringTurn] = useState(false);
   const [pendingTurnByProject, setPendingTurnByProject] = useState<
     Record<string, PendingTurnRecord>
@@ -1334,66 +1316,6 @@ export function ProjectDispatcherChatView({
     });
   };
 
-  useEffect(() => {
-    if (projects.length > 0 || newGameParentDir.trim()) {
-      return;
-    }
-    if (typeof api.browseWorkspaceDirectories !== "function") {
-      return;
-    }
-    let cancelled = false;
-    void api
-      .browseWorkspaceDirectories()
-      .then((res) => {
-        if (!cancelled && res?.defaultNewProjectParentDir) {
-          setNewGameParentDir((prev) => prev || res.defaultNewProjectParentDir);
-        }
-      })
-      .catch(() => {
-        // 忽略默认目录加载失败
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projects.length, newGameParentDir]);
-
-  const handleCreateStarterGame = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newGameName.trim() || !newGameIdea.trim() || creatingGame) {
-      return;
-    }
-    const cleanParentDir = newGameParentDir.trim() || undefined;
-    if (cleanParentDir) {
-      try {
-        window.localStorage.setItem(
-          "gamestudio_last_new_project_parent_dir",
-          cleanParentDir,
-        );
-      } catch {
-        // ignore storage errors
-      }
-    }
-    setCreatingGame(true);
-    setError(null);
-    try {
-      const created = await api.createCraftProject({
-        name: newGameName.trim(),
-        idea: newGameIdea.trim(),
-        engineType: "web",
-        ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
-        autoStart: true,
-      });
-      setNewGameName("");
-      setNewGameIdea("");
-      await refreshAll();
-      openProjectChat(created.project.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "创建游戏项目失败");
-    } finally {
-      setCreatingGame(false);
-    }
-  };
-
   const thread = state?.thread;
   const messages = state?.messages ?? EMPTY_MESSAGES;
   const { scrollRef: featherChatScrollRef } = useScrollFeather(scrollContainerRef, [
@@ -2206,135 +2128,28 @@ export function ProjectDispatcherChatView({
     return (
       <div
         data-testid="project-dispatcher-chat-view"
-        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-6"
+        className="flex flex-1 min-h-0 items-center justify-center p-6"
       >
-        <div className="mx-auto max-w-2xl py-6">
-          <div className="gs-surface-subtle rounded-2xl p-8 space-y-6">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
-                <StudioIcon name="gamepad" size="xl" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-[var(--gs-text-strong)]">
-                  一个游戏，一个主总控对话窗
-                </h2>
-                <p className="mt-0.5 inline-flex items-center gap-1.5 text-xs gs-text-muted">
-                  <span>说出游戏想法，总控将自动拆解任务并调度后台执行。</span>
-                  <StudioHelpTip
-                    title={UI_HELP_COPY.acp.title}
-                    content={UI_HELP_COPY.acp.body}
-                  />
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleCreateStarterGame} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  游戏名字
-                </label>
-                <input
-                  type="text"
-                  data-testid="empty-create-name-input"
-                  value={newGameName}
-                  onChange={(e) => setNewGameName(e.target.value)}
-                  placeholder="例如：像素背包勇者"
-                  className="gs-input w-full rounded-xl border px-3.5 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  说说你想做什么玩法、美术风格或核心体验
-                </label>
-                <textarea
-                  rows={4}
-                  data-testid="empty-create-idea-input"
-                  value={newGameIdea}
-                  onChange={(e) => setNewGameIdea(e.target.value)}
-                  placeholder="我想做一个带冰冻减速和合成强化的轻度 Roguelike 塔防..."
-                  className="gs-input w-full rounded-xl border px-3.5 py-2.5 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  项目存放目录
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    data-testid="empty-parent-dir-input"
-                    value={newGameParentDir}
-                    onChange={(e) => setNewGameParentDir(e.target.value)}
-                    placeholder="默认放在工作台 games 目录，也可点击右侧选择"
-                    className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 font-mono text-xs"
-                  />
-                  <button
-                    type="button"
-                    data-testid="empty-browse-parent-dir-btn"
-                    onClick={() => setEmptyDirPickerOpen(true)}
-                    className="gs-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
-                  >
-                    <StudioIcon name="folder-open" size="sm" />
-                    <span>选择目录</span>
-                  </button>
-                </div>
-              </div>
-
-              {error && (
-                <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
-                  {error}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="submit"
-                  disabled={
-                    creatingGame || !newGameName.trim() || !newGameIdea.trim()
-                  }
-                  className="gs-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50 transition"
-                >
-                  {creatingGame ? (
-                    <StudioIcon name="loader" size="md" spin />
-                  ) : (
-                    <StudioIcon name="sparkles" size="md" />
-                  )}
-                  <span>开始打造</span>
-                </button>
-                {can?.("project_manage") !== false && (
-                  <button
-                    type="button"
-                    data-testid="empty-import-project-btn"
-                    onClick={() => openCreateProjectModal?.("import")}
-                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium transition"
-                  >
-                    <StudioIcon name="folder-open" size="sm" />
-                    <span>添加已有项目</span>
-                  </button>
-                )}
-              </div>
-            </form>
+        <div
+          data-testid="project-chat-empty-state"
+          className="w-full max-w-md text-center space-y-3"
+        >
+          <div className="mx-auto flex h-11 w-11 items-center justify-center gs-brand-mark">
+            <StudioIcon name="brand-mark" size="2xl" weight="bold" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+              {projects.length === 0 ? "尚未添加项目" : "选择一个项目开始对话"}
+            </h2>
+            <p className="text-[12.5px] gs-text-muted leading-relaxed">
+              {projects.length === 0
+                ? can?.("project_manage") !== false
+                  ? "点击左侧「我的项目」旁的「+」新建或导入项目工作区。"
+                  : "当前账号暂无可访问项目，请联系管理员授权。"
+                : "从左侧「我的项目」列表选择项目即可开始总控对话。"}
+            </p>
           </div>
         </div>
-        <WorkspaceDirectoryPicker
-          open={emptyDirPickerOpen}
-          mode="select_parent"
-          initialPath={newGameParentDir.trim() || undefined}
-          onSelect={(picked) => {
-            setNewGameParentDir(picked);
-            try {
-              window.localStorage.setItem(
-                "gamestudio_last_new_project_parent_dir",
-                picked,
-              );
-            } catch {
-              // ignore
-            }
-            setEmptyDirPickerOpen(false);
-          }}
-          onClose={() => setEmptyDirPickerOpen(false)}
-        />
       </div>
     );
   }
@@ -2831,8 +2646,8 @@ export function ProjectDispatcherChatView({
                 </div>
               ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
                 <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl gs-brand-mark">
-                    <StudioIcon name="brand-mark" size="xl" weight="fill" />
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center gs-brand-mark">
+                    <StudioIcon name="brand-mark" size="2xl" weight="bold" />
                   </div>
                   <div className="space-y-2">
                     <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">

@@ -218,6 +218,7 @@ import type {
   UpdateSubscriptionQuotaConfigInput,
   UpsertTaskReportInput,
   User,
+  UserAvatarPresetId,
   UserPermission,
   UserRole,
   WorkflowRun,
@@ -1823,6 +1824,17 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
   return qs ? `?${qs}` : "";
 }
 
+export function userAvatarUrl(
+  avatarUrl: string | null | undefined,
+): string | null {
+  const raw = avatarUrl?.trim();
+  if (!raw) return null;
+  if (raw.startsWith("data:") || raw.startsWith("blob:")) {
+    return raw;
+  }
+  return resolveMediaUrl(raw);
+}
+
 export function artifactThumbnailUrl(artifactId: string): string {
   return resolveMediaUrl(`/api/artifacts/${encodeURIComponent(artifactId)}/thumbnail`);
 }
@@ -2061,11 +2073,60 @@ export const api = {
     return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me");
   },
 
-  updateMe(patch: { username?: string; displayName?: string }) {
+  updateMe(patch: {
+    username?: string;
+    displayName?: string;
+    avatarId?: UserAvatarPresetId | null;
+  }) {
     return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me", {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
+  },
+
+  async uploadMyAvatar(
+    file: File,
+  ): Promise<{ user: User; producerMemberId: string }> {
+    const fd = new FormData();
+    fd.append("file", file, file.name || "avatar.png");
+    const res = await fetch(resolveApiUrl("/api/auth/me/avatar"), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAppAuthHeaders(),
+      body: fd,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      user?: User;
+      producerMemberId?: string;
+      message?: string;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok || !body.user) {
+      notifyUnauthorizedApi(
+        "/api/auth/me/avatar",
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传头像失败",
+      );
+      throw new ApiError(
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传头像失败",
+      );
+    }
+    return {
+      user: body.user,
+      producerMemberId: body.producerMemberId ?? "",
+    };
+  },
+
+  resetMyAvatar() {
+    return requestJson<{ user: User; producerMemberId: string }>(
+      "/api/auth/me/avatar",
+      {
+        method: "DELETE",
+      },
+    );
   },
 
   changeOwnPassword(currentPassword: string, newPassword: string) {

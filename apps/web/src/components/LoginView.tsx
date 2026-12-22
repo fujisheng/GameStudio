@@ -517,9 +517,9 @@ export function LoginView() {
       <div
         className="gs-card gs-view-enter w-full max-w-[440px] rounded-[24px] border p-7 sm:p-9 my-auto"
       >
-        <div className="flex items-center gap-3.5 mb-5">
-          <div className="gs-brand-mark h-11 w-11 shrink-0 rounded-2xl">
-            <StudioIcon name="brand-mark" size="xl" weight="fill" />
+        <div className="flex items-center gap-3 mb-5">
+          <div className="gs-brand-mark h-10 w-10 shrink-0">
+            <StudioIcon name="brand-mark" size="2xl" weight="bold" />
           </div>
           <div>
             <div className="inline-flex items-center gap-1 text-[11px] font-medium tracking-wide gs-text-muted">

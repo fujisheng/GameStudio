@@ -173,8 +173,6 @@ export function StudioGlobalDispatcherChatView({
     openKnowledgeDoc,
     queuedGlobalChatQuotes,
     consumeQueuedGlobalChatQuotes,
-    openCreateProjectModal,
-    can,
     sendShortcut,
     markDecisionResolved,
   } = useStudio();
@@ -955,8 +953,8 @@ export function StudioGlobalDispatcherChatView({
                 </div>
               ) : messages.length === 0 && !pendingTurn ? (
                 <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl gs-brand-mark">
-                    <StudioIcon name="brand-mark" size="xl" weight="fill" />
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center gs-brand-mark">
+                    <StudioIcon name="brand-mark" size="2xl" weight="bold" />
                   </div>
                   <div className="space-y-2">
                     <div className="flex items-center justify-center gap-2 text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
@@ -975,7 +973,7 @@ export function StudioGlobalDispatcherChatView({
                       指定目标项目，或由总控自动路由。
                     </p>
                   </div>
-                  {projects.length > 0 ? (
+                  {projects.length > 0 && (
                     <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
                       {projects.slice(0, 4).map((p) => (
                         <button
@@ -1009,29 +1007,6 @@ export function StudioGlobalDispatcherChatView({
                         />
                       </button>
                     </div>
-                  ) : (
-                    can?.("project_manage") !== false && (
-                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          data-testid="global-chat-empty-new-project"
-                          onClick={() => openCreateProjectModal?.("idea")}
-                          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
-                        >
-                          <StudioIcon name="plus" size="xs" />
-                          <span>新建项目</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="global-chat-empty-import-project"
-                          onClick={() => openCreateProjectModal?.("import")}
-                          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium"
-                        >
-                          <StudioIcon name="folder-open" size="xs" />
-                          <span>添加已有项目</span>
-                        </button>
-                      </div>
-                    )
                   )}
                 </div>
               ) : (

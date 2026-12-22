@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
+import { UserAvatar } from "./UserAvatar";
 import type { Project, SubscriptionUsageSummary } from "@gamestudio/protocol";
 import type { DispatchProjectOverviewItem } from "../lib/api";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
@@ -42,7 +43,9 @@ export interface MobileNavDrawerProps {
   onRefreshRuntime: () => void;
   onCreateProject: () => void;
   displayName: string;
-  displayInitial: string;
+  displayInitial?: string;
+  avatarId?: string | null;
+  avatarUrl?: string | null;
   username: string;
   roleLabel: string;
   mustChangePassword: boolean;
@@ -90,7 +93,9 @@ export function MobileNavDrawer({
   onRefreshRuntime,
   onCreateProject,
   displayName,
-  displayInitial,
+  displayInitial: _displayInitial,
+  avatarId,
+  avatarUrl,
   username,
   roleLabel,
   mustChangePassword,
@@ -247,8 +252,8 @@ export function MobileNavDrawer({
         {/* Drawer Header */}
         <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] pl-3.5 pr-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="gs-brand-mark flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
-              <StudioIcon name="brand-mark" size="md" weight="fill" />
+            <span className="gs-brand-mark h-6 w-6 shrink-0" aria-hidden="true">
+              <StudioIcon name="brand-mark" size="lg" weight="bold" />
             </span>
             <span className="truncate text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
               GameStudio
@@ -328,7 +333,7 @@ export function MobileNavDrawer({
           <div data-testid="drawer-projects-section" className="space-y-1.5">
             <div className="flex items-center justify-between gap-1 px-2">
               <span className="gs-section-label">
-                我的游戏 ({projects.length})
+                我的项目 ({projects.length})
               </span>
               {canManageProjects && (
                 <div className="flex items-center gap-0.5">
@@ -353,8 +358,8 @@ export function MobileNavDrawer({
                   <button
                     type="button"
                     data-testid="drawer-new-project-button"
-                    title="新建游戏"
-                    aria-label="新建游戏"
+                    title="新建项目"
+                    aria-label="新建项目"
                     onClick={() => {
                       void triggerHapticFeedback("light");
                       onClose();
@@ -382,7 +387,7 @@ export function MobileNavDrawer({
                     data-testid="mobile-drawer-project-search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="筛选游戏项目…"
+                    placeholder="筛选项目…"
                     className="w-full bg-transparent px-1.5 py-1.5 text-base sm:text-xs text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
                   />
                   {searchQuery && (
@@ -399,11 +404,7 @@ export function MobileNavDrawer({
               </div>
             )}
 
-            {projects.length === 0 ? (
-              <div className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-5 text-center text-xs gs-text-muted">
-                暂无游戏项目，点击右上角「+」新建项目。
-              </div>
-            ) : filteredProjects.length === 0 ? (
+            {projects.length === 0 ? null : filteredProjects.length === 0 ? (
               <div className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-4 text-center text-xs gs-text-muted">
                 未找到匹配项目
               </div>
@@ -610,12 +611,20 @@ export function MobileNavDrawer({
               className="gs-surface-elevated gs-popover absolute bottom-[calc(100%+6px)] left-2 right-2 z-50 rounded-[12px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-hairline)] mb-1">
-                <div className="min-w-0">
-                  <div className="truncate font-semibold text-[var(--gs-text)]">
-                    {displayName}
-                  </div>
-                  <div className="truncate text-[10.5px] gs-text-muted font-mono">
-                    @{username}
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserAvatar
+                    avatarId={avatarId}
+                    avatarUrl={avatarUrl}
+                    displayName={displayName}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[var(--gs-text)]">
+                      {displayName}
+                    </div>
+                    <div className="truncate text-[10.5px] gs-text-muted font-mono">
+                      @{username}
+                    </div>
                   </div>
                 </div>
                 <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
@@ -749,8 +758,14 @@ export function MobileNavDrawer({
               }`}
             >
               <span className="flex flex-1 items-center gap-2.5 min-w-0 overflow-hidden">
-                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-semibold text-[var(--gs-text)]">
-                  {displayInitial}
+                <span className="relative inline-flex shrink-0">
+                  <UserAvatar
+                    avatarId={avatarId}
+                    avatarUrl={avatarUrl}
+                    displayName={displayName}
+                    size="md"
+                    testId="mobile-drawer-user-avatar"
+                  />
                   {mustChangePassword && (
                     <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot-warning ring-2 ring-[var(--gs-sidebar)]" />
                   )}
@@ -770,12 +785,6 @@ export function MobileNavDrawer({
                   </span>
                 </span>
               </span>
-              <StudioIcon
-                name="chevrons-up-down"
-                size="sm"
-                tone="muted"
-                className="shrink-0"
-              />
             </button>
 
             <SubscriptionQuotaEntry

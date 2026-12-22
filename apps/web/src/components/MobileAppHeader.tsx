@@ -13,6 +13,7 @@ import type { WsConnectionStatus } from "../lib/ws";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { getMobileHeaderContext } from "../lib/mobile-navigation";
 import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
+import { UserAvatar } from "./UserAvatar";
 
 export interface MobileAppHeaderProps {
   activeTab: StudioTab;
@@ -36,7 +37,9 @@ export interface MobileAppHeaderProps {
   onClearQuotaCooldown?: (poolKey: string) => Promise<void> | void;
   onOpenSettings: (section: SettingsSection, anchorId?: string | null) => void;
   displayName: string;
-  displayInitial: string;
+  displayInitial?: string;
+  avatarId?: string | null;
+  avatarUrl?: string | null;
   username: string;
   roleLabel: string;
   mustChangePassword: boolean;
@@ -79,7 +82,9 @@ export function MobileAppHeader({
   onClearQuotaCooldown,
   onOpenSettings,
   displayName,
-  displayInitial,
+  displayInitial: _displayInitial,
+  avatarId,
+  avatarUrl,
   username,
   roleLabel,
   mustChangePassword,
@@ -316,13 +321,19 @@ export function MobileAppHeader({
                 onMobileQuotaOpenChange(false);
                 onTopAccountMenuOpenChange(!topAccountMenuOpen);
               }}
-              className={`gs-mobile-avatar-btn relative flex h-8 w-8 items-center justify-center rounded-full border text-[11px] font-semibold text-[var(--gs-text)] transition active:scale-95 ${
+              className={`gs-mobile-avatar-btn relative flex h-8 w-8 items-center justify-center rounded-full border p-0.5 text-[11px] font-semibold text-[var(--gs-text)] transition active:scale-95 ${
                 topAccountMenuOpen
                   ? "bg-[var(--gs-surface-hover)] border-[var(--gs-border-strong)]"
                   : "bg-[var(--gs-surface-subtle)] border-[var(--gs-border)]"
               }`}
             >
-              {displayInitial}
+              <UserAvatar
+                avatarId={avatarId}
+                avatarUrl={avatarUrl}
+                displayName={displayName}
+                size="md"
+                testId="mobile-header-user-avatar"
+              />
               {mustChangePassword && (
                 <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot-warning ring-2 ring-[var(--gs-bg)]" />
               )}
@@ -345,12 +356,20 @@ export function MobileAppHeader({
               className="gs-surface-elevated gs-popover origin-top-right absolute right-0 top-[calc(100%+6px)] z-40 w-[248px] rounded-[12px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-hairline)] mb-1">
-                <div className="min-w-0">
-                  <div className="truncate font-semibold text-[var(--gs-text)]">
-                    {displayName}
-                  </div>
-                  <div className="truncate text-[10.5px] gs-text-muted font-mono">
-                    @{username} · {ctx.connectionLabel}
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserAvatar
+                    avatarId={avatarId}
+                    avatarUrl={avatarUrl}
+                    displayName={displayName}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[var(--gs-text)]">
+                      {displayName}
+                    </div>
+                    <div className="truncate text-[10.5px] gs-text-muted font-mono">
+                      @{username} · {ctx.connectionLabel}
+                    </div>
                   </div>
                 </div>
                 <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">

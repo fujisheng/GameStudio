@@ -991,17 +991,12 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     const user = userEvent.setup();
     render(<App />);
 
-    // Wait for initial render to settle
-    await waitFor(() => {
-      expect(screen.getByTestId("sidebar-runtime-status")).toHaveTextContent("ACP 已就绪");
-    });
-
-    // Runtime pill ("ACP 已就绪") must NOT have a green dot
-    const runtimePill = screen.getByTestId("sidebar-runtime-status").parentElement!;
-    expect(runtimePill.querySelector(".gs-dot-success")).toBeNull();
+    // Wait for initial render to settle (sidebar ACP status pill has been removed)
+    const activeProjRow = await screen.findByTestId("sidebar-project-star-runner");
+    expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
+    expect(screen.queryByText("ACP 已就绪")).toBeNull();
 
     // Active project StarRunner (status=new_outcome, cold-start read) has 0 green dots on sidebar row & topbar progress pill (3/5, active=0)
-    const activeProjRow = await screen.findByTestId("sidebar-project-star-runner");
     expect(activeProjRow.querySelector(".gs-dot-success")).toBeNull();
 
     const progressPill = await screen.findByTestId("topbar-progress-pill");

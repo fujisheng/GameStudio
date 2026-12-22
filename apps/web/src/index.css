@@ -1152,9 +1152,8 @@ button:disabled:not([class*="disabled:opacity-"]) .gs-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 0.5rem;
-  background-color: var(--gs-accent);
-  color: var(--gs-accent-fg);
+  background-color: transparent;
+  color: var(--gs-text);
   box-shadow: none;
 }
 
@@ -4042,17 +4041,9 @@ html[data-theme="dark"] {
   overflow-wrap: anywhere;
 }
 
-/* 左侧导航栏容器查询：窄宽度（200..224px）时保护品牌名完整显示 */
+/* 左侧导航栏容器查询 */
 .gs-sidebar-shell {
   container-type: inline-size;
-}
-
-@container (max-width: 224px) {
-  .gs-sidebar-runtime-pill {
-    max-width: 82px;
-    padding-inline: 6px;
-    font-size: 9.5px;
-  }
 }
 
 /* Wiki / 任务报告两栏分栏：在桌面窄中心区（左右拖宽后 <=720px）优雅改为上下分栏 */

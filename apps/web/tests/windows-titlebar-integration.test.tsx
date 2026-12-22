@@ -178,7 +178,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
     });
   });
 
-  it("renders unified windows-titlebar in AppShell with unique runtime status pill and sidebar titleBarBgHex", async () => {
+  it("renders unified windows-titlebar in AppShell with brand mark, no ACP runtime pill, and sidebar titleBarBgHex", async () => {
     const invokeSpy = vi.fn(async (cmd: string) => {
       if (cmd === "get_desktop_runtime_info") {
         return {
@@ -206,9 +206,9 @@ describe("Windows Electron integrated titlebar fusion", () => {
     expect(titlebar.className).toContain("h-[var(--gs-win-caption-h,36px)]");
     expect(titlebar.className).toContain("pr-[var(--gs-win-caption-w,138px)]");
 
-    const statusPills = screen.getAllByTestId("sidebar-runtime-status");
-    expect(statusPills).toHaveLength(1);
-    expect(titlebar.contains(statusPills[0]!)).toBe(true);
+    expect(titlebar.querySelector(".gs-brand-mark")).not.toBeNull();
+    expect(titlebar.textContent).toContain("GameStudio");
+    expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
 
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {

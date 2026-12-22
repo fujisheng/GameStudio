@@ -8,13 +8,11 @@ import {
   type CSSProperties,
 } from "react";
 import { StudioIcon } from "./icons";
+import { UserAvatar } from "./UserAvatar";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { useScrollFeather } from "../lib/use-scroll-feather";
-import {
-  resolveConnectionRuntimeSignal,
-  resolveProjectDispatchSignal,
-} from "../lib/status-signals";
+import { resolveProjectDispatchSignal } from "../lib/status-signals";
 import { api } from "../lib/api";
 import {
   consumeTopBackOverlay,
@@ -221,12 +219,10 @@ export function AppShell() {
     setSelectedProjectId,
     projects,
     dagByProject,
-    runners,
     inbox,
     chats,
     discussions,
     skills,
-    runtimeStatus,
     subscriptionUsage,
     subscriptionUsageLoading,
     subscriptionUsageError,
@@ -881,40 +877,7 @@ export function AppShell() {
   ).length;
   const chatBadgeCount =
     activeChatsCount > 0 ? activeChatsCount : chats.length;
-  const onlineRunnersCount = runners.filter(
-    (r) => r.status === "online",
-  ).length;
   const studioSkillsCount = skills.filter((sk) => sk.scope === "studio").length;
-
-  const runtimeStatusSignal = runtimeStatus?.reachable
-    ? resolveConnectionRuntimeSignal({
-        kind: "acp",
-        state: "ready",
-        label: "ACP 已就绪",
-      })
-    : wsStatus === "connecting"
-      ? resolveConnectionRuntimeSignal({
-          kind: "ws",
-          state: "connecting",
-          label: "连接中…",
-        })
-      : runtimeStatus?.error
-        ? resolveConnectionRuntimeSignal({
-            kind: "acp",
-            state: "degraded",
-            label: "ACP 异常",
-          })
-        : onlineRunnersCount > 0
-          ? resolveConnectionRuntimeSignal({
-              kind: "acp",
-              state: "ready",
-              label: "本机已就绪",
-            })
-            : resolveConnectionRuntimeSignal({
-                kind: "acp",
-                state: "checking",
-                label: "ACP 检测中",
-              });
 
   const overviewByProjectId = new Map(
     dispatchOverview.projects.map((item) => [item.projectId, item]),
@@ -1197,36 +1160,20 @@ export function AppShell() {
           data-tauri-drag-region
           className="gs-win-titlebar gs-chrome flex h-[var(--gs-win-caption-h,36px)] shrink-0 items-center justify-between gap-2 pl-3 pr-[var(--gs-win-caption-w,138px)] overflow-hidden"
         >
-          <div data-tauri-drag-region className="flex items-center gap-2.5 min-w-0 shrink-0">
-            <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
-              <span
-                data-tauri-drag-region
-                className="gs-brand-mark h-4 w-4 rounded-[5px] shrink-0"
-                aria-hidden="true"
-              >
-                <StudioIcon name="brand-mark" size="xs" weight="fill" />
-              </span>
-              <span
-                data-tauri-drag-region
-                className="text-[12.5px] font-semibold tracking-[-0.015em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
-              >
-                GameStudio
-              </span>
-            </div>
-            <div
+          <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
+            <span
               data-tauri-drag-region
-              title={runtimeStatusSignal.label}
-              className="gs-sidebar-runtime-pill flex items-center gap-1.5 text-[11px] gs-text-muted shrink min-w-0 max-w-[140px]"
+              className="gs-brand-mark h-4 w-4 shrink-0"
+              aria-hidden="true"
             >
-              <StatusSignalIndicator signal={runtimeStatusSignal} />
-              <span
-                data-testid="sidebar-runtime-status"
-                data-tauri-drag-region
-                className="truncate"
-              >
-                {runtimeStatusSignal.label}
-              </span>
-            </div>
+              <StudioIcon name="brand-mark" size="md" weight="bold" />
+            </span>
+            <span
+              data-tauri-drag-region
+              className="text-[12.5px] font-semibold tracking-[-0.015em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
+            >
+              GameStudio
+            </span>
           </div>
         </div>
       )}
@@ -1269,30 +1216,16 @@ export function AppShell() {
           <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
             <span
               data-tauri-drag-region
-              className="gs-brand-mark h-5 w-5 rounded-[6px] shrink-0"
+              className="gs-brand-mark h-5 w-5 shrink-0"
               aria-hidden="true"
             >
-              <StudioIcon name="brand-mark" size="sm" weight="fill" />
+              <StudioIcon name="brand-mark" size="lg" weight="bold" />
             </span>
             <span
               data-tauri-drag-region
               className="text-[13px] font-semibold tracking-[-0.02em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
             >
               GameStudio
-            </span>
-          </div>
-          <div
-            data-tauri-drag-region
-            title={runtimeStatusSignal.label}
-            className="gs-sidebar-runtime-pill flex items-center gap-1.5 text-[11px] gs-text-muted shrink min-w-0 max-w-[104px]"
-          >
-            <StatusSignalIndicator signal={runtimeStatusSignal} />
-            <span
-              data-testid="sidebar-runtime-status"
-              data-tauri-drag-region
-              className="truncate"
-            >
-              {runtimeStatusSignal.label}
             </span>
           </div>
         </div>
@@ -1415,18 +1348,18 @@ export function AppShell() {
 
           <div className="gs-sidebar-divider" aria-hidden="true" />
 
-          {/* 我的游戏：可折叠项目树（仅收纳项目级上下文与项目专属能力） */}
+          {/* 我的项目：可折叠项目树（仅收纳项目级上下文与项目专属能力） */}
           <div data-testid="sidebar-projects-section" className="space-y-1.5">
             <div className="flex items-center justify-between gap-1 px-2">
               <span className="gs-section-label">
-                我的游戏 ({projects.length})
+                我的项目 ({projects.length})
               </span>
               {can("project_manage") && (
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
                     data-testid="sidebar-refresh-runtime-button"
-                    title="刷新 ACP 运行时与项目状态"
+                    title="刷新项目与运行时状态"
                     aria-label="刷新运行时"
                     disabled={refreshingRuntime}
                     onClick={() => void handleRefreshRuntime()}
@@ -1437,8 +1370,8 @@ export function AppShell() {
                   <button
                     type="button"
                     data-testid="sidebar-new-project-button"
-                    title="开启新游戏或导入工程"
-                    aria-label="新建游戏"
+                    title="新建或导入项目"
+                    aria-label="新建项目"
                     onClick={() => openCreateProjectModal("idea")}
                     className="gs-icon-btn gs-nav-item inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition"
                   >
@@ -1474,7 +1407,7 @@ export function AppShell() {
                     data-testid="sidebar-project-search"
                     value={projectSearchQuery}
                     onChange={(e) => setProjectSearchQuery(e.target.value)}
-                    placeholder="筛选游戏项目…"
+                    placeholder="筛选项目…"
                     className="w-full bg-transparent px-1.5 py-1 text-[11.5px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
                   />
                   {projectSearchQuery && (
@@ -1492,36 +1425,6 @@ export function AppShell() {
             )}
 
             <div className="space-y-1">
-              {projects.length === 0 && can("project_manage") && (
-                <div
-                  data-testid="sidebar-empty-onboarding"
-                  className="rounded-xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
-                >
-                  <p className="text-[11px] gs-text-muted leading-relaxed">
-                    暂无游戏项目，可新建或接入本地已有工作区。
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="sidebar-empty-new-project"
-                      onClick={() => openCreateProjectModal("idea")}
-                      className="gs-btn-primary inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold"
-                    >
-                      <StudioIcon name="plus" size="xs" />
-                      <span>新建项目</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="sidebar-empty-import-project"
-                      onClick={() => openCreateProjectModal("import")}
-                      className="gs-btn-ghost inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium"
-                    >
-                      <StudioIcon name="folder-open" size="xs" />
-                      <span>已有项目</span>
-                    </button>
-                  </div>
-                </div>
-              )}
               {visibleSidebarProjects.map((p) => {
                 const isCurrentProject = !inGlobalView && effectiveProjectId === p.id;
                 const isExpanded =
@@ -2193,12 +2096,15 @@ export function AppShell() {
               className="gs-surface-elevated gs-popover absolute bottom-14 left-2 right-2 z-50 rounded-[12px] border p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-border)] mb-1">
-                <div className="min-w-0">
-                  <div className="truncate font-semibold text-[var(--gs-text)]">
-                    {user?.displayName ?? "创作者"}
-                  </div>
-                  <div className="truncate text-[11px] gs-text-muted font-mono">
-                    @{user?.username ?? "admin"}
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserAvatar user={user} size="md" />
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[var(--gs-text)]">
+                      {user?.displayName ?? "创作者"}
+                    </div>
+                    <div className="truncate text-[11px] gs-text-muted font-mono">
+                      @{user?.username ?? "admin"}
+                    </div>
                   </div>
                 </div>
                 <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] gs-text-muted shrink-0">
@@ -2432,8 +2338,12 @@ export function AppShell() {
               }`}
             >
               <span className="flex flex-1 items-center gap-2.5 min-w-0 overflow-hidden">
-                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-hover)] text-[11px] font-semibold text-[var(--gs-text)]">
-                  {displayInitial}
+                <span className="relative inline-flex shrink-0">
+                  <UserAvatar
+                    user={user}
+                    size="md"
+                    testId="sidebar-user-avatar"
+                  />
                   {(user?.mustChangePassword || hasRuntimeDrift) && (
                     <span
                       data-testid="avatar-security-dot"
@@ -2461,7 +2371,6 @@ export function AppShell() {
                   </span>
                 </span>
               </span>
-              <StudioIcon name="chevrons-up-down" size="sm" tone="muted" className="shrink-0" />
             </button>
 
             <SubscriptionQuotaEntry
@@ -2955,6 +2864,8 @@ export function AppShell() {
           onOpenSettings={openSettings}
           displayName={user?.displayName || user?.username || "制作人"}
           displayInitial={displayInitial}
+          avatarId={user?.avatarId}
+          avatarUrl={user?.avatarUrl}
           username={user?.username || "producer"}
           roleLabel={roleLabel}
           mustChangePassword={Boolean(user?.mustChangePassword)}
@@ -3147,6 +3058,8 @@ export function AppShell() {
         onCreateProject={() => openCreateProjectModal("idea")}
         displayName={user?.displayName || user?.username || "制作人"}
         displayInitial={displayInitial}
+        avatarId={user?.avatarId}
+        avatarUrl={user?.avatarUrl}
         username={user?.username || "producer"}
         roleLabel={roleLabel}
         mustChangePassword={Boolean(user?.mustChangePassword)}

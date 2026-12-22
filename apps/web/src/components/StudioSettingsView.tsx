@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
+import { AvatarPicker } from "./AvatarPicker";
+import { UserAvatar } from "./UserAvatar";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
@@ -150,6 +152,7 @@ const STALL_TIMEOUT_OPTIONS = [
 export function StudioSettingsView() {
   const {
     user,
+    setUser,
     toggleTheme,
     studioThemeId,
     setStudioTheme,
@@ -1547,9 +1550,6 @@ export function StudioSettingsView() {
 
   const canManage = can("governance_manage");
   canManageRef.current = canManage;
-  const displayInitial = (user?.displayName || user?.username || "创")
-    .slice(0, 1)
-    .toUpperCase();
   const roleLabel =
     user?.role === "admin"
       ? "管理员"
@@ -4209,9 +4209,11 @@ export function StudioSettingsView() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-xs">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-hover)] text-sm font-semibold">
-                          {displayInitial}
-                        </div>
+                        <UserAvatar
+                          user={user}
+                          size="lg"
+                          testId="settings-account-avatar"
+                        />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-semibold truncate">
@@ -4258,6 +4260,32 @@ export function StudioSettingsView() {
                       </div>
                     )}
                   </SettingsSection>
+
+                  {user && (
+                    <SettingsSection
+                      id="settings-avatar-section"
+                      testId="settings-avatar-card"
+                      title="个人头像"
+                      highlighted={
+                        highlightedAnchor === "settings-avatar-section"
+                      }
+                    >
+                      <div className="px-4 py-3.5">
+                        <AvatarPicker
+                          user={user}
+                          onUserUpdated={(updated) => setUser?.(updated)}
+                          onNotice={(msg) => {
+                            setError(null);
+                            setNotice(msg);
+                          }}
+                          onError={(msg) => {
+                            setNotice(null);
+                            setError(msg);
+                          }}
+                        />
+                      </div>
+                    </SettingsSection>
+                  )}
 
                   <SettingsSection
                     id="settings-session-section"

@@ -434,6 +434,22 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: ["账户", "口令", "密码", "安全", "account", "password"],
   },
   {
+    id: "account-avatar",
+    title: "个人头像",
+    description: "选择默认矢量头像预设、上传自定义图片或恢复默认头像",
+    sectionId: "account",
+    anchorId: "settings-avatar-section",
+    keywords: [
+      "头像",
+      "avatar",
+      "默认头像",
+      "自定义头像",
+      "上传头像",
+      "个人资料",
+      "profile",
+    ],
+  },
+  {
     id: "session-card",
     title: "会话操作",
     description: "全量刷新工作区数据或安全退出当前登录会话",

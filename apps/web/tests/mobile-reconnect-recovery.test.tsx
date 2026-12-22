@@ -657,7 +657,7 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("一个游戏，一个主总控对话窗"),
+      screen.queryByTestId("project-chat-empty-state"),
     ).not.toBeInTheDocument();
   });
 
@@ -690,7 +690,7 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
     ).toBeInTheDocument();
     expect(screen.queryByTestId("connection-sync-banner")).toBeInTheDocument();
     expect(
-      screen.queryByText("一个游戏，一个主总控对话窗"),
+      screen.queryByTestId("project-chat-empty-state"),
     ).not.toBeInTheDocument();
 
     // Network comes back online -> clicking retry or firing online recovers cleanly

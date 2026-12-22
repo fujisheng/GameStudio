@@ -2474,6 +2474,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [roles, setRoles] = useState<RoleProfile[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  useEffect(() => {
+    if (!user) return;
+    setUsers((prev) =>
+      prev.some((u) => u.id === user.id && u !== user)
+        ? prev.map((u) => (u.id === user.id ? user : u))
+        : prev,
+    );
+  }, [user]);
   const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>(
     [],
   );

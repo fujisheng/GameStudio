@@ -53,8 +53,6 @@ export function StudioGlobalBoardView() {
     openWorkerLiveSession,
     openTaskReport,
     openGlobalChatWithProjects,
-    openCreateProjectModal,
-    can,
     setActiveTab,
     isProjectOutcomeUnread,
     markProjectOutcomeSeen,
@@ -426,37 +424,15 @@ export function StudioGlobalBoardView() {
           正在汇总全工作室项目状态与任务看板…
         </div>
       ) : visiblePulses.length === 0 && tasks.length === 0 && reports.length === 0 ? (
-        <div className="gs-card rounded-2xl border p-8 text-center space-y-3">
+        <div className="gs-card rounded-2xl border p-8 text-center space-y-2">
           <div className="text-sm font-medium text-[var(--gs-text)]">
-            {projects.length === 0 ? "还没有接入任何游戏项目" : "暂无匹配的项目或工单"}
+            {projects.length === 0 ? "还没有接入任何项目" : "暂无匹配的项目或工单"}
           </div>
           <p className="text-xs gs-text-muted">
             {projects.length === 0
-              ? "新建一个游戏项目，或直接选择本机已有项目工作区接入。"
+              ? "点击左侧「我的项目」旁的「+」新建或导入项目工作区。"
               : "可前往「通用调度」派发跨项目任务，或调整筛选条件。"}
           </p>
-          {projects.length === 0 && can?.("project_manage") !== false && (
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              <button
-                type="button"
-                data-testid="global-board-empty-new-project"
-                onClick={() => openCreateProjectModal?.("idea")}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
-              >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建项目</span>
-              </button>
-              <button
-                type="button"
-                data-testid="global-board-empty-import-project"
-                onClick={() => openCreateProjectModal?.("import")}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium"
-              >
-                <StudioIcon name="folder-open" size="xs" />
-                <span>添加已有项目</span>
-              </button>
-            </div>
-          )}
         </div>
       ) : null}
 

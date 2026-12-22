@@ -3168,7 +3168,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     };
     installFetchMock(restrictedState);
     render(<App />);
-    await screen.findByText("我的游戏 (2)");
+    await screen.findByText("我的项目 (2)");
     expect(screen.queryByTestId("sidebar-users-rbac")).toBeNull();
     expect(screen.queryByTestId("sidebar-new-project-button")).toBeNull();
     expect(screen.queryByTestId("topbar-new-project-button")).toBeNull();
@@ -3528,7 +3528,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await screen.findByTestId("project-dispatcher-chat-view"),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    expect(await screen.findByText("ACP 已就绪")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
+    expect(screen.queryByText("ACP 已就绪")).toBeNull();
 
     // 2. 在对话内一键拍板决策卡片
     const decCard = await screen.findByTestId("decision-card-msg-dec-1");

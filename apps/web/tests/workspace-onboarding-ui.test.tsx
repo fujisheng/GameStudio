@@ -384,8 +384,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     });
   });
 
-  it("exposes import CTA & parentDir picker on empty-state onboarding views", async () => {
-    const user = userEvent.setup();
+  it("keeps empty-project center views clean without duplicate creation forms or button groups", async () => {
     vi.spyOn(api, "browseWorkspaceDirectories").mockResolvedValue(MOCK_BROWSE_ROOT);
     vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
       projects: [],
@@ -409,32 +408,26 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
       activeWorkers: [],
     } as never);
 
-    // 1. ProjectDispatcherChatView empty state
+    // 1. ProjectDispatcherChatView empty state: clean hint only, no inline creation form
     const { unmount } = render(<ProjectDispatcherChatView />);
-    const importBtn = screen.getByTestId("empty-import-project-btn");
-    expect(screen.getByTestId("empty-browse-parent-dir-btn")).toBeTruthy();
-    await user.click(importBtn);
-    expect(mockOpenCreateProjectModal).toHaveBeenCalledWith("import");
+    expect(screen.getByTestId("project-chat-empty-state")).toBeTruthy();
+    expect(screen.queryByTestId("empty-create-name-input")).toBeNull();
+    expect(screen.queryByTestId("empty-import-project-btn")).toBeNull();
+    expect(screen.queryByTestId("empty-browse-parent-dir-btn")).toBeNull();
     unmount();
 
-    // 2. StudioGlobalBoardView empty state
+    // 2. StudioGlobalBoardView empty state: no duplicate create/import button group
     const boardView = render(<StudioGlobalBoardView />);
-    expect(
-      await screen.findByTestId("global-board-empty-import-project"),
-    ).toBeTruthy();
-    expect(
-      screen.getByTestId("global-board-empty-new-project"),
-    ).toBeTruthy();
+    expect(await screen.findByText("还没有接入任何项目")).toBeTruthy();
+    expect(screen.queryByTestId("global-board-empty-import-project")).toBeNull();
+    expect(screen.queryByTestId("global-board-empty-new-project")).toBeNull();
     boardView.unmount();
 
-    // 3. StudioGlobalDispatcherChatView empty state
+    // 3. StudioGlobalDispatcherChatView empty state: no duplicate create/import button group
     render(<StudioGlobalDispatcherChatView />);
-    expect(
-      await screen.findByTestId("global-chat-empty-import-project"),
-    ).toBeTruthy();
-    expect(
-      screen.getByTestId("global-chat-empty-new-project"),
-    ).toBeTruthy();
+    expect(await screen.findByText("工作室通用调度台")).toBeTruthy();
+    expect(screen.queryByTestId("global-chat-empty-import-project")).toBeNull();
+    expect(screen.queryByTestId("global-chat-empty-new-project")).toBeNull();
   });
 
   it("resolves .gamestudio/ledger/* dynamically in Wiki and supports workspace binding in Standardization panel", async () => {
