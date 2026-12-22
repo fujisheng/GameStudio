@@ -136,6 +136,17 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
       expect(sec).toContain("server-runtime");
       expect(sec).toContain("server.lock");
       expect(sec).toContain("gamestudio-server.pid");
+      const execLines = sec
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("nsExec::ExecToLog"));
+      expect(execLines.length).toBeGreaterThanOrEqual(2);
+      for (const line of execLines) {
+        // Leave headroom for long $INSTDIR values under NSIS_MAX_STRLEN=1024
+        expect(line.length).toBeLessThan(700);
+        // Avoid NSIS $$ + \" lexer warning 6000
+        expect(line).not.toContain('$$\\"');
+      }
     }
   });
 });

@@ -32,33 +32,31 @@ function escapeNsis(value) {
 }
 
 function buildWindowsCleanupStaleServersNsisLine(productName) {
-  const psCommand = [
-    '$$inst = (\\"$INSTDIR\\").TrimEnd([char]92);',
-    '$$pids = New-Object System.Collections.Generic.HashSet[int];',
-    'foreach ($$f in @(\\"$$env:USERPROFILE\\.gamestudio\\gamestudio-server.pid\\", \\"$$env:USERPROFILE\\.gamestudio\\server.lock\\")) {',
-    '  if (Test-Path -LiteralPath $$f) {',
-    '    try {',
-    '      $$raw = (Get-Content -LiteralPath $$f -Raw -ErrorAction SilentlyContinue).Trim();',
-    '      if ([System.Text.RegularExpressions.Regex]::IsMatch($$raw, \\"^\\d+$$\\")) { [void]$$pids.Add([int]$$raw) }',
-    '      elseif ($$raw) { $$j = $$raw | ConvertFrom-Json; if ($$j.pid) { [void]$$pids.Add([int]$$j.pid) } }',
-    '    } catch {}',
-    '  }',
-    '};',
-    'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
-    '  $$n = [string]$$_.Name;',
-    '  $$ep = [string]$$_.ExecutablePath;',
-    '  $$cl = [string]$$_.CommandLine;',
-    '  ($$n -ieq \\"node.exe\\") -and (',
-    '    ($$inst -and $$ep -and $$ep.StartsWith($$inst, [System.StringComparison]::OrdinalIgnoreCase)) -or',
-    '    ($$cl -match \\"server-runtime\\") -or',
-    '    (($$cl -match \\"apps[\\\\/]server[\\\\/]dist[\\\\/]index\\.js\\") -and ($$cl -match \\"gamestudio\\")) -or',
-    '    ($$pids.Contains([int]$$_.ProcessId))',
-    '  )',
-    '} | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }',
+  const killByPathAndCmd = [
+    '$$i=(\\"$INSTDIR\\").TrimEnd([char]92);',
+    "Get-CimInstance Win32_Process -EA 0 | ? {",
+    "$$_.Name -ieq 'node.exe' -and (",
+    "($$i -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$i,5)) -or",
+    "$$_.CommandLine -match 'server-runtime' -or",
+    "($$_.CommandLine -match 'apps[\\\\/]server[\\\\/]dist[\\\\/]index\\.js' -and $$_.CommandLine -match 'gamestudio')",
+    ") } | % { Stop-Process -Id $$_.ProcessId -Force -EA 0 }",
+  ].join(" ");
+  const killByPidFiles = [
+    "foreach ($$n in 'gamestudio-server.pid','server.lock') {",
+    "$$f=$$env:USERPROFILE+'\\.gamestudio\\'+$$n; $$k=0;",
+    "if (Test-Path -LiteralPath $$f) {",
+    "$$r=[string](Get-Content -LiteralPath $$f -Raw -EA 0); $$r=$$r.Trim(); $$v=0;",
+    "if ([int]::TryParse($$r,[ref]$$v)) { $$k=$$v }",
+    "elseif ($$r) { try { $$k=[int]($$r|ConvertFrom-Json).pid } catch { $$k=0 } }",
+    "if ($$k -gt 0) {",
+    "$$pr=Get-CimInstance Win32_Process -Filter ('ProcessId='+$$k) -EA 0;",
+    "if ($$pr -and $$pr.Name -ieq 'node.exe') { Stop-Process -Id $$k -Force -EA 0 }",
+    "} } }",
   ].join(" ");
   return [
     `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'`,
-    `nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${psCommand}"'`,
+    `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPathAndCmd}"\``,
+    `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPidFiles}"\``,
   ].join("\n  ");
 }
 
