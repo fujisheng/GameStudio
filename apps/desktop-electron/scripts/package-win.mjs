@@ -25,6 +25,12 @@ const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const REPO_ROOT = path.resolve(APP_DIR, "../..");
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "artifacts", "desktop-electron");
 
+export const WINDOWS_APP_USER_MODEL_ID = "com.gamestudio.workbench";
+
+export function resolveWindowsShortcutHelperPath(appDir = APP_DIR) {
+  return path.join(appDir, "scripts", "windows-shortcuts.ps1");
+}
+
 export function resolveWindowsIconAssetPath(repoRoot = REPO_ROOT, appDir = APP_DIR) {
   const candidates = [
     path.join(appDir, "assets", "icon.ico"),
@@ -120,6 +126,10 @@ export function generateWindowsNsisScript(opts) {
   const outExe = opts.outExe;
   const iconPath = opts.iconPath || "";
   const productName = opts.productName || "GameStudio";
+  const appUserModelId = String(opts.appUserModelId || WINDOWS_APP_USER_MODEL_ID);
+  const shortcutHelperPath = String(
+    opts.shortcutHelperPath || resolveWindowsShortcutHelperPath(),
+  );
 
   const iconLines = iconPath
     ? [
@@ -142,6 +152,7 @@ SetCompressor /SOLID lzma
 ${iconLines}
 
 !define APP_EXE "${escapeNsis(productName)}.exe"
+!define APP_USER_MODEL_ID "${escapeNsis(appUserModelId)}"
 !define UNINSTALL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${escapeNsis(productName)}"
 Var LEGACY_TAURI_DIR
 
@@ -208,6 +219,29 @@ Var LEGACY_TAURI_DIR
 Section "Install"
   ; Capture legacy Tauri 0.4.x InstallLocation BEFORE overwriting HKCU Uninstall keys.
   ReadRegStr $LEGACY_TAURI_DIR HKCU "$\{UNINSTALL_KEY}" "InstallLocation"
+  ; Strip optional surrounding quotes from legacy InstallLocation before passing to helpers
+  Push $R5
+  Push $R6
+  StrLen $R5 $LEGACY_TAURI_DIR
+  IntCmp $R5 2 legacy_reg_strip_done legacy_reg_strip_done 0
+  StrCpy $R6 $LEGACY_TAURI_DIR 1
+  StrCmp $R6 '"' 0 legacy_reg_strip_done
+  StrCpy $LEGACY_TAURI_DIR $LEGACY_TAURI_DIR "" 1
+  StrCpy $R6 $LEGACY_TAURI_DIR 1 -1
+  StrCmp $R6 '"' 0 legacy_reg_strip_done
+  StrCpy $LEGACY_TAURI_DIR $LEGACY_TAURI_DIR -1
+  legacy_reg_strip_done:
+  StrLen $R5 $LEGACY_TAURI_DIR
+  IntCmp $R5 0 legacy_reg_trim_done legacy_reg_trim_done
+  legacy_reg_trim_loop:
+    StrCpy $R6 $LEGACY_TAURI_DIR 1 -1
+    StrCmp $R6 "\\" 0 legacy_reg_trim_done
+    StrCpy $LEGACY_TAURI_DIR $LEGACY_TAURI_DIR -1
+    StrLen $R5 $LEGACY_TAURI_DIR
+    IntCmp $R5 0 legacy_reg_trim_done legacy_reg_trim_done legacy_reg_trim_loop
+  legacy_reg_trim_done:
+  Pop $R6
+  Pop $R5
 
   ; Ensure any running GameStudio.exe, legacy gamestudio-desktop.exe, bundled node.exe, and legacy Tauri/server-runtime node.exe exit before overwriting files.
   ${cleanupLines}
@@ -230,6 +264,7 @@ Section "Install"
   WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoRepair" 1
 
+  Delete "$SMPROGRAMS\\${escapeNsis(productName)}.lnk"
   CreateDirectory "$SMPROGRAMS\\${escapeNsis(productName)}"
   CreateShortcut "$SMPROGRAMS\\${escapeNsis(productName)}\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}" "" "$INSTDIR\\$\{APP_EXE}" 0
   CreateShortcut "$DESKTOP\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}" "" "$INSTDIR\\$\{APP_EXE}" 0
@@ -239,6 +274,16 @@ Section "Install"
   !insertmacro CleanupLegacyTauriDir "$LEGACY_TAURI_DIR" "reg"
   IfFileExists "$INSTDIR\\$\{APP_EXE}" 0 +2
     Delete "$INSTDIR\\gamestudio-desktop.exe"
+
+  ; Remove legacy/conflicting shortcuts, repair taskbar pin, and stamp System.AppUserModel.ID via COM helper.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\\gs-shortcuts.ps1" "${escapeNsis(shortcutHelperPath)}"
+  StrCmp $LEGACY_TAURI_DIR "" shortcuts_no_legacy
+    nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-shortcuts.ps1" -Action install -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}" -AppExe "${escapeNsis(productName)}.exe" -AppId "${escapeNsis(appUserModelId)}" -LegacyDir "$LEGACY_TAURI_DIR"'
+    Goto shortcuts_done
+  shortcuts_no_legacy:
+    nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-shortcuts.ps1" -Action install -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}" -AppExe "${escapeNsis(productName)}.exe" -AppId "${escapeNsis(appUserModelId)}"'
+  shortcuts_done:
 
   ; In passive silent upgrade (/S), relaunch the updated app automatically unless /NORUN was passed.
   IfSilent 0 skip_silent_launch
@@ -258,8 +303,12 @@ SectionEnd
 Section "Uninstall"
   ${cleanupLines}
   Sleep 500
+  Delete "$SMPROGRAMS\\${escapeNsis(productName)}.lnk"
   Delete "$DESKTOP\\${escapeNsis(productName)}.lnk"
   RMDir /r "$SMPROGRAMS\\${escapeNsis(productName)}"
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\\gs-shortcuts.ps1" "${escapeNsis(shortcutHelperPath)}"
+  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-shortcuts.ps1" -Action uninstall -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}" -AppExe "${escapeNsis(productName)}.exe" -AppId "${escapeNsis(appUserModelId)}"'
   DeleteRegKey HKCU "$\{UNINSTALL_KEY}"
   DeleteRegKey HKCU "Software\\${escapeNsis(productName)}"
   RMDir /r "$INSTDIR"
@@ -337,6 +386,10 @@ async function main() {
   const outExe = path.join(opts.outputDir, `GameStudio_${version}_${archTag}-setup.exe`);
   const nsiPath = path.join(opts.outputDir, "GameStudio.nsi");
   const iconSrc = resolveWindowsIconAssetPath(REPO_ROOT, APP_DIR);
+  const shortcutHelperPath = resolveWindowsShortcutHelperPath(APP_DIR);
+  if (!fs.existsSync(shortcutHelperPath)) {
+    throw new Error(`Missing Windows shortcut helper: ${shortcutHelperPath}`);
+  }
 
   if (opts.dryRunNsi) {
     const script = generateWindowsNsisScript({
@@ -345,6 +398,8 @@ async function main() {
       stageDir,
       outExe,
       iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
+      appUserModelId: WINDOWS_APP_USER_MODEL_ID,
+      shortcutHelperPath,
     });
     fs.writeFileSync(nsiPath, script, "utf8");
     console.log(JSON.stringify({ ok: true, dryRun: true, nsiPath, outExe }, null, 2));
@@ -481,6 +536,8 @@ async function main() {
     stageDir,
     outExe,
     iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
+    appUserModelId: WINDOWS_APP_USER_MODEL_ID,
+    shortcutHelperPath,
   });
   fs.writeFileSync(nsiPath, nsiScript, "utf8");
 

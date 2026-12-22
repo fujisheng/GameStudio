@@ -11,6 +11,7 @@ import {
 } from "electron";
 import {
   IPC_EVENT_CHANNEL_PREFIX,
+  WINDOWS_APP_USER_MODEL_ID,
   type DesktopEventName,
 } from "./contracts.js";
 import {
@@ -62,6 +63,28 @@ export function computeWindowsTitleBarOverlay(
     symbolColor: luminance < 140 ? "#d4d4d4" : "#2c2c2c",
     height,
   };
+}
+
+export function buildWindowsWindowAppDetails(opts: {
+  execPath: string;
+  iconPath?: string | null;
+  isPackaged: boolean;
+  productName?: string;
+}): Electron.AppDetailsOptions {
+  const productName = opts.productName || "GameStudio";
+  const details: Electron.AppDetailsOptions = {
+    appId: WINDOWS_APP_USER_MODEL_ID,
+  };
+  if (opts.isPackaged && /\.exe$/i.test(opts.execPath)) {
+    details.appIconPath = opts.execPath;
+    details.appIconIndex = 0;
+    details.relaunchCommand = `"${opts.execPath}"`;
+    details.relaunchDisplayName = productName;
+  } else if (opts.iconPath) {
+    details.appIconPath = opts.iconPath;
+    details.appIconIndex = 0;
+  }
+  return details;
 }
 
 export function createMainWindowOptions(opts: {
@@ -217,6 +240,18 @@ export class WindowController {
       }),
     );
     if (this.platform === "win32") {
+      try {
+        win.setAppDetails?.(
+          buildWindowsWindowAppDetails({
+            execPath: process.execPath,
+            iconPath,
+            isPackaged: Boolean(app.isPackaged),
+            productName: "GameStudio",
+          }),
+        );
+      } catch {
+        // ignore if unsupported
+      }
       try {
         win.removeMenu?.();
       } catch {

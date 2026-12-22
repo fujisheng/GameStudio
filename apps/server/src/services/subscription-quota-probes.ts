@@ -12,6 +12,7 @@ import {
 import {
   getBuiltinProviderCandidatePaths,
   resolveExecutablePath,
+  shouldDeferLiveAcpProbeOnPassiveDiscovery,
 } from "../scheduling/acp-provider-registry.js";
 import { resolvePlatformSpawnSpec } from "../scheduling/process-spawn.js";
 import type { SubscriptionQuotaProbe } from "./subscription-usage-service.js";
@@ -459,6 +460,8 @@ export interface AntigravityQuotaProbeOptions {
   cacheTtlMs?: number;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  deferOnPassive?: boolean;
 }
 
 export function createAntigravityQuotaProbe(
@@ -470,8 +473,18 @@ export function createAntigravityQuotaProbe(
       resolveExecutablePath("agy", getBuiltinProviderCandidatePaths("agy")));
   const execCli = options.execCli ?? defaultExecCli;
   const timeoutMs = options.timeoutMs ?? 15_000;
+  const deferOnPassive =
+    options.deferOnPassive !== undefined
+      ? options.deferOnPassive
+      : options.execCli && options.platform === undefined
+        ? false
+        : shouldDeferLiveAcpProbeOnPassiveDiscovery({
+            platform: options.platform,
+            env: options.env,
+          });
+  let lastCachedValue: ProviderQuotaSnapshotEntry | null = null;
 
-  return createCachedQuotaProbe({
+  const inner = createCachedQuotaProbe({
     id: "builtin-antigravity-cli",
     providerId: "antigravity",
     cacheTtlMs: options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS,
@@ -520,6 +533,20 @@ export function createAntigravityQuotaProbe(
       throw new Error(classifyAgyCliFailure(primary));
     },
   });
+
+  return {
+    id: inner.id,
+    providerId: inner.providerId,
+    onlyWhenEnabled: inner.onlyWhenEnabled,
+    async probe(probeOpts = {}) {
+      if (deferOnPassive && !probeOpts.forceRefresh) {
+        return lastCachedValue;
+      }
+      const res = await inner.probe(probeOpts);
+      lastCachedValue = res;
+      return res;
+    },
+  };
 }
 
 // ============================================================================

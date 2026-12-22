@@ -23,11 +23,21 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   WINDOWS_ICON_SIZES,
   parseIcoDirectory,
 } from "../apps/desktop-electron/scripts/generate-icons.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SHORTCUT_HELPER_PATH = path.join(
+  REPO_ROOT,
+  "apps",
+  "desktop-electron",
+  "scripts",
+  "windows-shortcuts.ps1",
+);
+const EXPECTED_APP_USER_MODEL_ID = "com.gamestudio.workbench";
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -192,6 +202,131 @@ function listWin32Processes() {
   } catch {
     return [];
   }
+}
+
+function inspectShortcutViaHelper(lnkPath) {
+  const res = spawnSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-WindowStyle",
+      "Hidden",
+      "-File",
+      SHORTCUT_HELPER_PATH,
+      "-Action",
+      "inspect",
+      "-InspectPath",
+      lnkPath,
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 20_000 },
+  );
+  if (res.status !== 0 || !res.stdout?.trim()) {
+    throw new Error(
+      `inspectShortcutViaHelper failed for ${lnkPath} (status=${res.status}): ${res.stderr}`,
+    );
+  }
+  const lines = res.stdout.trim().split(/\r?\n/);
+  const b64 = lines[lines.length - 1].trim();
+  return JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+}
+
+function createShortcutViaHelper(opts) {
+  const args = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-WindowStyle",
+    "Hidden",
+    "-File",
+    SHORTCUT_HELPER_PATH,
+    "-Action",
+    "write",
+    "-InspectPath",
+    opts.lnkPath,
+    "-TargetPath",
+    opts.targetPath,
+    "-WorkingDir",
+    opts.workingDir || path.dirname(opts.targetPath),
+    "-IconPath",
+    opts.iconPath ?? opts.targetPath,
+    "-IconIndex",
+    String(opts.iconIndex ?? 0),
+    "-Description",
+    opts.description || "GameStudio",
+    "-AppId",
+    opts.appId ?? EXPECTED_APP_USER_MODEL_ID,
+  ];
+  const res = spawnSync("powershell", args, {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20_000,
+  });
+  if (res.status !== 0) {
+    throw new Error(
+      `createShortcutViaHelper failed for ${opts.lnkPath} (status=${res.status}): ${res.stderr}`,
+    );
+  }
+}
+
+function assertShortcutMatchesInstall(label, lnkPath, exePath) {
+  assertFileExists(lnkPath, label);
+  const info = inspectShortcutViaHelper(lnkPath);
+  const targetLower = exePath.toLowerCase();
+  if (
+    !info.exists ||
+    String(info.targetPath || "").toLowerCase() !== targetLower ||
+    String(info.iconPath || "").toLowerCase() !== targetLower ||
+    Number(info.iconIndex) !== 0 ||
+    String(info.appUserModelId || "") !== EXPECTED_APP_USER_MODEL_ID
+  ) {
+    throw new Error(
+      `${label} shortcut metadata check failed for ${lnkPath}: ${JSON.stringify({
+        expectedExe: exePath,
+        expectedAppId: EXPECTED_APP_USER_MODEL_ID,
+        actual: info,
+      })}`,
+    );
+  }
+  return info;
+}
+
+function findGameStudioTriggeredOpencodeProcs(procs, rootPids, installDir) {
+  const installLower = installDir.replace(/[\\/]+$/, "").toLowerCase();
+  const gsPids = new Set();
+  for (const pid of rootPids) {
+    if (Number.isInteger(pid) && pid > 0) gsPids.add(pid);
+  }
+  for (const p of procs) {
+    const pid = Number(p?.ProcessId || 0);
+    const ep = String(p?.ExecutablePath || "").toLowerCase();
+    if (pid > 0 && installLower && ep.startsWith(installLower)) {
+      gsPids.add(pid);
+    }
+  }
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const p of procs) {
+      const pid = Number(p?.ProcessId || 0);
+      const ppid = Number(p?.ParentProcessId || 0);
+      if (pid > 0 && ppid > 0 && gsPids.has(ppid) && !gsPids.has(pid)) {
+        gsPids.add(pid);
+        expanded = true;
+      }
+    }
+  }
+  const needle = /opencode|oh-my-opencode|lsp-daemon/i;
+  return procs.filter((p) => {
+    const pid = Number(p?.ProcessId || 0);
+    if (!gsPids.has(pid)) return false;
+    const name = String(p?.Name || "");
+    const cmd = String(p?.CommandLine || "");
+    return needle.test(name) || needle.test(cmd);
+  });
 }
 
 async function runSilentUninstallBestEffort(uninstallerPath, installDir, timeoutMs = 15_000) {
@@ -525,6 +660,7 @@ async function main() {
   let lastDataDirForLogs = unicodeDataDir;
   let lastElectronHandle = null;
   let userDataKeepMarker = null;
+  const seededLegacyLinks = [];
 
   try {
     // Phase A: Silent NSIS clean install to Unicode + space directory
@@ -647,6 +783,11 @@ async function main() {
       "GameStudio",
       "GameStudio.lnk",
     );
+    const desktopShortcutPath = path.join(
+      process.env.USERPROFILE || os.homedir(),
+      "Desktop",
+      "GameStudio.lnk",
+    );
     assertFileExists(shortcutPath, "Start Menu shortcut");
     const lnkBuf = fs.readFileSync(shortcutPath);
     if (lnkBuf.length < 0x4c || lnkBuf.readUInt32LE(0) !== 0x0000004c) {
@@ -692,6 +833,16 @@ async function main() {
         `Phase A Shell.Application shortcut icon mismatch: expected ${exePath},0, got ${String(peInfo.shellLinkIconPath)},${String(peInfo.shellLinkIconIndex)}`,
       );
     }
+    const startMenuShortcutInfo = assertShortcutMatchesInstall(
+      "Phase A Start Menu shortcut",
+      shortcutPath,
+      exePath,
+    );
+    const desktopShortcutInfo = assertShortcutMatchesInstall(
+      "Phase A Desktop shortcut",
+      desktopShortcutPath,
+      exePath,
+    );
     const shortcutIconOk = true;
 
     report.phases.phaseA_install = {
@@ -701,14 +852,27 @@ async function main() {
       peProductName: peInfo.productName,
       peHasIcon: peInfo.hasIcon,
       shortcutIconOk,
+      startMenuAppId: startMenuShortcutInfo.appUserModelId,
+      desktopAppId: desktopShortcutInfo.appUserModelId,
     };
 
     // Phase B: Real installed GameStudio.exe launch + healthz/CORS/PNA + CDP diagnostics + UI login + opencode audit + detached survival
     const portB = await getFreePort();
     const cdpPortB = await getFreePort();
     const adminPassword = "win-e2e-pass";
+    const canaryDir = path.join(workDir, "canary-bin");
+    const opencodeCanaryMarker = path.join(workDir, "opencode-canary-spawned.txt");
+    fs.mkdirSync(canaryDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(canaryDir, "opencode.cmd"),
+      '@echo off\r\necho spawned >> "%GS_CANARY_MARKER%"\r\nexit /b 0\r\n',
+      "utf8",
+    );
+    const existingPathB = process.env.PATH || process.env.Path || "";
     const envB = {
       ...process.env,
+      PATH: `${canaryDir};${existingPathB}`,
+      GS_CANARY_MARKER: opencodeCanaryMarker,
       STUDIO_DATA_DIR: unicodeDataDir,
       GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDir,
       GAMESTUDIO_PORT: String(portB),
@@ -718,6 +882,7 @@ async function main() {
       GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
       GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
     };
+    delete envB.Path;
     const appB = spawnTrackedExe(
       exePath,
       [`--remote-debugging-port=${cdpPortB}`],
@@ -936,20 +1101,57 @@ async function main() {
       );
     }
 
-    // Check no opencode process spawned during launch/login
-    await sleep(1500);
-    const procsB = listWin32Processes();
-    const opencodeProcs = procsB.filter((p) => {
-      const name = String(p?.Name || "").toLowerCase();
-      const cmd = String(p?.CommandLine || "").toLowerCase();
-      if (name === "powershell.exe" || name === "pwsh.exe" || name === "cmd.exe") return false;
-      return name.includes("opencode") || cmd.includes("opencode");
+    // Verify static runtime discovery recognizes canary opencode.cmd as reachable WITHOUT spawning it,
+    // and assert zero GameStudio-triggered opencode / lsp-daemon processes during 30s idle window.
+    const apiLoginRes = await fetch(`http://127.0.0.1:${portB}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: adminPassword }),
     });
-    if (opencodeProcs.length > 0) {
+    if (!apiLoginRes.ok) {
+      throw new Error(`Phase B API login failed: HTTP ${apiLoginRes.status}`);
+    }
+    const rawSetCookie = apiLoginRes.headers.get("set-cookie") || "";
+    const apiCookie = rawSetCookie.split(";")[0];
+    if (!apiCookie) {
+      throw new Error(`Phase B API login missing set-cookie header`);
+    }
+    const apiStatusRes = await fetch(`http://127.0.0.1:${portB}/api/runtime/status`, {
+      headers: { Cookie: apiCookie },
+    });
+    if (!apiStatusRes.ok) {
+      throw new Error(`Phase B /api/runtime/status failed: HTTP ${apiStatusRes.status}`);
+    }
+    const apiStatusJson = await apiStatusRes.json();
+    if (apiStatusJson?.status?.reachable !== true) {
       throw new Error(
-        `Phase B unexpected opencode processes running: ${JSON.stringify(opencodeProcs)}`,
+        `Phase B expected passive /api/runtime/status reachable=true via canary opencode.cmd, got ${JSON.stringify(apiStatusJson)}`,
       );
     }
+
+    const idleDeadline = Date.now() + 30_000;
+    let idleSamples = 0;
+    while (Date.now() < idleDeadline) {
+      const procsB = listWin32Processes();
+      const gsOpencodeProcs = findGameStudioTriggeredOpencodeProcs(
+        procsB,
+        [appB.proc.pid, serverPidB],
+        installDir,
+      );
+      idleSamples += 1;
+      if (gsOpencodeProcs.length > 0) {
+        throw new Error(
+          `Phase B unexpected GameStudio-triggered opencode processes (sample=${idleSamples}): ${JSON.stringify(gsOpencodeProcs)}`,
+        );
+      }
+      if (fs.existsSync(opencodeCanaryMarker)) {
+        throw new Error(
+          `Phase B canary opencode.cmd was spawned during startup/idle 30s window: ${opencodeCanaryMarker}`,
+        );
+      }
+      await sleep(1000);
+    }
+    const opencodeProcs = [];
 
     const launchLogB = path.join(unicodeDataDir, "desktop-launch.log");
     const serverLogB = path.join(unicodeDataDir, "server-daemon.log");
@@ -992,6 +1194,10 @@ async function main() {
       corsAllowOrigin: healthB.allowOrigin,
       corsAllowPrivateNetwork: healthB.allowPrivateNetwork,
       opencodeCount: opencodeProcs.length,
+      idleMonitorMs: 30_000,
+      idleSamples,
+      canaryReachable: true,
+      canarySpawned: false,
       survivedParentExit: true,
       titlebarVerified: true,
     };
@@ -1196,6 +1402,41 @@ async function main() {
       throw new Error(`Phase C3 failed to seed HKCU Uninstall\\GameStudio (status=${seedRes.status})`);
     }
 
+    // Seed legacy Tauri shortcuts holding the same AppUserModelID (exact v0.5.2 DESKTOP-FJS failure mode)
+    const legacyFlatStartMenuLnk = path.join(
+      process.env.APPDATA || "",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+      "GameStudio.lnk",
+    );
+    const legacyDesktopLnk = path.join(
+      process.env.USERPROFILE || os.homedir(),
+      "Desktop",
+      "GameStudio-Legacy-E2E.lnk",
+    );
+    seededLegacyLinks.push(legacyFlatStartMenuLnk, legacyDesktopLnk);
+    const legacyExePath = path.join(legacy0416Dir, "gamestudio-desktop.exe");
+    createShortcutViaHelper({
+      lnkPath: legacyFlatStartMenuLnk,
+      targetPath: legacyExePath,
+      workingDir: legacy0416Dir,
+      iconPath: "",
+      iconIndex: 0,
+      description: "Legacy GameStudio",
+      appId: EXPECTED_APP_USER_MODEL_ID,
+    });
+    createShortcutViaHelper({
+      lnkPath: legacyDesktopLnk,
+      targetPath: legacyExePath,
+      workingDir: legacy0416Dir,
+      iconPath: "",
+      iconIndex: 0,
+      description: "Legacy GameStudio Desktop",
+      appId: EXPECTED_APP_USER_MODEL_ID,
+    });
+
     const upgradeC3Res = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
     if (upgradeC3Res.status !== 0) {
       throw new Error(
@@ -1205,6 +1446,22 @@ async function main() {
     if (fs.existsSync(legacy0416Dir)) {
       throw new Error(`Phase C3 legacy Tauri 0.4.16 dir was not cleaned: ${legacy0416Dir}`);
     }
+    if (fs.existsSync(legacyFlatStartMenuLnk)) {
+      throw new Error(`Phase C3 legacy Start Menu shortcut was not removed: ${legacyFlatStartMenuLnk}`);
+    }
+    if (fs.existsSync(legacyDesktopLnk)) {
+      throw new Error(`Phase C3 legacy Desktop shortcut was not removed: ${legacyDesktopLnk}`);
+    }
+    const c3StartMenuInfo = assertShortcutMatchesInstall(
+      "Phase C3 Start Menu shortcut",
+      shortcutPath,
+      exePath,
+    );
+    const c3DesktopInfo = assertShortcutMatchesInstall(
+      "Phase C3 Desktop shortcut",
+      desktopShortcutPath,
+      exePath,
+    );
     assertFileExists(path.join(installDir, "GameStudio.exe"), "Phase C3 GameStudio.exe");
     assertFileExists(path.join(installDir, "Uninstall.exe"), "Phase C3 Uninstall.exe");
     if (!fs.existsSync(userDataKeepMarker)) {
@@ -1258,6 +1515,9 @@ async function main() {
     report.phases.phaseC3_legacyTauriCleanup = {
       ok: true,
       legacyDirRemoved: true,
+      legacyShortcutsRemoved: true,
+      startMenuAppId: c3StartMenuInfo.appUserModelId,
+      desktopAppId: c3DesktopInfo.appUserModelId,
       registryCleaned: true,
       estimatedSizeKb,
       displayVersion: regInfo.DisplayVersion,
@@ -1383,6 +1643,15 @@ async function main() {
         await runSilentUninstallBestEffort(uninstaller, installDir, 15_000);
       } catch {
         // ignore
+      }
+    }
+    for (const lnk of seededLegacyLinks) {
+      if (lnk && fs.existsSync(lnk)) {
+        try {
+          fs.unlinkSync(lnk);
+        } catch {
+          // ignore
+        }
       }
     }
     if (userDataKeepMarker && fs.existsSync(userDataKeepMarker)) {

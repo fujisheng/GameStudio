@@ -336,6 +336,7 @@ export function writeOpenCodeCoordinatorConfig(
 
   const configPath = path.join(coordDir, "opencode.json");
   const payload = {
+    plugin: [],
     plugins: [],
     lsp: {},
     mcp: {},
@@ -373,6 +374,7 @@ export function writeOpenCodeCoordinatorConfig(
     extraEnv: {
       XDG_CONFIG_HOME: xdgConfigHome,
       OPENCODE_CONFIG: configPath,
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
       OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
       OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
       OPENCODE_DISABLE_AUTOUPDATE: "true",
@@ -1272,6 +1274,27 @@ export function resolveExecutablePath(
   return null;
 }
 
+export function shouldDeferLiveAcpProbeOnPassiveDiscovery(
+  opts: {
+    explicit?: boolean;
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+  } = {},
+): boolean {
+  if (opts.explicit !== undefined) {
+    return Boolean(opts.explicit);
+  }
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  if (platform === "win32") {
+    return (
+      env.STUDIO_ENABLE_PASSIVE_ACP_PROBE !== "1" &&
+      env.STUDIO_ENABLE_STARTUP_WARMUP !== "1"
+    );
+  }
+  return env.STUDIO_DEFER_PASSIVE_ACP_PROBE === "1";
+}
+
 export interface AcpProviderRegistryOptions {
   skipDefaultBuiltins?: boolean;
   cacheTtlMs?: number;
@@ -1297,10 +1320,12 @@ export class AcpProviderRegistry {
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
   private readonly degradedModelProbeIds = new Set<string>();
+  private readonly lastLiveDiscoveryById = new Map<string, DiscoveredProviderInfo>();
   private consecutiveFailureCount = 0;
   private cachedAt = 0;
   private cacheExpiresAt = 0;
   private cachedList: DiscoveredProviderInfo[] | null = null;
+  private cachedListIsLive = false;
   private inFlightDiscover: Promise<DiscoveredProviderInfo[]> | null = null;
 
   constructor(options: AcpProviderRegistryOptions = {}) {
@@ -1325,18 +1350,22 @@ export class AcpProviderRegistry {
   registerProvider(descriptor: AcpProviderDescriptor): void {
     this.descriptors.set(descriptor.id, descriptor);
     this.cachedList = null;
+    this.cachedListIsLive = false;
     this.cachedAt = 0;
     this.cacheExpiresAt = 0;
     this.degradedModelProbeIds.delete(descriptor.id);
+    this.lastLiveDiscoveryById.delete(descriptor.id);
   }
 
   unregisterProvider(id: string): boolean {
     const removed = this.descriptors.delete(id);
     if (removed) {
       this.cachedList = null;
+      this.cachedListIsLive = false;
       this.cachedAt = 0;
       this.cacheExpiresAt = 0;
       this.degradedModelProbeIds.delete(id);
+      this.lastLiveDiscoveryById.delete(id);
     }
     return removed;
   }
@@ -1347,15 +1376,135 @@ export class AcpProviderRegistry {
   ): () => void {
     this.capabilityDiscoveryHooks.add(hook);
     this.cachedList = null;
+    this.cachedListIsLive = false;
     this.cachedAt = 0;
     this.cacheExpiresAt = 0;
     return () => {
       if (this.capabilityDiscoveryHooks.delete(hook)) {
         this.cachedList = null;
+        this.cachedListIsLive = false;
         this.cachedAt = 0;
         this.cacheExpiresAt = 0;
       }
     };
+  }
+
+  private pathsMatch(
+    a: string | null | undefined,
+    b: string | null | undefined,
+  ): boolean {
+    if (!a || !b) return false;
+    return this.platform === "win32"
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+  }
+
+  /**
+   * Backfills live provider metadata (version/models/capabilities) learned during an
+   * on-demand real ACP session so passive status reads stay rich without spawning probes.
+   */
+  recordLiveDiscovery(
+    providerId: string,
+    live: {
+      resolvedPath?: string | null;
+      version?: string | null;
+      supportsHttpMcp?: boolean;
+      supportsImagePrompt?: boolean;
+      supportsEffort?: boolean;
+      thoughtConfigOptionId?: string | null;
+      defaultModelId?: string | null;
+      modes?: string[];
+      models?: DiscoveredProviderModel[];
+    },
+  ): void {
+    const desc = this.descriptors.get(providerId);
+    if (!desc) return;
+    const prev = this.lastLiveDiscoveryById.get(providerId);
+    const sameBin =
+      !prev ||
+      !live.resolvedPath ||
+      !prev.resolvedPath ||
+      this.pathsMatch(prev.resolvedPath, live.resolvedPath);
+    const base = sameBin ? prev : undefined;
+    const resolvedPath =
+      live.resolvedPath ?? base?.resolvedPath ?? this.resolveProviderBinary(desc);
+    const models =
+      live.models && live.models.length > 0 ? live.models : base?.models;
+    const modes =
+      live.modes && live.modes.length > 0 ? live.modes : base?.modes;
+    const supportsHttpMcp =
+      live.supportsHttpMcp ??
+      base?.supportsHttpMcp ??
+      desc.preferredMcpTransport === "http";
+    const supportsImagePrompt =
+      live.supportsImagePrompt ?? base?.supportsImagePrompt;
+    const supportsEffort =
+      live.supportsEffort ??
+      base?.supportsEffort ??
+      (models?.some((m) => (m.supportedEfforts?.length ?? 0) > 0)
+        ? true
+        : undefined);
+    const thoughtConfigOptionId =
+      live.thoughtConfigOptionId !== undefined
+        ? live.thoughtConfigOptionId
+        : base?.thoughtConfigOptionId;
+    const defaultModelId =
+      live.defaultModelId ?? base?.defaultModelId ?? null;
+    const version = live.version ?? base?.version ?? null;
+    const hookCaps = resolvedPath
+      ? this.runCapabilityDiscoveryHooks({
+          descriptor: desc,
+          resolvedPath,
+          init: {
+            supportsImagePrompt,
+            supportsNativeImageGen: desc.supportsNativeImageGen,
+          },
+          models,
+        })
+      : [];
+    const merged: DiscoveredProviderInfo = {
+      id: desc.id,
+      displayName: desc.displayName,
+      available: true,
+      resolvedPath: resolvedPath ?? null,
+      version,
+      supportsHttpMcp,
+      supportsStdioMcp: true,
+      ...(supportsImagePrompt !== undefined ? { supportsImagePrompt } : {}),
+      capabilities: deriveProviderCapabilities({
+        id: desc.id,
+        supportsHttpMcp,
+        supportsStdioMcp: true,
+        supportsImagePrompt,
+        supportsEffort,
+        supportsNativeImageGen: desc.supportsNativeImageGen,
+        models,
+        descriptor:
+          hookCaps.length > 0
+            ? {
+                ...desc,
+                extraCapabilities: [
+                  ...(desc.extraCapabilities ?? []),
+                  ...hookCaps,
+                ],
+              }
+            : desc,
+      }),
+      ...(modes !== undefined ? { modes } : {}),
+      defaultModelId,
+      ...(thoughtConfigOptionId !== undefined ? { thoughtConfigOptionId } : {}),
+      ...(supportsEffort !== undefined ? { supportsEffort } : {}),
+      ...(models !== undefined ? { models } : {}),
+    };
+    this.lastLiveDiscoveryById.set(providerId, merged);
+    if (this.cachedList) {
+      const idx = this.cachedList.findIndex((p) => p.id === providerId);
+      if (idx >= 0) {
+        const next = this.cachedList.slice();
+        next[idx] = merged;
+        this.cachedList = next;
+      }
+    }
   }
 
   private runCapabilityDiscoveryHooks(ctx: {
@@ -1430,7 +1579,8 @@ export class AcpProviderRegistry {
     if (
       !options.forceRefresh &&
       this.cachedList &&
-      now < this.cacheExpiresAt
+      now < this.cacheExpiresAt &&
+      (options.skipLiveProbe === true || this.cachedListIsLive)
     ) {
       return this.cachedList;
     }
@@ -1474,9 +1624,23 @@ export class AcpProviderRegistry {
         this.consecutiveFailureCount = 0;
       }
 
-      this.cachedAt = this.nowFn();
-      this.cacheExpiresAt = this.cachedAt + nextTtlMs;
-      this.cachedList = results;
+      const completedAt = this.nowFn();
+      if (options.skipLiveProbe !== true) {
+        for (const item of results) {
+          if (item.available) {
+            this.lastLiveDiscoveryById.set(item.id, item);
+          }
+        }
+        this.cachedAt = completedAt;
+        this.cacheExpiresAt = this.cachedAt + nextTtlMs;
+        this.cachedList = results;
+        this.cachedListIsLive = true;
+      } else if (!this.cachedListIsLive || completedAt >= this.cacheExpiresAt) {
+        this.cachedAt = completedAt;
+        this.cacheExpiresAt = this.cachedAt + nextTtlMs;
+        this.cachedList = results;
+        this.cachedListIsLive = false;
+      }
       return results;
     });
 
@@ -1513,23 +1677,59 @@ export class AcpProviderRegistry {
     }
 
     if (opts.skipLiveProbe) {
-      const supportsHttpMcp = desc.preferredMcpTransport === "http";
+      const remembered = this.lastLiveDiscoveryById.get(desc.id);
+      const hasRemembered =
+        remembered &&
+        remembered.available &&
+        this.pathsMatch(remembered.resolvedPath, resolvedPath);
+      const supportsHttpMcp = hasRemembered
+        ? remembered.supportsHttpMcp
+        : desc.preferredMcpTransport === "http";
+      const supportsImagePrompt = hasRemembered
+        ? remembered.supportsImagePrompt
+        : undefined;
+      const supportsEffort = hasRemembered
+        ? remembered.supportsEffort
+        : undefined;
+      const models = hasRemembered ? remembered.models : undefined;
+      const modes = hasRemembered ? remembered.modes : undefined;
+      const version = hasRemembered ? (remembered.version ?? null) : null;
+      const defaultModelId = hasRemembered
+        ? (remembered.defaultModelId ?? null)
+        : undefined;
+      const thoughtConfigOptionId = hasRemembered
+        ? remembered.thoughtConfigOptionId
+        : undefined;
       const hookCaps = this.runCapabilityDiscoveryHooks({
         descriptor: desc,
         resolvedPath,
+        ...(hasRemembered
+          ? {
+              init: {
+                supportsImagePrompt,
+                supportsNativeImageGen: desc.supportsNativeImageGen,
+              },
+            }
+          : {}),
+        models,
       });
       return {
         id: desc.id,
         displayName: desc.displayName,
         available: true,
         resolvedPath,
-        version: null,
+        version,
         supportsHttpMcp,
         supportsStdioMcp: true,
+        ...(supportsImagePrompt !== undefined ? { supportsImagePrompt } : {}),
         capabilities: deriveProviderCapabilities({
           id: desc.id,
           supportsHttpMcp,
           supportsStdioMcp: true,
+          supportsImagePrompt,
+          supportsEffort,
+          supportsNativeImageGen: desc.supportsNativeImageGen,
+          models,
           descriptor:
             hookCaps.length > 0
               ? {
@@ -1541,6 +1741,11 @@ export class AcpProviderRegistry {
                 }
               : desc,
         }),
+        ...(modes !== undefined ? { modes } : {}),
+        ...(defaultModelId !== undefined ? { defaultModelId } : {}),
+        ...(thoughtConfigOptionId !== undefined ? { thoughtConfigOptionId } : {}),
+        ...(supportsEffort !== undefined ? { supportsEffort } : {}),
+        ...(models !== undefined ? { models } : {}),
       };
     }
 
@@ -1567,15 +1772,19 @@ export class AcpProviderRegistry {
           const xdgOpenCode = path.join(probeXdgDir, "opencode");
           fs.mkdirSync(xdgOpenCode, { recursive: true });
           const isolatedConfigPath = path.join(xdgOpenCode, "opencode.json");
-          fs.writeFileSync(
-            isolatedConfigPath,
-            JSON.stringify({ plugins: [], lsp: {}, mcp: {} }),
-            "utf8",
-          );
+          const isolatedConfigJson = JSON.stringify({
+            plugin: [],
+            plugins: [],
+            lsp: false,
+            mcp: {},
+          });
+          fs.writeFileSync(isolatedConfigPath, isolatedConfigJson, "utf8");
           probeExtraEnv = {
             ...desc.extraEnv,
             XDG_CONFIG_HOME: probeXdgDir,
             OPENCODE_CONFIG: isolatedConfigPath,
+            OPENCODE_CONFIG_CONTENT: isolatedConfigJson,
+            OPENCODE_DISABLE_PROJECT_CONFIG: "true",
             OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
             OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
             OPENCODE_DISABLE_AUTOUPDATE: "true",

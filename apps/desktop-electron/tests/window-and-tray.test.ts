@@ -2,10 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Menu } from "./helpers/electron-mock.js";
+import { BaseWindow, Menu, WebContentsView, app } from "./helpers/electron-mock.js";
 import {
   WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
   WindowController,
+  buildWindowsWindowAppDetails,
   computeWindowsTitleBarOverlay,
   createMainWindowOptions,
   resolveNonMacWindowShortcutAction,
@@ -226,5 +227,99 @@ describe("Application menu suppression & icon resolution", () => {
     );
     expect(mainSrc).toContain("WINDOWS_APP_USER_MODEL_ID");
     expect(mainSrc).toMatch(/process\.platform === "win32"[\s\S]*app\.setAppUserModelId\(WINDOWS_APP_USER_MODEL_ID\)/);
+  });
+
+  it("builds Windows AppDetailsOptions and calls win.setAppDetails only on win32", () => {
+    expect(
+      buildWindowsWindowAppDetails({
+        execPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+        iconPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\GameStudio\\resources\\icon.ico",
+        isPackaged: true,
+        productName: "GameStudio",
+      }),
+    ).toEqual({
+      appId: "com.gamestudio.workbench",
+      appIconPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+      appIconIndex: 0,
+      relaunchCommand: '"C:\\Users\\dev\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe"',
+      relaunchDisplayName: "GameStudio",
+    });
+
+    expect(
+      buildWindowsWindowAppDetails({
+        execPath: "/opt/node/electron",
+        iconPath: "/repo/apps/desktop-electron/assets/icon.ico",
+        isPackaged: false,
+        productName: "GameStudio",
+      }),
+    ).toEqual({
+      appId: "com.gamestudio.workbench",
+      appIconPath: "/repo/apps/desktop-electron/assets/icon.ico",
+      appIconIndex: 0,
+    });
+
+    const setAppDetailsSpy = vi.fn();
+    const fakeWinProto = BaseWindow.prototype as Record<string, unknown>;
+    const origIsDestroyed = fakeWinProto.isDestroyed;
+    const origGetContentSize = fakeWinProto.getContentSize;
+    const origGetNativeHandle = fakeWinProto.getNativeWindowHandle;
+    const origOn = fakeWinProto.on;
+    const origContentView = fakeWinProto.contentView;
+    const origSetAppDetails = fakeWinProto.setAppDetails;
+    const origRemoveMenu = fakeWinProto.removeMenu;
+    const origSetMenuBarVisibility = fakeWinProto.setMenuBarVisibility;
+    const origIsPackaged = app.isPackaged;
+
+    const fakeViewProto = WebContentsView.prototype as Record<string, unknown>;
+    const origSetBg = fakeViewProto.setBackgroundColor;
+    const origSetBounds = fakeViewProto.setBounds;
+    const origWebContents = fakeViewProto.webContents;
+
+    fakeWinProto.isDestroyed = () => false;
+    fakeWinProto.getContentSize = () => [1320, 860];
+    fakeWinProto.getNativeWindowHandle = () => Buffer.alloc(8);
+    fakeWinProto.on = () => {};
+    fakeWinProto.contentView = { addChildView: () => {} };
+    fakeWinProto.setAppDetails = setAppDetailsSpy;
+    fakeWinProto.removeMenu = () => {};
+    fakeWinProto.setMenuBarVisibility = () => {};
+    fakeViewProto.setBackgroundColor = () => {};
+    fakeViewProto.setBounds = () => {};
+    fakeViewProto.webContents = {
+      on: () => {},
+      once: () => {},
+      loadURL: async () => {},
+      isDestroyed: () => false,
+    };
+
+    try {
+      const fakeUnity = { syncOverlayWindow: vi.fn(), detach: vi.fn() } as never;
+      app.isPackaged = false;
+      const winCtrl = new WindowController({ unitySurface: fakeUnity, platform: "win32" });
+      winCtrl.createMainWindow("gamestudio://localhost/");
+      expect(setAppDetailsSpy).toHaveBeenCalledTimes(1);
+      expect(setAppDetailsSpy.mock.calls[0]?.[0]).toMatchObject({
+        appId: "com.gamestudio.workbench",
+        appIconIndex: 0,
+      });
+
+      setAppDetailsSpy.mockClear();
+      const macCtrl = new WindowController({ unitySurface: fakeUnity, platform: "darwin" });
+      macCtrl.createMainWindow("gamestudio://localhost/");
+      expect(setAppDetailsSpy).not.toHaveBeenCalled();
+    } finally {
+      app.isPackaged = origIsPackaged;
+      fakeWinProto.isDestroyed = origIsDestroyed;
+      fakeWinProto.getContentSize = origGetContentSize;
+      fakeWinProto.getNativeWindowHandle = origGetNativeHandle;
+      fakeWinProto.on = origOn;
+      fakeWinProto.contentView = origContentView;
+      fakeWinProto.setAppDetails = origSetAppDetails;
+      fakeWinProto.removeMenu = origRemoveMenu;
+      fakeWinProto.setMenuBarVisibility = origSetMenuBarVisibility;
+      fakeViewProto.setBackgroundColor = origSetBg;
+      fakeViewProto.setBounds = origSetBounds;
+      fakeViewProto.webContents = origWebContents;
+    }
   });
 });

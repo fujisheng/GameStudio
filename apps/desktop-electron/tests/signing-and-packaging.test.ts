@@ -7,10 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMinisignPrivateKey, signFileWithMinisign } from "../scripts/sign-minisign.mjs";
 import { WINDOWS_ICON_SIZES, parseIcoDirectory } from "../scripts/generate-icons.mjs";
 import {
+  WINDOWS_APP_USER_MODEL_ID,
   formatWindowsNumericVersion,
   generateWindowsNsisScript,
   patchWindowsExecutableResources,
   resolveWindowsIconAssetPath,
+  resolveWindowsShortcutHelperPath,
 } from "../scripts/package-win.mjs";
 import { verifyMinisignSignature } from "../src/updater.js";
 
@@ -208,6 +210,48 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     expect(script).toContain(
       'CreateShortcut "$DESKTOP\\GameStudio.lnk" "$INSTDIR\\${APP_EXE}" "" "$INSTDIR\\${APP_EXE}" 0',
     );
+
+    // Explicit AppUserModelID, legacy flat Start Menu shortcut removal, and COM shortcut helper
+    expect(WINDOWS_APP_USER_MODEL_ID).toBe("com.gamestudio.workbench");
+    expect(script).toContain('!define APP_USER_MODEL_ID "com.gamestudio.workbench"');
+    expect(installSection).toContain('Delete "$SMPROGRAMS\\GameStudio.lnk"');
+    expect(uninstallSection).toContain('Delete "$SMPROGRAMS\\GameStudio.lnk"');
+
+    const helperPath = resolveWindowsShortcutHelperPath();
+    expect(fs.existsSync(helperPath)).toBe(true);
+    const helperSrc = fs.readFileSync(helperPath, "utf8");
+    expect(helperSrc).toContain("IShellLinkW");
+    expect(helperSrc).toContain("IPropertyStore");
+    expect(helperSrc).toContain("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    expect(helperSrc).toContain("SHChangeNotify");
+    expect(helperSrc).toContain("gamestudio-desktop.exe");
+    expect(helperSrc).toContain("TaskBar");
+
+    expect(installSection).toContain('File "/oname=$PLUGINSDIR\\gs-shortcuts.ps1"');
+    expect(installSection).toContain('-Action install -InstDir "$INSTDIR"');
+    expect(installSection).toContain('-AppId "com.gamestudio.workbench"');
+    expect(installSection).toContain('-LegacyDir "$LEGACY_TAURI_DIR"');
+    expect(uninstallSection).toContain('File "/oname=$PLUGINSDIR\\gs-shortcuts.ps1"');
+    expect(uninstallSection).toContain('-Action uninstall -InstDir "$INSTDIR"');
+    expect(uninstallSection).toContain('-AppId "com.gamestudio.workbench"');
+
+    // Quote stripping of $LEGACY_TAURI_DIR happens before passing to gs-shortcuts.ps1
+    const stripBeforeHelperIdx = installSection.indexOf('legacy_reg_strip_done:');
+    const helperInstallIdx = installSection.indexOf('-Action install -InstDir "$INSTDIR"');
+    expect(stripBeforeHelperIdx).toBeGreaterThan(readLegacyIdx);
+    expect(helperInstallIdx).toBeGreaterThan(stripBeforeHelperIdx);
+
+    // Re-check all nsExec::ExecToLog lines stay well under NSIS_MAX_STRLEN and avoid $$\\"
+    for (const sec of [installSection, uninstallSection]) {
+      const execLines = sec
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("nsExec::ExecToLog"));
+      for (const line of execLines) {
+        expect(line.length).toBeLessThan(700);
+        expect(line).not.toContain('$$\\"');
+      }
+    }
   });
 
   it("ships official multi-size icon assets and patches Windows executable PE resources", async () => {
