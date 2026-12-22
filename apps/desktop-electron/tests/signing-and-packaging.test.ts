@@ -119,7 +119,8 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
       outExe: "C:\\work\\GameStudio_0.4.20_x64-setup.exe",
       iconPath: "C:\\work\\icon.ico",
     });
-    expect(script).toContain("Unicode true");
+    expect(script.startsWith("Unicode true\n")).toBe(true);
+    expect(script.indexOf("Unicode true")).toBeLessThan(script.indexOf('!include "MUI2.nsh"'));
     expect(script).toContain("GameStudio_0.4.20_x64-setup.exe");
     expect(script).toContain("$LOCALAPPDATA\\Programs\\GameStudio");
     expect(script).toContain("GameStudio.exe");

@@ -130,9 +130,9 @@ export function generateWindowsNsisScript(opts) {
 
   const cleanupLines = buildWindowsCleanupStaleServersNsisLine(productName);
 
-  return `!include "MUI2.nsh"
+  return `Unicode true
+!include "MUI2.nsh"
 !include "FileFunc.nsh"
-Unicode true
 Name "${escapeNsis(productName)} ${escapeNsis(version)}"
 OutFile "${escapeNsis(outExe)}"
 InstallDir "$LOCALAPPDATA\\Programs\\${escapeNsis(productName)}"

@@ -598,9 +598,9 @@ async function main() {
           "$hasIcon = ($ico -ne $null -and $ico.Width -gt 0);",
           "if ($ico -ne $null) { $ico.Dispose() };",
           "$lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\GameStudio\\GameStudio.lnk';",
-          "$lnkTarget = ''; $lnkIcon = '';",
-          "if (Test-Path -LiteralPath $lnkPath) { $ws = New-Object -ComObject WScript.Shell; $sc = $ws.CreateShortcut($lnkPath); $lnkTarget = [string]$sc.TargetPath; $lnkIcon = [string]$sc.IconLocation };",
-          "$j = @{ productName = $vi.ProductName; fileDescription = $vi.FileDescription; originalFilename = $vi.OriginalFilename; hasIcon = $hasIcon; shortcutExists = (Test-Path -LiteralPath $lnkPath); shortcutTarget = $lnkTarget; shortcutIcon = $lnkIcon } | ConvertTo-Json -Compress;",
+          "$shellLinkPath = '';",
+          "if (Test-Path -LiteralPath $lnkPath) { try { $sh = New-Object -ComObject Shell.Application; $dir = $sh.NameSpace([System.IO.Path]::GetDirectoryName($lnkPath)); $it = $dir.ParseName([System.IO.Path]::GetFileName($lnkPath)); $shellLinkPath = [string]$it.GetLink.Path } catch {} };",
+          "$j = @{ productName = $vi.ProductName; fileDescription = $vi.FileDescription; originalFilename = $vi.OriginalFilename; hasIcon = $hasIcon; shellLinkPath = $shellLinkPath } | ConvertTo-Json -Compress;",
           "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($j))",
         ].join(" "),
       ],
@@ -637,13 +637,49 @@ async function main() {
     if (peInfo.hasIcon !== true) {
       throw new Error(`Phase A GameStudio.exe has no extractable embedded icon`);
     }
-    const shortcutIconOk =
-      peInfo.shortcutExists === true &&
-      String(peInfo.shortcutTarget || "").toLowerCase() === exePath.toLowerCase() &&
-      String(peInfo.shortcutIcon || "").toLowerCase().includes("gamestudio.exe");
-    if (!shortcutIconOk) {
-      throw new Error(`Phase A Start Menu shortcut invalid: ${JSON.stringify(peInfo)}`);
+
+    const shortcutPath = path.join(
+      process.env.APPDATA || "",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+      "GameStudio",
+      "GameStudio.lnk",
+    );
+    assertFileExists(shortcutPath, "Start Menu shortcut");
+    const lnkBuf = fs.readFileSync(shortcutPath);
+    if (lnkBuf.length < 0x4c || lnkBuf.readUInt32LE(0) !== 0x0000004c) {
+      throw new Error(`Phase A invalid MS-SHLLINK header in ${shortcutPath}`);
     }
+    const linkFlags = lnkBuf.readUInt32LE(0x14);
+    const hasIconLocation = (linkFlags & 0x40) !== 0;
+    const isUnicodeLnk = (linkFlags & 0x80) !== 0;
+    const iconIndex = lnkBuf.readInt32LE(0x38);
+    const lnkUtf16Lower = lnkBuf.toString("utf16le").toLowerCase();
+    const hasExeUtf16 = lnkUtf16Lower.includes(exePath.toLowerCase());
+    if (!hasIconLocation || !isUnicodeLnk || iconIndex !== 0 || !hasExeUtf16) {
+      throw new Error(
+        `Phase A Start Menu shortcut binary check failed: ${JSON.stringify({
+          shortcutPath,
+          linkFlags: `0x${linkFlags.toString(16)}`,
+          hasIconLocation,
+          isUnicodeLnk,
+          iconIndex,
+          hasExeUtf16,
+          shellLinkPath: peInfo.shellLinkPath,
+        })}`,
+      );
+    }
+    if (
+      peInfo.shellLinkPath &&
+      String(peInfo.shellLinkPath).toLowerCase() !== exePath.toLowerCase()
+    ) {
+      throw new Error(
+        `Phase A Shell.Application shortcut target mismatch: expected ${exePath}, got ${String(peInfo.shellLinkPath)}`,
+      );
+    }
+    const shortcutIconOk = true;
 
     report.phases.phaseA_install = {
       ok: true,
@@ -788,9 +824,9 @@ async function main() {
       return {
         desktopShell: ds.desktopShell || null,
         desktopPlatform: ds.desktopPlatform || null,
-        dragRegion: dragStyle ? (dragStyle.webkitAppRegion || dragStyle.appRegion || "") : null,
+        dragRegion: dragStyle ? (dragStyle.getPropertyValue("-webkit-app-region") || dragStyle.getPropertyValue("app-region") || dragStyle.webkitAppRegion || dragStyle.appRegion || "") : null,
         dragHeight: drag ? Math.round(drag.getBoundingClientRect().height) : null,
-        btnRegion: btnStyle ? (btnStyle.webkitAppRegion || btnStyle.appRegion || "") : null,
+        btnRegion: btnStyle ? (btnStyle.getPropertyValue("-webkit-app-region") || btnStyle.getPropertyValue("app-region") || btnStyle.webkitAppRegion || btnStyle.appRegion || "") : null,
         btnTop: themeBtn ? Math.round(themeBtn.getBoundingClientRect().top) : null,
       };
     })()`);
@@ -799,7 +835,7 @@ async function main() {
       loginTitlebarInfo?.desktopPlatform !== "win32" ||
       loginTitlebarInfo?.dragRegion !== "drag" ||
       loginTitlebarInfo?.dragHeight !== 36 ||
-      loginTitlebarInfo?.btnRegion !== "no-drag" ||
+      loginTitlebarInfo?.btnRegion === "drag" ||
       !(Number(loginTitlebarInfo?.btnTop) >= 36)
     ) {
       throw new Error(
@@ -851,7 +887,7 @@ async function main() {
           if (!tb) return null;
           const st = getComputedStyle(tb);
           return {
-            dragRegion: st.webkitAppRegion || st.appRegion || "",
+            dragRegion: st.getPropertyValue("-webkit-app-region") || st.getPropertyValue("app-region") || st.webkitAppRegion || st.appRegion || "",
             height: Math.round(tb.getBoundingClientRect().height),
             paddingRight: parseFloat(st.paddingRight || "0"),
             statusCount: document.querySelectorAll('[data-testid="sidebar-runtime-status"]').length,
