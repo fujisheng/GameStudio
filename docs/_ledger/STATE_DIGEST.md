@@ -1,10 +1,11 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 发布多端补丁版 v0.5.1 (b28) —— 修复 Unity 后台 Editor Play 实时预览拖拽（legacy `Input.SimulateTouch` + bridge v5），新增桌面/移动端/竖屏手机预览全屏模式（原生 Fullscreen API + CSS 兜底与对齐的原生浮层），并合入 Windows 本地服务端连接/CORS/升级校验、原生 Win32 `CreateProcessW(CREATE_NO_WINDOW)` 静默启动、`opencode` 启动防弹窗与 shim 解包、NSIS 清理及登录诊断日志路径修复。
-- **最新进展**: v0.5.1 (b28) 完成跨端版本号同步（含将 `packages/browser-cli` 纳入 `sync-versions.mjs` 单源同步）及全量基线验证（255 个测试文件 / 1441 个用例全绿、Tauri `cargo test --lib` 32/32、`build` / `typecheck` / `desktop:electron:build` / `check-migrations` / `verify:ui-real` 全绿）；无新增数据库迁移（保持 Migrations 001..037），Mobile OTA 兼容性门禁保持 `minNativeVersion=0.5.0` / `minServerApiVersion=0.5.0` 以支持 v0.5.0 移动端无缝热更至 v0.5.1 Web 资源并同步发布签名 v0.5.1 (b28) APK。
+- **当前主线目标**: 发布多端补丁版 v0.5.2 (b29) —— 落地 Windows 融合标题栏（`titleBarOverlay` + 36px CSS 拖拽区）与官方 7 尺寸 `.ico` 图标（exe/NSIS/快捷方式/任务栏），NSIS 升级自动清理旧版 Tauri 0.4.x 安装目录与 HKCU 卸载项，加固 Windows 本地服务/CORS·PNA/`opencode`/诊断与打包 E2E，并修复 macOS LaunchServices 启动遇到 RemovableVolumes TCC / `SQLITE_CANTOPEN` 静默崩溃（含 v0.5.1 的 Unity 预览拖拽修复、预览全屏模式与 Win32 `CREATE_NO_WINDOW` 静默启动）。
+- **最新进展**: v0.5.2 (b29) 完成跨端版本号同步（含 `packages/browser-cli` 与 `README.md`）及全量基线验证（257 个测试文件 / 1464 个用例全绿、Tauri `cargo test --lib` 32/32、`build` / `typecheck` / `desktop:electron:build` / `check-migrations` / `verify:ui-real` 全绿）；无新增数据库迁移（保持 Migrations 001..037），Mobile OTA 兼容性门禁保持 `minNativeVersion=0.5.0` / `minServerApiVersion=0.5.0` 以支持 v0.5.0/v0.5.1 移动端无缝热更至 v0.5.2 Web 资源并同步发布签名 v0.5.2 (b29) APK。
 
 ## 近期任务记录
+- [Release & Git Operations Engineer] 发布多端补丁版 v0.5.2 (b29)：同步全仓版本（含 `packages/browser-cli`），保持 OTA 最低版本门禁 `0.5.0`（无新增迁移），通过 257/257 测试文件（1464 用例）、Tauri 32/32 与实机 UI 验收，汇总 Windows 融合标题栏与官方图标、Tauri 0.4.x NSIS 清理、Windows 本地服务/CORS·PNA/E2E 加固及 macOS TCC `SQLITE_CANTOPEN` 容灾启动修复 (done, T1)
 - [Release & Git Operations Engineer] 发布多端补丁版 v0.5.1 (b28)：同步全仓版本（含 `packages/browser-cli`），保持 OTA 最低版本门禁 `0.5.0`（无新增迁移），通过 255/255 测试文件（1441 用例）、Tauri 32/32 与实机 UI 验收，汇总 Unity 预览拖拽修复、预览全屏模式与 Windows 本地服务/Win32 `CREATE_NO_WINDOW`/`opencode` 修复 (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.5.0 (b27)：同步全仓版本与 OTA 门禁，通过 254/254 测试文件（1428 用例）与实机 UI 验收，汇总 Electron 桌面壳迁移、能力/档位/活动模型调度（Phase 1–4）、32 主题与字体自动保存设置、`gs.browser` 三期重构与移动端 Capacitor 适配及 Android 15/iOS 修复 (done, T1)
 - [Release & Git Operations Engineer] 完成 v0.4.20 (b26) 跨端版本同步与文档对齐（228/228 测试文件、1286/1286 用例全绿），汇总 Unity 实时预览、Orca 32 主题界面重设计、可扩展多标签右侧停靠栏与独立内置浏览器插件 Phase 1/2 发布 GitHub Release v0.4.20 并更新本地环境 (done, T1)
