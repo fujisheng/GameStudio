@@ -106,7 +106,7 @@ export function WorkItemCreateModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       data-testid="work-item-create-modal"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] shadow-lg">
+      <div className="w-full max-w-lg rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)]">
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-3.5">
           <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建任务</h3>
           <button

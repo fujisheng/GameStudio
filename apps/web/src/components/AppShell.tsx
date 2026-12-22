@@ -1093,7 +1093,7 @@ export function AppShell() {
       case "capabilities":
         return <CapabilitiesView />;
       case "member_templates":
-        return orgFeatureFlags.org_member_templates_v1 ? (
+        return orgFeatureFlags?.org_member_templates_v1 !== false ? (
           <MemberTemplatesView />
         ) : (
           <CapabilitiesView />
@@ -1125,7 +1125,7 @@ export function AppShell() {
     if (
       !selectedProjectId ||
       selectedProjectId === "all" ||
-      !orgFeatureFlags.org_member_templates_v1
+      orgFeatureFlags?.org_member_templates_v1 === false
     ) {
       return;
     }
@@ -1148,9 +1148,9 @@ export function AppShell() {
     };
   }, [
     selectedProjectId,
-    orgFeatureFlags.org_member_templates_v1,
+    orgFeatureFlags?.org_member_templates_v1,
     selectedProjectId !== "all"
-      ? orgMembersVersionByProject[selectedProjectId]
+      ? orgMembersVersionByProject?.[selectedProjectId]
       : 0,
   ]);
   const globalActiveAndAttentionCount = useMemo(
@@ -1456,7 +1456,7 @@ export function AppShell() {
                 )}
               </button>
 
-              {orgFeatureFlags.org_member_templates_v1 && (
+              {orgFeatureFlags?.org_member_templates_v1 !== false && (
                 <button
                   type="button"
                   data-testid="nav-global-member-templates"
@@ -2025,7 +2025,7 @@ export function AppShell() {
                             )}
                           </button>
 
-                          {orgFeatureFlags.org_member_templates_v1 &&
+                          {orgFeatureFlags?.org_member_templates_v1 !== false &&
                             Boolean(teamVisibleByProject[p.id]) && (
                               <button
                                 type="button"

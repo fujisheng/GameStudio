@@ -50,7 +50,7 @@ export function MemberMicroBadge({
   const initial = (member.displayName || "?").slice(0, 1).toUpperCase();
   return (
     <span
-      className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[120px] truncate"
+      className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[120px] min-w-0"
       title={roleHint ? `${roleHint}：${member.displayName}` : member.displayName}
     >
       <span
@@ -155,7 +155,7 @@ export function WorkItemCard({
             <div
               role="menu"
               onMouseLeave={() => setMenuOpen(false)}
-              className="absolute right-0 top-7 z-20 min-w-[120px] rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] py-1 shadow-sm"
+              className="absolute right-0 top-7 z-20 min-w-[120px] rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] py-1"
             >
               <button
                 type="button"

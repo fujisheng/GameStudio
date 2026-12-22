@@ -317,8 +317,8 @@ export function ProjectDispatcherChatView({
     void loadOrgBoardData();
   }, [
     loadOrgBoardData,
-    activeProject?.id ? workItemsVersionByProject[activeProject.id] : 0,
-    activeProject?.id ? orgMembersVersionByProject[activeProject.id] : 0,
+    activeProject?.id ? workItemsVersionByProject?.[activeProject.id] : 0,
+    activeProject?.id ? orgMembersVersionByProject?.[activeProject.id] : 0,
   ]);
   const [error, setError] = useState<string | null>(null);
   const [draftByProject, setDraftByProject] = useState<Record<string, string>>(

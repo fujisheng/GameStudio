@@ -42,11 +42,13 @@ export function QuickTriageView() {
   const loadPersonalInbox = useCallback(async () => {
     try {
       const res = await api.getPersonalOrgInbox();
-      setPersonalInbox({
-        needsYouItems: res.needsYouItems,
-        assignedToMeItems: res.assignedToMeItems,
-        unclaimedItems: res.unclaimedItems,
-      });
+      if (res && typeof res === "object") {
+        setPersonalInbox({
+          needsYouItems: Array.isArray(res.needsYouItems) ? res.needsYouItems : [],
+          assignedToMeItems: Array.isArray(res.assignedToMeItems) ? res.assignedToMeItems : [],
+          unclaimedItems: Array.isArray(res.unclaimedItems) ? res.unclaimedItems : [],
+        });
+      }
     } catch {
       // Keep quiet on mount failure
     }

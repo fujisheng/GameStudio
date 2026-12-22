@@ -138,7 +138,7 @@ export function MemberTemplatesView() {
               onClick={() => setTab(id)}
               className={`rounded-md px-3 py-1 font-medium ${
                 tab === id
-                  ? "bg-[var(--gs-surface)] text-[var(--gs-text)] shadow-xs"
+                  ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
                   : "text-[var(--gs-text-muted)]"
               }`}
             >

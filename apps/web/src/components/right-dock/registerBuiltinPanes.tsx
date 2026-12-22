@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { extractResourceFileName } from "../../lib/markdown-plugins/resource-resolver";
 import { splitDiffFilePath } from "../../lib/report-diff-utils";
 import {
@@ -33,8 +34,13 @@ import { PluginRightDockPane } from "./PluginRightDockPane";
 import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
 import { TaskReportRightDockPane } from "./TaskReportRightDockPane";
 import { TraceRightDockPane } from "./TraceRightDockPane";
-import { WorkItemRightDockPane } from "./WorkItemRightDockPane";
 import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
+
+const LazyWorkItemRightDockPane = lazy(() =>
+  import("./WorkItemRightDockPane").then((m) => ({
+    default: m.WorkItemRightDockPane,
+  })),
+);
 
 let builtinRegistered = false;
 
@@ -177,7 +183,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     supportsWide: true,
     resolveSingletonKey: (p) => (p.itemId?.trim() ? `wi:${p.itemId.trim()}` : null),
     resolveTitle: (tab) => tab.title || "任务详情",
-    render: (ctx) => <WorkItemRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+        <LazyWorkItemRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<GlobalQueuePanePayload>({

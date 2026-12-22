@@ -78,7 +78,7 @@ export function MemberTemplateEditorModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       data-testid="member-template-editor-modal"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] shadow-lg">
+      <div className="w-full max-w-lg rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)]">
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-3.5">
           <h3 className="text-sm font-semibold text-[var(--gs-text)]">
             {isEdit ? "编辑成员模板" : "新建成员模板"}

@@ -155,6 +155,9 @@ export default defineConfig({
           if (/\/node_modules\/zod\//.test(norm)) {
             return "vendor-zod";
           }
+          if (/\/packages\/protocol\//.test(norm)) {
+            return "vendor-protocol";
+          }
           return undefined;
         },
       },
