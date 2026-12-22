@@ -190,6 +190,41 @@ function listWin32Processes() {
   }
 }
 
+async function runSilentUninstallBestEffort(uninstallerPath, installDir, timeoutMs = 15_000) {
+  let child = null;
+  try {
+    child = spawn(uninstallerPath, ["/S", `_?=${installDir}`], {
+      stdio: "ignore",
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+  } catch {
+    return;
+  }
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (child?.pid) {
+        killPidForce(child.pid);
+      }
+      try {
+        child?.unref();
+      } catch {
+        // ignore
+      }
+      finish();
+    }, timeoutMs);
+    child.once("exit", finish);
+    child.once("error", finish);
+  });
+}
+
 function runSilentNsis(exePath, argsString, timeoutMs = 120_000) {
   const ps = [
     "$p = Start-Process -FilePath $env:GS_NSIS_EXE -ArgumentList $env:GS_NSIS_ARGS -Wait -PassThru -WindowStyle Hidden;",
@@ -958,21 +993,24 @@ async function main() {
         // ignore
       }
     }
+    console.error(`[win-e2e ${new Date().toISOString()}] finally: cleaning trackedPids (${trackedPids.size})`);
     for (const pid of trackedPids) {
       if (isPidAlive(pid)) killPidForce(pid);
     }
+    console.error(`[win-e2e ${new Date().toISOString()}] finally: killing processes under installDir & legacy-tauri`);
     killProcessesUnderDir(installDir);
     killProcessesUnderDir(path.join(workDir, "legacy-tauri"));
     const uninstaller = path.join(installDir, "Uninstall.exe");
     if (fs.existsSync(uninstaller)) {
+      console.error(`[win-e2e ${new Date().toISOString()}] finally: running best-effort silent uninstall`);
       try {
-        runSilentNsis(uninstaller, `/S _?=${installDir}`, 30_000);
-        await sleep(1000);
+        await runSilentUninstallBestEffort(uninstaller, installDir, 15_000);
       } catch {
         // ignore
       }
     }
     if (ownedWorkDir) {
+      console.error(`[win-e2e ${new Date().toISOString()}] finally: removing workDir`);
       try {
         fs.rmSync(workDir, {
           recursive: true,
@@ -984,7 +1022,7 @@ async function main() {
         // ignore cleanup warnings
       }
     }
-    console.error("[verify-desktop-electron-windows-packaged] cleanup complete, exiting");
+    console.error(`[win-e2e ${new Date().toISOString()}] cleanup complete, exiting`);
   }
 }
 

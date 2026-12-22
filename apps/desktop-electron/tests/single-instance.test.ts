@@ -101,4 +101,25 @@ describe("single-instance lock & handoff", () => {
     await first.guard.release();
     expect(fs.existsSync(lockPath)).toBe(false);
   });
+
+  it("does not throw when acquiring single-instance lock against an unwritable directory", async () => {
+    if (process.platform === "win32") return;
+    const lockedDir = mkTempDir();
+    fs.chmodSync(lockedDir, 0o500);
+    try {
+      const res = await acquireOrHandoffSingleInstance({
+        dataDir: path.join(lockedDir, "nested"),
+        appVersion: "0.5.1",
+        forceReplace: false,
+        onFocus: () => {},
+        onQuitForUpdate: () => {},
+      });
+      expect(res.outcome).toBe("acquired");
+      if (res.outcome === "acquired") {
+        await res.guard.release();
+      }
+    } finally {
+      fs.chmodSync(lockedDir, 0o700);
+    }
+  });
 });

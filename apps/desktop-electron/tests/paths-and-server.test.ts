@@ -8,10 +8,12 @@ import {
   buildEnrichedPathWith,
   compareSemverStrings,
   findNodeBinaryForRootWith,
+  formatFatalBootstrapErrorMessage,
   getEnvCaseInsensitive,
   mergeEnvCaseInsensitive,
   parseIso8601UtcMs,
   parseNodeSemver,
+  resolveAccessibleStoragePaths,
   resolveDataDirWith,
   resolveHomeDir,
   resolveServerPort,
@@ -1059,5 +1061,47 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         false,
       ),
     ).toBe(true);
+  });
+
+  it("preserves writable /Volumes dataDir and falls back to Application Support with TCC guidance when /Volumes is EPERM", () => {
+    const okRes = resolveAccessibleStoragePaths({
+      env: { HOME: "/Users/alice" },
+      platform: "darwin",
+      legacyDirExists: true,
+      probeDir: () => ({ ok: true }),
+    });
+    expect(okRes.fallbackUsed).toBe(false);
+    expect(okRes.dataDir).toBe("/Volumes/FData/MacStorage/GameStudioData");
+    expect(okRes.userDataDir).toBe("/Volumes/FData/MacStorage/GameStudioData/desktop-electron");
+    expect(okRes.fallbackNotice).toBeNull();
+
+    const tccRes = resolveAccessibleStoragePaths({
+      env: { HOME: "/Users/alice" },
+      platform: "darwin",
+      legacyDirExists: true,
+      probeDir: (dirPath) =>
+        dirPath.startsWith("/Volumes/")
+          ? { ok: false, code: "EPERM", message: "Operation not permitted" }
+          : { ok: true },
+    });
+    expect(tccRes.fallbackUsed).toBe(true);
+    expect(tccRes.isRemovableVolumeTcc).toBe(true);
+    expect(tccRes.dataDir).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(tccRes.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
+    expect(tccRes.fallbackNotice).toContain("可移除宗卷");
+
+    const fatalMsg = formatFatalBootstrapErrorMessage(
+      Object.assign(new Error("unable to open database file (/Volumes/FData/MacStorage/GameStudioData/vault.db)"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode: 14,
+      }),
+      "/Users/alice/Library/Application Support/GameStudio/desktop-launch.log",
+      "darwin",
+    );
+    expect(fatalMsg.title).toBeTruthy();
+    expect(fatalMsg.detail).toContain("可移除宗卷");
+    expect(fatalMsg.detail).toContain("desktop-launch.log");
   });
 });

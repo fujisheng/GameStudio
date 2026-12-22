@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BUILTIN_ELECTRON_BROWSER_PLUGIN_ID } from "./browser-data-migration.js";
+import {
+  formatMacOsTccRemovableVolumeGuidance,
+  isMacOsRemovableVolumePath,
+} from "./paths.js";
 
 const VAULT_META_VERSION = 1;
 const DEFAULT_LOCK_TIMEOUT_MIN = 30;
@@ -262,13 +266,50 @@ function makeUsernameHint(username: string): string {
  * - 若系统安全存储不可用，严禁降级为明文落盘
  * - 仅存在于 Electron 主进程，绝不挂到 Bridge RPC / Server / Agent CLI
  */
+function isVaultStorageAccessError(err: unknown): boolean {
+  const e = err as { code?: unknown; errcode?: unknown; message?: unknown } | null;
+  if (
+    e?.code === "ERR_SQLITE_ERROR" ||
+    e?.errcode === 14 ||
+    e?.code === "SQLITE_CANTOPEN" ||
+    e?.code === "SQLITE_READONLY" ||
+    e?.code === "SQLITE_PERM" ||
+    e?.code === "EPERM" ||
+    e?.code === "EACCES" ||
+    e?.code === "EROFS"
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /unable to open database file|permission denied|operation not permitted/i.test(msg);
+}
+
+function formatVaultStorageError(targetPath: string, err: unknown): string {
+  const e = err as { code?: unknown; errcode?: unknown } | null;
+  const raw = err instanceof Error ? err.message : String(err);
+  const meta = [
+    typeof e?.code === "string" ? e.code : null,
+    typeof e?.errcode === "number" ? `errcode=${e.errcode}` : null,
+  ].filter(Boolean);
+  const reason = meta.length > 0 ? `${raw} (${meta.join(", ")})` : raw;
+  if (isMacOsRemovableVolumePath(targetPath)) {
+    return formatMacOsTccRemovableVolumeGuidance(targetPath, null, reason);
+  }
+  return `密码库存储不可用（${targetPath}）：${reason}`;
+}
+
 export class PasswordVaultService {
-  readonly vaultDir: string;
-  readonly metaPath: string;
-  readonly dbPath: string;
+  vaultDir: string;
+  metaPath: string;
+  dbPath: string;
 
   private readonly primitives: VaultSystemPrimitives;
+  private readonly openDatabase: (dbPath: string) => DatabaseSync;
+  private readonly logger?: Pick<Console, "warn" | "error">;
   private db: DatabaseSync | null = null;
+  private dbInitError: string | null = null;
+  private fallbackFromDir: string | null = null;
+  private fallbackNotice: string | null = null;
   private dek: Buffer | null = null;
   private dekExpiresAt = 0;
   private locked = false;
@@ -277,10 +318,18 @@ export class PasswordVaultService {
 
   constructor(opts: {
     userDataDir: string;
+    fallbackUserDataDir?: string | null;
     primitives?: VaultSystemPrimitives;
     lockTimeoutMin?: number;
+    openDatabase?: (dbPath: string) => DatabaseSync;
+    logger?: Pick<Console, "warn" | "error">;
   }) {
     this.primitives = opts.primitives ?? createDefaultVaultPrimitives();
+    this.openDatabase = opts.openDatabase ?? ((p) => new DatabaseSync(p));
+    this.logger = opts.logger;
+    if (opts.lockTimeoutMin !== undefined) {
+      this.lockTimeoutMin = clampLockTimeoutMin(opts.lockTimeoutMin);
+    }
     this.vaultDir = path.join(
       opts.userDataDir,
       "plugins",
@@ -289,13 +338,72 @@ export class PasswordVaultService {
     );
     this.metaPath = path.join(this.vaultDir, "vault.meta.json");
     this.dbPath = path.join(this.vaultDir, "vault.db");
+
+    const primaryVaultDir = this.vaultDir;
+    try {
+      this.initStorageAt(opts.userDataDir);
+    } catch (primaryErr) {
+      const primaryReason = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      this.logger?.warn?.(
+        `[password-vault] 初始化主密码库失败 (${primaryVaultDir}): ${primaryReason}`,
+      );
+      const fbDir = opts.fallbackUserDataDir?.trim() || "";
+      const canFallback =
+        Boolean(fbDir) && path.resolve(fbDir) !== path.resolve(opts.userDataDir);
+      if (canFallback && isVaultStorageAccessError(primaryErr)) {
+        try {
+          this.initStorageAt(fbDir);
+          this.fallbackFromDir = primaryVaultDir;
+          this.fallbackNotice = isMacOsRemovableVolumePath(primaryVaultDir)
+            ? formatMacOsTccRemovableVolumeGuidance(
+                primaryVaultDir,
+                this.vaultDir,
+                primaryReason,
+              )
+            : `主密码库目录 ${primaryVaultDir} 无法访问（${primaryReason}），已回退至本地目录：${this.vaultDir}。`;
+          return;
+        } catch (fbErr) {
+          const fbMsg = formatVaultStorageError(this.dbPath, fbErr);
+          this.logger?.warn?.(`[password-vault] 回退密码库仍失败: ${fbMsg}`);
+          this.db = null;
+          this.dbInitError = `${formatVaultStorageError(primaryVaultDir, primaryErr)}\n回退失败：${fbMsg}`;
+          this.locked = true;
+          return;
+        }
+      }
+      this.db = null;
+      this.dbInitError = formatVaultStorageError(primaryVaultDir, primaryErr);
+      this.locked = true;
+    }
+  }
+
+  private initStorageAt(userDataDir: string): void {
+    this.vaultDir = path.join(
+      userDataDir,
+      "plugins",
+      BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
+      "vault",
+    );
+    this.metaPath = path.join(this.vaultDir, "vault.meta.json");
+    this.dbPath = path.join(this.vaultDir, "vault.db");
+    this.db = null;
+    this.dbInitError = null;
     fs.mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 });
     chmodSafe(this.vaultDir, 0o700);
-    if (opts.lockTimeoutMin !== undefined) {
-      this.lockTimeoutMin = clampLockTimeoutMin(opts.lockTimeoutMin);
-    }
     this.loadMetaIfPresent();
     this.ensureDb();
+  }
+
+  getInitError(): string | null {
+    return this.dbInitError;
+  }
+
+  getFallbackNotice(): string | null {
+    return this.fallbackNotice;
+  }
+
+  getFallbackFromDir(): string | null {
+    return this.fallbackFromDir;
   }
 
   private now(): number {
@@ -344,8 +452,26 @@ export class PasswordVaultService {
       throw new VaultError("VAULT_CLOSED", "密码库已关闭。", 503);
     }
     if (this.db) return this.db;
-    const db = new DatabaseSync(this.dbPath);
+    if (this.dbInitError) {
+      try {
+        fs.mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 });
+        chmodSafe(this.vaultDir, 0o700);
+      } catch (err) {
+        this.dbInitError = formatVaultStorageError(this.dbPath, err);
+        throw new VaultError("VAULT_STORAGE_UNAVAILABLE", this.dbInitError, 503);
+      }
+    }
+    let db: DatabaseSync;
+    try {
+      db = this.openDatabase(this.dbPath);
+    } catch (err) {
+      if (this.dbInitError) {
+        throw new VaultError("VAULT_STORAGE_UNAVAILABLE", this.dbInitError, 503);
+      }
+      throw err;
+    }
     chmodSafe(this.dbPath, 0o600);
+    this.dbInitError = null;
     db.exec(`
       PRAGMA journal_mode = DELETE;
       CREATE TABLE IF NOT EXISTS credentials (
@@ -523,6 +649,20 @@ export class PasswordVaultService {
   getStatus(): VaultStatus {
     this.checkLockTimeout();
     const available = this.primitives.isEncryptionAvailable();
+    if (!this.db && this.dbInitError) {
+      return {
+        available: false,
+        initialized: false,
+        locked: true,
+        lockTimeoutMin: this.lockTimeoutMin,
+        credentialCount: 0,
+        neverSaveCount: 0,
+        bookmarkCount: 0,
+        historyCount: 0,
+        biometricAvailable: Boolean(this.primitives.canPromptBiometric?.()),
+        unavailableReason: this.dbInitError,
+      };
+    }
     const db = this.ensureDb();
     const credCount = Number(
       (db.prepare("SELECT COUNT(*) AS cnt FROM credentials").get() as { cnt?: number })?.cnt ?? 0,
@@ -559,12 +699,14 @@ export class PasswordVaultService {
   }
 
   unlock(): VaultStatus {
+    this.ensureDb();
     this.locked = false;
     this.requireDek(true);
     return this.getStatus();
   }
 
   setLockTimeoutMin(minutes: number): VaultStatus {
+    this.ensureDb();
     this.lockTimeoutMin = clampLockTimeoutMin(minutes);
     const meta = this.loadMetaIfPresent();
     if (meta) {
@@ -581,6 +723,7 @@ export class PasswordVaultService {
   }
 
   listSummaries(query?: string): VaultCredentialSummary[] {
+    if (!this.db && this.dbInitError) return [];
     const db = this.ensureDb();
     const q = (query ?? "").trim().toLowerCase();
     const rows = db
@@ -611,6 +754,7 @@ export class PasswordVaultService {
   listOriginHints(rawUrlOrOrigin: string): VaultOriginHint[] {
     const origin = normalizeExactOrigin(rawUrlOrOrigin);
     if (!origin) return [];
+    if (!this.db && this.dbInitError) return [];
     const db = this.ensureDb();
     const rows = db
       .prepare(
@@ -635,6 +779,7 @@ export class PasswordVaultService {
   isNeverSaveOrigin(rawUrlOrOrigin: string): boolean {
     const origin = normalizeExactOrigin(rawUrlOrOrigin);
     if (!origin) return true;
+    if (!this.db && this.dbInitError) return false;
     const db = this.ensureDb();
     const row = db
       .prepare("SELECT origin FROM never_save_origins WHERE origin = ?")
@@ -664,6 +809,7 @@ export class PasswordVaultService {
   }
 
   listNeverSaveOrigins(): Array<{ origin: string; createdAt: number }> {
+    if (!this.db && this.dbInitError) return [];
     const db = this.ensureDb();
     const rows = db
       .prepare("SELECT origin, created_at FROM never_save_origins ORDER BY created_at DESC")
@@ -683,6 +829,9 @@ export class PasswordVaultService {
     }
     this.checkLockTimeout();
     if (this.locked) {
+      return { status: "new", existingId: null };
+    }
+    if (!this.db && this.dbInitError) {
       return { status: "new", existingId: null };
     }
     const db = this.ensureDb();
@@ -719,8 +868,8 @@ export class PasswordVaultService {
     if (!input.password) {
       throw new VaultError("EMPTY_PASSWORD", "密码不能为空。");
     }
-    const dek = this.requireDek(false);
     const db = this.ensureDb();
+    const dek = this.requireDek(false);
     const now = this.now();
     const username = input.username.trim();
     const note = (input.note ?? "").trim();
@@ -848,8 +997,8 @@ export class PasswordVaultService {
     if (!expectedOrigin) {
       throw new VaultError("INVALID_ORIGIN", "当前页面地址不支持自动填充。", 400);
     }
-    const dek = this.requireDek(false);
     const db = this.ensureDb();
+    const dek = this.requireDek(false);
     const row = db.prepare("SELECT * FROM credentials WHERE id = ?").get(id) as unknown as
       | CredentialRow
       | undefined;
@@ -877,6 +1026,7 @@ export class PasswordVaultService {
     id: string,
     opts?: { reason?: string; fallbackConfirmed?: boolean },
   ): Promise<VaultCredentialSecret> {
+    const db = this.ensureDb();
     const canBio = Boolean(this.primitives.canPromptBiometric?.());
     if (canBio) {
       const ok = await this.primitives.promptBiometric?.(
@@ -898,7 +1048,6 @@ export class PasswordVaultService {
     }
 
     const dek = this.requireDek(false);
-    const db = this.ensureDb();
     const row = db.prepare("SELECT * FROM credentials WHERE id = ?").get(id) as unknown as
       | CredentialRow
       | undefined;
@@ -984,6 +1133,7 @@ export class PasswordVaultService {
   recordVisit(url: string, title?: string): void {
     const cleanUrl = url.trim();
     if (!normalizeExactOrigin(cleanUrl)) return;
+    if (!this.db && this.dbInitError) return;
     const db = this.ensureDb();
     const now = this.now();
     const cleanTitle = (title ?? "").trim().slice(0, 300);
@@ -998,6 +1148,7 @@ export class PasswordVaultService {
   }
 
   queryOmniboxSuggestions(query: string, limit = 8): OmniboxSuggestionItem[] {
+    if (!this.db && this.dbInitError) return [];
     const db = this.ensureDb();
     const q = query.trim().toLowerCase();
     const maxItems = Math.max(1, Math.min(20, Math.round(limit)));

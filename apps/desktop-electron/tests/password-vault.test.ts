@@ -213,4 +213,86 @@ describe("PasswordVaultService (Item 33 Phase C)", () => {
       unavail.close();
     }
   });
+
+  it("falls back to fallbackUserDataDir when primary SQLite open throws ERR_SQLITE_ERROR / errcode 14 (macOS TCC)", () => {
+    const primaryDir = createTempDir("gs-vault-tcc-primary-");
+    const fallbackDir = createTempDir("gs-vault-tcc-fallback-");
+    const { primitives } = createMockPrimitives();
+    const tccErr = Object.assign(new Error("unable to open database file"), {
+      code: "ERR_SQLITE_ERROR",
+      errcode: 14,
+    });
+    const vault = new PasswordVaultService({
+      userDataDir: primaryDir,
+      fallbackUserDataDir: fallbackDir,
+      primitives,
+      openDatabase: (dbPath) => {
+        if (dbPath.startsWith(primaryDir)) {
+          throw tccErr;
+        }
+        return new DatabaseSync(dbPath);
+      },
+    });
+    try {
+      expect(vault.dbPath.startsWith(fallbackDir)).toBe(true);
+      expect(vault.getInitError()).toBeNull();
+      expect(vault.getFallbackFromDir()).toContain(primaryDir);
+      expect(vault.getFallbackNotice()).toBeTruthy();
+      expect(vault.getStatus().available).toBe(true);
+      const saved = vault.saveOrUpdateCredential({
+        origin: "https://example.com",
+        username: "alice",
+        password: "pw-in-fallback",
+      });
+      expect(saved.action).toBe("created");
+    } finally {
+      vault.close();
+    }
+  });
+
+  it("enters degraded mode instead of throwing when both primary and fallback SQLite opens fail with EPERM/SQLITE_CANTOPEN", () => {
+    const primaryDir = createTempDir("gs-vault-dead-primary-");
+    const fallbackDir = createTempDir("gs-vault-dead-fallback-");
+    const { primitives } = createMockPrimitives();
+    const cantOpenErr = Object.assign(new Error("unable to open database file"), {
+      code: "ERR_SQLITE_ERROR",
+      errcode: 14,
+    });
+    const vault = new PasswordVaultService({
+      userDataDir: primaryDir,
+      fallbackUserDataDir: fallbackDir,
+      primitives,
+      openDatabase: () => {
+        throw cantOpenErr;
+      },
+    });
+    try {
+      expect(vault.getInitError()).toContain("unable to open database file");
+      const status = vault.getStatus();
+      expect(status.available).toBe(false);
+      expect(status.locked).toBe(true);
+      expect(status.unavailableReason).toContain("unable to open database file");
+      // Passive read/visit APIs must not crash Electron
+      expect(vault.listSummaries()).toEqual([]);
+      expect(vault.listOriginHints("https://example.com")).toEqual([]);
+      expect(vault.listNeverSaveOrigins()).toEqual([]);
+      expect(vault.isNeverSaveOrigin("https://example.com")).toBe(false);
+      expect(vault.queryOmniboxSuggestions("test")).toEqual([]);
+      expect(vault.checkCredentialMatch("https://example.com", "a", "b")).toEqual({
+        status: "new",
+        existingId: null,
+      });
+      expect(() => vault.recordVisit("https://example.com", "Example")).not.toThrow();
+      // Mutating calls fail with structured VaultError
+      expect(() =>
+        vault.saveOrUpdateCredential({
+          origin: "https://example.com",
+          username: "u",
+          password: "pw",
+        }),
+      ).toThrow(/VAULT_STORAGE_UNAVAILABLE|不可用|unable to open database file/);
+    } finally {
+      vault.close();
+    }
+  });
 });

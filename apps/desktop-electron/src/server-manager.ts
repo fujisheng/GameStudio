@@ -795,6 +795,7 @@ export function findListeningGameStudioPid(
 export interface ServerManagerOptions {
   appVersion: string;
   resourceDir?: string | null;
+  dataDir?: string | null;
   webDistDir?: string | null;
   env?: NodeJS.ProcessEnv;
   execPath?: string;
@@ -807,6 +808,7 @@ export interface ServerManagerOptions {
 export class ServerManager {
   private readonly appVersion: string;
   private readonly resourceDir: string | null;
+  private readonly explicitDataDir: string | null;
   private readonly webDistDir: string | null;
   private readonly env: NodeJS.ProcessEnv;
   private readonly execPath: string;
@@ -836,6 +838,7 @@ export class ServerManager {
   constructor(opts: ServerManagerOptions) {
     this.appVersion = opts.appVersion;
     this.resourceDir = opts.resourceDir ?? null;
+    this.explicitDataDir = opts.dataDir ?? null;
     this.webDistDir = opts.webDistDir ?? null;
     this.env = opts.env ?? process.env;
     this.execPath = opts.execPath ?? process.execPath;
@@ -855,7 +858,7 @@ export class ServerManager {
   }
 
   getDataDir(): string {
-    return resolveDataDir(this.env);
+    return this.explicitDataDir || resolveDataDir(this.env);
   }
 
   isUpdating(): boolean {

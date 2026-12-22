@@ -152,7 +152,11 @@ export async function acquireOrHandoffSingleInstance(opts: {
     }
   }
 
-  fs.mkdirSync(opts.dataDir, { recursive: true });
+  try {
+    fs.mkdirSync(opts.dataDir, { recursive: true });
+  } catch {
+    // ignore read-only / EPERM dataDir during single-instance lock creation
+  }
   const token = `gs-${process.pid}-${process.hrtime.bigint().toString()}`;
   let stopped = false;
 

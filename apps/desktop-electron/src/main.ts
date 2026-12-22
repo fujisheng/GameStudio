@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   Notification,
   app,
+  dialog,
   ipcMain,
   protocol,
   session,
@@ -21,14 +22,17 @@ import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
 import { createGracefulQuitCoordinator } from "./lifecycle.js";
 import { PasswordVaultService } from "./password-vault.js";
 import {
+  formatFatalBootstrapErrorMessage,
+  resolveAccessibleStoragePaths,
   resolveCurrentAppBundlePath,
-  resolveDataDir,
+  resolveLocalFallbackDataDir,
+  resolveLocalFallbackUserDataDir,
   resolveStudioRoot,
-  resolveUserDataDir,
   resolveWebDistDir,
 } from "./paths.js";
 import {
   ServerManager,
+  appendDesktopLaunchLog,
   clearPendingServerUpgradeMarker,
   writePendingServerUpgradeMarker,
 } from "./server-manager.js";
@@ -62,14 +66,28 @@ function readAppVersion(): string {
 
 // Configure isolated userData & plugin profile directory BEFORE app.whenReady()
 // (required by Electron 45 / Chromium 156 macOS NetworkService Seatbelt).
-const DATA_DIR = resolveDataDir(process.env);
-const USER_DATA_DIR = resolveUserDataDir(process.env, DATA_DIR);
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-migrateLegacyElectronBrowserDataDir(USER_DATA_DIR);
-fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"), {
-  recursive: true,
-});
+// When /Volumes/... is blocked (e.g. macOS RemovableVolumes TCC denied), fall back
+// cleanly to local disk Application Support instead of crashing silently on launch.
+const STORAGE = resolveAccessibleStoragePaths({ env: process.env });
+const DATA_DIR = STORAGE.dataDir;
+const USER_DATA_DIR = STORAGE.userDataDir;
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+} catch {
+  // best-effort
+}
+try {
+  fs.mkdirSync(USER_DATA_DIR, { recursive: true });
+  migrateLegacyElectronBrowserDataDir(USER_DATA_DIR);
+  fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"), {
+    recursive: true,
+  });
+} catch {
+  // best-effort
+}
+if (STORAGE.fallbackNotice) {
+  console.warn("[gamestudio-electron] storage fallback:", STORAGE.fallbackNotice);
+}
 app.setPath("userData", USER_DATA_DIR);
 app.setPath("crashDumps", path.join(USER_DATA_DIR, "crash-dumps"));
 
@@ -148,11 +166,15 @@ async function bootstrap(): Promise<void> {
   const serverManager = new ServerManager({
     appVersion,
     resourceDir,
+    dataDir: DATA_DIR,
     webDistDir,
     env: process.env,
     execPath: process.execPath,
     cwd: process.cwd(),
   });
+  if (STORAGE.fallbackNotice) {
+    appendDesktopLaunchLog(DATA_DIR, `storage fallback active: ${STORAGE.fallbackNotice.replace(/\n/g, " | ")}`);
+  }
 
   const resolveLoopbackProxy = async (): Promise<string> => {
     try {
@@ -176,7 +198,22 @@ async function bootstrap(): Promise<void> {
     preloadPath: path.join(__dirname, "preload.cjs"),
     startHidden,
   });
-  const passwordVault = new PasswordVaultService({ userDataDir: USER_DATA_DIR });
+  const passwordVault = new PasswordVaultService({
+    userDataDir: USER_DATA_DIR,
+    fallbackUserDataDir: resolveLocalFallbackUserDataDir(process.env),
+  });
+  if (passwordVault.getFallbackNotice()) {
+    appendDesktopLaunchLog(
+      DATA_DIR,
+      `password vault fallback: ${passwordVault.getFallbackNotice()!.replace(/\n/g, " | ")}`,
+    );
+  }
+  if (passwordVault.getInitError()) {
+    appendDesktopLaunchLog(
+      DATA_DIR,
+      `password vault degraded: ${passwordVault.getInitError()!.replace(/\n/g, " | ")}`,
+    );
+  }
   const browserManager = new ElectronBrowserManager({
     userDataDir: USER_DATA_DIR,
     vault: passwordVault,
@@ -484,6 +521,40 @@ async function bootstrap(): Promise<void> {
   const initialUrl = webDevUrl || "gamestudio://localhost/";
   windowController.createMainWindow(initialUrl);
 
+  const startupStorageWarning = [
+    STORAGE.fallbackNotice,
+    passwordVault.getFallbackNotice(),
+    passwordVault.getInitError(),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  if (
+    startupStorageWarning &&
+    !startHidden &&
+    process.env.GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS !== "1"
+  ) {
+    const launchLogPath = path.join(DATA_DIR, "desktop-launch.log");
+    const canOpenPrivacy = process.platform === "darwin";
+    void dialog
+      .showMessageBox({
+        type: "warning",
+        title: "GameStudio 数据目录访问受限",
+        message: "检测到默认数据目录暂不可写，应用已降级或切换至本地目录继续运行。",
+        detail: `${startupStorageWarning}\n\n诊断日志：${launchLogPath}`,
+        buttons: canOpenPrivacy ? ["打开系统隐私设置", "继续使用"] : ["知道了"],
+        defaultId: canOpenPrivacy ? 1 : 0,
+        cancelId: canOpenPrivacy ? 1 : 0,
+      })
+      .then((choice) => {
+        if (canOpenPrivacy && choice.response === 0) {
+          void shell.openExternal(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+          );
+        }
+      })
+      .catch(() => undefined);
+  }
+
   // Kick off local server bootstrap and watchdog asynchronously without blocking window paint.
   void serverManager
     .ensureLocalServer()
@@ -515,6 +586,30 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap().catch((err) => {
+  const stack = err instanceof Error ? err.stack || err.message : String(err);
+  let logPath = path.join(DATA_DIR, "desktop-launch.log");
+  try {
+    appendDesktopLaunchLog(DATA_DIR, `fatal bootstrap error: ${stack}`);
+  } catch {
+    try {
+      const fbDir = resolveLocalFallbackDataDir(process.env);
+      appendDesktopLaunchLog(fbDir, `fatal bootstrap error: ${stack}`);
+      logPath = path.join(fbDir, "desktop-launch.log");
+    } catch {
+      // ignore
+    }
+  }
   console.error("[gamestudio-electron] fatal bootstrap error:", err);
+  if (
+    process.env.GAMESTUDIO_ELECTRON_START_HIDDEN !== "1" &&
+    process.env.GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS !== "1"
+  ) {
+    try {
+      const formatted = formatFatalBootstrapErrorMessage(err, logPath);
+      dialog.showErrorBox(formatted.title, formatted.detail);
+    } catch {
+      // ignore dialog errors
+    }
+  }
   app.exit(1);
 });

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_PORT,
@@ -297,6 +298,221 @@ export function resolveUserDataDir(
   const explicit = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
   if (explicit) return path.resolve(explicit);
   return path.join(dataDir, "desktop-electron");
+}
+
+export function isMacOsRemovableVolumePath(
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "darwin" && /^\/Volumes\/[^/]+/i.test(targetPath.trim());
+}
+
+export function resolveLocalFallbackDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const homeDir = resolveHomeDir(env, platform === "win32");
+  if (platform === "darwin") {
+    return homeDir
+      ? path.join(homeDir, "Library", "Application Support", "GameStudio")
+      : path.join(os.tmpdir(), "gamestudio-fallback");
+  }
+  if (platform === "win32") {
+    const base =
+      getEnvCaseInsensitive(env, "LOCALAPPDATA")?.trim() || homeDir || os.tmpdir();
+    return path.join(base, "GameStudio");
+  }
+  return path.join(homeDir || os.tmpdir(), ".gamestudio");
+}
+
+export function resolveLocalFallbackUserDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return path.join(resolveLocalFallbackDataDir(env, platform), "desktop-electron");
+}
+
+export type DirectoryProbeResult =
+  | { ok: true }
+  | { ok: false; code: string | null; message: string };
+
+export function probeDirectoryReadWrite(dirPath: string): DirectoryProbeResult {
+  const probeFile = path.join(
+    dirPath,
+    `.gs-rw-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+    fs.writeFileSync(probeFile, "ok", "utf8");
+    fs.readFileSync(probeFile, "utf8");
+    fs.unlinkSync(probeFile);
+    return { ok: true };
+  } catch (err) {
+    try {
+      fs.unlinkSync(probeFile);
+    } catch {
+      // ignore cleanup failure
+    }
+    const errno = err as NodeJS.ErrnoException;
+    return {
+      ok: false,
+      code: typeof errno?.code === "string" ? errno.code : null,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function formatMacOsTccRemovableVolumeGuidance(
+  blockedPath: string,
+  fallbackPath: string | null,
+  rawReason: string,
+): string {
+  const lines = [
+    `无法访问外置磁盘路径：${blockedPath}（原因：${rawReason}）。`,
+    `这通常是 macOS 阻止了对「可移除宗卷」的访问权限。请打开「系统设置 → 隐私与安全性 → 文件与文件夹 → GameStudio」，开启「可移除宗卷」后重启应用。`,
+  ];
+  if (fallbackPath) {
+    lines.push(
+      `本次启动已自动回退至本地磁盘目录：${fallbackPath}（如未保留原登录态，请先重新登录或授权后重启）。`,
+    );
+  }
+  return lines.join("\n");
+}
+
+export interface AccessibleStorageResolution {
+  dataDir: string;
+  userDataDir: string;
+  fallbackUsed: boolean;
+  dataDirFallbackUsed: boolean;
+  userDataDirFallbackUsed: boolean;
+  isRemovableVolumeTcc: boolean;
+  originalDataDir: string;
+  originalUserDataDir: string;
+  fallbackReason: string | null;
+  fallbackNotice: string | null;
+}
+
+export function resolveAccessibleStoragePaths(opts: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  probeDir?: (dirPath: string) => DirectoryProbeResult;
+  legacyDirExists?: boolean;
+} = {}): AccessibleStorageResolution {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const probeDir = opts.probeDir ?? probeDirectoryReadWrite;
+  const legacyDirExists =
+    opts.legacyDirExists ?? fs.existsSync(LEGACY_LOCAL_DATA_DIR);
+
+  const originalDataDir = resolveDataDirWith({
+    explicitEnv: env.STUDIO_DATA_DIR ?? null,
+    homeDir: resolveHomeDir(env, platform === "win32"),
+    legacyDirExists,
+  });
+  const originalUserDataDir = resolveUserDataDir(env, originalDataDir);
+
+  let dataDir = originalDataDir;
+  let userDataDir = originalUserDataDir;
+  let dataDirFallbackUsed = false;
+  let userDataDirFallbackUsed = false;
+  const failureNotes: string[] = [];
+
+  const dataProbe = probeDir(originalDataDir);
+  if (!dataProbe.ok) {
+    dataDirFallbackUsed = true;
+    failureNotes.push(
+      `${originalDataDir}: ${[dataProbe.code, dataProbe.message].filter(Boolean).join(" ")}`,
+    );
+    const localFallback = resolveLocalFallbackDataDir(env, platform);
+    const fbProbe = probeDir(localFallback);
+    dataDir = fbProbe.ok ? localFallback : path.join(os.tmpdir(), "gamestudio-fallback");
+  }
+
+  const explicitUserData = Boolean(env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim());
+  const shouldProbeUserData = !dataDirFallbackUsed || explicitUserData;
+  if (shouldProbeUserData) {
+    const udProbe = probeDir(originalUserDataDir);
+    if (!udProbe.ok) {
+      userDataDirFallbackUsed = true;
+      failureNotes.push(
+        `${originalUserDataDir}: ${[udProbe.code, udProbe.message].filter(Boolean).join(" ")}`,
+      );
+      const localUdFallback = resolveLocalFallbackUserDataDir(env, platform);
+      const fbUdProbe = probeDir(localUdFallback);
+      userDataDir = fbUdProbe.ok
+        ? localUdFallback
+        : path.join(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
+    }
+  } else {
+    userDataDirFallbackUsed = true;
+    userDataDir = path.join(dataDir, "desktop-electron");
+    probeDir(userDataDir);
+  }
+
+  const fallbackUsed = dataDirFallbackUsed || userDataDirFallbackUsed;
+  const isRemovableVolumeTcc =
+    fallbackUsed &&
+    (isMacOsRemovableVolumePath(originalDataDir, platform) ||
+      isMacOsRemovableVolumePath(originalUserDataDir, platform));
+  const fallbackReason = failureNotes.length > 0 ? failureNotes.join("; ") : null;
+
+  let fallbackNotice: string | null = null;
+  if (fallbackUsed) {
+    const blockedPath = dataDirFallbackUsed ? originalDataDir : originalUserDataDir;
+    const fallbackPath = dataDirFallbackUsed ? dataDir : userDataDir;
+    fallbackNotice = isRemovableVolumeTcc
+      ? formatMacOsTccRemovableVolumeGuidance(
+          blockedPath,
+          fallbackPath,
+          fallbackReason ?? "permission denied",
+        )
+      : `无法写入目录 ${blockedPath}（${fallbackReason ?? "permission denied"}），本次启动已自动回退至本地目录：${fallbackPath}。`;
+  }
+
+  return {
+    dataDir,
+    userDataDir,
+    fallbackUsed,
+    dataDirFallbackUsed,
+    userDataDirFallbackUsed,
+    isRemovableVolumeTcc,
+    originalDataDir,
+    originalUserDataDir,
+    fallbackReason,
+    fallbackNotice,
+  };
+}
+
+export function formatFatalBootstrapErrorMessage(
+  err: unknown,
+  logPath: string,
+  platform: NodeJS.Platform = process.platform,
+): { title: string; detail: string } {
+  const errObj = err as { code?: unknown; errcode?: unknown; message?: unknown } | null;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const codeParts = [
+    typeof errObj?.code === "string" ? errObj.code : null,
+    typeof errObj?.errcode === "number" ? `errcode=${errObj.errcode}` : null,
+  ].filter(Boolean);
+  const detailLine = codeParts.length > 0 ? `${rawMessage} (${codeParts.join(", ")})` : rawMessage;
+  const isTccRemovable =
+    platform === "darwin" &&
+    (/\/Volumes\/[^/]+/i.test(rawMessage) ||
+      errObj?.code === "EPERM" ||
+      errObj?.code === "ERR_SQLITE_ERROR" ||
+      errObj?.errcode === 14);
+  if (isTccRemovable) {
+    const volumeMatch = rawMessage.match(/\/Volumes\/[^\s)'"]+/i);
+    const blockedPath = volumeMatch?.[0] ?? "/Volumes/...";
+    return {
+      title: "GameStudio 无法访问数据目录",
+      detail: `${formatMacOsTccRemovableVolumeGuidance(blockedPath, null, detailLine)}\n\n诊断日志：${logPath}`,
+    };
+  }
+  return {
+    title: "GameStudio 启动失败",
+    detail: `启动初始化遇到错误：${detailLine}\n\n请查看诊断日志：${logPath}`,
+  };
 }
 
 export function resolveTmpDirWith(opts: {

@@ -71,6 +71,12 @@ export const session = {
 
 export const shell = {
   openPath: async () => "",
+  openExternal: async () => {},
+};
+
+export const dialog = {
+  showErrorBox: () => {},
+  showMessageBox: async () => ({ response: 0 }),
 };
 
 export const safeStorage = {
@@ -98,6 +104,8 @@ export default {
   ipcMain,
   protocol,
   session,
+  shell,
+  dialog,
   safeStorage,
   systemPreferences,
 };
