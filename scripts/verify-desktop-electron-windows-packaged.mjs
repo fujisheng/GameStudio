@@ -598,9 +598,9 @@ async function main() {
           "$hasIcon = ($ico -ne $null -and $ico.Width -gt 0);",
           "if ($ico -ne $null) { $ico.Dispose() };",
           "$lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\GameStudio\\GameStudio.lnk';",
-          "$shellLinkPath = '';",
-          "if (Test-Path -LiteralPath $lnkPath) { try { $sh = New-Object -ComObject Shell.Application; $dir = $sh.NameSpace([System.IO.Path]::GetDirectoryName($lnkPath)); $it = $dir.ParseName([System.IO.Path]::GetFileName($lnkPath)); $shellLinkPath = [string]$it.GetLink.Path } catch {} };",
-          "$j = @{ productName = $vi.ProductName; fileDescription = $vi.FileDescription; originalFilename = $vi.OriginalFilename; hasIcon = $hasIcon; shellLinkPath = $shellLinkPath } | ConvertTo-Json -Compress;",
+          "$shellLinkPath = ''; $shellLinkIconPath = ''; $shellLinkIconIndex = -1;",
+          "if (Test-Path -LiteralPath $lnkPath) { try { $sh = New-Object -ComObject Shell.Application; $dir = $sh.NameSpace([System.IO.Path]::GetDirectoryName($lnkPath)); $it = $dir.ParseName([System.IO.Path]::GetFileName($lnkPath)); $lnk = $it.GetLink; $shellLinkPath = [string]$lnk.Path; $iconRef = ''; $shellLinkIconIndex = [int]$lnk.GetIconLocation([ref]$iconRef); $shellLinkIconPath = [string]$iconRef } catch {} };",
+          "$j = @{ productName = $vi.ProductName; fileDescription = $vi.FileDescription; originalFilename = $vi.OriginalFilename; hasIcon = $hasIcon; shellLinkPath = $shellLinkPath; shellLinkIconPath = $shellLinkIconPath; shellLinkIconIndex = $shellLinkIconIndex } | ConvertTo-Json -Compress;",
           "[Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($j))",
         ].join(" "),
       ],
@@ -656,8 +656,10 @@ async function main() {
     const hasIconLocation = (linkFlags & 0x40) !== 0;
     const isUnicodeLnk = (linkFlags & 0x80) !== 0;
     const iconIndex = lnkBuf.readInt32LE(0x38);
-    const lnkUtf16Lower = lnkBuf.toString("utf16le").toLowerCase();
-    const hasExeUtf16 = lnkUtf16Lower.includes(exePath.toLowerCase());
+    const targetLower = exePath.toLowerCase();
+    const hasExeUtf16 =
+      lnkBuf.toString("utf16le").toLowerCase().includes(targetLower) ||
+      lnkBuf.subarray(1).toString("utf16le").toLowerCase().includes(targetLower);
     if (!hasIconLocation || !isUnicodeLnk || iconIndex !== 0 || !hasExeUtf16) {
       throw new Error(
         `Phase A Start Menu shortcut binary check failed: ${JSON.stringify({
@@ -668,15 +670,26 @@ async function main() {
           iconIndex,
           hasExeUtf16,
           shellLinkPath: peInfo.shellLinkPath,
+          shellLinkIconPath: peInfo.shellLinkIconPath,
+          shellLinkIconIndex: peInfo.shellLinkIconIndex,
         })}`,
       );
     }
     if (
       peInfo.shellLinkPath &&
-      String(peInfo.shellLinkPath).toLowerCase() !== exePath.toLowerCase()
+      String(peInfo.shellLinkPath).toLowerCase() !== targetLower
     ) {
       throw new Error(
         `Phase A Shell.Application shortcut target mismatch: expected ${exePath}, got ${String(peInfo.shellLinkPath)}`,
+      );
+    }
+    if (
+      peInfo.shellLinkIconPath &&
+      (String(peInfo.shellLinkIconPath).toLowerCase() !== targetLower ||
+        Number(peInfo.shellLinkIconIndex) !== 0)
+    ) {
+      throw new Error(
+        `Phase A Shell.Application shortcut icon mismatch: expected ${exePath},0, got ${String(peInfo.shellLinkIconPath)},${String(peInfo.shellLinkIconIndex)}`,
       );
     }
     const shortcutIconOk = true;
