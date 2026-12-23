@@ -8,12 +8,20 @@ import {
   ClaimWorkItemInputSchema,
   CreateArchetypeInputSchema,
   CreateMemberTemplateInputSchema,
+  CreateMemoryFactInputSchema,
+  CreateMemoryTopicInputSchema,
   CreateOrgTemplateInputSchema,
+  CreateOrgThreadInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
   OrgProjectPermissionsMapSchema,
+  PostOrgMessageInputSchema,
   TransitionWorkItemInputSchema,
+  UpdateBotProfileInputSchema,
   UpdateMemberTemplateInputSchema,
+  UpdateMemoryFactInputSchema,
+  UpdateMemoryTopicInputSchema,
+  UpdateOrgDeliveryInputSchema,
   UpdateOrgTemplateInputSchema,
   UpdateWorkItemChecklistInputSchema,
   UpdateWorkItemInputSchema,
@@ -29,6 +37,7 @@ import {
   validateInput,
   type AppContext,
 } from "../middleware.js";
+import { ServiceError } from "../../services/json-helpers.js";
 
 function actorFromRequest(ctx: AppContext, req: { authUser?: { id: string; username: string; displayName: string; role: string; isActive: boolean } }) {
   const user = req.authUser!;
@@ -49,14 +58,30 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       autoCreateItemForL1Tickets: settings.autoCreateItemForL1Tickets,
       maxOrgDepth: settings.maxOrgDepth,
       maxBots: settings.maxBots,
+      directorDailyDigestEnabled: settings.directorDailyDigestEnabled,
+      directorDailyDigestHour: settings.directorDailyDigestHour,
+      memorySweepIntervalHours: settings.memorySweepIntervalHours,
+      memoryCompactionIntervalDays: settings.memoryCompactionIntervalDays,
+      exportMemoryMirrorToWorkspace: settings.exportMemoryMirrorToWorkspace,
     };
   });
 
   app.get("/api/org/inbox", { preHandler: userGuard }, async (req) => {
     const user = req.authUser!;
+    const q = (req.query ?? {}) as { includeRead?: string };
     const memberId = ctx.memberIdentityService.resolveMemberIdForUser(user, ctx.producerMemberId);
     const allowed = ctx.authService.getAccessibleProjectIds(user);
-    return ctx.workItemService.listPersonalInbox(user, memberId, allowed);
+    const pmInbox = ctx.workItemService.listPersonalInbox(user, memberId, allowed);
+    const msgInbox = ctx.orgMessageBus.listUserInboxDeliveries(user, memberId, allowed, {
+      includeRead: q.includeRead === "true",
+    });
+    return {
+      ...pmInbox,
+      deliveries: msgInbox.deliveries,
+      directorDigests: msgInbox.directorDigests,
+      unreadMentions: msgInbox.unreadMentions,
+      unreadMessages: msgInbox.unreadMessages,
+    };
   });
 
   // ==================== Archetypes ====================
@@ -1048,6 +1073,568 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
         });
       }
       return res;
+    },
+  );
+
+  // ==================== Member Profiles, Charter Revisions & Memory Freshness (Phase 1B) ====================
+
+  const isProjectOwnerUser = (projectId: string, userId: string, memberId: string): boolean => {
+    const user = ctx.authService.getUserById(userId);
+    if (user?.role === "admin") return true;
+    const row = ctx.db
+      .prepare(
+        "SELECT org_role FROM project_members WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1",
+      )
+      .get(projectId, memberId) as { org_role?: string } | undefined;
+    return row?.org_role === "owner";
+  };
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/profile",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.memberProfileService.getProfile(projectId, memberId);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/members/:memberId/profile",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_charter", projectId);
+      const body = validateInput(UpdateBotProfileInputSchema, req.body ?? {});
+      const actor = actorFromRequest(ctx, req);
+      return ctx.memberProfileService.updateProfile(projectId, memberId, body, {
+        userId: actor.userId,
+        memberId: actor.memberId,
+        isBot: false,
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/profile/revisions",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return { revisions: ctx.memberProfileService.listRevisions(memberId) };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/profile/rollback",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_charter", projectId);
+      const body = validateInput(
+        z.object({
+          targetVersion: z.number().int().positive(),
+          reason: z.string().max(400).optional(),
+        }),
+        req.body,
+      );
+      return ctx.memberProfileService.rollbackProfile(
+        projectId,
+        memberId,
+        body.targetVersion,
+        req.authUser!.id,
+        body.reason,
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/facts",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as {
+        scope?: "all" | "project" | "studio_shared";
+        state?: "active" | "fresh" | "aging" | "stale" | "needs_review" | "pinned" | "superseded" | "forgotten" | "all";
+        q?: string;
+        topicKey?: string;
+      };
+      return ctx.memoryFreshnessService.listFacts(memberId, projectId, {
+        scope: q.scope,
+        state: q.state,
+        q: q.q,
+        topicKey: q.topicKey,
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(CreateMemoryFactInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const res = ctx.memoryFreshnessService.writeFact(memberId, projectId, body, {
+        actorKind: "human",
+        userId: actor.userId,
+        memberId: actor.memberId,
+        isOwner: isProjectOwnerUser(projectId, actor.userId, actor.memberId),
+      });
+      return reply.status(res.action === "refreshed" ? 200 : 201).send(res);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(UpdateMemoryFactInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.updateFact(factId, body, {
+          actorKind: "human",
+          userId: actor.userId,
+          memberId: actor.memberId,
+          isOwner: isProjectOwnerUser(projectId, actor.userId, actor.memberId),
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId/verify",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.verifyFact(factId, {
+          actorKind: "human",
+          userId: actor.userId,
+          memberId: actor.memberId,
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId/pin",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(z.object({ pinned: z.boolean() }), req.body);
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.setFactPinned(factId, body.pinned, {
+          actorKind: "human",
+          userId: actor.userId,
+          memberId: actor.memberId,
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId/forget",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(z.object({ reason: z.string().max(300).optional() }), req.body ?? {});
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.forgetFact(
+          factId,
+          { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
+          body.reason ?? "",
+        ),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId/restore",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.restoreFact(factId, {
+          actorKind: "human",
+          userId: actor.userId,
+          memberId: actor.memberId,
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/facts/:factId/flag-review",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(
+        z.object({ reason: z.string().trim().min(1).max(300) }),
+        req.body,
+      );
+      const actor = actorFromRequest(ctx, req);
+      return {
+        fact: ctx.memoryFreshnessService.flagFactNeedsReview(
+          factId,
+          body.reason,
+          { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
+        ),
+      };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/topics",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return { topics: ctx.memoryFreshnessService.listTopics(memberId, projectId) };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/topics",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(CreateMemoryTopicInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const topic = ctx.memoryFreshnessService.upsertTopic(memberId, projectId, body, {
+        actorKind: "human",
+        userId: actor.userId,
+        memberId: actor.memberId,
+      });
+      return reply.status(201).send({ topic });
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/members/:memberId/memory/topics/:topicId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, topicId } = req.params as { projectId: string; topicId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(UpdateMemoryTopicInputSchema, req.body);
+      return { topic: ctx.memoryFreshnessService.updateTopic(topicId, body) };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/journal",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { monthKey?: string };
+      return { entries: ctx.memoryFreshnessService.listJournal(memberId, projectId, q.monthKey) };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/audit",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return { entries: ctx.memoryFreshnessService.listAudit(memberId, projectId) };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/search",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { q?: string };
+      return ctx.memoryFreshnessService.searchMemory(memberId, projectId, q.q ?? "");
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/sweep",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      return ctx.memoryFreshnessService.runFreshnessSweep({ memberId, projectId });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/compact",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return ctx.memoryFreshnessService.runCompaction(memberId, projectId, {
+        actor: { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/proposals",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { status?: "pending" | "approved" | "rejected" };
+      return {
+        proposals: ctx.memoryFreshnessService.listCompactionProposals(
+          memberId,
+          projectId,
+          q.status,
+        ),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/proposals/:proposalId/decide",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, proposalId } = req.params as { projectId: string; proposalId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      const body = validateInput(z.object({ decision: z.enum(["approved", "rejected"]) }), req.body);
+      return {
+        proposal: ctx.memoryFreshnessService.decideCompactionProposal(
+          proposalId,
+          body.decision,
+          req.authUser!.id,
+        ),
+      };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/memory/export",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return ctx.memoryFreshnessService.exportMemoryBundle(memberId, projectId, {
+        actorKind: "human",
+        userId: actor.userId,
+        memberId: actor.memberId,
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/import",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return ctx.memoryFreshnessService.importMemoryBundle(memberId, projectId, req.body, {
+        actorKind: "human",
+        userId: actor.userId,
+        memberId: actor.memberId,
+        isOwner: isProjectOwnerUser(projectId, actor.userId, actor.memberId),
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/memory/mirror",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      return ctx.memoryFreshnessService.syncWorkspaceMirror(memberId, projectId);
+    },
+  );
+
+  // ==================== Org Threads, Messages, Deliveries & Director Digest ====================
+
+  app.get(
+    "/api/projects/:projectId/org/threads",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return {
+        threads: ctx.orgMessageBus.listThreads(projectId, {
+          ...actor,
+          user: req.authUser!,
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(CreateOrgThreadInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const thread = ctx.orgMessageBus.createThread(projectId, body, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return reply.status(201).send({ thread });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/org/threads/:threadId/messages",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const actor = actorFromRequest(ctx, req);
+      return ctx.orgMessageBus.listThreadMessages(projectId, threadId, {
+        ...actor,
+        user: req.authUser!,
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads/:threadId/messages",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(PostOrgMessageInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const res = ctx.orgMessageBus.postMessage(projectId, threadId, body, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return reply.status(res.deduplicated ? 200 : 201).send(res);
+    },
+  );
+
+  app.post(
+    "/api/org/deliveries/mark-all-read",
+    { preHandler: userGuard },
+    async (req) => {
+      const body = validateInput(
+        z.object({ projectId: z.string().trim().min(1).optional() }),
+        req.body ?? {},
+      );
+      const actor = actorFromRequest(ctx, req);
+      const updatedCount = ctx.orgMessageBus.markAllDeliveriesRead(
+        actor.memberId,
+        actor.userId,
+        body.projectId,
+      );
+      return { ok: true, updatedCount };
+    },
+  );
+
+  app.post(
+    "/api/org/deliveries/:messageId/:action",
+    { preHandler: userGuard },
+    async (req) => {
+      const { messageId, action } = req.params as { messageId: string; action: string };
+      if (action !== "read" && action !== "act" && action !== "dismiss") {
+        throw new ServiceError("Invalid delivery action", 400, "INVALID_DELIVERY_ACTION");
+      }
+      const body = validateInput(UpdateOrgDeliveryInputSchema, req.body ?? {});
+      const actor = actorFromRequest(ctx, req);
+      return {
+        delivery: ctx.orgMessageBus.updateDeliveryStatus(
+          messageId,
+          actor.memberId,
+          actor.userId,
+          action,
+          body.expectedVersion,
+        ),
+      };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/org/director/digest",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { windowHours?: string };
+      const windowHours = q.windowHours ? Number(q.windowHours) : undefined;
+      return {
+        digest: ctx.directorDigestService.generateProjectDigest(projectId, {
+          ...(windowHours && Number.isFinite(windowHours) ? { windowHours } : {}),
+        }),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/director/digest/deliver",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(
+        z.object({ force: z.boolean().optional(), windowHours: z.number().int().min(1).max(168).optional() }),
+        req.body ?? {},
+      );
+      return ctx.directorDigestService.deliverDailyDigest(projectId, {
+        force: body.force ?? true,
+        windowHours: body.windowHours,
+        actorUserId: req.authUser!.id,
+      });
     },
   );
 }

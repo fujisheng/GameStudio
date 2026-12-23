@@ -1,0 +1,1031 @@
+import crypto from "node:crypto";
+import type Database from "better-sqlite3";
+import {
+  CreateOrgThreadInputSchema,
+  OrgDeliveryReasonSchema,
+  OrgDeliveryStatusSchema,
+  OrgMessageTypeSchema,
+  OrgThreadKindSchema,
+  PostOrgMessageInputSchema,
+  auditCoordinatorBoundary,
+  evaluateOrgMessageWake,
+  formatCoordinatorBoundaryRejection,
+  isBotMemberKind,
+  parseOrgMentions,
+  type OrgDelivery,
+  type OrgDeliveryReason,
+  type OrgInboxMessageItem,
+  type OrgMessage,
+  type OrgThread,
+  type ProjectOrgMember,
+} from "@gamestudio/protocol";
+import type { AuthService, AuthUser } from "../auth/auth-service.js";
+import {
+  assertFound,
+  parseJson,
+  parseWithSchema,
+  ServiceError,
+  stringifyJson,
+} from "../services/json-helpers.js";
+import type { MemberIdentityService } from "./member-identity-service.js";
+import type { MemberProfileService } from "./member-profile-service.js";
+import type { MemberTemplateService } from "./member-template-service.js";
+
+function newId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+interface ThreadRow {
+  id: string;
+  project_id: string;
+  kind: string;
+  title: string;
+  owner_member_id: string | null;
+  work_item_id: string | null;
+  is_private: number;
+  participants_json: string;
+  version: number;
+  created_by_member_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface MessageRow {
+  id: string;
+  project_id: string;
+  thread_id: string;
+  msg_type: string;
+  author_member_id: string | null;
+  author_user_id: string | null;
+  reply_to_message_id: string | null;
+  work_item_id: string | null;
+  subject: string;
+  body_md: string;
+  payload_json: string;
+  hop_count: number;
+  idempotency_key: string | null;
+  version: number;
+  created_at: number;
+}
+
+interface DeliveryRow {
+  id: string;
+  project_id: string;
+  thread_id: string;
+  message_id: string;
+  recipient_member_id: string;
+  recipient_user_id: string | null;
+  reason: string;
+  wake_requested: number;
+  status: string;
+  held_reason: string | null;
+  read_at: number | null;
+  acted_at: number | null;
+  version: number;
+  created_at: number;
+  updated_at: number;
+}
+
+function mapThreadRow(row: ThreadRow): OrgThread {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    kind: OrgThreadKindSchema.catch("channel").parse(row.kind),
+    title: row.title ?? "",
+    ownerMemberId: row.owner_member_id ?? null,
+    workItemId: row.work_item_id ?? null,
+    isPrivate: row.is_private === 1,
+    participants: parseJson<string[]>(row.participants_json, []),
+    version: Math.max(1, row.version ?? 1),
+    createdByMemberId: row.created_by_member_id ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapMessageRow(row: MessageRow): OrgMessage {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    threadId: row.thread_id,
+    msgType: OrgMessageTypeSchema.catch("chat").parse(row.msg_type),
+    authorMemberId: row.author_member_id ?? null,
+    authorUserId: row.author_user_id ?? null,
+    replyToMessageId: row.reply_to_message_id ?? null,
+    workItemId: row.work_item_id ?? null,
+    subject: row.subject ?? "",
+    bodyMd: row.body_md ?? "",
+    payload: parseJson<Record<string, unknown>>(row.payload_json, {}),
+    hopCount: row.hop_count ?? 0,
+    idempotencyKey: row.idempotency_key ?? null,
+    version: Math.max(1, row.version ?? 1),
+    createdAt: row.created_at,
+  };
+}
+
+function mapDeliveryRow(row: DeliveryRow): OrgDelivery {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    threadId: row.thread_id,
+    messageId: row.message_id,
+    recipientMemberId: row.recipient_member_id,
+    recipientUserId: row.recipient_user_id ?? null,
+    reason: OrgDeliveryReasonSchema.catch("direct").parse(row.reason),
+    wakeRequested: row.wake_requested === 1,
+    status: OrgDeliveryStatusSchema.catch("unread").parse(row.status),
+    heldReason: row.held_reason ?? null,
+    readAt: row.read_at ?? null,
+    actedAt: row.acted_at ?? null,
+    version: Math.max(1, row.version ?? 1),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface OrgMessageBusActor {
+  userId?: string | null;
+  memberId?: string | null;
+  user?: AuthUser | null;
+  isBot?: boolean;
+  isSystem?: boolean;
+}
+
+export interface OrgMessageBusOptions {
+  onProjectMessageCreated?: (
+    projectId: string,
+    payload: { threadId: string; messageId: string; msgType: string; ts: number },
+  ) => void;
+  onUserMessageCreated?: (
+    userId: string,
+    payload: { projectId: string; threadId: string; messageId: string; msgType: string; ts: number },
+  ) => void;
+  onInboxUpdated?: (userId: string) => void;
+  onBotWakeRequested?: (payload: {
+    projectId: string;
+    threadId: string;
+    messageId: string;
+    recipientMemberId: string;
+    msgType: string;
+  }) => void;
+}
+
+/**
+ * Org message bus with server-enforced wake matrix, `@` mention resolution,
+ * private DM ACL enforcement, coordinator boundary auditing, optimistic versioning,
+ * and per-user realtime delivery notifications via `broadcastToUser`.
+ */
+export class OrgMessageBus {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly authService: AuthService,
+    private readonly memberIdentityService: MemberIdentityService,
+    private readonly memberTemplateService: MemberTemplateService,
+    private readonly memberProfileService: MemberProfileService,
+    private readonly options: OrgMessageBusOptions = {},
+  ) {}
+
+  private isProjectOwnerOrAdmin(projectId: string, actor: OrgMessageBusActor): boolean {
+    if (actor.isSystem) return true;
+    if (actor.user?.role === "admin") return true;
+    if (actor.memberId) {
+      const pm = this.db
+        .prepare(
+          `SELECT org_role FROM project_members
+           WHERE project_id = ? AND member_id = ? AND enabled = 1
+           LIMIT 1`,
+        )
+        .get(projectId, actor.memberId) as { org_role?: string } | undefined;
+      if (pm?.org_role === "owner") return true;
+    }
+    return false;
+  }
+
+  private canViewThread(thread: OrgThread, actor: OrgMessageBusActor): boolean {
+    if (!thread.isPrivate && thread.kind !== "dm") {
+      return true;
+    }
+    if (this.isProjectOwnerOrAdmin(thread.projectId, actor)) {
+      return true;
+    }
+    if (actor.memberId && thread.participants.includes(actor.memberId)) {
+      return true;
+    }
+    if (actor.memberId && thread.ownerMemberId === actor.memberId) {
+      return true;
+    }
+    return false;
+  }
+
+  private hydrateMessages(messages: OrgMessage[]): OrgMessage[] {
+    if (messages.length === 0) return [];
+    const authorIds = messages
+      .map((m) => m.authorMemberId)
+      .filter((id): id is string => Boolean(id));
+    const summaries = this.memberIdentityService.getMemberSummariesByIds(authorIds);
+    return messages.map((m) => {
+      const author = m.authorMemberId ? summaries.get(m.authorMemberId) : undefined;
+      return {
+        ...m,
+        ...(author ? { authorDisplayName: author.displayName, authorKind: author.kind } : {}),
+      };
+    });
+  }
+
+  ensureHomeThread(projectId: string, memberId: string, title?: string): OrgThread {
+    const existing = this.db
+      .prepare(
+        `SELECT * FROM org_threads
+         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, memberId) as ThreadRow | undefined;
+    if (existing) {
+      return mapThreadRow(existing);
+    }
+    const id = `thread-home-${memberId}`;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO org_threads (
+           id, project_id, kind, title, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, created_at, updated_at
+         ) VALUES (?, ?, 'home', ?, ?, NULL, 0, ?, 1, ?, ?, ?)`,
+      )
+      .run(id, projectId, title?.trim() || "成员对话", memberId, stringifyJson([memberId]), memberId, now, now);
+
+    const row = this.db
+      .prepare(
+        `SELECT * FROM org_threads
+         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, memberId) as ThreadRow;
+    return mapThreadRow(row);
+  }
+
+  ensureItemThread(projectId: string, workItemId: string, title?: string): OrgThread {
+    const existing = this.db
+      .prepare(
+        `SELECT * FROM org_threads
+         WHERE project_id = ? AND kind = 'item' AND work_item_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, workItemId) as ThreadRow | undefined;
+    if (existing) {
+      return mapThreadRow(existing);
+    }
+    const id = `thread-item-${workItemId}`;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO org_threads (
+           id, project_id, kind, title, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, created_at, updated_at
+         ) VALUES (?, ?, 'item', ?, NULL, ?, 0, '[]', 1, NULL, ?, ?)`,
+      )
+      .run(id, projectId, title?.trim() || "任务讨论", workItemId, now, now);
+
+    const row = this.db
+      .prepare(
+        `SELECT * FROM org_threads
+         WHERE project_id = ? AND kind = 'item' AND work_item_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, workItemId) as ThreadRow;
+    return mapThreadRow(row);
+  }
+
+  createThread(projectId: string, input: unknown, actor: OrgMessageBusActor): OrgThread {
+    const data = parseWithSchema(CreateOrgThreadInputSchema, input, "INVALID_THREAD_INPUT");
+    if (data.kind === "home" && data.ownerMemberId) {
+      return this.ensureHomeThread(projectId, data.ownerMemberId, data.title);
+    }
+    if (data.kind === "item" && data.workItemId) {
+      return this.ensureItemThread(projectId, data.workItemId, data.title);
+    }
+
+    const participants = new Set<string>(data.participants);
+    if (actor.memberId) participants.add(actor.memberId);
+    const isPrivate = data.kind === "dm" ? true : Boolean(data.isPrivate);
+    const now = Date.now();
+    const id = newId("othread");
+
+    this.db
+      .prepare(
+        `INSERT INTO org_threads (
+           id, project_id, kind, title, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        data.kind,
+        data.title || (data.kind === "dm" ? "私信" : "频道讨论"),
+        data.ownerMemberId ?? null,
+        data.workItemId ?? null,
+        isPrivate ? 1 : 0,
+        stringifyJson(Array.from(participants)),
+        actor.memberId ?? null,
+        now,
+        now,
+      );
+
+    return mapThreadRow(
+      this.db.prepare("SELECT * FROM org_threads WHERE id = ? LIMIT 1").get(id) as ThreadRow,
+    );
+  }
+
+  listThreads(projectId: string, actor: OrgMessageBusActor): OrgThread[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM org_threads
+         WHERE project_id = ?
+         ORDER BY updated_at DESC`,
+      )
+      .all(projectId) as ThreadRow[];
+
+    const unreadByThread = new Map<string, number>();
+    if (actor.memberId) {
+      const uRows = this.db
+        .prepare(
+          `SELECT thread_id, COUNT(*) AS cnt
+           FROM org_deliveries
+           WHERE project_id = ? AND recipient_member_id = ? AND status = 'unread'
+           GROUP BY thread_id`,
+        )
+        .all(projectId, actor.memberId) as Array<{ thread_id: string; cnt: number }>;
+      for (const r of uRows) unreadByThread.set(r.thread_id, r.cnt);
+    }
+
+    const threads: OrgThread[] = [];
+    for (const row of rows) {
+      const thread = mapThreadRow(row);
+      if (!this.canViewThread(thread, actor)) continue;
+      const lastMsg = this.db
+        .prepare(
+          `SELECT body_md FROM org_messages
+           WHERE thread_id = ?
+           ORDER BY created_at DESC
+           LIMIT 1`,
+        )
+        .get(thread.id) as { body_md?: string } | undefined;
+      threads.push({
+        ...thread,
+        lastMessagePreview: lastMsg?.body_md ? lastMsg.body_md.slice(0, 120) : null,
+        unreadCount: unreadByThread.get(thread.id) ?? 0,
+      });
+    }
+    return threads;
+  }
+
+  getThread(projectId: string, threadId: string, actor: OrgMessageBusActor): OrgThread {
+    const row = assertFound(
+      this.db
+        .prepare("SELECT * FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(threadId, projectId) as ThreadRow | undefined,
+      `Thread '${threadId}' not found`,
+      "THREAD_NOT_FOUND",
+    );
+    const thread = mapThreadRow(row);
+    if (!this.canViewThread(thread, actor)) {
+      throw new ServiceError("无权访问此私信线程", 403, "DM_FORBIDDEN");
+    }
+    return thread;
+  }
+
+  listThreadMessages(
+    projectId: string,
+    threadId: string,
+    actor: OrgMessageBusActor,
+    limit = 100,
+  ): { thread: OrgThread; messages: OrgMessage[] } {
+    const thread = this.getThread(projectId, threadId, actor);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM org_messages
+         WHERE project_id = ? AND thread_id = ?
+         ORDER BY created_at ASC
+         LIMIT ?`,
+      )
+      .all(projectId, threadId, Math.max(1, Math.min(500, limit))) as MessageRow[];
+    return {
+      thread,
+      messages: this.hydrateMessages(rows.map(mapMessageRow)),
+    };
+  }
+
+  private getMessageDeliveries(messageId: string): OrgDelivery[] {
+    const rows = this.db
+      .prepare("SELECT * FROM org_deliveries WHERE message_id = ? ORDER BY created_at ASC")
+      .all(messageId) as DeliveryRow[];
+    return rows.map(mapDeliveryRow);
+  }
+
+  postMessage(
+    projectId: string,
+    threadId: string,
+    input: unknown,
+    actor: OrgMessageBusActor,
+  ): { message: OrgMessage; deliveries: OrgDelivery[]; deduplicated: boolean } {
+    const data = parseWithSchema(PostOrgMessageInputSchema, input, "INVALID_MESSAGE_INPUT");
+    const thread = this.getThread(projectId, threadId, actor);
+
+    // Idempotency guard
+    if (data.idempotencyKey) {
+      const existingMsg = this.db
+        .prepare(
+          `SELECT * FROM org_messages
+           WHERE project_id = ? AND idempotency_key = ?
+           LIMIT 1`,
+        )
+        .get(projectId, data.idempotencyKey) as MessageRow | undefined;
+      if (existingMsg) {
+        return {
+          message: this.hydrateMessages([mapMessageRow(existingMsg)])[0]!,
+          deliveries: this.getMessageDeliveries(existingMsg.id),
+          deduplicated: true,
+        };
+      }
+    }
+
+    if (data.expectedThreadVersion !== undefined && thread.version !== data.expectedThreadVersion) {
+      throw new ServiceError("线程版本冲突，请刷新后重试", 409, "THREAD_VERSION_CONFLICT");
+    }
+
+    const authorMember = actor.memberId
+      ? this.memberIdentityService.getMemberById(actor.memberId)
+      : null;
+    const senderKind: "human" | "bot" | "agent" | "pipeline" = actor.isSystem
+      ? "pipeline"
+      : authorMember?.kind ?? (actor.isBot ? "bot" : "human");
+
+    // CONSTRAINTS §5: coordinator/director bots must pass boundary audit on org_send
+    if (isBotMemberKind(senderKind) && actor.memberId) {
+      const profile = this.memberProfileService.getBotProfile(actor.memberId);
+      if (profile?.behaviorProfile === "coordinator") {
+        const audit = auditCoordinatorBoundary({
+          channel: "org_send",
+          text: `${data.subject}\n${data.bodyMd}`,
+        });
+        if (!audit.allowed) {
+          throw new ServiceError(
+            formatCoordinatorBoundaryRejection(audit),
+            400,
+            "COORDINATOR_BOUNDARY_VIOLATION",
+          );
+        }
+      }
+    }
+
+    const now = Date.now();
+    const messageId = newId("omsg");
+    const replyParent = data.replyToMessageId
+      ? (this.db
+          .prepare(
+            "SELECT author_member_id, hop_count FROM org_messages WHERE id = ? AND project_id = ? LIMIT 1",
+          )
+          .get(data.replyToMessageId, projectId) as
+          | { author_member_id: string | null; hop_count: number }
+          | undefined)
+      : undefined;
+    const hopCount =
+      senderKind === "human"
+        ? 0
+        : replyParent
+          ? replyParent.hop_count + 1
+          : 0;
+
+    // Resolve project members for mention matching & permission verification
+    const projectMembers = this.memberTemplateService
+      .listProjectOrgMembers(projectId)
+      .filter((m) => m.enabled && m.isActive);
+    const byId = new Map<string, ProjectOrgMember>();
+    const bySlug = new Map<string, ProjectOrgMember>();
+    const byName = new Map<string, ProjectOrgMember>();
+    for (const pm of projectMembers) {
+      byId.set(pm.memberId, pm);
+      if (pm.slug) bySlug.set(pm.slug.toLowerCase(), pm);
+      byName.set(pm.displayName.toLowerCase(), pm);
+    }
+
+    const parsedMentions = parseOrgMentions(`${data.subject} ${data.bodyMd}`);
+    const recipientReasons = new Map<string, OrgDeliveryReason>();
+    const mentionRecords: Array<{
+      kind: "member" | "role" | "template" | "all";
+      key: string;
+      resolvedMemberId: string | null;
+    }> = [];
+
+    const addRecipient = (memberId: string, reason: OrgDeliveryReason) => {
+      // Explicit/direct/mention reasons override softer thread_participant
+      const existingReason = recipientReasons.get(memberId);
+      if (!existingReason || existingReason === "thread_participant") {
+        recipientReasons.set(memberId, reason);
+      }
+    };
+
+    // 1. Explicit recipients
+    for (const mid of data.recipientMemberIds ?? []) {
+      if (byId.has(mid)) {
+        addRecipient(mid, data.payload?.isDigest ? "digest" : "direct");
+      }
+    }
+
+    // 2. Reply parent author
+    if (replyParent?.author_member_id && byId.has(replyParent.author_member_id)) {
+      addRecipient(replyParent.author_member_id, "reply");
+    }
+
+    // 3. Home / DM thread participants
+    if (thread.kind === "home" && thread.ownerMemberId && byId.has(thread.ownerMemberId)) {
+      addRecipient(thread.ownerMemberId, "direct");
+    }
+    if (thread.kind === "dm") {
+      for (const pid of thread.participants) {
+        if (pid !== actor.memberId && byId.has(pid)) {
+          addRecipient(pid, "direct");
+        }
+      }
+    }
+
+    // 4. @ mentions resolution (never grants project access!)
+    for (const m of parsedMentions) {
+      if (m.kind === "all") {
+        mentionRecords.push({ kind: "all", key: "all", resolvedMemberId: null });
+        for (const pm of projectMembers) {
+          if (pm.memberId === actor.memberId) continue;
+          addRecipient(pm.memberId, "all_mention");
+        }
+      } else if (m.kind === "role") {
+        const matched = projectMembers.filter(
+          (pm) => pm.orgRole.toLowerCase() === m.key || pm.title.toLowerCase() === m.key,
+        );
+        if (matched.length === 0) {
+          mentionRecords.push({ kind: "role", key: m.key, resolvedMemberId: null });
+        } else {
+          for (const pm of matched) {
+            mentionRecords.push({ kind: "role", key: m.key, resolvedMemberId: pm.memberId });
+            if (pm.memberId !== actor.memberId) {
+              addRecipient(pm.memberId, "role_mention");
+            }
+          }
+        }
+      } else if (m.kind === "template") {
+        const matched = projectMembers.filter(
+          (pm) =>
+            pm.sourceTemplateId?.toLowerCase() === m.key ||
+            (pm.slug && pm.slug.toLowerCase().startsWith(m.key)),
+        );
+        for (const pm of matched) {
+          mentionRecords.push({ kind: "template", key: m.key, resolvedMemberId: pm.memberId });
+          if (pm.memberId !== actor.memberId) {
+            addRecipient(pm.memberId, "role_mention");
+          }
+        }
+      } else {
+        const lower = m.key.toLowerCase();
+        const found = bySlug.get(lower) ?? byName.get(lower) ?? null;
+        mentionRecords.push({
+          kind: "member",
+          key: m.key,
+          resolvedMemberId: found?.memberId ?? null,
+        });
+        if (found && found.memberId !== actor.memberId) {
+          addRecipient(found.memberId, "mention");
+        }
+      }
+    }
+
+    const workItemId = data.workItemId ?? thread.workItemId ?? null;
+    const hasNeedsYou = Boolean(data.hasNeedsYou || data.payload?.hasNeedsYou);
+    const createdDeliveries: OrgDelivery[] = [];
+    const notifiedHumanUserIds = new Set<string>();
+    const wakeBotTargets: string[] = [];
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO org_messages (
+             id, project_id, thread_id, msg_type, author_member_id, author_user_id,
+             reply_to_message_id, work_item_id, subject, body_md, payload_json,
+             hop_count, idempotency_key, version, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        )
+        .run(
+          messageId,
+          projectId,
+          threadId,
+          data.msgType,
+          actor.memberId ?? null,
+          actor.userId ?? null,
+          data.replyToMessageId ?? null,
+          workItemId,
+          data.subject,
+          data.bodyMd,
+          stringifyJson(data.payload ?? {}),
+          hopCount,
+          data.idempotencyKey ?? null,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `UPDATE org_threads SET version = version + 1, updated_at = ? WHERE id = ?`,
+        )
+        .run(now, threadId);
+
+      // Append status updates as silent comment events on the linked Work Item (never wakes)
+      if (data.msgType === "status" && workItemId) {
+        this.db
+          .prepare(
+            `INSERT INTO work_item_events (
+               id, item_id, actor_member_id, actor_user_id, kind, body_md, payload_json, created_at
+             ) VALUES (?, ?, ?, ?, 'comment', ?, ?, ?)`,
+          )
+          .run(
+            newId("wie"),
+            workItemId,
+            actor.memberId ?? null,
+            actor.userId ?? null,
+            data.bodyMd,
+            stringifyJson({ orgMessageId: messageId, source: "org_status" }),
+            now,
+          );
+      }
+
+      const mentionStmt = this.db.prepare(
+        `INSERT INTO org_mentions (
+           id, project_id, message_id, mention_kind, mention_key, resolved_member_id, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const mr of mentionRecords) {
+        mentionStmt.run(
+          newId("omnt"),
+          projectId,
+          messageId,
+          mr.kind,
+          mr.key,
+          mr.resolvedMemberId,
+          now,
+        );
+      }
+
+      const deliveryStmt = this.db.prepare(
+        `INSERT OR IGNORE INTO org_deliveries (
+           id, project_id, thread_id, message_id, recipient_member_id, recipient_user_id,
+           reason, wake_requested, status, held_reason, read_at, acted_at, version, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?)`,
+      );
+
+      for (const [recipientMemberId, reason] of recipientReasons.entries()) {
+        const pm = byId.get(recipientMemberId);
+        if (!pm) continue;
+
+        // Enforce private DM participant restriction on delivery too
+        if (thread.kind === "dm" && !thread.participants.includes(recipientMemberId)) {
+          continue;
+        }
+
+        // Security invariant: @ never grants project access to unauthorized human users
+        if (pm.kind === "human" && pm.userId) {
+          const canAccess = this.authService.canUserAccessProject(pm.userId, projectId);
+          if (!canAccess) {
+            continue;
+          }
+        }
+
+        const isSelf = Boolean(actor.memberId && actor.memberId === recipientMemberId);
+        const wake = evaluateOrgMessageWake({
+          msgType: data.msgType,
+          senderKind,
+          recipientKind: pm.kind,
+          deliveryReason: reason,
+          threadKind: thread.kind,
+          hasNeedsYou,
+          isSelf,
+        });
+
+        if (!wake.shouldDeliver) {
+          if (wake.heldReason) {
+            const heldId = newId("odel");
+            deliveryStmt.run(
+              heldId,
+              projectId,
+              threadId,
+              messageId,
+              recipientMemberId,
+              pm.userId ?? null,
+              reason,
+              0,
+              "held",
+              wake.heldReason,
+              now,
+              now,
+            );
+            const row = this.db
+              .prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1")
+              .get(heldId) as DeliveryRow | undefined;
+            if (row) createdDeliveries.push(mapDeliveryRow(row));
+          }
+          continue;
+        }
+
+        const delId = newId("odel");
+        deliveryStmt.run(
+          delId,
+          projectId,
+          threadId,
+          messageId,
+          recipientMemberId,
+          pm.userId ?? null,
+          reason,
+          wake.shouldWake ? 1 : 0,
+          "unread",
+          wake.heldReason,
+          now,
+          now,
+        );
+        const row = this.db
+          .prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1")
+          .get(delId) as DeliveryRow | undefined;
+        if (row) createdDeliveries.push(mapDeliveryRow(row));
+
+        if (pm.kind === "human" && pm.userId) {
+          if (wake.shouldWake || reason === "mention" || reason === "role_mention" || reason === "all_mention" || reason === "digest") {
+            notifiedHumanUserIds.add(pm.userId);
+          }
+        } else if (isBotMemberKind(pm.kind) && wake.shouldWake) {
+          wakeBotTargets.push(pm.memberId);
+        }
+      }
+    })();
+
+    // Realtime WebSocket notifications strictly post-commit
+    if (thread.isPrivate || thread.kind === "dm") {
+      const targetUserIds = new Set<string>();
+      if (actor.userId) targetUserIds.add(actor.userId);
+      for (const pid of thread.participants) {
+        const pm = byId.get(pid);
+        if (pm?.kind === "human" && pm.userId && this.authService.canUserAccessProject(pm.userId, projectId)) {
+          targetUserIds.add(pm.userId);
+        }
+      }
+      for (const uid of targetUserIds) {
+        this.options.onUserMessageCreated?.(uid, {
+          projectId,
+          threadId,
+          messageId,
+          msgType: data.msgType,
+          ts: now,
+        });
+      }
+    } else {
+      this.options.onProjectMessageCreated?.(projectId, {
+        threadId,
+        messageId,
+        msgType: data.msgType,
+        ts: now,
+      });
+    }
+
+    for (const uid of notifiedHumanUserIds) {
+      this.options.onInboxUpdated?.(uid);
+    }
+
+    for (const botId of wakeBotTargets) {
+      this.options.onBotWakeRequested?.({
+        projectId,
+        threadId,
+        messageId,
+        recipientMemberId: botId,
+        msgType: data.msgType,
+      });
+    }
+
+    const msgRow = this.db
+      .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+      .get(messageId) as MessageRow;
+    return {
+      message: this.hydrateMessages([mapMessageRow(msgRow)])[0]!,
+      deliveries: createdDeliveries,
+      deduplicated: false,
+    };
+  }
+
+  /** Mirrors `@` mentions typed in classic project chat into the org delivery bus. */
+  mirrorDispatchMentions(
+    projectId: string,
+    text: string,
+    author: { userId: string; memberId: string },
+    sourceDispatchMessageId: string,
+  ): void {
+    const mentions = parseOrgMentions(text);
+    if (mentions.length === 0) return;
+
+    const director = this.memberProfileService.getProjectDirectorMember(projectId);
+    const ownerMemberId = director?.memberId ?? author.memberId;
+    const thread = this.ensureHomeThread(projectId, ownerMemberId, director?.displayName ?? "项目总管对话");
+    this.postMessage(
+      projectId,
+      thread.id,
+      {
+        msgType: "chat",
+        subject: "",
+        bodyMd: text.slice(0, 4000),
+        payload: { sourceDispatchMessageId },
+        idempotencyKey: `dispatch-mention:${sourceDispatchMessageId}`,
+      },
+      { userId: author.userId, memberId: author.memberId },
+    );
+  }
+
+  countUnreadMentionsForUser(userId: string, memberId: string | null): number {
+    const row = (
+      memberId
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM org_deliveries
+               WHERE (recipient_user_id = ? OR recipient_member_id = ?)
+                 AND status = 'unread'
+                 AND reason IN ('mention', 'role_mention', 'all_mention', 'direct', 'reply', 'escalation', 'digest')`,
+            )
+            .get(userId, memberId)
+        : this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM org_deliveries
+               WHERE recipient_user_id = ?
+                 AND status = 'unread'`,
+            )
+            .get(userId)
+    ) as { cnt: number };
+    return row?.cnt ?? 0;
+  }
+
+  listUserInboxDeliveries(
+    _user: AuthUser,
+    memberId: string | null,
+    allowedProjectIds: Set<string> | null,
+    opts?: { includeRead?: boolean; limit?: number },
+  ): {
+    deliveries: OrgInboxMessageItem[];
+    directorDigests: OrgInboxMessageItem[];
+    unreadMentions: number;
+    unreadMessages: number;
+  } {
+    const limit = Math.max(1, Math.min(200, opts?.limit ?? 80));
+    const statusClause = opts?.includeRead ? "d.status IN ('unread', 'read', 'acted')" : "d.status = 'unread'";
+    const rows = (
+      memberId
+        ? this.db
+            .prepare(
+              `SELECT d.*, t.title AS thread_title, t.kind AS thread_kind, p.name AS project_name
+               FROM org_deliveries d
+               INNER JOIN org_threads t ON t.id = d.thread_id
+               INNER JOIN projects p ON p.id = d.project_id
+               WHERE (d.recipient_user_id = ? OR d.recipient_member_id = ?)
+                 AND ${statusClause}
+               ORDER BY d.created_at DESC
+               LIMIT ?`,
+            )
+            .all(_user.id, memberId, limit)
+        : this.db
+            .prepare(
+              `SELECT d.*, t.title AS thread_title, t.kind AS thread_kind, p.name AS project_name
+               FROM org_deliveries d
+               INNER JOIN org_threads t ON t.id = d.thread_id
+               INNER JOIN projects p ON p.id = d.project_id
+               WHERE d.recipient_user_id = ?
+                 AND ${statusClause}
+               ORDER BY d.created_at DESC
+               LIMIT ?`,
+            )
+            .all(_user.id, limit)
+    ) as Array<
+      DeliveryRow & { thread_title: string; thread_kind: string; project_name: string }
+    >;
+
+    const visibleRows = rows.filter(
+      (r) => !allowedProjectIds || allowedProjectIds.has(r.project_id),
+    );
+
+    const messageIds = Array.from(new Set(visibleRows.map((r) => r.message_id)));
+    const messagesById = new Map<string, OrgMessage>();
+    if (messageIds.length > 0) {
+      const ph = messageIds.map(() => "?").join(", ");
+      const msgRows = this.db
+        .prepare(`SELECT * FROM org_messages WHERE id IN (${ph})`)
+        .all(...messageIds) as MessageRow[];
+      for (const m of this.hydrateMessages(msgRows.map(mapMessageRow))) {
+        messagesById.set(m.id, m);
+      }
+    }
+
+    const deliveries: OrgInboxMessageItem[] = [];
+    const directorDigests: OrgInboxMessageItem[] = [];
+    let unreadMentions = 0;
+    let unreadMessages = 0;
+
+    for (const r of visibleRows) {
+      const message = messagesById.get(r.message_id);
+      if (!message) continue;
+      const delivery = mapDeliveryRow(r);
+      const item: OrgInboxMessageItem = {
+        delivery,
+        message,
+        threadTitle: r.thread_title ?? "",
+        threadKind: OrgThreadKindSchema.catch("channel").parse(r.thread_kind),
+        projectName: r.project_name,
+      };
+      if (delivery.status === "unread") {
+        unreadMessages += 1;
+        if (
+          delivery.reason === "mention" ||
+          delivery.reason === "role_mention" ||
+          delivery.reason === "all_mention"
+        ) {
+          unreadMentions += 1;
+        }
+      }
+      if (delivery.reason === "digest") {
+        directorDigests.push(item);
+      } else {
+        deliveries.push(item);
+      }
+    }
+
+    return { deliveries, directorDigests, unreadMentions, unreadMessages };
+  }
+
+  updateDeliveryStatus(
+    messageId: string,
+    recipientMemberId: string,
+    userId: string,
+    action: "read" | "act" | "dismiss",
+    expectedVersion?: number,
+  ): OrgDelivery {
+    const row = assertFound(
+      this.db
+        .prepare(
+          `SELECT * FROM org_deliveries
+           WHERE message_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
+           LIMIT 1`,
+        )
+        .get(messageId, recipientMemberId, userId) as DeliveryRow | undefined,
+      "Delivery not found",
+      "DELIVERY_NOT_FOUND",
+    );
+    if (expectedVersion !== undefined && row.version !== expectedVersion) {
+      throw new ServiceError("投递状态版本冲突，请刷新后重试", 409, "DELIVERY_VERSION_CONFLICT");
+    }
+
+    const now = Date.now();
+    const nextStatus = action === "read" ? "read" : action === "act" ? "acted" : "dismissed";
+    const readAt = row.read_at ?? now;
+    const actedAt = action === "act" ? now : row.acted_at;
+
+    const res = this.db
+      .prepare(
+        `UPDATE org_deliveries SET
+           status = ?, read_at = ?, acted_at = ?, version = version + 1, updated_at = ?
+         WHERE id = ? AND version = ?`,
+      )
+      .run(nextStatus, readAt, actedAt, now, row.id, row.version);
+    if (res.changes === 0) {
+      throw new ServiceError("投递状态版本冲突，请刷新后重试", 409, "DELIVERY_VERSION_CONFLICT");
+    }
+
+    this.options.onInboxUpdated?.(userId);
+    return mapDeliveryRow(
+      this.db.prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1").get(row.id) as DeliveryRow,
+    );
+  }
+
+  markAllDeliveriesRead(recipientMemberId: string, userId: string, projectId?: string): number {
+    const now = Date.now();
+    const res = projectId
+      ? this.db
+          .prepare(
+            `UPDATE org_deliveries SET
+               status = 'read', read_at = COALESCE(read_at, ?),
+               version = version + 1, updated_at = ?
+             WHERE project_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
+               AND status = 'unread'`,
+          )
+          .run(now, now, projectId, recipientMemberId, userId)
+      : this.db
+          .prepare(
+            `UPDATE org_deliveries SET
+               status = 'read', read_at = COALESCE(read_at, ?),
+               version = version + 1, updated_at = ?
+             WHERE (recipient_member_id = ? OR recipient_user_id = ?)
+               AND status = 'unread'`,
+          )
+          .run(now, now, recipientMemberId, userId);
+    if (res.changes > 0) {
+      this.options.onInboxUpdated?.(userId);
+    }
+    return res.changes;
+  }
+}

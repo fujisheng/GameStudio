@@ -100,12 +100,18 @@ const UpdateStudioSettingsSchema = z.object({
           org_member_templates_v1: z.boolean().optional(),
           org_work_items_board_v1: z.boolean().optional(),
           org_gantt_view_v1: z.boolean().optional(),
+          org_memory_freshness_v1: z.boolean().optional(),
         })
         .optional(),
       defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).optional(),
       autoCreateItemForL1Tickets: z.boolean().optional(),
       maxOrgDepth: z.number().int().min(1).max(4).optional(),
       maxBots: z.number().int().min(1).max(32).optional(),
+      directorDailyDigestEnabled: z.boolean().optional(),
+      directorDailyDigestHour: z.number().int().min(0).max(23).optional(),
+      memorySweepIntervalHours: z.number().int().min(1).max(168).optional(),
+      memoryCompactionIntervalDays: z.number().int().min(1).max(90).optional(),
+      exportMemoryMirrorToWorkspace: z.boolean().optional(),
     })
     .optional(),
 });
@@ -758,6 +764,16 @@ export async function registerDispatchRoutes(
         body.attachmentIds,
         sendOpts,
       );
+      try {
+        ctx.orgMessageBus.mirrorDispatchMentions(
+          projectId,
+          body.text,
+          { userId: req.authUser!.id, memberId: authorMemberId },
+          result.receipt.messageId,
+        );
+      } catch {
+        // Non-fatal: classic dispatch send already succeeded
+      }
       return reply.status(202).send(result);
     },
   );

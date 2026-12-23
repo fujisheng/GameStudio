@@ -1,0 +1,274 @@
+import type Database from "better-sqlite3";
+import {
+  formatDirectorDailyDigestMarkdown,
+  type DirectorDailyDigest,
+  type DirectorDailyDigestItem,
+  type OrgMessage,
+} from "@gamestudio/protocol";
+import { parseJson } from "../services/json-helpers.js";
+import type { MemberProfileService } from "./member-profile-service.js";
+import type { MemberTemplateService } from "./member-template-service.js";
+import type { OrgMessageBus } from "./org-message-bus.js";
+import type { OrgSettingsService } from "./org-settings-service.js";
+
+const HOUR_MS = 3_600_000;
+
+function formatDateKey(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+interface DigestWorkItemRow {
+  id: string;
+  number: number;
+  title: string;
+  status: string;
+  due_at: number | null;
+  checkback_at: number | null;
+  blocked_reason: string | null;
+  waiting_note: string | null;
+  needs_you_payload_json: string | null;
+  actual_start_at: number | null;
+  completed_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+/**
+ * Generates and delivers Director daily digests strictly from Work Items,
+ * Work Item events, linked ticket counts, and project budget settings (no raw chat scraping).
+ */
+export class DirectorDigestService {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly memberProfileService: MemberProfileService,
+    private readonly memberTemplateService: MemberTemplateService,
+    private readonly orgMessageBus: OrgMessageBus,
+    private readonly orgSettingsService: OrgSettingsService,
+  ) {}
+
+  generateProjectDigest(
+    projectId: string,
+    opts?: { windowHours?: number; nowMs?: number },
+  ): DirectorDailyDigest {
+    const nowMs = opts?.nowMs ?? Date.now();
+    const windowHours = Math.max(1, Math.min(168, opts?.windowHours ?? 24));
+    const windowStart = nowMs - windowHours * HOUR_MS;
+    const director = this.memberProfileService.getProjectDirectorMember(projectId);
+
+    const items = this.db
+      .prepare(
+        `SELECT id, number, title, status, due_at, checkback_at, blocked_reason,
+                waiting_note, needs_you_payload_json, actual_start_at, completed_at,
+                created_at, updated_at
+         FROM work_items
+         WHERE project_id = ? AND archived_at IS NULL`,
+      )
+      .all(projectId) as DigestWorkItemRow[];
+
+    const ticketCountMap = new Map<string, number>();
+    const linkRows = this.db
+      .prepare(
+        `SELECT l.item_id, COUNT(*) AS cnt
+         FROM work_item_links l
+         INNER JOIN work_items w ON w.id = l.item_id
+         WHERE w.project_id = ? AND l.kind = 'ticket'
+         GROUP BY l.item_id`,
+      )
+      .all(projectId) as Array<{ item_id: string; cnt: number }>;
+    for (const r of linkRows) {
+      ticketCountMap.set(r.item_id, r.cnt);
+    }
+
+    const needsYou: DirectorDailyDigestItem[] = [];
+    const completed: DirectorDailyDigestItem[] = [];
+    const risksAndBlocked: DirectorDailyDigestItem[] = [];
+    const inProgressRows: Array<{ row: DigestWorkItemRow; ageHours: number }> = [];
+
+    for (const row of items) {
+      if (row.status === "needs_you") {
+        const nyPayload = parseJson<{ question?: string }>(row.needs_you_payload_json, {});
+        needsYou.push({
+          itemId: row.id,
+          number: row.number,
+          title: row.title,
+          status: row.status,
+          note: nyPayload.question?.slice(0, 120) || "待你拍板确认",
+        });
+      } else if (row.status === "done" && (row.completed_at ?? row.updated_at) >= windowStart) {
+        completed.push({
+          itemId: row.id,
+          number: row.number,
+          title: row.title,
+          status: row.status,
+          ticketCount: ticketCountMap.get(row.id) ?? 0,
+        });
+      } else if (row.status === "blocked") {
+        risksAndBlocked.push({
+          itemId: row.id,
+          number: row.number,
+          title: row.title,
+          status: row.status,
+          note: row.blocked_reason || "阻塞中",
+        });
+      } else if (row.status === "waiting" && row.checkback_at && row.checkback_at < nowMs) {
+        risksAndBlocked.push({
+          itemId: row.id,
+          number: row.number,
+          title: row.title,
+          status: row.status,
+          note: row.waiting_note ? `超期等待：${row.waiting_note}` : "等待已超回查时间",
+        });
+      } else if (row.status !== "done" && row.status !== "canceled") {
+        if (row.due_at && row.due_at < nowMs) {
+          risksAndBlocked.push({
+            itemId: row.id,
+            number: row.number,
+            title: row.title,
+            status: row.status,
+            note: "已逾期",
+          });
+        }
+        if (row.status === "in_progress") {
+          const ageHours = Math.max(
+            0,
+            (nowMs - (row.actual_start_at ?? row.created_at)) / HOUR_MS,
+          );
+          inProgressRows.push({ row, ageHours });
+        }
+      }
+    }
+
+    inProgressRows.sort((a, b) => b.ageHours - a.ageHours);
+    const slowest = inProgressRows[0]
+      ? {
+          itemId: inProgressRows[0].row.id,
+          number: inProgressRows[0].row.number,
+          title: inProgressRows[0].row.title,
+          status: "in_progress",
+          ageHours: Math.round(inProgressRows[0].ageHours * 10) / 10,
+        }
+      : null;
+
+    const projRow = this.db
+      .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
+      .get(projectId) as { settings_json?: string | null } | undefined;
+    const projSettings = parseJson<{ dailyBudgetUsd?: number | null }>(projRow?.settings_json, {});
+    const dispatchedCountRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM scheduling_tickets
+         WHERE project_id = ? AND created_at >= ?`,
+      )
+      .get(projectId, windowStart) as { cnt: number };
+
+    const digest: DirectorDailyDigest = {
+      projectId,
+      dateKey: formatDateKey(nowMs),
+      generatedAt: nowMs,
+      windowHours,
+      directorMemberId: director?.memberId ?? null,
+      directorName: director?.displayName ?? "项目总管",
+      needsYou,
+      completed,
+      risksAndBlocked,
+      inProgressCount: inProgressRows.length,
+      slowestInProgress: slowest,
+      budgetSummary: {
+        dailyBudgetUsd:
+          typeof projSettings.dailyBudgetUsd === "number" ? projSettings.dailyBudgetUsd : null,
+        ticketsDispatchedInWindow: dispatchedCountRow?.cnt ?? 0,
+      },
+      markdownSummary: "",
+    };
+
+    digest.markdownSummary = formatDirectorDailyDigestMarkdown(digest);
+    return digest;
+  }
+
+  deliverDailyDigest(
+    projectId: string,
+    opts?: { force?: boolean; windowHours?: number; nowMs?: number; actorUserId?: string | null },
+  ): { digest: DirectorDailyDigest; delivered: boolean; message: OrgMessage | null } {
+    const nowMs = opts?.nowMs ?? Date.now();
+    const director = this.memberProfileService.getProjectDirectorMember(projectId);
+    const digest = this.generateProjectDigest(projectId, {
+      windowHours: opts?.windowHours,
+      nowMs,
+    });
+
+    if (!director) {
+      return { digest, delivered: false, message: null };
+    }
+
+    const hasActivity =
+      digest.needsYou.length > 0 ||
+      digest.completed.length > 0 ||
+      digest.risksAndBlocked.length > 0 ||
+      digest.inProgressCount > 0;
+    if (!opts?.force && !hasActivity) {
+      return { digest, delivered: false, message: null };
+    }
+
+    const owner = this.memberTemplateService
+      .listProjectOrgMembers(projectId)
+      .find((m) => m.enabled && m.isActive && m.orgRole === "owner" && m.kind === "human");
+    if (!owner) {
+      return { digest, delivered: false, message: null };
+    }
+
+    const thread = this.orgMessageBus.ensureHomeThread(
+      projectId,
+      director.memberId,
+      `${director.displayName}对话`,
+    );
+    const idempotencyKey = opts?.force
+      ? `digest:${projectId}:${digest.dateKey}:${nowMs}`
+      : `digest:${projectId}:${digest.dateKey}`;
+
+    const sent = this.orgMessageBus.postMessage(
+      projectId,
+      thread.id,
+      {
+        msgType: "report",
+        subject: `${digest.directorName}日报 · ${digest.dateKey}`,
+        bodyMd: digest.markdownSummary,
+        recipientMemberIds: [owner.memberId],
+        payload: {
+          isDigest: true,
+          digest,
+          hasNeedsYou: digest.needsYou.length > 0,
+        },
+        hasNeedsYou: digest.needsYou.length > 0,
+        idempotencyKey,
+      },
+      {
+        memberId: director.memberId,
+        isBot: true,
+        isSystem: true,
+      },
+    );
+
+    return {
+      digest,
+      delivered: !sent.deduplicated,
+      message: sent.message,
+    };
+  }
+
+  runScheduledDigests(nowMs = Date.now()): { deliveredCount: number; projectIds: string[] } {
+    const settings = this.orgSettingsService.getOrgSettings();
+    if (!settings.directorDailyDigestEnabled) {
+      return { deliveredCount: 0, projectIds: [] };
+    }
+    const projects = this.db.prepare("SELECT id FROM projects").all() as Array<{ id: string }>;
+    const deliveredIds: string[] = [];
+    for (const p of projects) {
+      const res = this.deliverDailyDigest(p.id, { nowMs, force: false });
+      if (res.delivered) deliveredIds.push(p.id);
+    }
+    return { deliveredCount: deliveredIds.length, projectIds: deliveredIds };
+  }
+}

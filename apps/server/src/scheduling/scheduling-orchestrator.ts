@@ -713,6 +713,15 @@ export class SchedulingOrchestrator {
     this.orgHooks = hooks;
   }
 
+  enqueueOrgEffect(
+    kind: "bot_turn" | "item_checkback" | "memory_freshness_sweep" | "memory_compaction",
+    effectKey: string,
+    payload: Record<string, unknown>,
+    options?: { delayMs?: number },
+  ): void {
+    this.effects.enqueue(kind, effectKey, payload, options);
+  }
+
   constructor(private readonly deps: SchedulingOrchestratorDeps) {
     this.connectivityProbe =
       deps.connectivityProbe ?? createDefaultConnectivityProbe();

@@ -1978,6 +1978,10 @@ const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
   peer: new Set(PEER_TOOLS.map((t) => t.name)),
 };
 
+export const COORDINATOR_TOOL_NAMES: readonly string[] = COORDINATOR_TOOLS.map(
+  (t) => t.name,
+);
+
 export type PluginMcpRpcHandler = (
   body: Record<string, unknown>,
   caller?: StudioPluginMcpCallerContext,

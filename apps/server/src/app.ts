@@ -55,6 +55,10 @@ import { MemberOrgAclService } from "./org/member-org-acl.js";
 import { MemberTemplateService } from "./org/member-template-service.js";
 import { WorkItemService } from "./org/work-item-service.js";
 import { BoardTimelineService } from "./org/board-timeline-service.js";
+import { MemberProfileService } from "./org/member-profile-service.js";
+import { MemoryFreshnessService } from "./org/memory-freshness-service.js";
+import { OrgMessageBus } from "./org/org-message-bus.js";
+import { DirectorDigestService } from "./org/director-digest-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
@@ -811,6 +815,10 @@ export async function buildServer(
       ...options?.schedulingOptions,
     });
     let subscriptionUsageServiceRef: SubscriptionUsageService | null = null;
+    let memberProfileServiceRef: MemberProfileService | null = null;
+    let memoryFreshnessServiceRef: MemoryFreshnessService | null = null;
+    let orgMessageBusRef: OrgMessageBus | null = null;
+    let memorySweepTimer: ReturnType<typeof setInterval> | null = null;
     let backgroundServicesStarted = false;
     const startBackgroundServices = async () => {
       if (backgroundServicesStarted) return;
@@ -818,6 +826,24 @@ export async function buildServer(
       await schedulingOrchestrator.start();
       if (enableStartupWarmup) {
         subscriptionUsageServiceRef?.warmupInBackground();
+        const sweepIntervalMs = Math.max(
+          3600_000,
+          orgSettingsService.getOrgSettings().memorySweepIntervalHours * 3600_000,
+        );
+        schedulingOrchestrator.enqueueOrgEffect(
+          "memory_freshness_sweep",
+          "studio:daily-sweep",
+          { reason: "startup" },
+          { delayMs: 60_000 },
+        );
+        memorySweepTimer = setInterval(() => {
+          schedulingOrchestrator.enqueueOrgEffect(
+            "memory_freshness_sweep",
+            "studio:daily-sweep",
+            { reason: "interval" },
+          );
+        }, sweepIntervalMs);
+        memorySweepTimer.unref?.();
       }
     };
 
@@ -847,7 +873,101 @@ export async function buildServer(
             ts: Date.now(),
           });
         },
+        onBotMemberCreated: (projectId, memberId, template) => {
+          memberProfileServiceRef?.ensureBotProfileForMember(memberId, template ? {
+            behaviorProfile: template.behaviorProfile,
+            charterMd: template.charterMd,
+            neverRules: template.neverRules,
+            readScope: template.readScope,
+            memoryPolicy: template.memoryPolicy,
+            turnModelPrefs: template.turnModelPrefs,
+            dispatchPrefs: template.dispatchPrefs,
+            recommendedSkillIds: template.recommendedSkillIds,
+            autonomy: template.autonomy,
+            budget: template.budget,
+          } : undefined);
+          if (template?.behaviorProfile === "coordinator") {
+            orgMessageBusRef?.ensureHomeThread(projectId, memberId, "项目总管对话");
+          }
+        },
       },
+    );
+    const memberProfileService = new MemberProfileService(
+      db,
+      memberIdentityService,
+      memberTemplateService,
+      {
+        onMemberUpdated: (projectId, memberId) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.member.updated",
+            projectId,
+            memberId,
+            ts: Date.now(),
+          });
+        },
+      },
+    );
+    memberProfileServiceRef = memberProfileService;
+    const memoryFreshnessService = new MemoryFreshnessService(
+      db,
+      memberProfileService,
+      orgSettingsService,
+    );
+    memoryFreshnessServiceRef = memoryFreshnessService;
+    const emitInboxUpdatedForUser = (userId: string) => {
+      const user = authService.getUserById(userId);
+      if (!user) return;
+      const memberId = memberIdentityService.resolveMemberIdForUser(user, producerMemberId);
+      const allowed = authService.getAccessibleProjectIds(user);
+      const inbox = workItemService.listPersonalInbox(user, memberId, allowed);
+      const unreadMentions = orgMessageBusRef?.countUnreadMentionsForUser(userId, memberId) ?? 0;
+      wsHub.broadcastToUser(userId, {
+        type: "org.inbox.updated",
+        userId,
+        unreadDecisions: inbox.unreadDecisions,
+        unreadMentions,
+        ts: Date.now(),
+      });
+    };
+    const orgMessageBus = new OrgMessageBus(
+      db,
+      authService,
+      memberIdentityService,
+      memberTemplateService,
+      memberProfileService,
+      {
+        onProjectMessageCreated: (projectId, payload) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.message.created",
+            projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onUserMessageCreated: (userId, payload) => {
+          wsHub.broadcastToUser(userId, {
+            type: "org.message.created",
+            projectId: payload.projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onInboxUpdated: (userId) => {
+          emitInboxUpdatedForUser(userId);
+        },
+      },
+    );
+    orgMessageBusRef = orgMessageBus;
+    const directorDigestService = new DirectorDigestService(
+      db,
+      memberProfileService,
+      memberTemplateService,
+      orgMessageBus,
+      orgSettingsService,
     );
     const workItemService = new WorkItemService(
       db,
@@ -864,19 +984,15 @@ export async function buildServer(
             ts: Date.now(),
           });
         },
+        onWorkItemClosed: (item) => {
+          try {
+            memoryFreshnessServiceRef?.onWorkItemClosed(item);
+          } catch {
+            // Non-fatal: work item transition already committed
+          }
+        },
         onInboxUpdated: (userId) => {
-          const user = authService.getUserById(userId);
-          if (!user) return;
-          const memberId = memberIdentityService.resolveMemberIdForUser(user, producerMemberId);
-          const allowed = authService.getAccessibleProjectIds(user);
-          const inbox = workItemService.listPersonalInbox(user, memberId, allowed);
-          wsHub.broadcastToUser(userId, {
-            type: "org.inbox.updated",
-            userId,
-            unreadDecisions: inbox.unreadDecisions,
-            unreadMentions: 0,
-            ts: Date.now(),
-          });
+          emitInboxUpdatedForUser(userId);
         },
         dispatchTicketForWorkItem: (input) =>
           schedulingOrchestrator.createDirectTicketForWorkItem({
@@ -962,6 +1078,110 @@ export async function buildServer(
       },
       onDecisionResolved: (event) => {
         workItemService.onDecisionResolved(event);
+      },
+      handleOrgEffect: async (effect) => {
+        if (effect.kind === "memory_freshness_sweep") {
+          memoryFreshnessService.runFreshnessSweep({
+            memberId: typeof effect.payload.memberId === "string" ? effect.payload.memberId : undefined,
+            projectId: typeof effect.payload.projectId === "string" ? effect.payload.projectId : undefined,
+          });
+          if (orgSettingsService.getOrgSettings().directorDailyDigestEnabled) {
+            directorDigestService.runScheduledDigests();
+          }
+          return;
+        }
+        if (effect.kind === "memory_compaction") {
+          const memberId = typeof effect.payload.memberId === "string" ? effect.payload.memberId : null;
+          const projectId = typeof effect.payload.projectId === "string" ? effect.payload.projectId : null;
+          if (memberId && projectId) {
+            memoryFreshnessService.runCompaction(memberId, projectId);
+          }
+          return;
+        }
+        if (effect.kind === "item_checkback") {
+          const projectId = typeof effect.payload.projectId === "string" ? effect.payload.projectId : null;
+          const itemId = typeof effect.payload.itemId === "string" ? effect.payload.itemId : null;
+          if (!projectId || !itemId) return;
+          const row = db
+            .prepare(
+              `SELECT id, number, title, status, checkback_at, owner_member_id, assignee_member_id, waiting_note
+               FROM work_items
+               WHERE id = ? AND project_id = ? AND archived_at IS NULL
+               LIMIT 1`,
+            )
+            .get(itemId, projectId) as
+            | {
+                id: string;
+                number: number;
+                title: string;
+                status: string;
+                checkback_at: number | null;
+                owner_member_id: string | null;
+                assignee_member_id: string | null;
+                waiting_note: string | null;
+              }
+            | undefined;
+          if (!row || row.status !== "waiting" || !row.checkback_at || row.checkback_at > Date.now()) {
+            return;
+          }
+          const recipients = Array.from(
+            new Set([row.assignee_member_id, row.owner_member_id].filter((id): id is string => Boolean(id))),
+          );
+          if (recipients.length === 0) return;
+          const thread = orgMessageBus.ensureItemThread(projectId, row.id, `item:${row.number} ${row.title}`);
+          orgMessageBus.postMessage(
+            projectId,
+            thread.id,
+            {
+              msgType: "system",
+              subject: `回查提醒 · item:${row.number}`,
+              bodyMd: `等待项「${row.title}」已到回查时间${row.waiting_note ? `（${row.waiting_note}）` : ""}，请确认最新进展。`,
+              workItemId: row.id,
+              recipientMemberIds: recipients,
+              payload: { isCheckback: true, hasNeedsYou: true },
+              hasNeedsYou: true,
+              idempotencyKey: `checkback:${row.id}:${row.checkback_at}`,
+            },
+            { isSystem: true },
+          );
+          return;
+        }
+      },
+      getCoordinatorPromptAppendix: (projectId) => {
+        if (!orgSettingsService.isFeatureEnabled("org_memory_freshness_v1")) {
+          return null;
+        }
+        const director = memberProfileService.getProjectDirectorMember(projectId);
+        if (!director) {
+          return null;
+        }
+        const profile = memberProfileService.getBotProfile(director.memberId);
+        const sections: string[] = [];
+        if (profile?.charterMd?.trim()) {
+          sections.push(
+            `## 项目总管档案（${director.displayName} · 只读协调角色）\n${profile.charterMd.trim()}`,
+          );
+          if (profile.neverRules.length > 0) {
+            sections.push(`### Never 红线\n${profile.neverRules.map((r) => `- ${r}`).join("\n")}`);
+          }
+        }
+        const mem = memoryFreshnessService.buildMemberPromptMemorySection(
+          director.memberId,
+          projectId,
+        );
+        if (mem.includedFactIds.length > 0) {
+          sections.push(mem.text);
+        }
+        const activeItems = workItemService
+          .listWorkItems(projectId, { includeArchived: false })
+          .filter((w) => w.status === "needs_you" || w.status === "blocked")
+          .slice(0, 8);
+        if (activeItems.length > 0) {
+          sections.push(
+            `## 需关注的工作项摘要\n${activeItems.map((w) => `- item:${w.number} [${w.status}] ${w.title}`).join("\n")}`,
+          );
+        }
+        return sections.length > 0 ? sections.join("\n\n") : null;
       },
     });
     const evolutionService = dispatcherService.getEvolutionService();
@@ -1082,6 +1302,10 @@ export async function buildServer(
       memberTemplateService,
       workItemService,
       boardTimelineService,
+      memberProfileService,
+      memoryFreshnessService,
+      orgMessageBus,
+      directorDigestService,
       dagService,
       taskService,
       schedulerService,
@@ -1245,6 +1469,10 @@ export async function buildServer(
     const close = (): Promise<void> => {
       if (!closePromise) {
         closePromise = (async () => {
+          if (memorySweepTimer) {
+            clearInterval(memorySweepTimer);
+            memorySweepTimer = null;
+          }
           subscriptionUsageService.markClosed();
           await lanDiscoveryResponder?.close();
           await relayService.close();
