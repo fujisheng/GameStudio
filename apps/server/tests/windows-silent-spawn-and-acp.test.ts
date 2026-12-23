@@ -950,4 +950,284 @@ rl.on("line", (line) => {
     expect(cached?.used).toBe(25);
     expect(execSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("writes lsp:false and OPENCODE_CONFIG_CONTENT in coordinator config and resolves Bun/pnpm/avx2/arm64 Windows OpenCode binaries", () => {
+    const root = makeTempDir("gs-oc-win-paths-");
+    const coordDir = path.join(root, "coord");
+    const { extraEnv } = writeOpenCodeCoordinatorConfig(coordDir, "gs-coord");
+
+    const coordJson = JSON.parse(
+      fs.readFileSync(path.join(coordDir, "opencode.json"), "utf8"),
+    ) as { plugin?: unknown[]; plugins?: unknown[]; lsp?: unknown };
+    const xdgJson = JSON.parse(
+      fs.readFileSync(
+        path.join(coordDir, ".xdg-config", "opencode", "opencode.json"),
+        "utf8",
+      ),
+    ) as { plugin?: unknown[]; plugins?: unknown[]; lsp?: unknown };
+
+    expect(coordJson.lsp).toBe(false);
+    expect(coordJson.plugin).toEqual([]);
+    expect(coordJson.plugins).toEqual([]);
+    expect(xdgJson.lsp).toBe(false);
+    expect(xdgJson.plugin).toEqual([]);
+    expect(xdgJson.plugins).toEqual([]);
+    expect(extraEnv.OPENCODE_CONFIG_CONTENT).toBeTruthy();
+    expect(JSON.parse(extraEnv.OPENCODE_CONFIG_CONTENT!).lsp).toBe(false);
+
+    const candidates = getBuiltinProviderCandidatePaths("opencode", {
+      platform: "win32",
+      homeDir: "C:\\Users\\dev",
+      env: {
+        USERPROFILE: "C:\\Users\\dev",
+        APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
+        LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+        BUN_INSTALL: "C:\\Users\\dev\\.bun",
+        PNPM_HOME: "C:\\Users\\dev\\AppData\\Local\\pnpm",
+      },
+    }).map((p) => p.replace(/\\/g, "/").toLowerCase());
+
+    const npmShimIdx = candidates.findIndex((p) => p.endsWith("/appdata/roaming/npm/opencode"));
+    const avx2Idx = candidates.findIndex((p) =>
+      p.endsWith("/opencode-ai/node_modules/opencode-windows-x64-avx2/bin/opencode.exe"),
+    );
+    const arm64Idx = candidates.findIndex((p) =>
+      p.endsWith("/opencode-ai/node_modules/opencode-windows-arm64/bin/opencode.exe"),
+    );
+    const scopedAiIdx = candidates.findIndex((p) =>
+      p.endsWith("/@opencode-ai/cli/node_modules/opencode-windows-x64/bin/opencode.exe"),
+    );
+    const bunGlobalIdx = candidates.findIndex((p) =>
+      p.includes("/.bun/install/global/node_modules/") && p.endsWith("/opencode.exe"),
+    );
+    const pnpmGlobalIdx = candidates.findIndex((p) =>
+      p.includes("/pnpm/global/5/node_modules/") && p.endsWith("/opencode.exe"),
+    );
+
+    expect(avx2Idx).toBeGreaterThanOrEqual(0);
+    expect(arm64Idx).toBeGreaterThanOrEqual(0);
+    expect(scopedAiIdx).toBeGreaterThanOrEqual(0);
+    expect(bunGlobalIdx).toBeGreaterThanOrEqual(0);
+    expect(pnpmGlobalIdx).toBeGreaterThanOrEqual(0);
+    expect(npmShimIdx).toBeGreaterThan(avx2Idx);
+
+    // Unwrap Bun global cmd shim to native CUI PE exe
+    const bunRoot = path.join(root, "bun");
+    const bunBin = path.join(bunRoot, "bin");
+    const bunExe = path.join(
+      bunRoot,
+      "install",
+      "global",
+      "node_modules",
+      "opencode-ai",
+      "node_modules",
+      "opencode-windows-x64-avx2",
+      "bin",
+      "opencode.exe",
+    );
+    fs.mkdirSync(bunBin, { recursive: true });
+    fs.mkdirSync(path.dirname(bunExe), { recursive: true });
+    fs.writeFileSync(path.join(bunBin, "opencode.cmd"), "@echo off\r\nnode \"%~dp0\\shim.js\" %*\r\n");
+    fs.writeFileSync(bunExe, makeMinimalPeBinary(3));
+    expect(
+      resolveExecutablePath("opencode", [], bunBin, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(bunExe);
+
+    // Unwrap pnpm global cmd shim to native CUI PE exe (baseline)
+    const pnpmRoot = path.join(root, "pnpm");
+    const pnpmExe = path.join(
+      pnpmRoot,
+      "global",
+      "5",
+      "node_modules",
+      "opencode-ai",
+      "node_modules",
+      "opencode-windows-x64-baseline",
+      "bin",
+      "opencode.exe",
+    );
+    fs.mkdirSync(pnpmRoot, { recursive: true });
+    fs.mkdirSync(path.dirname(pnpmExe), { recursive: true });
+    fs.writeFileSync(path.join(pnpmRoot, "opencode.cmd"), "@echo off\r\nnode \"%~dp0\\shim.js\" %*\r\n");
+    fs.writeFileSync(pnpmExe, makeMinimalPeBinary(3));
+    expect(
+      resolveExecutablePath("opencode", [], pnpmRoot, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBe(pnpmExe);
+
+    // GUI PE binary referenced by shim must still be rejected
+    const guiOnlyRoot = path.join(root, "pnpm-gui");
+    const guiExe = path.join(
+      guiOnlyRoot,
+      "global",
+      "5",
+      "node_modules",
+      "opencode-ai",
+      "node_modules",
+      "opencode-windows-x64",
+      "bin",
+      "opencode.exe",
+    );
+    fs.mkdirSync(guiOnlyRoot, { recursive: true });
+    fs.mkdirSync(path.dirname(guiExe), { recursive: true });
+    fs.writeFileSync(guiExe, makeMinimalPeBinary(2));
+    fs.writeFileSync(
+      path.join(guiOnlyRoot, "opencode.cmd"),
+      `@echo off\r\n"%~dp0\\global\\5\\node_modules\\opencode-ai\\node_modules\\opencode-windows-x64\\bin\\opencode.exe" %*\r\n`,
+    );
+    expect(
+      resolveExecutablePath("opencode", [], guiOnlyRoot, {
+        platform: "win32",
+        pathDelimiter: ";",
+        env: { PATHEXT: ".EXE;.CMD;.BAT" },
+        whereFallback: () => [],
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back passively from timed-out coordinator provider to available CLI and surfaces actionable Chinese error when all fail", async () => {
+    const dataDir = makeTempDir("gs-coord-fallback-");
+    const usedProviders: Array<{ providerId: string; modelId: string | null }> = [];
+    const listProvidersCalls: boolean[] = [];
+
+    const fallbackDriver = new FakeAcpDriver();
+    const origListProviders = fallbackDriver.listProviders.bind(fallbackDriver);
+    fallbackDriver.listProviders = async (forceRefresh?: boolean) => {
+      listProvidersCalls.push(Boolean(forceRefresh));
+      return [
+        {
+          id: "opencode2",
+          displayName: "OpenCode ACP",
+          command: "opencode",
+          available: true,
+          resolvedPath: "C:\\bin\\opencode.exe",
+          version: "2.6.7",
+          supportsHttpMcp: true,
+          models: [{ id: "opencode-go/glm-5.3-flash", name: "GLM" }],
+        },
+        {
+          id: "antigravity",
+          displayName: "Antigravity CLI",
+          command: "agy",
+          available: true,
+          resolvedPath: "C:\\bin\\agy.exe",
+          version: "1.0.0",
+          supportsHttpMcp: true,
+          models: [{ id: "gemini-3-pro", name: "Gemini" }],
+        },
+      ];
+    };
+    fallbackDriver.getCachedProviders = () => [
+      {
+        id: "opencode2",
+        displayName: "OpenCode ACP",
+        command: "opencode",
+        available: true,
+        resolvedPath: "C:\\bin\\opencode.exe",
+        version: "2.6.7",
+        supportsHttpMcp: true,
+        models: [{ id: "opencode-go/glm-5.3-flash", name: "GLM" }],
+      },
+      {
+        id: "antigravity",
+        displayName: "Antigravity CLI",
+        command: "agy",
+        available: true,
+        resolvedPath: "C:\\bin\\agy.exe",
+        version: "1.0.0",
+        supportsHttpMcp: true,
+        models: [{ id: "gemini-3-pro", name: "Gemini" }],
+      },
+    ];
+    void origListProviders;
+    const origStartCoord = fallbackDriver.startCoordinatorTurn.bind(fallbackDriver);
+    let failAll = false;
+    fallbackDriver.startCoordinatorTurn = async (spec) => {
+      usedProviders.push({ providerId: spec.providerId, modelId: spec.modelId ?? null });
+      if (failAll || spec.providerId === "opencode2") {
+        throw new Error("ACP request 'initialize' timed out after 25000ms");
+      }
+      return origStartCoord(spec);
+    };
+
+    const server = await buildServer(
+      loadServerConfig({
+        STUDIO_DATA_DIR: dataDir,
+        STUDIO_ADMIN_PASSWORD: "test-password",
+        STUDIO_DISCOVERY_ENABLED: "false",
+      }),
+      {
+        runtimeDriver: fallbackDriver,
+        enableStartupWarmup: false,
+      },
+    );
+    try {
+      const login = await server.app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username: "admin", password: "test-password" },
+      });
+      const cookie = String(login.headers["set-cookie"] ?? "").split(";")[0]!;
+      const createRes = await server.app.inject({
+        method: "POST",
+        url: "/api/dispatch/projects",
+        headers: { cookie },
+        payload: {
+          name: "Fallback Test",
+          idea: "验证总控超时自动回退",
+          engineType: "web",
+          parentDir: path.join(dataDir, "games"),
+          autoStart: false,
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const projectId = createRes.json().project.id as string;
+
+      // 1) opencode2 times out -> automatically falls back to antigravity with cleared modelId, zero forceRefresh calls
+      server.ctx.dispatcherService.updateSettings({
+        dispatcherAgent: "opencode2",
+        dispatcherModel: "opencode-go/glm-5.3-flash",
+      });
+      server.ctx.dispatcherService.sendUserMessage(projectId, "你好");
+
+      const deadline = Date.now() + 4_000;
+      while (Date.now() < deadline && usedProviders.length < 2) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      expect(usedProviders[0]?.providerId).toBe("opencode2");
+      expect(usedProviders[1]).toEqual({ providerId: "antigravity", modelId: null });
+      expect(listProvidersCalls.some(Boolean)).toBe(false);
+
+      // 2) All providers fail -> actionable Chinese error message
+      failAll = true;
+      usedProviders.length = 0;
+      server.ctx.dispatcherService.sendUserMessage(projectId, "再次测试");
+      const errDeadline = Date.now() + 4_000;
+      let lastErr = "";
+      while (Date.now() < errDeadline) {
+        const row = server.ctx.db
+          .prepare("SELECT last_error FROM project_dispatch_threads WHERE project_id = ?")
+          .get(projectId) as { last_error: string | null } | undefined;
+        if (row?.last_error?.includes("opencode2")) {
+          lastErr = row.last_error;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      expect(lastErr).toContain("opencode2");
+      expect(lastErr).toContain("STUDIO_ACP_INITIALIZE_TIMEOUT_MS");
+      expect(lastErr).toContain("设置");
+    } finally {
+      await server.close();
+    }
+  });
 });

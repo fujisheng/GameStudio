@@ -271,4 +271,37 @@ describe("Craft project org bootstrap, watcher hydration & global member cost na
       await server.close();
     }
   });
+
+  it("still returns 201 on POST /api/dispatch/projects when sendUserMessage throws", async () => {
+    const { server, cookie, dataDir } = await bootServer();
+    try {
+      const origSend = server.ctx.dispatcherService.sendUserMessage.bind(
+        server.ctx.dispatcherService,
+      );
+      server.ctx.dispatcherService.sendUserMessage = () => {
+        throw new Error("ACP request 'initialize' timed out after 25000ms");
+      };
+      try {
+        const res = await server.app.inject({
+          method: "POST",
+          url: "/api/dispatch/projects",
+          headers: { cookie },
+          payload: {
+            name: "NonBlocking Create",
+            idea: "自动分析失败不得阻塞建项",
+            engineType: "web",
+            parentDir: path.join(dataDir, "games"),
+            autoStart: true,
+          },
+        });
+        expect(res.statusCode).toBe(201);
+        expect(res.json().project?.id).toBeTruthy();
+        expect(res.json().userMessage).toBeNull();
+      } finally {
+        server.ctx.dispatcherService.sendUserMessage = origSend;
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });

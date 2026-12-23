@@ -3,7 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeLegacyModelSelection } from "@gamestudio/protocol";
-import { AcpClient, type AcpNewSessionResult } from "./acp-client.js";
+import {
+  AcpClient,
+  isAcpInitializeTimeoutError,
+  resolveAcpInitializeTimeoutMs,
+  resolveAcpSessionTimeoutMs,
+  type AcpInitializeResult,
+  type AcpNewSessionResult,
+} from "./acp-client.js";
 import {
   AcpProviderRegistry,
   extractSessionModels,
@@ -51,6 +58,10 @@ export interface AcpRuntimeDriverOptions {
   deferLiveProbeOnPassive?: boolean;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
+  initializeTimeoutMs?: number;
+  sessionTimeoutMs?: number;
+  initializeMaxAttempts?: number;
+  initializeRetryBackoffMs?: number;
 }
 
 interface WarmCoordinatorEntry {
@@ -983,6 +994,85 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     return run;
   }
 
+  private resolveInitTimeoutMs(desc: AcpProviderDescriptor): number {
+    return resolveAcpInitializeTimeoutMs({
+      explicitMs: this.options.initializeTimeoutMs ?? desc.initializeTimeoutMs,
+      platform: this.options.platform,
+      env: this.options.env,
+    });
+  }
+
+  private resolveSessionTimeoutMs(): number {
+    return resolveAcpSessionTimeoutMs({
+      explicitMs: this.options.sessionTimeoutMs,
+      platform: this.options.platform,
+      env: this.options.env,
+    });
+  }
+
+  private async spawnAndInitializeWithRetry(params: {
+    desc: AcpProviderDescriptor;
+    binPath: string;
+    cwd: string;
+    sandboxPolicy: DriverStartSessionSpec["sandboxPolicy"];
+    extraEnv: Record<string, string | undefined>;
+    trackWarm?: boolean;
+    onClientCreated?: (client: AcpClient) => void;
+  }): Promise<{ client: AcpClient; init: AcpInitializeResult }> {
+    const baseInitTimeoutMs = this.resolveInitTimeoutMs(params.desc);
+    const maxAttempts = Math.max(
+      1,
+      Math.min(4, Math.round(this.options.initializeMaxAttempts ?? 2)),
+    );
+    const backoffMs = Math.max(0, Math.round(this.options.initializeRetryBackoffMs ?? 500));
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (this.closed) {
+        throw new Error("ACP runtime driver closed");
+      }
+      const attemptTimeoutMs =
+        attempt === 1
+          ? baseInitTimeoutMs
+          : Math.min(
+              Math.max(baseInitTimeoutMs, 45_000),
+              Math.round(baseInitTimeoutMs * 1.4),
+            );
+      const client = new AcpClient({
+        command: params.binPath,
+        args: params.desc.args,
+        cwd: params.cwd,
+        sandboxPolicy: params.sandboxPolicy,
+        extraEnv: params.extraEnv,
+      });
+      if (params.trackWarm) {
+        this.inflightWarmClients.add(client);
+      }
+      params.onClientCreated?.(client);
+      try {
+        const init = await client.initialize(attemptTimeoutMs);
+        return { client, init };
+      } catch (err) {
+        lastError = err;
+        if (params.trackWarm) {
+          this.inflightWarmClients.delete(client);
+        }
+        await client.close().catch(() => undefined);
+        const canRetry =
+          attempt < maxAttempts && !this.closed && isAcpInitializeTimeoutError(err);
+        if (!canRetry) {
+          throw err;
+        }
+        if (backoffMs > 0) {
+          await new Promise((r) => setTimeout(r, backoffMs * attempt));
+        }
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(String(lastError ?? "ACP initialize failed"));
+  }
+
   private async createWarmCoordinator(
     projectId: string,
     providerId: string,
@@ -996,18 +1086,19 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     const { desc, binPath } = this.resolveDescriptorAndBin(providerId);
     const coordDir = this.resolveCoordinatorDir(projectId, role);
     const serverName = resolveMcpServerName(role);
+    const coordCacheKey = `${providerId}::${coordDir}`;
 
-    if (!this.coordExtraEnvCache.has(coordDir)) {
+    if (!this.coordExtraEnvCache.has(coordCacheKey)) {
       fs.mkdirSync(coordDir, { recursive: true });
       const setupRes = desc.configureCoordinatorWorkspace?.(coordDir, serverName);
       this.coordExtraEnvCache.set(
-        coordDir,
+        coordCacheKey,
         setupRes && typeof setupRes === "object" && setupRes.extraEnv
           ? setupRes.extraEnv
           : {},
       );
     }
-    const coordExtraEnv = this.coordExtraEnvCache.get(coordDir) ?? {};
+    const coordExtraEnv = this.coordExtraEnvCache.get(coordCacheKey) ?? {};
 
     const mcpToken = this.options.mcpGateway.issueToken({
       role,
@@ -1026,53 +1117,54 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         ? GLOBAL_COORDINATOR_SANDBOX_POLICY
         : COORDINATOR_SANDBOX_POLICY;
 
-    const client = new AcpClient({
-      command: binPath,
-      args: desc.args,
-      cwd: coordDir,
-      sandboxPolicy,
-      extraEnv: {
-        ...desc.extraEnv,
-        ...coordExtraEnv,
-        GS_BROWSER_ENDPOINT: undefined,
-        GS_BROWSER_TOKEN: undefined,
-        GS_BROWSER_SOCKET: undefined,
-        GS_BROWSER_SPACE: undefined,
-      },
-    });
-
     let capturedEntry: WarmCoordinatorEntry | null = null;
-    client.onUpdate((rawEvent) => {
-      capturedEntry?.onUpdate?.({
-        sessionId: String(rawEvent.sessionId ?? capturedEntry?.sessionId ?? ""),
-        type: String(
-          (rawEvent.update as Record<string, unknown> | undefined)?.sessionUpdate ??
-            "update",
-        ),
-        raw: rawEvent,
-      });
-    });
-
-    client.onClose(() => {
-      if (this.warmCoordinators.get(projectId) === capturedEntry) {
-        this.warmCoordinators.delete(projectId);
-        this.options.mcpGateway.revokeToken(mcpToken);
-      }
-    });
-
+    let client: AcpClient | null = null;
     try {
-      this.inflightWarmClients.add(client);
-      if (this.closed) {
-        throw new Error("ACP runtime driver closed");
-      }
-      const init = await client.initialize();
+      const initialized = await this.spawnAndInitializeWithRetry({
+        desc,
+        binPath,
+        cwd: coordDir,
+        sandboxPolicy,
+        extraEnv: {
+          ...desc.extraEnv,
+          ...coordExtraEnv,
+          GS_BROWSER_ENDPOINT: undefined,
+          GS_BROWSER_TOKEN: undefined,
+          GS_BROWSER_SOCKET: undefined,
+          GS_BROWSER_SPACE: undefined,
+        },
+        trackWarm: true,
+        onClientCreated: (created) => {
+          created.onUpdate((rawEvent) => {
+            capturedEntry?.onUpdate?.({
+              sessionId: String(rawEvent.sessionId ?? capturedEntry?.sessionId ?? ""),
+              type: String(
+                (rawEvent.update as Record<string, unknown> | undefined)?.sessionUpdate ??
+                  "update",
+              ),
+              raw: rawEvent,
+            });
+          });
+          created.onClose(() => {
+            if (this.warmCoordinators.get(projectId) === capturedEntry) {
+              this.warmCoordinators.delete(projectId);
+              this.options.mcpGateway.revokeToken(mcpToken);
+            }
+          });
+        },
+      });
+      client = initialized.client;
+      const init = initialized.init;
       const mcpServers = this.buildMcpServersForClient(
         role,
         init.supportsHttpMcp,
         desc.preferredMcpTransport,
         mcpToken,
       );
-      const sess = await client.newSession({ cwd: coordDir, mcpServers });
+      const sess = await client.newSession(
+        { cwd: coordDir, mcpServers },
+        this.resolveSessionTimeoutMs(),
+      );
 
       if (desc.coordinatorModeId) {
         const modeOpt = sess.configOptions.find(
@@ -1187,10 +1279,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       return capturedEntry;
     } catch (err) {
       this.options.mcpGateway.revokeToken(mcpToken);
-      await client.close();
+      if (client) {
+        await client.close();
+      }
       throw err;
     } finally {
-      this.inflightWarmClients.delete(client);
+      if (client) {
+        this.inflightWarmClients.delete(client);
+      }
     }
   }
 
@@ -1244,28 +1340,32 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       sessionExtraEnv.GS_BROWSER_SPACE = undefined;
     }
 
-    const client = new AcpClient({
-      command: binPath,
-      args: desc.args,
-      cwd: spec.cwd,
-      sandboxPolicy: spec.sandboxPolicy,
-      extraEnv: sessionExtraEnv,
-    });
-
     let activeSessionId = "";
-    client.onUpdate((rawEvent) => {
-      const update = (rawEvent.update ?? {}) as Record<string, unknown>;
-      const content = update.content as { text?: string } | undefined;
-      spec.onUpdate?.({
-        sessionId: activeSessionId,
-        type: String(update.sessionUpdate ?? "update"),
-        text: typeof content?.text === "string" ? content.text : undefined,
-        raw: rawEvent,
-      });
-    });
+    let client!: AcpClient;
 
     try {
-      const init = await client.initialize();
+      const initialized = await this.spawnAndInitializeWithRetry({
+        desc,
+        binPath,
+        cwd: spec.cwd,
+        sandboxPolicy: spec.sandboxPolicy,
+        extraEnv: sessionExtraEnv,
+        onClientCreated: (created) => {
+          created.onUpdate((rawEvent) => {
+            const update = (rawEvent.update ?? {}) as Record<string, unknown>;
+            const content = update.content as { text?: string } | undefined;
+            spec.onUpdate?.({
+              sessionId: activeSessionId,
+              type: String(update.sessionUpdate ?? "update"),
+              text: typeof content?.text === "string" ? content.text : undefined,
+              raw: rawEvent,
+            });
+          });
+        },
+      });
+      client = initialized.client;
+      const init = initialized.init;
+      const sessionTimeoutMs = this.resolveSessionTimeoutMs();
       const mcpServers = this.buildMcpServersForClient(
         spec.role,
         init.supportsHttpMcp,
@@ -1277,18 +1377,21 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       const candidateResumeId = spec.resumeSessionId?.trim();
       if (init.supportsLoadSession && candidateResumeId) {
         try {
-          sess = await client.loadSession({
-            sessionId: candidateResumeId,
-            cwd: spec.cwd,
-            mcpServers,
-          });
+          sess = await client.loadSession(
+            {
+              sessionId: candidateResumeId,
+              cwd: spec.cwd,
+              mcpServers,
+            },
+            sessionTimeoutMs,
+          );
           usedResume = true;
         } catch {
           sess = null;
         }
       }
       if (!sess) {
-        sess = await client.newSession({ cwd: spec.cwd, mcpServers });
+        sess = await client.newSession({ cwd: spec.cwd, mcpServers }, sessionTimeoutMs);
       }
       activeSessionId = sess.sessionId;
       const rawEffectivePrompt =
@@ -1463,7 +1566,9 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         this.activeSessions.delete(activeSessionId);
       }
       this.options.mcpGateway.revokeToken(mcpToken);
-      await client.close();
+      if (client) {
+        await client.close();
+      }
       throw err;
     }
   }

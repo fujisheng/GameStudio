@@ -13,6 +13,8 @@ import {
 } from "@gamestudio/protocol";
 import {
   AcpClient,
+  resolveAcpInitializeTimeoutMs,
+  resolveAcpSessionTimeoutMs,
   type AcpAvailableModelMeta,
   type AcpNewSessionResult,
 } from "./acp-client.js";
@@ -45,6 +47,7 @@ export interface AcpProviderDescriptor {
   candidatePaths?: string[];
   extraEnv?: Record<string, string | undefined>;
   probeTimeoutMs?: number;
+  initializeTimeoutMs?: number;
   coordinatorModeId?: string;
   preferredMcpTransport?: "auto" | "http" | "stdio";
   supportsWorkspaceEdit?: boolean;
@@ -324,7 +327,7 @@ export function writeOpenCodeCoordinatorConfig(
   fs.mkdirSync(xdgOpenCodeDir, { recursive: true });
   fs.writeFileSync(
     path.join(xdgOpenCodeDir, "opencode.json"),
-    `${JSON.stringify({ plugins: [], lsp: {}, mcp: {} }, null, 2)}\n`,
+    `${JSON.stringify({ plugin: [], plugins: [], lsp: false, mcp: {} }, null, 2)}\n`,
     "utf8",
   );
 
@@ -338,7 +341,7 @@ export function writeOpenCodeCoordinatorConfig(
   const payload = {
     plugin: [],
     plugins: [],
-    lsp: {},
+    lsp: false,
     mcp: {},
     agent: {
       "gs-coordinator": {
@@ -369,11 +372,13 @@ export function writeOpenCodeCoordinatorConfig(
       },
     },
   };
-  fs.writeFileSync(configPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const payloadJson = JSON.stringify(payload, null, 2);
+  fs.writeFileSync(configPath, `${payloadJson}\n`, "utf8");
   return {
     extraEnv: {
       XDG_CONFIG_HOME: xdgConfigHome,
       OPENCODE_CONFIG: configPath,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(payload),
       OPENCODE_DISABLE_PROJECT_CONFIG: "true",
       OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
       OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
@@ -688,46 +693,45 @@ export function getBuiltinProviderCandidatePaths(
   const joinWin = path.join;
   const raw: Array<string | null> = [];
   if (command === "opencode") {
+    const winArchPackages = [
+      "opencode-windows-x64",
+      "opencode-windows-x64-avx2",
+      "opencode-windows-x64-baseline",
+      "opencode-windows-arm64",
+    ] as const;
+    const expandNativeBins = (nodeModulesDir: string): string[] => {
+      const out: string[] = [];
+      for (const pkg of winArchPackages) {
+        out.push(
+          joinWin(nodeModulesDir, "opencode-ai", "node_modules", pkg, "bin", "opencode.exe"),
+        );
+      }
+      for (const scope of ["@opencode", "@opencode-ai"] as const) {
+        for (const pkg of winArchPackages) {
+          out.push(
+            joinWin(nodeModulesDir, scope, "cli", "node_modules", pkg, "bin", "opencode.exe"),
+          );
+        }
+      }
+      for (const pkg of winArchPackages) {
+        out.push(joinWin(nodeModulesDir, pkg, "bin", "opencode.exe"));
+      }
+      return out;
+    };
     raw.push(
       joinWin(home, ".opencode", "bin", "opencode"),
       joinWin(home, ".local", "bin", "opencode"),
-      appData
-        ? joinWin(
-            appData,
-            "npm",
-            "node_modules",
-            "opencode-ai",
-            "node_modules",
-            "opencode-windows-x64",
-            "bin",
-            "opencode.exe",
-          )
-        : null,
-      appData
-        ? joinWin(
-            appData,
-            "npm",
-            "node_modules",
-            "opencode-ai",
-            "node_modules",
-            "opencode-windows-x64-baseline",
-            "bin",
-            "opencode.exe",
-          )
-        : null,
-      appData
-        ? joinWin(
-            appData,
-            "npm",
-            "node_modules",
-            "@opencode",
-            "cli",
-            "node_modules",
-            "opencode-windows-x64",
-            "bin",
-            "opencode.exe",
-          )
-        : null,
+      ...(appData ? expandNativeBins(joinWin(appData, "npm", "node_modules")) : []),
+      ...(bunInstall
+        ? expandNativeBins(joinWin(bunInstall, "install", "global", "node_modules"))
+        : []),
+      ...expandNativeBins(joinWin(home, ".bun", "install", "global", "node_modules")),
+      ...(pnpmHome
+        ? expandNativeBins(joinWin(pnpmHome, "global", "5", "node_modules"))
+        : []),
+      ...(localAppData
+        ? expandNativeBins(joinWin(localAppData, "pnpm", "global", "5", "node_modules"))
+        : []),
       appData ? joinWin(appData, "npm", "opencode") : null,
       pnpmHome ? joinWin(pnpmHome, "opencode") : null,
       localAppData ? joinWin(localAppData, "pnpm", "opencode") : null,
@@ -949,29 +953,38 @@ const BATCH_WRAPPER_RUNTIME_EXES = new Set([
 
 const NPM_OPENCODE_NATIVE_EXE_RELS = [
   ["node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
-  [
-    "node_modules",
-    "opencode-ai",
-    "node_modules",
-    "opencode-windows-x64-avx2",
-    "bin",
-    "opencode.exe",
-  ],
-  [
-    "node_modules",
-    "opencode-ai",
-    "node_modules",
-    "opencode-windows-x64-baseline",
-    "bin",
-    "opencode.exe",
-  ],
+  ["node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["node_modules", "opencode-ai", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
   ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["node_modules", "@opencode", "cli", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
   ["node_modules", "@opencode-ai", "cli", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["node_modules", "@opencode-ai", "cli", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["node_modules", "@opencode-ai", "cli", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["node_modules", "@opencode-ai", "cli", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
   ["node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
   ["node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
   ["node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
   ["node_modules", "opencode-ai", "bin", "opencode.exe"],
   ["global", "5", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-ai", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["global", "5", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-ai", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-windows-x64", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-windows-x64-avx2", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-windows-x64-baseline", "bin", "opencode.exe"],
+  ["..", "install", "global", "node_modules", "opencode-windows-arm64", "bin", "opencode.exe"],
 ] as const;
 
 function inspectWindowsBatchShim(
@@ -1750,9 +1763,16 @@ export class AcpProviderRegistry {
     }
 
     const tempRoot = fs.existsSync(os.tmpdir()) ? os.tmpdir() : process.cwd();
-    const isWin = this.platform === "win32";
-    const initTimeoutMs = desc.probeTimeoutMs ?? (isWin ? 20_000 : 12_000);
-    const sessionTimeoutMs = desc.probeTimeoutMs ?? (isWin ? 25_000 : 20_000);
+    const initTimeoutMs = resolveAcpInitializeTimeoutMs({
+      explicitMs: desc.probeTimeoutMs ?? desc.initializeTimeoutMs,
+      platform: this.platform,
+      env: this.env,
+    });
+    const sessionTimeoutMs = resolveAcpSessionTimeoutMs({
+      explicitMs: desc.probeTimeoutMs,
+      platform: this.platform,
+      env: this.env,
+    });
     let probeWorkDir: string | null = null;
     let probeXdgDir: string | null = null;
     let client: AcpClient | null = null;

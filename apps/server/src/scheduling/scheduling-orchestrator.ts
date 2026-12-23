@@ -251,6 +251,60 @@ export function shouldEnableStartupWarmup(opts: {
   return true;
 }
 
+const COORDINATOR_FALLBACK_PRIORITY = [
+  "opencode2",
+  "antigravity",
+  "codex",
+  "claude-code",
+] as const;
+
+export function isCoordinatorStartupFailure(errorMessage: string): boolean {
+  const msg = String(errorMessage ?? "");
+  return (
+    /ACP request '(?:initialize|session\/new|session\/load)' timed out/i.test(msg) ||
+    /ACP subprocess exited .* while awaiting response/i.test(msg) ||
+    /ACP stdin unavailable/i.test(msg) ||
+    /is not registered/i.test(msg) ||
+    /executable .* not found/i.test(msg) ||
+    /\bENOENT\b/i.test(msg)
+  );
+}
+
+export function pickFallbackCoordinatorProvider(
+  providers: ReadonlyArray<{ id: string; available?: boolean }>,
+  currentProviderId: string,
+  triedProviderIds: ReadonlySet<string>,
+): string | null {
+  const candidates = providers.filter(
+    (p) =>
+      p.available === true &&
+      p.id !== currentProviderId &&
+      !triedProviderIds.has(p.id),
+  );
+  if (candidates.length === 0) return null;
+  for (const preferredId of COORDINATOR_FALLBACK_PRIORITY) {
+    if (candidates.some((c) => c.id === preferredId)) {
+      return preferredId;
+    }
+  }
+  return candidates[0]!.id;
+}
+
+export function formatActionableCoordinatorStartupError(opts: {
+  primaryProviderId: string;
+  attemptedProviders: ReadonlyArray<string>;
+  rawError: string;
+}): string {
+  const triedList = Array.from(
+    new Set([opts.primaryProviderId, ...opts.attemptedProviders].filter(Boolean)),
+  ).join(" -> ");
+  const cliHint =
+    opts.primaryProviderId === "opencode2"
+      ? "请在终端执行 `opencode acp` / `opencode auth` 检查冷启动耗时与登录状态"
+      : `请在终端检查 ${opts.primaryProviderId} CLI 的安装路径、冷启动耗时与登录状态`;
+  return `总控引擎启动失败（已尝试：${triedList}）：${opts.rawError}。建议：${cliHint}；如冷启动较慢，可配置环境变量 STUDIO_ACP_INITIALIZE_TIMEOUT_MS（如 45000）；也可在「设置 → 模型与执行引擎」中切换默认总控 CLI。`;
+}
+
 export interface SchedulingResilienceOptions {
   connectivityProbe?: ConnectivityProbe;
   networkBackoffBaseMs?: number;
@@ -6784,6 +6838,9 @@ export class SchedulingOrchestrator {
     this.deps.onBroadcastStudioDispatchUpdated?.(payload.targetProjectIds ?? []);
     const coordRecoveryKey = `coord:${STUDIO_GLOBAL_COORD_KEY}`;
     const coordVisitedPools = new Set<string>();
+    const coordFailedProviders = new Set<string>();
+    const attemptedProviders: string[] = [];
+    const primaryDispatcherAgent = effectiveDispatcherAgent;
     let retriedAfterToolError = false;
 
     try {
@@ -6794,6 +6851,36 @@ export class SchedulingOrchestrator {
         );
         if (!this.driver.getCachedProviders?.() && !this.lastKnownProviders) {
           this.lastKnownProviders = await this.driver.listProviders(false).catch(() => []);
+        }
+        const knownProviders =
+          this.driver.getCachedProviders?.() ?? this.lastKnownProviders ?? [];
+        const configuredProvider = knownProviders.find(
+          (p) => p.id === effectiveDispatcherAgent,
+        );
+        if (configuredProvider && configuredProvider.available === false) {
+          coordFailedProviders.add(effectiveDispatcherAgent);
+          const preFallback = pickFallbackCoordinatorProvider(
+            knownProviders,
+            effectiveDispatcherAgent,
+            coordFailedProviders,
+          );
+          if (preFallback) {
+            this.globalWarmInjectedProjectIds.clear();
+            await this.driver
+              .invalidateCoordinator?.(STUDIO_GLOBAL_COORD_KEY)
+              .catch(() => undefined);
+            effectiveDispatcherAgent = preFallback;
+            effectiveDispatcherModel = "";
+            this.activeCoordinatorRuns.set(STUDIO_GLOBAL_COORD_KEY, {
+              providerId: preFallback,
+              modelId: null,
+              resolvedModelId: null,
+              startedAt: Date.now(),
+            });
+          }
+        }
+        if (!attemptedProviders.includes(effectiveDispatcherAgent)) {
+          attemptedProviders.push(effectiveDispatcherAgent);
         }
         const proactiveCooldown = await this.getPoolCooldownForTarget(
           effectiveDispatcherAgent,
@@ -7009,6 +7096,47 @@ export class SchedulingOrchestrator {
               : new EffectShutdownAbortError("Server shutting down");
           }
           const msg = err instanceof Error ? err.message : String(err);
+          if (isCoordinatorStartupFailure(msg)) {
+            coordFailedProviders.add(effectiveDispatcherAgent);
+            this.globalWarmInjectedProjectIds.clear();
+            await this.driver
+              .invalidateCoordinator?.(STUDIO_GLOBAL_COORD_KEY)
+              .catch(() => undefined);
+            const fallbackProvider = pickFallbackCoordinatorProvider(
+              knownProviders,
+              effectiveDispatcherAgent,
+              coordFailedProviders,
+            );
+            if (fallbackProvider && coordHop < DEFAULT_MAX_HANDOFF_HOPS) {
+              effectiveDispatcherAgent = fallbackProvider;
+              effectiveDispatcherModel = "";
+              this.activeCoordinatorRuns.set(STUDIO_GLOBAL_COORD_KEY, {
+                providerId: fallbackProvider,
+                modelId: null,
+                resolvedModelId: null,
+                startedAt: Date.now(),
+              });
+              continue;
+            }
+            const actionableMsg = formatActionableCoordinatorStartupError({
+              primaryProviderId: primaryDispatcherAgent,
+              attemptedProviders,
+              rawError: msg,
+            });
+            this.deps.db
+              .prepare(
+                "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+              )
+              .run(actionableMsg.slice(0, 500), Date.now());
+            insertGlobalDispatchMessage(this.deps.db, {
+              role: "system",
+              kind: "error",
+              contentMd: `通用总控调度异常：${actionableMsg}`,
+              status: "sent",
+              payload: { category: "coordinator_startup_failed" },
+            });
+            return;
+          }
           const decision = await evaluateRecoveryDecision({
             key: coordRecoveryKey,
             rateLimitKey: this.quotaCooldowns.buildPoolKey(
@@ -7394,6 +7522,9 @@ export class SchedulingOrchestrator {
     this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
     const coordRecoveryKey = `coord:${payload.projectId}`;
     const coordVisitedPools = new Set<string>();
+    const coordFailedProviders = new Set<string>();
+    const attemptedProviders: string[] = [];
+    const primaryDispatcherAgent = effectiveDispatcherAgent;
     let retriedAfterToolError = false;
 
     try {
@@ -7405,6 +7536,49 @@ export class SchedulingOrchestrator {
         );
         if (!this.driver.getCachedProviders?.() && !this.lastKnownProviders) {
           this.lastKnownProviders = await this.driver.listProviders(false).catch(() => []);
+        }
+        const knownProviders =
+          this.driver.getCachedProviders?.() ?? this.lastKnownProviders ?? [];
+        const configuredProvider = knownProviders.find(
+          (p) => p.id === effectiveDispatcherAgent,
+        );
+        if (configuredProvider && configuredProvider.available === false) {
+          coordFailedProviders.add(effectiveDispatcherAgent);
+          const preFallback = pickFallbackCoordinatorProvider(
+            knownProviders,
+            effectiveDispatcherAgent,
+            coordFailedProviders,
+          );
+          if (preFallback) {
+            const prevAgent = effectiveDispatcherAgent;
+            await this.driver
+              .invalidateCoordinator?.(payload.projectId)
+              .catch(() => undefined);
+            recordExecutionEvent(this.deps.db, {
+              projectId: payload.projectId,
+              kind: "worker_retry",
+              fromNodeId: "coordinator",
+              toNodeId: "coordinator",
+              actorRole: "总控",
+              agentId: preFallback,
+              modelId: null,
+              effectiveModelLabel: "默认模型",
+              title: "默认总控 CLI 不可用，自动切换",
+              detailMd: `${prevAgent} -> ${preFallback}`,
+              status: "running",
+            });
+            effectiveDispatcherAgent = preFallback;
+            effectiveDispatcherModel = "";
+            this.activeCoordinatorRuns.set(payload.projectId, {
+              providerId: preFallback,
+              modelId: null,
+              resolvedModelId: null,
+              startedAt: Date.now(),
+            });
+          }
+        }
+        if (!attemptedProviders.includes(effectiveDispatcherAgent)) {
+          attemptedProviders.push(effectiveDispatcherAgent);
         }
         if (promptImages.length > 0 && coordHop === 0) {
           const imgCheck = await this.resolveCapabilityDispatch({
@@ -7716,6 +7890,70 @@ export class SchedulingOrchestrator {
               : new EffectShutdownAbortError("Server shutting down");
           }
           const msg = err instanceof Error ? err.message : String(err);
+          if (isCoordinatorStartupFailure(msg)) {
+            coordFailedProviders.add(effectiveDispatcherAgent);
+            await this.driver
+              .invalidateCoordinator?.(payload.projectId)
+              .catch(() => undefined);
+            const fallbackProvider = pickFallbackCoordinatorProvider(
+              knownProviders,
+              effectiveDispatcherAgent,
+              coordFailedProviders,
+            );
+            if (fallbackProvider && coordHop < DEFAULT_MAX_HANDOFF_HOPS) {
+              const prevAgent = effectiveDispatcherAgent;
+              this.deps.db
+                .prepare(
+                  "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
+                )
+                .run(msg.slice(0, 240), planStartEventId);
+              recordExecutionEvent(this.deps.db, {
+                projectId: payload.projectId,
+                kind: "coordinator_handoff",
+                fromNodeId: "coordinator",
+                toNodeId: "coordinator",
+                actorRole: "总控",
+                agentId: fallbackProvider,
+                modelId: null,
+                effectiveModelLabel: "默认模型",
+                title: "总控启动失败自动切换备选 CLI",
+                detailMd: `${prevAgent} -> ${fallbackProvider}（原因：${msg.slice(0, 140)}）`,
+                status: "running",
+              });
+              effectiveDispatcherAgent = fallbackProvider;
+              effectiveDispatcherModel = "";
+              this.activeCoordinatorRuns.set(payload.projectId, {
+                providerId: fallbackProvider,
+                modelId: null,
+                resolvedModelId: null,
+                startedAt: Date.now(),
+              });
+              continue;
+            }
+            const actionableMsg = formatActionableCoordinatorStartupError({
+              primaryProviderId: primaryDispatcherAgent,
+              attemptedProviders,
+              rawError: msg,
+            });
+            this.deps.db
+              .prepare(
+                "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
+              )
+              .run(actionableMsg.slice(0, 240), planStartEventId);
+            this.deps.db
+              .prepare(
+                "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
+              )
+              .run(actionableMsg.slice(0, 500), Date.now(), payload.projectId);
+            this.insertDispatchMessage(payload.projectId, {
+              role: "system",
+              kind: "error",
+              contentMd: `总控调度异常：${actionableMsg}`,
+              status: "sent",
+              payload: { category: "coordinator_startup_failed" },
+            });
+            return;
+          }
           const decision = await evaluateRecoveryDecision({
             key: coordRecoveryKey,
             rateLimitKey: this.quotaCooldowns.buildPoolKey(

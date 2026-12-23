@@ -1508,8 +1508,12 @@ export class DispatcherService {
 
     let userMessage: DispatchMessage | null = null;
     if (input.autoStart !== false && input.idea.trim()) {
-      const sent = this.sendUserMessage(project.id, input.idea.trim());
-      userMessage = sent.userMessage;
+      try {
+        const sent = this.sendUserMessage(project.id, input.idea.trim());
+        userMessage = sent.userMessage;
+      } catch {
+        userMessage = null;
+      }
     }
 
     return {

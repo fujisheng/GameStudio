@@ -12,6 +12,8 @@ import {
   AcpClient,
   buildSanitizedAcpEnv,
   evaluatePermissionRequest,
+  resolveAcpInitializeTimeoutMs,
+  resolveAcpSessionTimeoutMs,
 } from "../src/scheduling/acp-client.js";
 import {
   AcpProviderRegistry,
@@ -598,8 +600,9 @@ describe("Self-Hosted ACP Driver, Provider Registry & MCP Sandbox (TDD)", () => 
       "opencode.json",
     );
     expect(JSON.parse(fs.readFileSync(xdgOpencodeJson, "utf8"))).toEqual({
+      plugin: [],
       plugins: [],
-      lsp: {},
+      lsp: false,
       mcp: {},
     });
 
@@ -1713,6 +1716,167 @@ process.stdin.on("data", (chunk) => {
       else process.env.GS_BROWSER_ENDPOINT = prevEndpoint;
       if (prevToken === undefined) delete process.env.GS_BROWSER_TOKEN;
       else process.env.GS_BROWSER_TOKEN = prevToken;
+    }
+  });
+
+  it("resolves platform/env ACP initialize & session timeouts and includes sanitized stderr on timeout", async () => {
+    expect(resolveAcpInitializeTimeoutMs({ platform: "win32", env: {} })).toBe(25_000);
+    expect(resolveAcpInitializeTimeoutMs({ platform: "darwin", env: {} })).toBe(15_000);
+    expect(
+      resolveAcpInitializeTimeoutMs({
+        platform: "win32",
+        env: { STUDIO_ACP_INITIALIZE_TIMEOUT_MS: "42000" },
+      }),
+    ).toBe(42_000);
+    expect(
+      resolveAcpInitializeTimeoutMs({
+        platform: "win32",
+        env: { STUDIO_ACP_INITIALIZE_TIMEOUT_MS: "999999" },
+      }),
+    ).toBe(180_000);
+    expect(
+      resolveAcpInitializeTimeoutMs({
+        platform: "win32",
+        explicitMs: 500,
+        env: { STUDIO_ACP_INITIALIZE_TIMEOUT_MS: "42000" },
+      }),
+    ).toBe(500);
+
+    expect(resolveAcpSessionTimeoutMs({ platform: "win32", env: {} })).toBe(30_000);
+    expect(resolveAcpSessionTimeoutMs({ platform: "darwin", env: {} })).toBe(20_000);
+    expect(
+      resolveAcpSessionTimeoutMs({
+        platform: "darwin",
+        env: { STUDIO_ACP_SESSION_TIMEOUT_MS: "55000" },
+      }),
+    ).toBe(55_000);
+
+    const hangScript = path.join(tmpRoot, "hang-init-stderr.cjs");
+    fs.writeFileSync(
+      hangScript,
+      `
+process.stderr.write("opencode auth failed:\\n  missing api key\\n");
+setInterval(() => {}, 1000);
+`,
+      "utf8",
+    );
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [hangScript],
+      cwd: tmpRoot,
+      sandboxPolicy: COORDINATOR_SANDBOX_POLICY,
+    });
+    try {
+      await expect(client.initialize(120)).rejects.toThrow(
+        /ACP request 'initialize' timed out after 120ms.*stderr:.*opencode auth failed:\s+missing api key/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("retries cold-start initialize timeout cleanly on both startCoordinatorTurn and startSession", async () => {
+    const attemptFile = path.join(tmpRoot, "retry-attempts.txt");
+    const pidFile = path.join(tmpRoot, "retry-pids.txt");
+    const flakyInitScript = path.join(tmpRoot, "flaky-init.cjs");
+    fs.writeFileSync(
+      flakyInitScript,
+      `
+const fs = require("node:fs");
+const attemptFile = ${JSON.stringify(attemptFile)};
+const pidFile = ${JSON.stringify(pidFile)};
+fs.appendFileSync(pidFile, String(process.pid) + "\\n");
+let count = 0;
+try { count = Number(fs.readFileSync(attemptFile, "utf8").trim()) || 0; } catch {}
+count += 1;
+fs.writeFileSync(attemptFile, String(count), "utf8");
+const shouldHang = count % 2 === 1;
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString();
+  for (;;) {
+    const idx = buf.indexOf("\\n");
+    if (idx === -1) break;
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const req = JSON.parse(line);
+    if (req.method === "initialize") {
+      if (shouldHang) {
+        process.stderr.write("cold start warming up\\n");
+        return;
+      }
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + "\\n");
+    } else if (req.method === "session/new") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { sessionId: "s-ok", configOptions: [] } }) + "\\n");
+    } else if (req.method === "session/prompt") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-ok", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } }) + "\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { stopReason: "end_turn" } }) + "\\n");
+    }
+  }
+});
+`,
+      "utf8",
+    );
+
+    const reg = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    reg.registerProvider({
+      id: "flaky-cli",
+      displayName: "Flaky CLI",
+      command: process.execPath,
+      args: [flakyInitScript],
+    });
+    const driver = new AcpRuntimeDriver({
+      dataDir: tmpRoot,
+      registry: reg,
+      mcpGateway: gateway,
+      initializeTimeoutMs: 180,
+      initializeMaxAttempts: 2,
+      initializeRetryBackoffMs: 20,
+    });
+
+    try {
+      const coordHandle = await driver.startCoordinatorTurn({
+        projectId,
+        providerId: "flaky-cli",
+        modelId: null,
+        prompt: "hi",
+        mcpToken: gateway.issueToken({ role: "coordinator", projectId }),
+        mcpHttpUrl: "",
+      });
+      await coordHandle.resultPromise;
+
+      const workerHandle = await driver.startSession({
+        role: "worker",
+        projectId,
+        providerId: "flaky-cli",
+        modelId: null,
+        cwd: tmpRoot,
+        sandboxPolicy: WORKER_SANDBOX_POLICY,
+        initialPrompt: "run",
+      });
+      await workerHandle.resultPromise;
+      await driver.stopSession(workerHandle.sessionId);
+
+      const pids = fs
+        .readFileSync(pidFile, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .map((n) => Number(n));
+      expect(pids).toHaveLength(4);
+      // Attempts 1 and 3 timed out and must have been cleanly terminated
+      for (const deadPid of [pids[0]!, pids[2]!]) {
+        let alive = false;
+        try {
+          process.kill(deadPid, 0);
+          alive = true;
+        } catch {
+          alive = false;
+        }
+        expect(alive).toBe(false);
+      }
+    } finally {
+      await driver.close();
     }
   });
 });

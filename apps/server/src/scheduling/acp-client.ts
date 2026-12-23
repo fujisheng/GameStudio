@@ -8,6 +8,71 @@ import {
 } from "./process-spawn.js";
 import type { PromptImageInput, SandboxPolicy } from "./runtime-driver.js";
 
+export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_POSIX = 15_000;
+export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_WIN32 = 25_000;
+export const DEFAULT_ACP_SESSION_TIMEOUT_MS_POSIX = 20_000;
+export const DEFAULT_ACP_SESSION_TIMEOUT_MS_WIN32 = 30_000;
+const MIN_ACP_ENV_TIMEOUT_MS = 1_000;
+const MAX_ACP_ENV_TIMEOUT_MS = 180_000;
+
+function parseEnvTimeoutMs(raw: string | undefined): number | null {
+  if (!raw?.trim()) return null;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(MIN_ACP_ENV_TIMEOUT_MS, Math.min(MAX_ACP_ENV_TIMEOUT_MS, Math.round(parsed)));
+}
+
+export function resolveAcpInitializeTimeoutMs(opts?: {
+  explicitMs?: number;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}): number {
+  if (
+    typeof opts?.explicitMs === "number" &&
+    Number.isFinite(opts.explicitMs) &&
+    opts.explicitMs > 0
+  ) {
+    return Math.round(opts.explicitMs);
+  }
+  const envVal = parseEnvTimeoutMs(
+    (opts?.env ?? process.env).STUDIO_ACP_INITIALIZE_TIMEOUT_MS,
+  );
+  if (envVal !== null) return envVal;
+  return (opts?.platform ?? process.platform) === "win32"
+    ? DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_WIN32
+    : DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_POSIX;
+}
+
+export function resolveAcpSessionTimeoutMs(opts?: {
+  explicitMs?: number;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}): number {
+  if (
+    typeof opts?.explicitMs === "number" &&
+    Number.isFinite(opts.explicitMs) &&
+    opts.explicitMs > 0
+  ) {
+    return Math.round(opts.explicitMs);
+  }
+  const envVal = parseEnvTimeoutMs(
+    (opts?.env ?? process.env).STUDIO_ACP_SESSION_TIMEOUT_MS,
+  );
+  if (envVal !== null) return envVal;
+  return (opts?.platform ?? process.platform) === "win32"
+    ? DEFAULT_ACP_SESSION_TIMEOUT_MS_WIN32
+    : DEFAULT_ACP_SESSION_TIMEOUT_MS_POSIX;
+}
+
+export function isAcpInitializeTimeoutError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    /ACP request 'initialize' timed out/i.test(msg) ||
+    /ACP subprocess exited .* while awaiting response/i.test(msg) ||
+    /ACP stdin unavailable \(initialize\)/i.test(msg)
+  );
+}
+
 const STRIPPED_HOST_ENV_KEYS = [
   "ORCA_AGENT_SESSION_ID",
   "ORCA_AGENT_SESSION_SPAWN_TOKEN",
@@ -523,7 +588,9 @@ export class AcpClient {
     return () => this.closeListeners.delete(listener);
   }
 
-  async initialize(timeoutMs = 12_000): Promise<AcpInitializeResult> {
+  async initialize(
+    timeoutMs = resolveAcpInitializeTimeoutMs(),
+  ): Promise<AcpInitializeResult> {
     const raw = (await this.request(
       "initialize",
       {
@@ -577,7 +644,7 @@ export class AcpClient {
       cwd: string;
       mcpServers: Array<Record<string, unknown>>;
     },
-    timeoutMs = 20_000,
+    timeoutMs = resolveAcpSessionTimeoutMs(),
   ): Promise<AcpNewSessionResult> {
     const raw = (await this.request(
       "session/new",
@@ -597,11 +664,14 @@ export class AcpClient {
     };
   }
 
-  async loadSession(params: {
-    sessionId: string;
-    cwd: string;
-    mcpServers: Array<Record<string, unknown>>;
-  }): Promise<AcpNewSessionResult> {
+  async loadSession(
+    params: {
+      sessionId: string;
+      cwd: string;
+      mcpServers: Array<Record<string, unknown>>;
+    },
+    timeoutMs = resolveAcpSessionTimeoutMs(),
+  ): Promise<AcpNewSessionResult> {
     const raw = (await this.request(
       "session/load",
       {
@@ -609,7 +679,7 @@ export class AcpClient {
         cwd: params.cwd,
         mcpServers: params.mcpServers,
       },
-      20_000,
+      timeoutMs,
     )) as Record<string, unknown>;
     return {
       sessionId: String(raw.sessionId ?? params.sessionId),
@@ -864,7 +934,11 @@ export class AcpClient {
               if (!cur) return;
               this.pending.delete(id);
               cur.cleanup?.();
-              cur.reject(new Error(`ACP request '${method}' timed out after ${timeoutMs}ms`));
+              const stderrHint = this.stderrTail.replace(/\s+/g, " ").trim().slice(-300);
+              const timeoutMsg = stderrHint
+                ? `ACP request '${method}' timed out after ${timeoutMs}ms (stderr: ${stderrHint})`
+                : `ACP request '${method}' timed out after ${timeoutMs}ms`;
+              cur.reject(new Error(timeoutMsg));
             }, timeoutMs)
           : null;
       timer?.unref?.();
