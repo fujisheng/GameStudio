@@ -1,6 +1,6 @@
 [package]
 name = "gamestudio-desktop"
-version = "0.6.2"
+version = "0.6.3"
 description = "GameStudio 个人游戏创作台桌面端"
 authors = ["GameStudio"]
 edition = "2021"
