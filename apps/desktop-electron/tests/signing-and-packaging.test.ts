@@ -11,6 +11,7 @@ import {
   formatWindowsNumericVersion,
   generateWindowsNsisScript,
   patchWindowsExecutableResources,
+  resolveWindowsCleanupHelperPath,
   resolveWindowsIconAssetPath,
   resolveWindowsShortcutHelperPath,
 } from "../scripts/package-win.mjs";
@@ -131,7 +132,22 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     expect(script).toContain("/NORUN");
     expect(script).toContain("--replace-existing");
 
-    // Must stop detached bundled node.exe processes under $INSTDIR in both Install and Uninstall sections
+    // Must stop detached bundled node.exe and legacy server-runtime processes via gs-cleanup-servers.ps1 in both Install and Uninstall sections
+    const cleanupHelperPath = resolveWindowsCleanupHelperPath();
+    expect(fs.existsSync(cleanupHelperPath)).toBe(true);
+    const cleanupHelperSrc = fs.readFileSync(cleanupHelperPath, "utf8");
+    expect(cleanupHelperSrc).toContain("LOCALAPPDATA");
+    expect(cleanupHelperSrc).toContain("server-runtime");
+    expect(cleanupHelperSrc).toContain("apps/server/dist/index.js");
+    expect(cleanupHelperSrc).toContain(".gamestudio");
+    expect(cleanupHelperSrc).toContain("gamestudio-server.pid");
+    expect(cleanupHelperSrc).toContain("server.lock");
+    expect(cleanupHelperSrc).toContain("Get-AncestorPidSet");
+    expect(cleanupHelperSrc).toContain("Test-GameStudioHealthz");
+    expect(cleanupHelperSrc).toContain("Test-IsAccessDeniedText");
+    expect(cleanupHelperSrc).toContain("exit 0");
+    expect(cleanupHelperSrc).not.toContain('$$\\"');
+
     const installSection = script.slice(
       script.indexOf('Section "Install"'),
       script.indexOf('Section "Uninstall"'),
@@ -139,18 +155,15 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     const uninstallSection = script.slice(script.indexOf('Section "Uninstall"'));
     for (const sec of [installSection, uninstallSection]) {
       expect(sec).toContain('taskkill /IM "gamestudio-desktop.exe" /F /T');
-      expect(sec).toContain("-WindowStyle Hidden");
-      expect(sec).toContain("$$_.Name");
-      expect(sec).toContain("node.exe");
-      expect(sec).toContain("$INSTDIR");
-      expect(sec).toContain("server-runtime");
-      expect(sec).toContain("server.lock");
-      expect(sec).toContain("gamestudio-server.pid");
+      expect(sec).toContain('File "/oname=$PLUGINSDIR\\gs-cleanup-servers.ps1"');
+      expect(sec).toContain("-ExecutionPolicy Bypass -WindowStyle Hidden");
+      expect(sec).toContain('-File "$PLUGINSDIR\\gs-cleanup-servers.ps1"');
+      expect(sec).toContain('-InstDir "$INSTDIR"');
       const execLines = sec
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter((l) => l.startsWith("nsExec::ExecToLog"));
-      expect(execLines.length).toBeGreaterThanOrEqual(2);
+      expect(execLines.length).toBeGreaterThanOrEqual(3);
       for (const line of execLines) {
         // Leave headroom for long $INSTDIR values under NSIS_MAX_STRLEN=1024
         expect(line.length).toBeLessThan(700);
@@ -158,6 +171,13 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
         expect(line).not.toContain('$$\\"');
       }
     }
+    expect(installSection).toContain('-LegacyDir "$LEGACY_TAURI_DIR"');
+    expect(installSection.indexOf('gs-cleanup-servers.ps1')).toBeLessThan(
+      installSection.indexOf('File /r "'),
+    );
+    expect(installSection.indexOf('legacy_reg_strip_done:')).toBeLessThan(
+      installSection.indexOf('gs-cleanup-servers.ps1'),
+    );
 
     // Legacy Tauri 0.4.x directory & HKCU Uninstall registry cleanup with safety guards
     expect(script).toContain("Var LEGACY_TAURI_DIR");

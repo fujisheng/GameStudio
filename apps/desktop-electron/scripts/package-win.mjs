@@ -31,6 +31,10 @@ export function resolveWindowsShortcutHelperPath(appDir = APP_DIR) {
   return path.join(appDir, "scripts", "windows-shortcuts.ps1");
 }
 
+export function resolveWindowsCleanupHelperPath(appDir = APP_DIR) {
+  return path.join(appDir, "scripts", "windows-cleanup-servers.ps1");
+}
+
 export function resolveWindowsIconAssetPath(repoRoot = REPO_ROOT, appDir = APP_DIR) {
   const candidates = [
     path.join(appDir, "assets", "icon.ico"),
@@ -89,33 +93,26 @@ function escapeNsis(value) {
   return String(value).replace(/\$/g, "$$").replace(/"/g, "$\\\"");
 }
 
-function buildWindowsCleanupStaleServersNsisLine(productName) {
-  const killByPathAndCmd = [
-    '$$i=(\\"$INSTDIR\\").TrimEnd([char]92);',
-    "Get-CimInstance Win32_Process -EA 0 | ? {",
-    "$$_.Name -ieq 'node.exe' -and (",
-    "($$i -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$i,5)) -or",
-    "$$_.CommandLine -match 'server-runtime' -or",
-    "($$_.CommandLine -match 'apps[\\\\/]server[\\\\/]dist[\\\\/]index\\.js' -and $$_.CommandLine -match 'gamestudio')",
-    ") } | % { Stop-Process -Id $$_.ProcessId -Force -EA 0 }",
-  ].join(" ");
-  const killByPidFiles = [
-    "foreach ($$n in 'gamestudio-server.pid','server.lock') {",
-    "$$f=$$env:USERPROFILE+'\\.gamestudio\\'+$$n; $$k=0;",
-    "if (Test-Path -LiteralPath $$f) {",
-    "$$r=[string](Get-Content -LiteralPath $$f -Raw -EA 0); $$r=$$r.Trim(); $$v=0;",
-    "if ([int]::TryParse($$r,[ref]$$v)) { $$k=$$v }",
-    "elseif ($$r) { try { $$k=[int]($$r|ConvertFrom-Json).pid } catch { $$k=0 } }",
-    "if ($$k -gt 0) {",
-    "$$pr=Get-CimInstance Win32_Process -Filter ('ProcessId='+$$k) -EA 0;",
-    "if ($$pr -and $$pr.Name -ieq 'node.exe') { Stop-Process -Id $$k -Force -EA 0 }",
-    "} } }",
-  ].join(" ");
+function buildWindowsCleanupStaleServersNsisLine(
+  productName,
+  cleanupHelperPath,
+  includeLegacyDir,
+) {
+  const invokeWithLegacy = [
+    `StrCmp $LEGACY_TAURI_DIR "" gs_cleanup_no_legacy`,
+    `    nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-cleanup-servers.ps1" -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}" -LegacyDir "$LEGACY_TAURI_DIR"'`,
+    `    Goto gs_cleanup_done`,
+    `  gs_cleanup_no_legacy:`,
+    `    nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-cleanup-servers.ps1" -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}"'`,
+    `  gs_cleanup_done:`,
+  ].join("\n  ");
+  const invokeWithoutLegacy = `nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-cleanup-servers.ps1" -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}"'`;
   return [
     `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'`,
     `nsExec::ExecToLog 'taskkill /IM "gamestudio-desktop.exe" /F /T'`,
-    `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPathAndCmd}"\``,
-    `nsExec::ExecToLog \`powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "${killByPidFiles}"\``,
+    `InitPluginsDir`,
+    `File "/oname=$PLUGINSDIR\\gs-cleanup-servers.ps1" "${escapeNsis(cleanupHelperPath)}"`,
+    includeLegacyDir ? invokeWithLegacy : invokeWithoutLegacy,
   ].join("\n  ");
 }
 
@@ -130,6 +127,9 @@ export function generateWindowsNsisScript(opts) {
   const shortcutHelperPath = String(
     opts.shortcutHelperPath || resolveWindowsShortcutHelperPath(),
   );
+  const cleanupHelperPath = String(
+    opts.cleanupHelperPath || resolveWindowsCleanupHelperPath(),
+  );
 
   const iconLines = iconPath
     ? [
@@ -138,7 +138,16 @@ export function generateWindowsNsisScript(opts) {
       ].join("\n")
     : "";
 
-  const cleanupLines = buildWindowsCleanupStaleServersNsisLine(productName);
+  const installCleanupLines = buildWindowsCleanupStaleServersNsisLine(
+    productName,
+    cleanupHelperPath,
+    true,
+  );
+  const uninstallCleanupLines = buildWindowsCleanupStaleServersNsisLine(
+    productName,
+    cleanupHelperPath,
+    false,
+  );
 
   return `Unicode true
 !include "MUI2.nsh"
@@ -244,8 +253,8 @@ Section "Install"
   Pop $R5
 
   ; Ensure any running GameStudio.exe, legacy gamestudio-desktop.exe, bundled node.exe, and legacy Tauri/server-runtime node.exe exit before overwriting files.
-  ${cleanupLines}
-  Sleep 800
+  ${installCleanupLines}
+  Sleep 500
 
   SetOutPath "$INSTDIR"
   File /r "${escapeNsis(stageDir)}\\*.*"
@@ -301,7 +310,7 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  ${cleanupLines}
+  ${uninstallCleanupLines}
   Sleep 500
   Delete "$SMPROGRAMS\\${escapeNsis(productName)}.lnk"
   Delete "$DESKTOP\\${escapeNsis(productName)}.lnk"
@@ -390,6 +399,10 @@ async function main() {
   if (!fs.existsSync(shortcutHelperPath)) {
     throw new Error(`Missing Windows shortcut helper: ${shortcutHelperPath}`);
   }
+  const cleanupHelperPath = resolveWindowsCleanupHelperPath(APP_DIR);
+  if (!fs.existsSync(cleanupHelperPath)) {
+    throw new Error(`Missing Windows cleanup helper: ${cleanupHelperPath}`);
+  }
 
   if (opts.dryRunNsi) {
     const script = generateWindowsNsisScript({
@@ -400,6 +413,7 @@ async function main() {
       iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
       appUserModelId: WINDOWS_APP_USER_MODEL_ID,
       shortcutHelperPath,
+      cleanupHelperPath,
     });
     fs.writeFileSync(nsiPath, script, "utf8");
     console.log(JSON.stringify({ ok: true, dryRun: true, nsiPath, outExe }, null, 2));
@@ -538,6 +552,7 @@ async function main() {
     iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
     appUserModelId: WINDOWS_APP_USER_MODEL_ID,
     shortcutHelperPath,
+    cleanupHelperPath,
   });
   fs.writeFileSync(nsiPath, nsiScript, "utf8");
 

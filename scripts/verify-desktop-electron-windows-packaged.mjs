@@ -1202,10 +1202,19 @@ async function main() {
       titlebarVerified: true,
     };
 
-    // Phase C1: Replace stale incompatible legacy 0.4.20 server (no CORS header, no pid)
-    const legacyDir = path.join(workDir, "legacy-tauri");
+    // Phase C1: Replace stale incompatible legacy 0.4.12 server (no CORS header, no pid) + stale pid/lock files + UI login
+    const legacyDir = path.join(
+      workDir,
+      "legacy-gamestudio-0412",
+      "server-runtime",
+      "apps",
+      "server",
+      "dist",
+    );
     fs.mkdirSync(legacyDir, { recursive: true });
-    const legacyNode = path.join(legacyDir, "node.exe");
+    const legacyNodeDir = path.join(workDir, "legacy-gamestudio-0412", "server-runtime", "bin");
+    fs.mkdirSync(legacyNodeDir, { recursive: true });
+    const legacyNode = path.join(legacyNodeDir, "node.exe");
     fs.copyFileSync(bundledNode, legacyNode);
     const portC1 = await getFreePort();
     const cdpPortC1 = await getFreePort();
@@ -1215,14 +1224,14 @@ async function main() {
     fs.mkdirSync(userDataDirC1, { recursive: true });
     lastDataDirForLogs = dataDirC1;
 
-    const legacyScript = path.join(legacyDir, "legacy-server.js");
+    const legacyScript = path.join(legacyDir, "index.js");
     fs.writeFileSync(
       legacyScript,
       [
         'const http = require("node:http");',
         "const srv = http.createServer((req, res) => {",
         '  res.writeHead(200, { "Content-Type": "application/json" });',
-        '  res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.20" }));',
+        '  res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.12", runnersOnline: 0 }));',
         "});",
         `srv.listen(${portC1}, "127.0.0.1");`,
       ].join("\n"),
@@ -1236,8 +1245,21 @@ async function main() {
     if (legacyProc.pid) trackedPids.add(legacyProc.pid);
     await waitForHealthz(
       portC1,
-      (h) => h.status === 200 && h.body?.serverVersion === "0.4.20" && !h.allowOrigin,
+      (h) => h.status === 200 && h.body?.serverVersion === "0.4.12" && !h.allowOrigin,
       10_000,
+    );
+    // Seed stale pid/lock files matching the legacy v0.4.12 process
+    const pidFileC1 = path.join(dataDirC1, "gamestudio-server.pid");
+    const lockFileC1 = path.join(dataDirC1, "server.lock");
+    fs.writeFileSync(
+      pidFileC1,
+      JSON.stringify({ pid: legacyProc.pid, port: portC1 }),
+      "utf8",
+    );
+    fs.writeFileSync(
+      lockFileC1,
+      JSON.stringify({ pid: legacyProc.pid, port: portC1 }),
+      "utf8",
     );
 
     const appC1 = spawnTrackedExe(
@@ -1264,13 +1286,26 @@ async function main() {
       (h) =>
         h.status === 200 &&
         h.body?.status === "ok" &&
-        h.body?.serverVersion !== "0.4.20" &&
+        h.body?.serverVersion !== "0.4.12" &&
         h.allowOrigin === "gamestudio://localhost",
       opts.timeoutMs + 15_000,
     );
     if (typeof upgradedHealth.body?.pid === "number") {
       trackedPids.add(upgradedHealth.body.pid);
     }
+    const oldPidKilled = legacyProc.pid ? await waitPidExit(legacyProc.pid, 5000) : false;
+    if (!oldPidKilled) {
+      throw new Error(`Phase C1 legacy v0.4.12 process PID=${legacyProc.pid} was not terminated`);
+    }
+    for (const f of [pidFileC1, lockFileC1]) {
+      if (fs.existsSync(f)) {
+        const raw = fs.readFileSync(f, "utf8");
+        if (raw.includes(String(legacyProc.pid))) {
+          throw new Error(`Phase C1 stale file ${f} still references old PID ${legacyProc.pid}`);
+        }
+      }
+    }
+
     const cdpC1 = await connectCdp(cdpPortC1, 20_000);
     cdpSessions.push(cdpC1);
     const diagC1 = await cdpC1.evalJson(
@@ -1280,10 +1315,57 @@ async function main() {
     if (
       diagC1?.localServerRunning !== true ||
       diagC1?.probe?.corsAllowsElectron !== true ||
-      diagC1?.lastServerError !== null
+      diagC1?.lastServerError !== null ||
+      (diagC1?.staleServer !== null && diagC1?.staleServer !== undefined)
     ) {
       throw new Error(`Phase C1 diagnostics failed after upgrade: ${JSON.stringify(diagC1)}`);
     }
+
+    let loginStateC1 = null;
+    const loginDeadlineC1 = Date.now() + 20_000;
+    while (Date.now() < loginDeadlineC1) {
+      loginStateC1 = await cdpC1
+        .evalJson(`({
+          hasPassword: Boolean(document.querySelector('#login-password')),
+          hasSubmit: Boolean(document.querySelector('form button[type="submit"]')),
+          hasServerErrBox: Boolean(document.querySelector('[data-testid="desktop-local-server-error"]')),
+        })`)
+        .catch(() => null);
+      if (loginStateC1?.hasPassword && loginStateC1?.hasSubmit && !loginStateC1?.hasServerErrBox) {
+        break;
+      }
+      await sleep(200);
+    }
+    if (!loginStateC1?.hasPassword || loginStateC1?.hasServerErrBox) {
+      throw new Error(
+        `Phase C1 LoginView unexpectedly failed or showed error: ${JSON.stringify(loginStateC1)}`,
+      );
+    }
+    await cdpC1.evalJson(`(() => {
+      const input = document.querySelector('#login-password');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, ${JSON.stringify(adminPassword)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('form button[type="submit"]').click();
+      return true;
+    })()`);
+    let c1ShellMounted = false;
+    const c1ShellDeadline = Date.now() + 20_000;
+    while (Date.now() < c1ShellDeadline) {
+      const res = await cdpC1
+        .evalJson(`Boolean(document.querySelector('[data-testid="account-menu-trigger"]'))`)
+        .catch(() => false);
+      if (res) {
+        c1ShellMounted = true;
+        break;
+      }
+      await sleep(200);
+    }
+    if (!c1ShellMounted) {
+      throw new Error("Phase C1 UI login did not mount AppShell after legacy v0.4.12 auto-recovery");
+    }
+
     cdpC1.ws.close();
     if (appC1.proc.pid) {
       killPidForce(appC1.proc.pid);
@@ -1300,13 +1382,93 @@ async function main() {
     report.phases.phaseC1_legacyReplace = {
       ok: true,
       port: portC1,
-      replacedVersion: "0.4.20",
+      replacedVersion: "0.4.12",
       newVersion: upgradedHealth.body?.serverVersion ?? null,
+      oldPidKilled,
+      staleServerCleared: true,
+      uiLoginOk: c1ShellMounted,
     };
 
-    // Phase C2: NSIS silent upgrade kills $INSTDIR node.exe AND server-runtime index.js node.exe
+    // Phase C1b: Safety check — unrelated node.exe listening on test port MUST NOT be killed
+    const unrelatedDir = path.join(workDir, "unrelated-app");
+    fs.mkdirSync(unrelatedDir, { recursive: true });
+    const unrelatedScript = path.join(unrelatedDir, "worker.js");
+    const portC1b = await getFreePort();
+    fs.writeFileSync(
+      unrelatedScript,
+      [
+        'const http = require("node:http");',
+        "const srv = http.createServer((req, res) => {",
+        '  res.writeHead(200, { "Content-Type": "application/json" });',
+        '  res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.12" }));',
+        "});",
+        `srv.listen(${portC1b}, "127.0.0.1");`,
+      ].join("\n"),
+      "utf8",
+    );
+    const unrelatedProc = spawn(legacyNode, [unrelatedScript], {
+      cwd: unrelatedDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    if (unrelatedProc.pid) trackedPids.add(unrelatedProc.pid);
+    try {
+      await waitForHealthz(
+        portC1b,
+        (h) => h.status === 200 && h.body?.serverVersion === "0.4.12",
+        10_000,
+      );
+      const smUrlC1b = pathToFileURL(
+        path.join(installDir, "resources", "app", "dist", "server-manager.js"),
+      ).href;
+      const { ServerManager: SmC1b } = await import(smUrlC1b);
+      const dataDirC1b = path.join(workDir, "data-c1b");
+      fs.mkdirSync(dataDirC1b, { recursive: true });
+      const mgrC1b = new SmC1b({
+        appVersion: "0.6.1",
+        resourceDir: null,
+        execPath: exePath,
+        cwd: workDir,
+        env: {
+          ...process.env,
+          GAMESTUDIO_PORT: String(portC1b),
+          STUDIO_DATA_DIR: dataDirC1b,
+          GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+          GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        },
+      });
+      const resC1b = await mgrC1b.ensureLocalServer();
+      if (resC1b.runtimeInfo?.localServerRunning !== false) {
+        throw new Error(`Phase C1b expected unrelated server NOT treated as running: ${JSON.stringify(resC1b)}`);
+      }
+      if (resC1b.runtimeInfo?.staleServer?.matchedSignature !== false) {
+        throw new Error(`Phase C1b expected matchedSignature=false for unrelated node: ${JSON.stringify(resC1b.runtimeInfo?.staleServer)}`);
+      }
+      await sleep(400);
+      if (!isPidAlive(unrelatedProc.pid)) {
+        throw new Error(`Phase C1b SAFETY VIOLATION: unrelated node.exe PID=${unrelatedProc.pid} was killed!`);
+      }
+      report.phases.phaseC1b_unrelatedNodeSafety = {
+        ok: true,
+        port: portC1b,
+        unrelatedPid: unrelatedProc.pid,
+        preserved: true,
+      };
+    } finally {
+      if (unrelatedProc.pid) {
+        killPidForce(unrelatedProc.pid);
+        await waitPidExit(unrelatedProc.pid, 3000);
+      }
+    }
+
+    // Phase C2: NSIS silent upgrade kills $INSTDIR node.exe AND server-runtime index.js node.exe,
+    // removes dead pid/lock files, and preserves unrelated node.exe
     const dummyKeepalive = path.join(workDir, "dummy-keepalive.js");
     fs.writeFileSync(dummyKeepalive, "setInterval(() => {}, 1000);\n", "utf8");
+    const unrelatedNsisDir = path.join(workDir, "unrelated-nsis");
+    fs.mkdirSync(unrelatedNsisDir, { recursive: true });
+    const unrelatedNsisScript = path.join(unrelatedNsisDir, "keepalive.js");
+    fs.writeFileSync(unrelatedNsisScript, "setInterval(() => {}, 1000);\n", "utf8");
     const fakeServerIndex = path.join(
       workDir,
       "fake-tauri",
@@ -1329,31 +1491,80 @@ async function main() {
       windowsHide: true,
       stdio: "ignore",
     });
+    const unrelatedNsisProc = spawn(legacyNode, [unrelatedNsisScript], {
+      cwd: unrelatedNsisDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
     if (instNodeProc.pid) trackedPids.add(instNodeProc.pid);
     if (fakeRuntimeProc.pid) trackedPids.add(fakeRuntimeProc.pid);
-    await sleep(600);
-    if (!isPidAlive(instNodeProc.pid) || !isPidAlive(fakeRuntimeProc.pid)) {
-      throw new Error("Phase C2 dummy node processes failed to stay alive before upgrade");
-    }
+    if (unrelatedNsisProc.pid) trackedPids.add(unrelatedNsisProc.pid);
 
-    const upgradeRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
-    if (upgradeRes.status !== 0) {
-      throw new Error(
-        `Phase C2 NSIS silent upgrade failed (status=${upgradeRes.status}): error=${upgradeRes.error?.message || ""}`,
-      );
+    const userDotGsDirC2 = path.join(process.env.USERPROFILE || os.homedir(), ".gamestudio");
+    fs.mkdirSync(userDotGsDirC2, { recursive: true });
+    const c2PidFile = path.join(userDotGsDirC2, "gamestudio-server.pid");
+    const c2LockFile = path.join(userDotGsDirC2, "server.lock");
+    const seededC2Pid = !fs.existsSync(c2PidFile);
+    const seededC2Lock = !fs.existsSync(c2LockFile);
+    if (seededC2Pid) fs.writeFileSync(c2PidFile, JSON.stringify({ pid: 999998, port: 3900 }), "utf8");
+    if (seededC2Lock) fs.writeFileSync(c2LockFile, JSON.stringify({ pid: 999998, port: 3900 }), "utf8");
+
+    try {
+      await sleep(600);
+      if (
+        !isPidAlive(instNodeProc.pid) ||
+        !isPidAlive(fakeRuntimeProc.pid) ||
+        !isPidAlive(unrelatedNsisProc.pid)
+      ) {
+        throw new Error("Phase C2 dummy node processes failed to stay alive before upgrade");
+      }
+
+      const upgradeRes = runSilentNsis(opts.installer, `/S /NORUN /D=${installDir}`);
+      if (upgradeRes.status !== 0) {
+        throw new Error(
+          `Phase C2 NSIS silent upgrade failed (status=${upgradeRes.status}): error=${upgradeRes.error?.message || ""}`,
+        );
+      }
+      const instKilled = await waitPidExit(instNodeProc.pid, 5000);
+      const runtimeKilled = await waitPidExit(fakeRuntimeProc.pid, 5000);
+      const unrelatedPreserved = isPidAlive(unrelatedNsisProc.pid);
+      if (!instKilled || !runtimeKilled) {
+        throw new Error(
+          `Phase C2 NSIS upgrade failed to kill stale processes: instNodeKilled=${instKilled} fakeRuntimeKilled=${runtimeKilled}`,
+        );
+      }
+      if (!unrelatedPreserved) {
+        throw new Error(
+          `Phase C2 SAFETY VIOLATION: NSIS upgrade killed unrelated node.exe PID=${unrelatedNsisProc.pid}!`,
+        );
+      }
+      const deadPidFileRemoved = seededC2Pid ? !fs.existsSync(c2PidFile) : null;
+      const deadLockFileRemoved = seededC2Lock ? !fs.existsSync(c2LockFile) : null;
+      if (deadPidFileRemoved === false || deadLockFileRemoved === false) {
+        throw new Error(
+          `Phase C2 NSIS upgrade left dead pid/lock files: pidRemoved=${deadPidFileRemoved} lockRemoved=${deadLockFileRemoved}`,
+        );
+      }
+      report.phases.phaseC2_nsisUpgradeKillsStale = {
+        ok: true,
+        instNodeKilled: instKilled,
+        fakeRuntimeKilled: runtimeKilled,
+        unrelatedNodePreserved: unrelatedPreserved,
+        deadPidFileRemoved,
+        deadLockFileRemoved,
+      };
+    } finally {
+      if (unrelatedNsisProc.pid) {
+        killPidForce(unrelatedNsisProc.pid);
+        await waitPidExit(unrelatedNsisProc.pid, 3000);
+      }
+      if (seededC2Pid && fs.existsSync(c2PidFile)) {
+        try { fs.rmSync(c2PidFile, { force: true }); } catch {}
+      }
+      if (seededC2Lock && fs.existsSync(c2LockFile)) {
+        try { fs.rmSync(c2LockFile, { force: true }); } catch {}
+      }
     }
-    const instKilled = await waitPidExit(instNodeProc.pid, 5000);
-    const runtimeKilled = await waitPidExit(fakeRuntimeProc.pid, 5000);
-    if (!instKilled || !runtimeKilled) {
-      throw new Error(
-        `Phase C2 NSIS upgrade failed to kill stale processes: instNodeKilled=${instKilled} fakeRuntimeKilled=${runtimeKilled}`,
-      );
-    }
-    report.phases.phaseC2_nsisUpgradeKillsStale = {
-      ok: true,
-      instNodeKilled: instKilled,
-      fakeRuntimeKilled: runtimeKilled,
-    };
 
     // Phase C3: Legacy Tauri 0.4.16 install dir & HKCU Uninstall registry cleanup
     const legacy0416Dir = path.join(workDir, "legacy-tauri-0416", "GameStudio");
