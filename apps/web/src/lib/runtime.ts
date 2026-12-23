@@ -484,6 +484,21 @@ export function resolveCustomWsUrl(wsPath: string): string {
   return `${wsBase}${sep}${params.join("&")}`;
 }
 
+export interface DesktopStaleServerInfo {
+  port: number;
+  serverVersion: string | null;
+  pid: number | null;
+  imageName: string | null;
+  executablePath: string | null;
+  commandLine: string | null;
+  matchedSignature: boolean;
+  matchReason: string | null;
+  accessDenied: boolean;
+  requiresElevation: boolean;
+  stopAttempted: boolean;
+  stopError: string | null;
+}
+
 export interface DesktopRuntimeInfo {
   serverUrl: string;
   managedServer: boolean;
@@ -500,6 +515,7 @@ export interface DesktopRuntimeInfo {
   serverPid?: number | null;
   spawnMode?: string | null;
   activePort?: number;
+  staleServer?: DesktopStaleServerInfo | null;
   installDirWritable?: boolean;
   installBundlePath?: string | null;
 }
@@ -536,6 +552,7 @@ export interface DesktopDiagnosticsInfo {
     corsAllowsElectron: boolean | null;
     error: string | null;
   };
+  staleServer?: DesktopStaleServerInfo | null;
   lastServerError: string | null;
   serverLogPath: string;
   launchLogPath: string;
@@ -819,7 +836,7 @@ export async function detachUnityNativeSurface(): Promise<boolean> {
   return Boolean(ok);
 }
 
-export async function ensureDesktopLocalServer(): Promise<{
+export interface EnsureDesktopLocalServerResult {
   localServerAvailable: boolean;
   localServerRunning?: boolean;
   serverUrl?: string;
@@ -828,30 +845,13 @@ export async function ensureDesktopLocalServer(): Promise<{
   launchLogPath?: string | null;
   corsAllowsElectron?: boolean | null;
   serverVersion?: string | null;
+  serverPid?: number | null;
+  staleServer?: DesktopStaleServerInfo | null;
   canLaunchLocalServer?: boolean;
   serverSource?: string | null;
-} | null> {
-  if (
-    !isDesktopRuntime() ||
-    Boolean(getRelayAccessToken()) ||
-    !isLocalLoopbackServerUrl()
-  ) {
-    return null;
-  }
-  const invoked = await invokeDesktopCommandResult<DesktopRuntimeInfo>(
-    "ensure_local_server",
-  );
-  if (!invoked.ok) {
-    return {
-      localServerAvailable: false,
-      localServerRunning: false,
-      error: invoked.error,
-    };
-  }
-  const res = invoked.data;
-  if (!res) {
-    return null;
-  }
+}
+
+function mapDesktopRuntimeInfoToResult(res: DesktopRuntimeInfo): EnsureDesktopLocalServerResult {
   if (typeof res.serverUrl === "string" && res.serverUrl.trim()) {
     const port = extractPortFromUrl(res.serverUrl);
     if (port && isLocalLoopbackServerUrl()) {
@@ -875,11 +875,66 @@ export async function ensureDesktopLocalServer(): Promise<{
     launchLogPath: res.launchLogPath ?? null,
     corsAllowsElectron: res.corsAllowsElectron ?? null,
     serverVersion: res.serverVersion ?? null,
+    serverPid: res.serverPid ?? null,
+    staleServer: res.staleServer ?? null,
     ...(typeof res.canLaunchLocalServer === "boolean"
       ? { canLaunchLocalServer: res.canLaunchLocalServer }
       : {}),
     serverSource: res.serverSource ?? null,
   };
+}
+
+export async function ensureDesktopLocalServer(): Promise<EnsureDesktopLocalServerResult | null> {
+  if (
+    !isDesktopRuntime() ||
+    Boolean(getRelayAccessToken()) ||
+    !isLocalLoopbackServerUrl()
+  ) {
+    return null;
+  }
+  const invoked = await invokeDesktopCommandResult<DesktopRuntimeInfo>(
+    "ensure_local_server",
+  );
+  if (!invoked.ok) {
+    return {
+      localServerAvailable: false,
+      localServerRunning: false,
+      error: invoked.error,
+    };
+  }
+  if (!invoked.data) {
+    return null;
+  }
+  return mapDesktopRuntimeInfoToResult(invoked.data);
+}
+
+export async function stopStaleDesktopServerAndRetry(
+  pid?: number | null,
+): Promise<EnsureDesktopLocalServerResult | null> {
+  if (
+    !isDesktopRuntime() ||
+    Boolean(getRelayAccessToken()) ||
+    !isLocalLoopbackServerUrl()
+  ) {
+    return null;
+  }
+  const args =
+    typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? { pid } : undefined;
+  const invoked = await invokeDesktopCommandResult<DesktopRuntimeInfo>(
+    "stop_stale_server_and_retry",
+    args,
+  );
+  if (!invoked.ok) {
+    return {
+      localServerAvailable: false,
+      localServerRunning: false,
+      error: invoked.error,
+    };
+  }
+  if (!invoked.data) {
+    return null;
+  }
+  return mapDesktopRuntimeInfoToResult(invoked.data);
 }
 
 export async function getDesktopDiagnostics(): Promise<DesktopDiagnosticsInfo | null> {
@@ -926,6 +981,11 @@ export function formatDesktopDiagnosticsReport(
     `SpawnMode: ${diag.spawnMode ?? "none"} | NativeSpawner: ${String(diag.nativeSpawnerAvailable)}${diag.nativeSpawnerError ? ` (${diag.nativeSpawnerError})` : ""}`,
     `Proxy(127.0.0.1): ${diag.proxyForLocalServer ?? "unknown"}`,
     `Probe: status=${diag.probe.probe}, serverVersion=${diag.probe.serverVersion ?? "null"}, pid=${diag.probe.serverPid ?? "null"}, corsAllowsElectron=${String(diag.probe.corsAllowsElectron)}${diag.probe.error ? `, error=${diag.probe.error}` : ""}`,
+    ...(diag.staleServer
+      ? [
+          `StaleServer: port=${diag.staleServer.port}, serverVersion=${diag.staleServer.serverVersion ?? "null"}, pid=${diag.staleServer.pid ?? "null"}, image=${diag.staleServer.imageName ?? "null"}, exe=${diag.staleServer.executablePath ?? "null"}, cmd=${diag.staleServer.commandLine ?? "null"}, matched=${diag.staleServer.matchedSignature} (${diag.staleServer.matchReason ?? "none"}), accessDenied=${diag.staleServer.accessDenied}, requiresElevation=${diag.staleServer.requiresElevation}, stopAttempted=${diag.staleServer.stopAttempted}, stopError=${diag.staleServer.stopError ?? "none"}`,
+        ]
+      : []),
     `LocalServerRunning: ${diag.localServerRunning} | ServerSource: ${diag.serverSource ?? "null"}`,
     `LastServerError: ${diag.lastServerError ?? "none"}`,
     ...(extra?.clientError ? [`ClientError: ${extra.clientError}`] : []),

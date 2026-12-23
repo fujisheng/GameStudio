@@ -93,6 +93,8 @@ import {
 import {
   bootstrapDesktopRuntime,
   ensureDesktopLocalServer,
+  stopStaleDesktopServerAndRetry as stopStaleDesktopServerAndRetryRuntime,
+  type DesktopStaleServerInfo,
   getAppSessionToken,
   getDesktopPlatform,
   getRelayAccessToken,
@@ -107,6 +109,7 @@ import {
   restartDesktopLocalServer,
   sendNativeNotification,
   setAppSessionToken,
+  setServerBaseUrl,
   subscribeAppLifecycle,
   subscribeDesktopServerRecovered,
   syncDocumentThemeMeta,
@@ -526,8 +529,11 @@ interface StudioContextValue {
   desktopServerError: string | null;
   desktopServerLogPath: string | null;
   desktopLaunchLogPath: string | null;
+  desktopStaleServer: DesktopStaleServerInfo | null;
+  desktopServerCorsBlocked: boolean;
   localServerRecoveredSeq: number;
   retryDesktopLocalServer: () => Promise<boolean>;
+  stopStaleDesktopServerAndRetry: () => Promise<boolean>;
   connectionChannel: ConnectionChannel;
   connectionSwitching: boolean;
   switchConnectionChannel: (
@@ -865,8 +871,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
   const [desktopServerLogPath, setDesktopServerLogPath] = useState<string | null>(null);
   const [desktopLaunchLogPath, setDesktopLaunchLogPath] = useState<string | null>(null);
+  const [desktopStaleServer, setDesktopStaleServer] =
+    useState<DesktopStaleServerInfo | null>(null);
+  const [desktopServerCorsBlocked, setDesktopServerCorsBlocked] = useState(false);
   const desktopServerErrorRef = useRef<string | null>(null);
   const desktopServerLogPathRef = useRef<string | null>(null);
+  const desktopStaleServerRef = useRef<DesktopStaleServerInfo | null>(null);
   const [localServerRecoveredSeq, setLocalServerRecoveredSeq] = useState(0);
   const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
     () => getActiveConnectionChannel(),
@@ -3602,6 +3612,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         launchLogPath: null,
         corsAllowsElectron: null,
         serverVersion: null,
+        serverPid: null,
+        staleServer: null,
         serverUrl: undefined,
       }));
       const serverLogPath = res && "serverLogPath" in res ? (res.serverLogPath ?? null) : null;
@@ -3615,14 +3627,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       const corsBlocked =
         Boolean(res && "corsAllowsElectron" in res && res.corsAllowsElectron === false);
+      const staleInfo =
+        res && "staleServer" in res ? (res.staleServer ?? null) : null;
+      desktopStaleServerRef.current = staleInfo;
+      setDesktopStaleServer(staleInfo);
+      setDesktopServerCorsBlocked(corsBlocked);
       const explicitErr = res?.error ?? null;
       const ok =
         Boolean(res?.localServerRunning ?? res?.localServerAvailable) &&
         !explicitErr &&
         !corsBlocked;
       if (ok) {
+        const hadDesktopFailure = Boolean(
+          desktopServerErrorRef.current || desktopStaleServerRef.current,
+        );
         desktopServerErrorRef.current = null;
+        desktopStaleServerRef.current = null;
         setDesktopServerError(null);
+        setDesktopStaleServer(null);
+        setDesktopServerCorsBlocked(false);
+        if (hadDesktopFailure) {
+          setLocalServerRecoveredSeq((n) => n + 1);
+        }
         return {
           ok: true,
           error: null,
@@ -3634,7 +3660,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const errText =
         explicitErr ||
         (corsBlocked
-          ? `检测到旧版不兼容服务端（v${(res && "serverVersion" in res && res.serverVersion) || "unknown"}），未允许桌面端跨域访问，请点击重试或结束旧 node.exe 进程后重试`
+          ? `检测到旧版不兼容服务端（v${(res && "serverVersion" in res && res.serverVersion) || "unknown"}），未允许桌面端跨域访问，请点击「结束旧服务并重试」或结束旧 node.exe 进程后重试`
           : "本地控制面服务未能启动，请点击重试或查看日志");
       desktopServerErrorRef.current = errText;
       setDesktopServerError(errText);
@@ -3663,6 +3689,73 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setDesktopServerStatusNotice(null);
     return ok;
   }, [maybeWakeDesktopLocalServer]);
+
+  const stopStaleDesktopServerAndRetry = useCallback(async (): Promise<boolean> => {
+    if (
+      !isDesktopRuntime() ||
+      Boolean(getRelayAccessToken()) ||
+      !isLocalLoopbackServerUrl()
+    ) {
+      return false;
+    }
+    setDesktopServerStatusNotice("正在结束旧版服务端并启动新版服务...");
+    try {
+      const res = await stopStaleDesktopServerAndRetryRuntime(
+        desktopStaleServerRef.current?.pid ?? null,
+      ).catch((err) => ({
+        localServerAvailable: false,
+        localServerRunning: false,
+        error: err instanceof Error ? err.message : String(err),
+        serverLogPath: null,
+        launchLogPath: null,
+        corsAllowsElectron: null,
+        serverVersion: null,
+        serverPid: null,
+        staleServer: desktopStaleServerRef.current,
+        serverUrl: undefined,
+      }));
+      const serverLogPath = res && "serverLogPath" in res ? (res.serverLogPath ?? null) : null;
+      const launchLogPath = res && "launchLogPath" in res ? (res.launchLogPath ?? null) : null;
+      if (serverLogPath) {
+        desktopServerLogPathRef.current = serverLogPath;
+        setDesktopServerLogPath(serverLogPath);
+      }
+      if (launchLogPath) {
+        setDesktopLaunchLogPath(launchLogPath);
+      }
+      const corsBlocked =
+        Boolean(res && "corsAllowsElectron" in res && res.corsAllowsElectron === false);
+      const staleInfo =
+        res && "staleServer" in res ? (res.staleServer ?? null) : null;
+      const explicitErr = res?.error ?? null;
+      const ok =
+        Boolean(res?.localServerRunning ?? res?.localServerAvailable) &&
+        !explicitErr &&
+        !corsBlocked;
+      if (ok) {
+        desktopServerErrorRef.current = null;
+        desktopStaleServerRef.current = null;
+        setDesktopServerError(null);
+        setDesktopStaleServer(null);
+        setDesktopServerCorsBlocked(false);
+        setLocalServerRecoveredSeq((n) => n + 1);
+        return true;
+      }
+      desktopStaleServerRef.current = staleInfo;
+      setDesktopStaleServer(staleInfo);
+      setDesktopServerCorsBlocked(corsBlocked);
+      const errText =
+        explicitErr ||
+        (corsBlocked
+          ? `检测到旧版不兼容服务端（v${(res && "serverVersion" in res && res.serverVersion) || "unknown"}），未允许桌面端跨域访问，请点击「结束旧服务并重试」或手动结束旧 node.exe 进程后重试`
+          : "结束旧版服务端或启动新版服务失败，请查看日志");
+      desktopServerErrorRef.current = errText;
+      setDesktopServerError(errText);
+      return false;
+    } finally {
+      setDesktopServerStatusNotice(null);
+    }
+  }, []);
 
   const scheduleSyncAutoRetry = useCallback(() => {
     if (
@@ -4601,9 +4694,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [handleUnauthorizedSession]);
 
   useEffect(() => {
-    return subscribeDesktopServerRecovered(() => {
+    return subscribeDesktopServerRecovered((payload) => {
+      if (
+        typeof payload?.port === "number" &&
+        Number.isInteger(payload.port) &&
+        payload.port > 0 &&
+        payload.port <= 65535 &&
+        isLocalLoopbackServerUrl()
+      ) {
+        setServerBaseUrl(`http://127.0.0.1:${payload.port}`);
+      }
       desktopServerErrorRef.current = null;
+      desktopStaleServerRef.current = null;
       setDesktopServerError(null);
+      setDesktopStaleServer(null);
+      setDesktopServerCorsBlocked(false);
       setDesktopServerStatusNotice(null);
       setLocalServerRecoveredSeq((n) => n + 1);
       if (authStatusRef.current === "authenticated") {
@@ -4729,20 +4834,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (active && runtimeInfo?.launchLogPath) {
         setDesktopLaunchLogPath(runtimeInfo.launchLogPath);
       }
-      if (active && runtimeInfo?.lastServerError) {
+      if (active && runtimeInfo && "staleServer" in runtimeInfo) {
+        const staleInfo = runtimeInfo.staleServer ?? null;
+        desktopStaleServerRef.current = staleInfo;
+        setDesktopStaleServer(staleInfo);
+      }
+      if (active && runtimeInfo && "corsAllowsElectron" in runtimeInfo) {
+        setDesktopServerCorsBlocked(runtimeInfo.corsAllowsElectron === false);
+      }
+      const shouldAutoWake =
+        isDesktopRuntime() &&
+        !getRelayAccessToken() &&
+        isLocalLoopbackServerUrl() &&
+        (runtimeInfo?.localServerRunning === false ||
+          runtimeInfo?.corsAllowsElectron === false);
+      if (active && !shouldAutoWake && runtimeInfo?.lastServerError) {
         desktopServerErrorRef.current = runtimeInfo.lastServerError;
         setDesktopServerError(runtimeInfo.lastServerError);
       }
       let attemptedDesktopWake = false;
-      if (
-        isDesktopRuntime() &&
-        !getRelayAccessToken() &&
-        isLocalLoopbackServerUrl() &&
-        runtimeInfo?.localServerRunning === false
-      ) {
+      if (shouldAutoWake) {
         attemptedDesktopWake = true;
         if (active) {
-          setDesktopServerStatusNotice("正在启动本地控制面服务...");
+          setDesktopServerStatusNotice(
+            runtimeInfo?.corsAllowsElectron === false
+              ? "检测到旧版服务端，正在自动停止并切换至新版服务..."
+              : "正在启动本地控制面服务...",
+          );
         }
         await maybeWakeDesktopLocalServer(true);
         if (active) {
@@ -6269,8 +6387,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       desktopServerError,
       desktopServerLogPath,
       desktopLaunchLogPath,
+      desktopStaleServer,
+      desktopServerCorsBlocked,
       localServerRecoveredSeq,
       retryDesktopLocalServer,
+      stopStaleDesktopServerAndRetry,
       connectionChannel,
       connectionSwitching,
       switchConnectionChannel,
@@ -6521,8 +6642,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       desktopServerError,
       desktopServerLogPath,
       desktopLaunchLogPath,
+      desktopStaleServer,
+      desktopServerCorsBlocked,
       localServerRecoveredSeq,
       retryDesktopLocalServer,
+      stopStaleDesktopServerAndRetry,
       connectionChannel,
       connectionSwitching,
       switchConnectionChannel,

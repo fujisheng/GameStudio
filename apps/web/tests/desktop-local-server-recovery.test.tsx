@@ -1031,4 +1031,226 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     const diagBox = await screen.findByTestId("desktop-local-server-error");
     expect(diagBox).toHaveTextContent("旧版服务端未允许跨域访问");
   });
+
+  it("Case K: shows stale server PID/version/path + one-click '结束旧服务并重试' button and recovers cleanly", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      loginAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    const invokeCalls: Array<{ cmd: string; args?: unknown }> = [];
+    const writeText = vi.fn(async (_text: string) => undefined);
+    const staleInfo = {
+      port: 3900,
+      serverVersion: "0.4.12",
+      pid: 7788,
+      imageName: "node.exe",
+      executablePath: "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\bin\\node.exe",
+      commandLine: '"node.exe" "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\apps\\server\\dist\\index.js"',
+      matchedSignature: true,
+      matchReason: "server_runtime",
+      accessDenied: true,
+      requiresElevation: true,
+      stopAttempted: true,
+      stopError: "Access is denied",
+    };
+
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn(() => () => {}),
+      invoke: vi.fn(async (cmd: string, args?: unknown) => {
+        invokeCalls.push({ cmd, args });
+        if (cmd === "get_desktop_runtime_info" || cmd === "ensure_local_server") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.6.1",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            corsAllowsElectron: false,
+            serverVersion: "0.4.12",
+            serverPid: 7788,
+            staleServer: staleInfo,
+            lastServerError: "端口 3900 上运行着旧版不兼容服务端 (v0.4.12, PID=7788)，权限不足未能自动结束，请点击「结束旧服务并重试」",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        if (cmd === "get_desktop_diagnostics") {
+          return {
+            appVersion: "0.6.1",
+            platform: "win32",
+            arch: "x64",
+            electronVersion: "45.8.2",
+            chromeVersion: "156.0.0.0",
+            nodeVersion: "22.24.0",
+            isPackaged: true,
+            execPath: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+            resourceDir: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources",
+            resolvedStudioRoot: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime",
+            resolvedStudioSource: "bundled",
+            nodeBin: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\bin\\node.exe",
+            webDistDir: "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\web-dist",
+            dataDir: "C:\\Users\\Alice\\.gamestudio",
+            serverUrl: "http://127.0.0.1:3900",
+            activePort: 3900,
+            managedServer: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            serverSource: null,
+            spawnMode: null,
+            nativeSpawnerAvailable: true,
+            nativeSpawnerError: null,
+            proxyForLocalServer: "DIRECT",
+            probe: {
+              probe: "healthy",
+              serverVersion: "0.4.12",
+              serverPid: 7788,
+              corsAllowsElectron: false,
+              error: null,
+            },
+            staleServer: staleInfo,
+            lastServerError: "Access is denied",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+            launchLogTail: "",
+            serverLogTail: "",
+          };
+        }
+        if (cmd === "stop_stale_server_and_retry") {
+          state.meAvailable = true;
+          state.loginAvailable = true;
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.6.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            corsAllowsElectron: true,
+            serverVersion: "0.6.1",
+            serverPid: 9900,
+            staleServer: null,
+            lastServerError: null,
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<App />);
+
+    const meta = await screen.findByTestId("desktop-stale-server-meta");
+    expect(meta).toHaveTextContent("v0.4.12");
+    expect(meta).toHaveTextContent("PID 7788");
+    expect(meta).toHaveTextContent("需要管理员权限");
+    expect(meta).toHaveTextContent("AppData\\Local\\GameStudio\\server-runtime");
+
+    await user.click(screen.getByTestId("desktop-copy-diagnostics"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(copied).toContain("StaleServer:");
+    expect(copied).toContain("7788");
+    expect(copied).toContain("0.4.12");
+    expect(copied).toContain("accessDenied=true");
+
+    const stopBtn = screen.getByTestId("desktop-stop-stale-server-retry");
+    expect(stopBtn).toHaveTextContent("结束旧服务并重试");
+    await user.click(stopBtn);
+
+    await waitFor(() => {
+      expect(invokeCalls.some((c) => c.cmd === "stop_stale_server_and_retry")).toBe(true);
+      expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+    });
+    const stopCall = invokeCalls.find((c) => c.cmd === "stop_stale_server_and_retry");
+    expect(stopCall?.args).toEqual({ pid: 7788 });
+  });
+
+  it("Case L: does NOT flash transient stale-server error when cold-start auto-recovery succeeds", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      loginAvailable: true,
+      dataAvailable: true,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    let resolveEnsure!: (val: unknown) => void;
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      listen: vi.fn(() => () => {}),
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.6.1",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            corsAllowsElectron: false,
+            serverVersion: "0.4.12",
+            lastServerError: "端口 3900 上运行着旧版不兼容服务端（v0.4.12）",
+            serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+            launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+          };
+        }
+        if (cmd === "ensure_local_server") {
+          return new Promise((r) => {
+            resolveEnsure = r;
+          });
+        }
+        return null;
+      }),
+    };
+
+    render(<App />);
+    expect(
+      await screen.findByText("检测到旧版服务端，正在自动停止并切换至新版服务..."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+
+    act(() => {
+      resolveEnsure({
+        serverUrl: "http://127.0.0.1:3900",
+        managedServer: true,
+        appVersion: "0.6.1",
+        localServerAvailable: true,
+        localServerRunning: true,
+        canLaunchLocalServer: true,
+        corsAllowsElectron: true,
+        serverVersion: "0.6.1",
+        staleServer: null,
+        lastServerError: null,
+        serverLogPath: "C:\\Users\\Alice\\.gamestudio\\server-daemon.log",
+        launchLogPath: "C:\\Users\\Alice\\.gamestudio\\desktop-launch.log",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("登录口令")).toBeInTheDocument();
+      expect(screen.queryByTestId("desktop-local-server-status")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+    });
+  });
 });

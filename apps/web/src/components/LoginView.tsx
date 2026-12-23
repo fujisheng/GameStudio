@@ -51,8 +51,11 @@ export function LoginView() {
     desktopServerError,
     desktopServerLogPath,
     desktopLaunchLogPath,
+    desktopStaleServer,
+    desktopServerCorsBlocked,
     localServerRecoveredSeq,
     retryDesktopLocalServer,
+    stopStaleDesktopServerAndRetry,
     theme,
     toggleTheme,
   } = useStudio();
@@ -93,11 +96,20 @@ export function LoginView() {
   );
   const [submitting, setSubmitting] = useState(false);
   const [retryingServer, setRetryingServer] = useState(false);
+  const [stoppingStaleServer, setStoppingStaleServer] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [desktopDiag, setDesktopDiag] = useState<DesktopDiagnosticsInfo | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [openLogsError, setOpenLogsError] = useState<string | null>(null);
   const platformLabel = getAppPlatformLabel();
+  const activeStaleServer = desktopStaleServer ?? desktopDiag?.staleServer ?? null;
+  const showStopStaleAction =
+    Boolean(
+      activeStaleServer ||
+        desktopServerCorsBlocked ||
+        desktopDiag?.probe?.corsAllowsElectron === false ||
+        (desktopServerError && /旧版|不兼容|跨域|node\.exe/i.test(desktopServerError)),
+    ) && activeStaleServer?.matchedSignature !== false;
 
   // 局域网自发现与桌面配对授权状态
   const [lanScanning, setLanScanning] = useState(false);
@@ -567,6 +579,27 @@ export function LoginView() {
             className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs space-y-2"
           >
             <div className="leading-relaxed">{desktopServerError}</div>
+            {activeStaleServer &&
+              (activeStaleServer.pid ||
+                activeStaleServer.serverVersion ||
+                activeStaleServer.executablePath ||
+                activeStaleServer.commandLine) && (
+                <div
+                  data-testid="desktop-stale-server-meta"
+                  className="font-mono text-[11px] gs-text-muted space-y-0.5 break-all"
+                >
+                  <div>
+                    旧版进程: v{activeStaleServer.serverVersion || "unknown"}
+                    {activeStaleServer.pid ? ` · PID ${activeStaleServer.pid}` : ""}
+                    {activeStaleServer.accessDenied ? " · 需要管理员权限" : ""}
+                  </div>
+                  {(activeStaleServer.executablePath || activeStaleServer.commandLine) && (
+                    <div>
+                      {(activeStaleServer.executablePath || activeStaleServer.commandLine || "").slice(0, 220)}
+                    </div>
+                  )}
+                </div>
+              )}
             {desktopServerLogPath &&
               !desktopServerError.includes(desktopServerLogPath) && (
                 <div className="font-mono text-[11px] gs-text-muted break-all">
@@ -574,10 +607,29 @@ export function LoginView() {
                 </div>
               )}
             <div className="flex flex-wrap items-center gap-2">
+              {showStopStaleAction && (
+                <button
+                  type="button"
+                  data-testid="desktop-stop-stale-server-retry"
+                  disabled={stoppingStaleServer || retryingServer}
+                  onClick={async () => {
+                    setStoppingStaleServer(true);
+                    try {
+                      await stopStaleDesktopServerAndRetry();
+                    } finally {
+                      setStoppingStaleServer(false);
+                    }
+                  }}
+                  className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                >
+                  <StudioIcon name="refresh" size="xs" spin={stoppingStaleServer} />
+                  <span>{stoppingStaleServer ? "正在结束旧服务..." : "结束旧服务并重试"}</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="desktop-local-server-retry"
-                disabled={retryingServer}
+                disabled={retryingServer || stoppingStaleServer}
                 onClick={async () => {
                   setRetryingServer(true);
                   try {
@@ -849,45 +901,87 @@ export function LoginView() {
                 connectionMode === "direct" &&
                 !desktopServerError &&
                 desktopDiag && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="desktop-local-server-retry"
-                      disabled={retryingServer}
-                      onClick={async () => {
-                        setRetryingServer(true);
-                        try {
-                          await retryDesktopLocalServer();
-                        } finally {
-                          setRetryingServer(false);
-                        }
-                      }}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-                    >
-                      <StudioIcon name="refresh" size="xs" spin={retryingServer} />
-                      <span>{retryingServer ? "正在启动..." : "重试拉起本地服务"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="desktop-copy-diagnostics"
-                      onClick={() => void handleCopyDiagnostics()}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                    >
-                      <StudioIcon name={copyFeedback === "已复制诊断信息" ? "check" : "copy"} size="xs" />
-                      <span>{copyFeedback ?? "复制诊断信息"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="desktop-open-logs"
-                      onClick={() => void handleOpenLogs()}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                    >
-                      <StudioIcon name="folder-open" size="xs" />
-                      <span>打开日志目录</span>
-                    </button>
-                    {openLogsError && (
-                      <div className="w-full text-[11px] gs-text-muted">{openLogsError}</div>
-                    )}
+                  <div className="space-y-2">
+                    {activeStaleServer &&
+                      (activeStaleServer.pid ||
+                        activeStaleServer.serverVersion ||
+                        activeStaleServer.executablePath ||
+                        activeStaleServer.commandLine) && (
+                        <div
+                          data-testid="desktop-stale-server-meta"
+                          className="font-mono text-[11px] gs-text-muted space-y-0.5 break-all"
+                        >
+                          <div>
+                            旧版进程: v{activeStaleServer.serverVersion || "unknown"}
+                            {activeStaleServer.pid ? ` · PID ${activeStaleServer.pid}` : ""}
+                            {activeStaleServer.accessDenied ? " · 需要管理员权限" : ""}
+                          </div>
+                          {(activeStaleServer.executablePath || activeStaleServer.commandLine) && (
+                            <div>
+                              {(activeStaleServer.executablePath || activeStaleServer.commandLine || "").slice(0, 220)}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {showStopStaleAction && (
+                        <button
+                          type="button"
+                          data-testid="desktop-stop-stale-server-retry"
+                          disabled={stoppingStaleServer || retryingServer}
+                          onClick={async () => {
+                            setStoppingStaleServer(true);
+                            try {
+                              await stopStaleDesktopServerAndRetry();
+                            } finally {
+                              setStoppingStaleServer(false);
+                            }
+                          }}
+                          className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          <StudioIcon name="refresh" size="xs" spin={stoppingStaleServer} />
+                          <span>{stoppingStaleServer ? "正在结束旧服务..." : "结束旧服务并重试"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="desktop-local-server-retry"
+                        disabled={retryingServer || stoppingStaleServer}
+                        onClick={async () => {
+                          setRetryingServer(true);
+                          try {
+                            await retryDesktopLocalServer();
+                          } finally {
+                            setRetryingServer(false);
+                          }
+                        }}
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                      >
+                        <StudioIcon name="refresh" size="xs" spin={retryingServer} />
+                        <span>{retryingServer ? "正在启动..." : "重试拉起本地服务"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="desktop-copy-diagnostics"
+                        onClick={() => void handleCopyDiagnostics()}
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <StudioIcon name={copyFeedback === "已复制诊断信息" ? "check" : "copy"} size="xs" />
+                        <span>{copyFeedback ?? "复制诊断信息"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="desktop-open-logs"
+                        onClick={() => void handleOpenLogs()}
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <StudioIcon name="folder-open" size="xs" />
+                        <span>打开日志目录</span>
+                      </button>
+                      {openLogsError && (
+                        <div className="w-full text-[11px] gs-text-muted">{openLogsError}</div>
+                      )}
+                    </div>
                   </div>
                 )}
             </div>

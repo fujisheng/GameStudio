@@ -22,6 +22,7 @@ import {
   reloadClientUiOnly,
   restartDesktopLocalServer,
   sendNativeNotification,
+  stopStaleDesktopServerAndRetry,
   subscribeDesktopServerRecovered,
   subscribeDesktopUpdateProgress,
   syncNativeBadge,
@@ -101,7 +102,12 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
   it("routes desktop commands and event listeners through window.gsDesktop", async () => {
     const listeners = new Map<string, Array<(ev: unknown) => void>>();
     const invokeSpy = vi.fn(async (cmd: string) => {
-      if (cmd === "get_desktop_runtime_info" || cmd === "ensure_local_server" || cmd === "restart_local_server") {
+      if (
+        cmd === "get_desktop_runtime_info" ||
+        cmd === "ensure_local_server" ||
+        cmd === "restart_local_server" ||
+        cmd === "stop_stale_server_and_retry"
+      ) {
         return {
           serverUrl: "http://127.0.0.1:4190",
           managedServer: true,
@@ -139,6 +145,7 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
     expect(info?.serverUrl).toBe("http://127.0.0.1:4190");
     await ensureDesktopLocalServer();
     await restartDesktopLocalServer();
+    await stopStaleDesktopServerAndRetry(4321);
     await relaunchDesktopClientOnly();
     await reloadClientUiOnly({ reload: vi.fn() });
     await syncNativeBadge(3);
@@ -170,6 +177,7 @@ describe("Electron window.gsDesktop runtime bridge compatibility", () => {
     expect(invokeSpy).toHaveBeenCalledWith("get_desktop_runtime_info", undefined);
     expect(invokeSpy).toHaveBeenCalledWith("ensure_local_server", undefined);
     expect(invokeSpy).toHaveBeenCalledWith("restart_local_server", undefined);
+    expect(invokeSpy).toHaveBeenCalledWith("stop_stale_server_and_retry", { pid: 4321 });
     expect(invokeSpy).toHaveBeenCalledWith("relaunch_client_only", undefined);
     expect(invokeSpy).toHaveBeenCalledWith("reload_client_ui", undefined);
     expect(invokeSpy).toHaveBeenCalledWith("set_tray_badge", { count: 3 });
