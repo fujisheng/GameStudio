@@ -21,6 +21,7 @@ export type {
   TaskReportPanePayload,
   TracePanePayload,
   WorkItemPanePayload,
+  MemberProfilePanePayload,
   WorkerSessionPanePayload,
 } from "./types";
 export {

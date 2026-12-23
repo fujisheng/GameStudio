@@ -4111,6 +4111,64 @@ export function ProjectDispatcherChatView({
                 />
               )}
 
+              {(() => {
+                if (projectMembers.length < 2) return null;
+                const match = /(?:^|\s)@([^\s@]*)$/.exec(draftText);
+                if (!match) return null;
+                const needle = (match[1] ?? "").toLowerCase();
+                const filteredMembers = projectMembers.filter((m) => {
+                  if (!needle) return true;
+                  return (
+                    (m.slug && m.slug.toLowerCase().includes(needle)) ||
+                    m.displayName.toLowerCase().includes(needle)
+                  );
+                });
+                const showAll = !needle || "all".includes(needle) || "所有人".includes(needle);
+                if (!showAll && filteredMembers.length === 0) return null;
+                const insertMention = (token: string) => {
+                  setDraftText((prev) =>
+                    prev.replace(/@([^\s@]*)$/, `@${token} `),
+                  );
+                };
+                return (
+                  <div
+                    data-testid="chat-mention-popover"
+                    className="mb-1.5 max-h-44 overflow-y-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-1 text-xs"
+                  >
+                    {showAll && (
+                      <button
+                        type="button"
+                        onClick={() => insertMention("all")}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)]"
+                      >
+                        <span className="font-medium text-[var(--gs-text)]">@all</span>
+                        <span className="text-[10px] text-[var(--gs-text-muted)]">仅通知人类</span>
+                      </button>
+                    )}
+                    {filteredMembers.map((m) => (
+                      <button
+                        key={m.memberId}
+                        type="button"
+                        onClick={() => insertMention(m.slug || m.displayName)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)]"
+                      >
+                        <span className="truncate font-medium text-[var(--gs-text)]">
+                          @{m.displayName}
+                          {m.slug && (
+                            <span className="ml-1 font-mono text-[10px] text-[var(--gs-text-muted)]">
+                              {m.slug}
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
+                          {m.kind === "human" ? "人类" : "Bot"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+
               <textarea
                 ref={textareaRef}
                 rows={1}

@@ -6,20 +6,26 @@ import type {
   TemplateFieldDiff,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import { DirectorDigestCard } from "./DirectorDigestCard";
+import { OrgThreadsPanel } from "./OrgThreadsPanel";
 
 interface ProjectTeamPanelProps {
   projectId: string;
 }
 
 export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
+  const rightDockActions = useOptionalRightDockActions();
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [templates, setTemplates] = useState<MemberTemplate[]>([]);
   const [orgSettings, setOrgSettings] = useState<ProjectOrgSettings>({
     orgMode: "solo",
     autoCreateItemForL1Tickets: false,
   });
+  const [showDigest, setShowDigest] = useState(true);
+  const [showThreads, setShowThreads] = useState(true);
   const [selectedTpl, setSelectedTpl] = useState("");
   const [customName, setCustomName] = useState("");
   const [diffModal, setDiffModal] = useState<{
@@ -154,8 +160,15 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                   )}
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-[var(--gs-text)]">
-                    {m.displayName}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-sm font-medium text-[var(--gs-text)]">
+                      {m.displayName}
+                    </span>
+                    {m.orgRole === "director" && (
+                      <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
+                        总管
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-[var(--gs-text-muted)]">
                     {m.title || m.orgRole} · {m.kind === "human" ? "人类" : "Bot"}
@@ -181,6 +194,23 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  data-testid={`member-open-profile-${m.memberId}`}
+                  onClick={() =>
+                    rightDockActions?.openRightDockPane({
+                      kind: "member_profile",
+                      payload: {
+                        projectId,
+                        memberId: m.memberId,
+                        initialTab: "memory",
+                      },
+                    })
+                  }
+                  className="text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] font-medium"
+                >
+                  档案与记忆
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     void api.saveMemberAsTemplate(projectId, m.memberId, { scope: "studio" })
                   }
@@ -203,6 +233,32 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Director Daily Digest (Work Item backed) */}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setShowDigest((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+        >
+          <StudioIcon name={showDigest ? "chevron-down" : "chevron-right"} size="xs" />
+          <span>总管日报</span>
+        </button>
+        {showDigest && <DirectorDigestCard projectId={projectId} />}
+      </div>
+
+      {/* Org Threads & @ collaboration */}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setShowThreads((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+        >
+          <StudioIcon name={showThreads ? "chevron-down" : "chevron-right"} size="xs" />
+          <span>组织讨论与 @ 协作</span>
+        </button>
+        {showThreads && <OrgThreadsPanel projectId={projectId} members={members} />}
       </div>
 
       {diffModal && (

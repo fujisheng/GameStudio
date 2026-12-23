@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { WorkItem } from "@gamestudio/protocol";
+import type { DirectorDailyDigest, OrgInboxMessageItem, WorkItem } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { api, type ProjectDispatchThread } from "../lib/api";
 import { useStudio } from "../lib/store";
@@ -12,6 +12,7 @@ import { InboxView } from "./InboxView";
 import { MergeConflictCardBody } from "./MergeConflictCardBody";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { DirectorDigestCard } from "./team/DirectorDigestCard";
 
 const PROPOSAL_KIND_LABELS: Record<string, string> = {
   constraint: "硬约束规则",
@@ -19,6 +20,19 @@ const PROPOSAL_KIND_LABELS: Record<string, string> = {
   studio_skill: "通用能力包晋升",
   workflow_template: "工作流模板",
   tool_script: "0-Token 脚本工具",
+};
+
+const MSG_TYPE_LABELS: Record<string, string> = {
+  chat: "@提及",
+  question: "提问",
+  answer: "答复",
+  assign: "指派",
+  handoff: "移交",
+  status: "状态",
+  report: "汇报",
+  escalation: "升级",
+  decision: "决策",
+  system: "系统",
 };
 
 export function QuickTriageView() {
@@ -33,12 +47,22 @@ export function QuickTriageView() {
     refreshRuntimeAndDispatch,
   } = useStudio();
   const rightDockActions = useOptionalRightDockActions();
-  const [orgTab, setOrgTab] = useState<"all" | "needs_you" | "assigned" | "unclaimed">("all");
+  const [orgTab, setOrgTab] = useState<"all" | "needs_you" | "mentions" | "assigned" | "unclaimed">("all");
   const [personalInbox, setPersonalInbox] = useState<{
     needsYouItems: WorkItem[];
     assignedToMeItems: WorkItem[];
     unclaimedItems: WorkItem[];
-  }>({ needsYouItems: [], assignedToMeItems: [], unclaimedItems: [] });
+    deliveries: OrgInboxMessageItem[];
+    directorDigests: OrgInboxMessageItem[];
+    unreadMentions: number;
+  }>({
+    needsYouItems: [],
+    assignedToMeItems: [],
+    unclaimedItems: [],
+    deliveries: [],
+    directorDigests: [],
+    unreadMentions: 0,
+  });
   const loadPersonalInbox = useCallback(async () => {
     try {
       const res = await api.getPersonalOrgInbox();
@@ -47,6 +71,9 @@ export function QuickTriageView() {
           needsYouItems: Array.isArray(res.needsYouItems) ? res.needsYouItems : [],
           assignedToMeItems: Array.isArray(res.assignedToMeItems) ? res.assignedToMeItems : [],
           unclaimedItems: Array.isArray(res.unclaimedItems) ? res.unclaimedItems : [],
+          deliveries: Array.isArray(res.deliveries) ? res.deliveries : [],
+          directorDigests: Array.isArray(res.directorDigests) ? res.directorDigests : [],
+          unreadMentions: typeof res.unreadMentions === "number" ? res.unreadMentions : 0,
         });
       }
     } catch {
@@ -56,10 +83,13 @@ export function QuickTriageView() {
   useEffect(() => {
     void loadPersonalInbox();
   }, [loadPersonalInbox, orgInboxVersion]);
+  const unreadDeliveryCount =
+    personalInbox.deliveries.length + personalInbox.directorDigests.length;
   const personalCount =
     personalInbox.needsYouItems.length +
     personalInbox.assignedToMeItems.length +
-    personalInbox.unclaimedItems.length;
+    personalInbox.unclaimedItems.length +
+    unreadDeliveryCount;
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
@@ -76,7 +106,11 @@ export function QuickTriageView() {
   const pendingEvolutions = dispatchOverview.pendingEvolutions ?? [];
   const legacyCount = inbox.blockers.length + inbox.gates.length;
   const totalCount =
-    pendingDecisions.length + pendingEvolutions.length + legacyCount;
+    pendingDecisions.length +
+    pendingEvolutions.length +
+    legacyCount +
+    personalInbox.needsYouItems.length +
+    unreadDeliveryCount;
 
   const handleResolve = async (
     projectId: string,
@@ -203,29 +237,146 @@ export function QuickTriageView() {
           className="space-y-3"
           data-testid="triage-personal-org-inbox"
         >
-          <div className="inline-flex rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-xs">
-            {(
-              [
-                ["all", "全部"],
-                ["needs_you", `待我答复 (${personalInbox.needsYouItems.length})`],
-                ["assigned", `分配给我 (${personalInbox.assignedToMeItems.length})`],
-                ["unclaimed", `未认领 (${personalInbox.unclaimedItems.length})`],
-              ] as const
-            ).map(([id, label]) => (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-xs">
+              {(
+                [
+                  ["all", "全部"],
+                  ["needs_you", `待我答复 (${personalInbox.needsYouItems.length})`],
+                  ["mentions", `@我的与消息 (${unreadDeliveryCount})`],
+                  ["assigned", `分配给我 (${personalInbox.assignedToMeItems.length})`],
+                  ["unclaimed", `未认领 (${personalInbox.unclaimedItems.length})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`triage-org-tab-${id}`}
+                  onClick={() => setOrgTab(id)}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    orgTab === id
+                      ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
+                      : "text-[var(--gs-text-muted)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {unreadDeliveryCount > 0 && (
               <button
-                key={id}
                 type="button"
-                onClick={() => setOrgTab(id)}
-                className={`rounded-md px-2.5 py-1 font-medium ${
-                  orgTab === id
-                    ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
-                    : "text-[var(--gs-text-muted)]"
-                }`}
+                data-testid="triage-mark-all-read"
+                onClick={() =>
+                  void api.markAllOrgDeliveriesRead().then(() => loadPersonalInbox())
+                }
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
               >
-                {label}
+                全部已读
               </button>
-            ))}
+            )}
           </div>
+
+          {(orgTab === "all" || orgTab === "mentions") &&
+            personalInbox.directorDigests.map((item) => {
+              const payloadDigest =
+                item.message.payload &&
+                typeof item.message.payload === "object" &&
+                "digest" in item.message.payload
+                  ? (item.message.payload.digest as DirectorDailyDigest | null)
+                  : null;
+              return (
+                <div
+                  key={`org-dig-${item.delivery.id}`}
+                  data-testid={`triage-digest-${item.delivery.messageId}`}
+                  className="space-y-1.5"
+                >
+                  <DirectorDigestCard
+                    projectId={item.delivery.projectId}
+                    initialDigest={payloadDigest}
+                    compact
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void api
+                          .actOnOrgDelivery(item.delivery.messageId, "read", item.delivery.version)
+                          .then(() => loadPersonalInbox())
+                      }
+                      className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                    >
+                      已读
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+          {(orgTab === "all" || orgTab === "mentions") &&
+            personalInbox.deliveries.map((item) => (
+              <div
+                key={`org-del-${item.delivery.id}`}
+                data-testid={`triage-delivery-${item.delivery.messageId}`}
+                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-1.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
+                      {MSG_TYPE_LABELS[item.message.msgType] ?? item.message.msgType}
+                    </span>
+                    <span className="truncate font-medium text-[var(--gs-text)]">
+                      {item.message.authorDisplayName || item.message.authorMemberId || "系统"}
+                    </span>
+                    <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
+                      · {item.projectName || item.delivery.projectId}
+                      {item.threadTitle ? ` / ${item.threadTitle}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`triage-delivery-read-${item.delivery.messageId}`}
+                      onClick={() =>
+                        void api
+                          .actOnOrgDelivery(item.delivery.messageId, "read", item.delivery.version)
+                          .then(() => loadPersonalInbox())
+                      }
+                      className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px]"
+                    >
+                      已读
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`triage-delivery-act-${item.delivery.messageId}`}
+                      onClick={() =>
+                        void api
+                          .actOnOrgDelivery(item.delivery.messageId, "act", item.delivery.version)
+                          .then(() => loadPersonalInbox())
+                      }
+                      className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10px] font-medium"
+                    >
+                      已处理
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void api
+                          .actOnOrgDelivery(item.delivery.messageId, "dismiss", item.delivery.version)
+                          .then(() => loadPersonalInbox())
+                      }
+                      className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] text-[var(--gs-text-muted)]"
+                    >
+                      忽略
+                    </button>
+                  </div>
+                </div>
+                <div className="text-[11px] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words">
+                  {item.message.subject ? `${item.message.subject}：` : ""}
+                  {item.message.bodyMd.slice(0, 240)}
+                </div>
+              </div>
+            ))}
 
           {(orgTab === "all" || orgTab === "needs_you") &&
             personalInbox.needsYouItems.map((item) => (

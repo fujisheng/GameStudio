@@ -393,10 +393,13 @@ interface StudioContextValue {
     org_member_templates_v1: boolean;
     org_work_items_board_v1: boolean;
     org_gantt_view_v1: boolean;
+    org_memory_freshness_v1?: boolean;
   };
   workItemsVersionByProject: Record<string, number>;
   orgMembersVersionByProject: Record<string, number>;
+  orgMessagesVersionByProject: Record<string, number>;
   orgInboxVersion: number;
+  unreadOrgMentions: number;
   bumpWorkItemsVersion: (projectId: string) => void;
   refreshOrgFeatureFlags: () => Promise<void>;
   wsStatus: WsConnectionStatus;
@@ -810,6 +813,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     org_member_templates_v1: true,
     org_work_items_board_v1: true,
     org_gantt_view_v1: true,
+    org_memory_freshness_v1: true,
   });
   const [workItemsVersionByProject, setWorkItemsVersionByProject] = useState<
     Record<string, number>
@@ -817,7 +821,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [orgMembersVersionByProject, setOrgMembersVersionByProject] = useState<
     Record<string, number>
   >({});
+  const [orgMessagesVersionByProject, setOrgMessagesVersionByProject] = useState<
+    Record<string, number>
+  >({});
   const [orgInboxVersion, setOrgInboxVersion] = useState(0);
+  const [unreadOrgMentions, setUnreadOrgMentions] = useState(0);
   const bumpWorkItemsVersion = useCallback((projectId: string) => {
     setWorkItemsVersionByProject((prev) => ({
       ...prev,
@@ -4275,8 +4283,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           }));
           break;
         }
+        case "org.message.created": {
+          setOrgMessagesVersionByProject((prev) => ({
+            ...prev,
+            [ev.projectId]: (prev[ev.projectId] ?? 0) + 1,
+          }));
+          setOrgInboxVersion((v) => v + 1);
+          break;
+        }
         case "org.inbox.updated": {
           setOrgInboxVersion((v) => v + 1);
+          setUnreadOrgMentions(ev.unreadMentions ?? 0);
           break;
         }
         case "studio_dispatch.updated": {
@@ -6128,7 +6145,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       orgFeatureFlags,
       workItemsVersionByProject,
       orgMembersVersionByProject,
+      orgMessagesVersionByProject,
       orgInboxVersion,
+      unreadOrgMentions,
       bumpWorkItemsVersion,
       refreshOrgFeatureFlags,
       wsStatus,
@@ -6389,7 +6408,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       orgFeatureFlags,
       workItemsVersionByProject,
       orgMembersVersionByProject,
+      orgMessagesVersionByProject,
       orgInboxVersion,
+      unreadOrgMentions,
       bumpWorkItemsVersion,
       refreshOrgFeatureFlags,
       wsStatus,

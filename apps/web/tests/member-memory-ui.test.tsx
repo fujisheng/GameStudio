@@ -1,0 +1,348 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  BotProfile,
+  BotProfileRevision,
+  Member,
+  MemberMemoryFact,
+  MemoryCompactionProposal,
+  MemoryFreshnessSummary,
+} from "@gamestudio/protocol";
+import { api } from "../src/lib/api";
+import { MemberMemoryPanel } from "../src/components/team/MemberMemoryPanel";
+import { MemberProfileRightDockPane } from "../src/components/right-dock/MemberProfileRightDockPane";
+import type { MemberProfilePanePayload, RightDockPaneRenderContext } from "../src/lib/right-dock";
+
+const NOW = Date.UTC(2026, 11, 23, 8, 0, 0);
+
+function makeFact(overrides: Partial<MemberMemoryFact> = {}): MemberMemoryFact {
+  return {
+    id: "mfact-1",
+    memberId: "bot-dir",
+    projectId: "p-1",
+    scope: "project",
+    kind: "convention",
+    topicKey: "art.icon",
+    text: "图标导出统一 128x128 RGBA PNG",
+    normalizedHash: "hash-1",
+    sourceKind: "owner_direct",
+    sourceRef: "message:m1",
+    authorMemberId: "m-owner",
+    confidence: 1,
+    authorityWeight: 1,
+    pinned: false,
+    ttlDays: 90,
+    freshnessState: "fresh",
+    computedFreshnessState: "fresh",
+    ageDays: 2,
+    rankScore: 0.98,
+    excludeFromPrompt: false,
+    observedAt: NOW,
+    lastVerifiedAt: NOW - 2 * 86_400_000,
+    expiresAt: NOW + 88 * 86_400_000,
+    supersededByFactId: null,
+    forgottenAt: null,
+    forgottenByUserId: null,
+    forgetReason: null,
+    lastUsedAt: null,
+    useCount: 0,
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+const SUMMARY: MemoryFreshnessSummary = {
+  fresh: 1,
+  aging: 0,
+  stale: 1,
+  needsReview: 0,
+  superseded: 0,
+  forgotten: 0,
+  pinned: 0,
+  totalActive: 2,
+  lastVerifiedAt: NOW,
+};
+
+const PROPOSAL: MemoryCompactionProposal = {
+  id: "mprop-1",
+  memberId: "bot-dir",
+  projectId: "p-1",
+  proposalKind: "forget_stale",
+  title: "建议遗忘 1 条超期记忆",
+  rationale: "超过有效期两倍",
+  sourceFactIds: ["mfact-old"],
+  proposedPayload: {},
+  status: "pending",
+  resolvedByUserId: null,
+  resolvedAt: null,
+  createdAt: NOW,
+};
+
+const BASE_PROFILE: BotProfile = {
+  memberId: "bot-dir",
+  behaviorProfile: "coordinator",
+  charterMd: "你是项目总管。",
+  neverRules: ["不直接修改源码"],
+  readScope: { tier: "R0", allowedDocGlobs: [] },
+  memoryPolicy: {
+    maxActiveFacts: 50,
+    maxStudioSharedFacts: 50,
+    maxProjectFacts: 200,
+    loadTokenBudget: 1500,
+    ttlDaysByKind: { preference: 180, decision: 90, convention: 90, fact: 30, entity_ref: 21 },
+    autoCompactionIntervalDays: 14,
+    t1CompactionRequiresConfirm: true,
+    privateDmIngestion: "never",
+    exportMirrorToWorkspace: false,
+  },
+  turnModelPrefs: {},
+  dispatchPrefs: {},
+  recommendedSkillIds: [],
+  sandboxPolicy: { allowWriteFiles: false, allowShell: false, allowDirectAssetGen: false },
+  autonomy: "key_decisions",
+  budget: {},
+  profileVersion: 2,
+  isPaused: false,
+  pausedReason: null,
+  createdByMemberId: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
+const BASE_MEMBER: Member = {
+  id: "bot-dir",
+  kind: "bot",
+  slug: "director-p1",
+  displayName: "项目总管",
+  roleProfileId: "role-producer-orchestrator",
+  userId: null,
+  preferredRunnerId: null,
+  agentOverride: {},
+  avatar: {},
+  sourceTemplateId: "tpl-starter-director",
+  sourceTemplateVersion: 1,
+  isActive: true,
+};
+
+const REVISIONS: BotProfileRevision[] = [
+  {
+    id: "rev-2",
+    memberId: "bot-dir",
+    version: 2,
+    charterMd: "你是项目总管。",
+    neverRules: ["不直接修改源码"],
+    policySnapshot: {},
+    changedByUserId: "u-admin",
+    changeReason: "更新职责",
+    createdAt: NOW,
+  },
+  {
+    id: "rev-1",
+    memberId: "bot-dir",
+    version: 1,
+    charterMd: "初始章程。",
+    neverRules: [],
+    policySnapshot: {},
+    changedByUserId: null,
+    changeReason: "初始化",
+    createdAt: NOW - 86_400_000,
+  },
+];
+
+describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders freshness bar, handles write-guard error, verify/pin/forget/restore, OD-7 proposal & export", async () => {
+    const activeFact = makeFact();
+    const forgottenFact = makeFact({
+      id: "mfact-f",
+      text: "旧版 ego-lite 记忆",
+      freshnessState: "forgotten",
+      computedFreshnessState: "forgotten",
+    });
+
+    const listSpy = vi
+      .spyOn(api, "listMemberMemoryFacts")
+      .mockImplementation(async (_pid, _mid, params) => {
+        if (params?.state === "forgotten") {
+          return { facts: [forgottenFact], summary: { ...SUMMARY, forgotten: 1 } };
+        }
+        return { facts: [activeFact], summary: SUMMARY };
+      });
+    vi.spyOn(api, "listMemberMemoryProposals").mockResolvedValue({ proposals: [PROPOSAL] });
+    const createSpy = vi
+      .spyOn(api, "createMemberMemoryFact")
+      .mockRejectedValueOnce(new Error("检测到疑似密钥或凭证 (openai_key)"));
+    const verifySpy = vi.spyOn(api, "verifyMemberMemoryFact").mockResolvedValue({ fact: activeFact });
+    const pinSpy = vi.spyOn(api, "pinMemberMemoryFact").mockResolvedValue({ fact: { ...activeFact, pinned: true } });
+    const forgetSpy = vi.spyOn(api, "forgetMemberMemoryFact").mockResolvedValue({ fact: forgottenFact });
+    const restoreSpy = vi.spyOn(api, "restoreMemberMemoryFact").mockResolvedValue({ fact: activeFact });
+    const decideSpy = vi
+      .spyOn(api, "decideMemberMemoryProposal")
+      .mockResolvedValue({ proposal: { ...PROPOSAL, status: "approved" } });
+    const exportSpy = vi.spyOn(api, "exportMemberMemory").mockResolvedValue({
+      format: "gamestudio.member-memory.v1",
+      schemaVersion: 1,
+      exportedAt: new Date(NOW).toISOString(),
+      memberSlug: "director-p1",
+      facts: [],
+      topics: [],
+    });
+
+    render(<MemberMemoryPanel projectId="p-1" memberId="bot-dir" canReview canAdmin />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("memory-freshness-bar")).toBeTruthy();
+      expect(screen.getByTestId("memory-fact-mfact-1")).toBeTruthy();
+    });
+
+    // Write-guard error display
+    fireEvent.change(screen.getByTestId("memory-add-input"), { target: { value: "sk-1234567890" } });
+    fireEvent.click(screen.getByTestId("memory-add-submit"));
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalled();
+      expect(screen.getByTestId("memory-error-banner").textContent).toContain("密钥");
+    });
+
+    // Verify, pin, forget
+    fireEvent.click(screen.getByTestId("memory-verify-mfact-1"));
+    await waitFor(() => expect(verifySpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1"));
+
+    fireEvent.click(screen.getByTestId("memory-pin-mfact-1"));
+    await waitFor(() => expect(pinSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1", true));
+
+    fireEvent.click(screen.getByTestId("memory-forget-mfact-1"));
+    await waitFor(() => expect(forgetSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1"));
+
+    // Approve OD-7 compaction proposal
+    fireEvent.click(screen.getByTestId("memory-proposal-approve-mprop-1"));
+    await waitFor(() =>
+      expect(decideSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mprop-1", "approved"),
+    );
+
+    // Export
+    fireEvent.click(screen.getByTestId("memory-export-btn"));
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledWith("p-1", "bot-dir"));
+
+    // Switch to forgotten filter & restore
+    fireEvent.click(screen.getByTestId("memory-filter-forgotten"));
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith("p-1", "bot-dir", expect.objectContaining({ state: "forgotten" }));
+      expect(screen.getByTestId("memory-restore-mfact-f")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("memory-restore-mfact-f"));
+    await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-f"));
+  });
+
+  it("gates charter editing by edit_charter permission and supports revision rollback", async () => {
+    vi.spyOn(api, "getMemberProfile").mockResolvedValue({
+      member: BASE_MEMBER,
+      projectMember: null,
+      profile: BASE_PROFILE,
+      isDirector: true,
+      latestRevision: REVISIONS[0]!,
+    });
+    vi.spyOn(api, "listMemberProfileRevisions").mockResolvedValue({ revisions: REVISIONS });
+    vi.spyOn(api, "listMemberMemoryJournal").mockResolvedValue({ entries: [] });
+    vi.spyOn(api, "listMemberMemoryAudit").mockResolvedValue({ entries: [] });
+    vi.spyOn(api, "listMemberMemoryFacts").mockResolvedValue({ facts: [], summary: SUMMARY });
+    vi.spyOn(api, "listMemberMemoryProposals").mockResolvedValue({ proposals: [] });
+
+    const listMembersSpy = vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members: [],
+      orgSettings: { orgMode: "solo", autoCreateItemForL1Tickets: false },
+      effectivePermissions: {
+        message: true,
+        edit_items: true,
+        claim: true,
+        plan_schedule: false,
+        manage_timeline: false,
+        assign: false,
+        dispatch: false,
+        approve_merge: false,
+        approve_gate: false,
+        manage_org: false,
+        edit_charter: false,
+        memory_review: false,
+        memory_admin: false,
+        budget: false,
+        template_manage: false,
+        template_use: true,
+      },
+    });
+    const rollbackSpy = vi
+      .spyOn(api, "rollbackMemberProfile")
+      .mockResolvedValue({ profile: { ...BASE_PROFILE, profileVersion: 3 }, revision: REVISIONS[0]! });
+
+    const makeCtx = (): RightDockPaneRenderContext<MemberProfilePanePayload> => ({
+      tab: {
+        id: "t-1",
+        kind: "member_profile",
+        singletonKey: "mprof:p-1:bot-dir",
+        payload: { projectId: "p-1", memberId: "bot-dir", initialTab: "profile" },
+        openedAt: NOW,
+      },
+      payload: { projectId: "p-1", memberId: "bot-dir", initialTab: "profile" },
+      active: true,
+      wide: false,
+      isMobileViewport: false,
+      openPane: () => "t-1",
+      updateTab: vi.fn(),
+      closeTab: vi.fn(),
+      closeDock: vi.fn(),
+      toggleWide: vi.fn(),
+    });
+
+    const { unmount } = render(<MemberProfileRightDockPane {...makeCtx()} />);
+    await waitFor(() => {
+      const textarea = screen.getByTestId("charter-editor-textarea") as HTMLTextAreaElement;
+      expect(textarea.disabled).toBe(true);
+    });
+    expect(screen.queryByTestId("charter-save-btn")).toBeNull();
+    unmount();
+
+    // Now grant edit_charter and verify editing + rollback work
+    listMembersSpy.mockResolvedValue({
+      members: [],
+      orgSettings: { orgMode: "solo", autoCreateItemForL1Tickets: false },
+      effectivePermissions: {
+        message: true,
+        edit_items: true,
+        claim: true,
+        plan_schedule: true,
+        manage_timeline: true,
+        assign: true,
+        dispatch: true,
+        approve_merge: true,
+        approve_gate: true,
+        manage_org: true,
+        edit_charter: true,
+        memory_review: true,
+        memory_admin: true,
+        budget: true,
+        template_manage: true,
+        template_use: true,
+      },
+    });
+    render(<MemberProfileRightDockPane {...makeCtx()} />);
+    await waitFor(() => {
+      const textarea = screen.getByTestId("charter-editor-textarea") as HTMLTextAreaElement;
+      expect(textarea.disabled).toBe(false);
+    });
+    expect(screen.getByTestId("charter-save-btn")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("profile-tab-revisions"));
+    await waitFor(() => {
+      expect(screen.getByTestId("charter-rollback-v1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("charter-rollback-v1"));
+    await waitFor(() => {
+      expect(rollbackSpy).toHaveBeenCalledWith("p-1", "bot-dir", 1, "回滚至 v1");
+    });
+  });
+});

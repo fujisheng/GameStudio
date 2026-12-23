@@ -21,6 +21,7 @@ import {
   type TaskReportPanePayload,
   type TracePanePayload,
   type WorkItemPanePayload,
+  type MemberProfilePanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
 import { PluginUtilityRightDockPane } from "./BrowserRightDockPane";
@@ -41,6 +42,12 @@ import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
 const LazyWorkItemRightDockPane = lazy(() =>
   import("./WorkItemRightDockPane").then((m) => ({
     default: m.WorkItemRightDockPane,
+  })),
+);
+
+const LazyMemberProfileRightDockPane = lazy(() =>
+  import("./MemberProfileRightDockPane").then((m) => ({
+    default: m.MemberProfileRightDockPane,
   })),
 );
 
@@ -201,6 +208,24 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     render: (ctx) => (
       <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
         <LazyWorkItemRightDockPane {...ctx} />
+      </Suspense>
+    ),
+  });
+
+  registerRightDockPane<MemberProfilePanePayload>({
+    kind: "member_profile",
+    defaultTitle: "成员档案",
+    icon: "bot",
+    ariaLabel: "成员档案与记忆",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.projectId?.trim() && p.memberId?.trim()
+        ? `mprof:${p.projectId.trim()}:${p.memberId.trim()}`
+        : null,
+    resolveTitle: (tab) => tab.title || "成员档案",
+    render: (ctx) => (
+      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+        <LazyMemberProfileRightDockPane {...ctx} />
       </Suspense>
     ),
   });

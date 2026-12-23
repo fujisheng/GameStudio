@@ -2505,6 +2505,87 @@ export function StudioSettingsView() {
                         }}
                       />
                     </SettingsRow>
+                    <SettingsRow label="成员档案与记忆保鲜">
+                      <SettingsSwitch
+                        testId="settings-org-memory-freshness-toggle"
+                        ariaLabel="成员档案与记忆保鲜"
+                        checked={orgFeatureFlags?.org_memory_freshness_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_memory_freshness_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="总管每日日报 (基于 Work Items)">
+                      <SettingsSwitch
+                        testId="settings-org-director-digest-toggle"
+                        ariaLabel="总管每日日报"
+                        checked={studioSettings?.orgSettings?.directorDailyDigestEnabled !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { directorDailyDigestEnabled: checked },
+                          });
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="单向镜像导出 (.gamestudio/members/)">
+                      <SettingsSwitch
+                        testId="settings-org-memory-mirror-toggle"
+                        ariaLabel="单向镜像导出"
+                        checked={Boolean(studioSettings?.orgSettings?.exportMemoryMirrorToWorkspace)}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { exportMemoryMirrorToWorkspace: checked },
+                          });
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="日报推送小时">
+                      <StudioSelect
+                        ariaLabel="日报推送小时"
+                        testId="settings-org-digest-hour"
+                        value={String(studioSettings?.orgSettings?.directorDailyDigestHour ?? 9)}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { directorDailyDigestHour: Number(val) },
+                          });
+                        }}
+                        options={[
+                          { value: "8", label: "08:00" },
+                          { value: "9", label: "09:00" },
+                          { value: "10", label: "10:00" },
+                          { value: "18", label: "18:00" },
+                          { value: "21", label: "21:00" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="记忆自动整理周期">
+                      <StudioSelect
+                        ariaLabel="记忆自动整理周期"
+                        testId="settings-org-compaction-days"
+                        value={String(studioSettings?.orgSettings?.memoryCompactionIntervalDays ?? 14)}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { memoryCompactionIntervalDays: Number(val) },
+                          });
+                        }}
+                        options={[
+                          { value: "7", label: "每 7 天" },
+                          { value: "14", label: "每 14 天" },
+                          { value: "30", label: "每 30 天" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
                     <SettingsRow label="L1 独立工单自动建任务 (OD-10)">
                       <SettingsSwitch
                         testId="settings-org-auto-item-l1-toggle"

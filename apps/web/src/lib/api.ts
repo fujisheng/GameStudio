@@ -71,23 +71,44 @@ import type {
   BatchTimelineScheduleInput,
   BoardTimelineResponse,
   BoardWorkEntry,
+  BotProfile,
+  BotProfileRevision,
   CreateArchetypeInput,
   CreateMemberTemplateInput,
+  CreateMemoryFactInput,
+  CreateMemoryTopicInput,
   CreateOrgTemplateInput,
+  CreateOrgThreadInput,
   CreateWorkItemInput,
+  DirectorDailyDigest,
+  MemberMemoryAuditEntry,
+  MemberMemoryExportBundle,
+  MemberMemoryFact,
+  MemberMemoryJournalEntry,
+  MemberMemoryTopic,
   MemberTemplate,
   MemberTemplateExportBundle,
   MemberTemplateVersion,
+  MemoryCompactionProposal,
+  MemoryFreshnessSummary,
+  OrgDelivery,
   OrgFeatureFlags,
+  OrgInboxMessageItem,
+  OrgMessage,
   OrgProjectPermissionsMap,
   OrgSettings,
   OrgTemplate,
   OrgTemplateExportBundle,
+  OrgThread,
+  PostOrgMessageInput,
   ProjectOrgMember,
   ProjectOrgSettings,
   TemplateFieldDiff,
   TransitionWorkItemInput,
+  UpdateBotProfileInput,
   UpdateMemberTemplateInput,
+  UpdateMemoryFactInput,
+  UpdateMemoryTopicInput,
   UpdateOrgTemplateInput,
   UpdateWorkItemInput,
   WorkItem,
@@ -3501,6 +3522,11 @@ export const api = {
         autoCreateItemForL1Tickets: boolean;
         maxOrgDepth: number;
         maxBots: number;
+        directorDailyDigestEnabled: boolean;
+        directorDailyDigestHour: number;
+        memorySweepIntervalHours: number;
+        memoryCompactionIntervalDays: number;
+        exportMemoryMirrorToWorkspace: boolean;
       }>;
     }>,
   ) {
@@ -4923,10 +4949,15 @@ export const api = {
       autoCreateItemForL1Tickets: boolean;
       maxOrgDepth: number;
       maxBots: number;
+      directorDailyDigestEnabled?: boolean;
+      directorDailyDigestHour?: number;
+      memorySweepIntervalHours?: number;
+      memoryCompactionIntervalDays?: number;
+      exportMemoryMirrorToWorkspace?: boolean;
     }>("/api/org/feature-flags");
   },
 
-  getPersonalOrgInbox() {
+  getPersonalOrgInbox(includeRead = false) {
     return requestJson<{
       memberId: string | null;
       needsYouItems: WorkItem[];
@@ -4934,7 +4965,11 @@ export const api = {
       ownedByMeItems: WorkItem[];
       unclaimedItems: WorkItem[];
       unreadDecisions: number;
-    }>("/api/org/inbox");
+      deliveries?: OrgInboxMessageItem[];
+      directorDigests?: OrgInboxMessageItem[];
+      unreadMentions?: number;
+      unreadMessages?: number;
+    }>(`/api/org/inbox${includeRead ? "?includeRead=true" : ""}`);
   },
 
   listArchetypes(includeArchived = false) {
@@ -5457,6 +5492,272 @@ export const api = {
     }>(`/api/projects/${encodeURIComponent(projectId)}/board/timeline/batch`, {
       method: "PATCH",
       body: JSON.stringify(input),
+    });
+  },
+
+  // ==================== Phase 1B: Member Profile, Memory Freshness, Org Bus & Director Digest ====================
+
+  getMemberProfile(projectId: string, memberId: string) {
+    return requestJson<{
+      member: Member;
+      projectMember: ProjectOrgMember | null;
+      profile: BotProfile | null;
+      isDirector: boolean;
+      latestRevision: BotProfileRevision | null;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/profile`,
+    );
+  },
+
+  updateMemberProfile(projectId: string, memberId: string, input: UpdateBotProfileInput) {
+    return requestJson<{ profile: BotProfile; revision: BotProfileRevision }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/profile`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+
+  listMemberProfileRevisions(projectId: string, memberId: string) {
+    return requestJson<{ revisions: BotProfileRevision[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/profile/revisions`,
+    );
+  },
+
+  rollbackMemberProfile(
+    projectId: string,
+    memberId: string,
+    targetVersion: number,
+    reason?: string,
+  ) {
+    return requestJson<{ profile: BotProfile; revision: BotProfileRevision }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/profile/rollback`,
+      { method: "POST", body: JSON.stringify({ targetVersion, reason }) },
+    );
+  },
+
+  listMemberMemoryFacts(
+    projectId: string,
+    memberId: string,
+    params?: { scope?: string; state?: string; q?: string; topicKey?: string },
+  ) {
+    const qs = new URLSearchParams();
+    if (params?.scope) qs.set("scope", params.scope);
+    if (params?.state) qs.set("state", params.state);
+    if (params?.q) qs.set("q", params.q);
+    if (params?.topicKey) qs.set("topicKey", params.topicKey);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ facts: MemberMemoryFact[]; summary: MemoryFreshnessSummary }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts${suffix}`,
+    );
+  },
+
+  createMemberMemoryFact(projectId: string, memberId: string, input: CreateMemoryFactInput) {
+    return requestJson<{
+      fact: MemberMemoryFact;
+      action: "added" | "refreshed" | "superseded" | "flagged_review";
+      reroutedScope?: "project";
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateMemberMemoryFact(
+    projectId: string,
+    memberId: string,
+    factId: string,
+    input: UpdateMemoryFactInput,
+  ) {
+    return requestJson<{ fact: MemberMemoryFact }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts/${encodeURIComponent(factId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+
+  verifyMemberMemoryFact(projectId: string, memberId: string, factId: string) {
+    return requestJson<{ fact: MemberMemoryFact }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts/${encodeURIComponent(factId)}/verify`,
+      { method: "POST" },
+    );
+  },
+
+  pinMemberMemoryFact(projectId: string, memberId: string, factId: string, pinned: boolean) {
+    return requestJson<{ fact: MemberMemoryFact }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts/${encodeURIComponent(factId)}/pin`,
+      { method: "POST", body: JSON.stringify({ pinned }) },
+    );
+  },
+
+  forgetMemberMemoryFact(projectId: string, memberId: string, factId: string, reason?: string) {
+    return requestJson<{ fact: MemberMemoryFact }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts/${encodeURIComponent(factId)}/forget`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    );
+  },
+
+  restoreMemberMemoryFact(projectId: string, memberId: string, factId: string) {
+    return requestJson<{ fact: MemberMemoryFact }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/facts/${encodeURIComponent(factId)}/restore`,
+      { method: "POST" },
+    );
+  },
+
+  listMemberMemoryTopics(projectId: string, memberId: string) {
+    return requestJson<{ topics: MemberMemoryTopic[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/topics`,
+    );
+  },
+
+  upsertMemberMemoryTopic(projectId: string, memberId: string, input: CreateMemoryTopicInput) {
+    return requestJson<{ topic: MemberMemoryTopic }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/topics`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateMemberMemoryTopic(
+    projectId: string,
+    memberId: string,
+    topicId: string,
+    input: UpdateMemoryTopicInput,
+  ) {
+    return requestJson<{ topic: MemberMemoryTopic }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/topics/${encodeURIComponent(topicId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+
+  listMemberMemoryJournal(projectId: string, memberId: string, monthKey?: string) {
+    const qs = monthKey ? `?monthKey=${encodeURIComponent(monthKey)}` : "";
+    return requestJson<{ entries: MemberMemoryJournalEntry[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/journal${qs}`,
+    );
+  },
+
+  listMemberMemoryAudit(projectId: string, memberId: string) {
+    return requestJson<{ entries: MemberMemoryAuditEntry[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/audit`,
+    );
+  },
+
+  compactMemberMemory(projectId: string, memberId: string) {
+    return requestJson<{
+      dedupedCount: number;
+      archivedStaleCount: number;
+      backfilledJournalCount: number;
+      proposalsCreated: MemoryCompactionProposal[];
+      mirrorWritten: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/compact`,
+      { method: "POST" },
+    );
+  },
+
+  listMemberMemoryProposals(projectId: string, memberId: string, status?: string) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return requestJson<{ proposals: MemoryCompactionProposal[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/proposals${qs}`,
+    );
+  },
+
+  decideMemberMemoryProposal(
+    projectId: string,
+    memberId: string,
+    proposalId: string,
+    decision: "approved" | "rejected",
+  ) {
+    return requestJson<{ proposal: MemoryCompactionProposal }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { method: "POST", body: JSON.stringify({ decision }) },
+    );
+  },
+
+  exportMemberMemory(projectId: string, memberId: string) {
+    return requestJson<MemberMemoryExportBundle>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/export`,
+    );
+  },
+
+  importMemberMemory(projectId: string, memberId: string, bundle: unknown) {
+    return requestJson<{
+      importedFacts: MemberMemoryFact[];
+      rejected: Array<{ text: string; code: string; message: string }>;
+      importedTopics: MemberMemoryTopic[];
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/import`,
+      { method: "POST", body: JSON.stringify(bundle) },
+    );
+  },
+
+  mirrorMemberMemoryToWorkspace(projectId: string, memberId: string) {
+    return requestJson<{ written: boolean; targetDir: string | null; files: string[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/memory/mirror`,
+      { method: "POST" },
+    );
+  },
+
+  listOrgThreads(projectId: string) {
+    return requestJson<{ threads: OrgThread[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
+    );
+  },
+
+  createOrgThread(projectId: string, input: CreateOrgThreadInput) {
+    return requestJson<{ thread: OrgThread }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  listOrgThreadMessages(projectId: string, threadId: string) {
+    return requestJson<{ thread: OrgThread; messages: OrgMessage[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages`,
+    );
+  },
+
+  postOrgThreadMessage(projectId: string, threadId: string, input: PostOrgMessageInput) {
+    return requestJson<{
+      message: OrgMessage;
+      deliveries: OrgDelivery[];
+      deduplicated: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  actOnOrgDelivery(
+    messageId: string,
+    action: "read" | "act" | "dismiss",
+    expectedVersion?: number,
+  ) {
+    return requestJson<{ delivery: OrgDelivery }>(
+      `/api/org/deliveries/${encodeURIComponent(messageId)}/${action}`,
+      { method: "POST", body: JSON.stringify({ expectedVersion }) },
+    );
+  },
+
+  markAllOrgDeliveriesRead(projectId?: string) {
+    return requestJson<{ ok: true; updatedCount: number }>("/api/org/deliveries/mark-all-read", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    });
+  },
+
+  getDirectorDailyDigest(projectId: string, windowHours?: number) {
+    const qs = windowHours ? `?windowHours=${encodeURIComponent(String(windowHours))}` : "";
+    return requestJson<{ digest: DirectorDailyDigest }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/director/digest${qs}`,
+    );
+  },
+
+  deliverDirectorDailyDigest(projectId: string, force = true) {
+    return requestJson<{
+      digest: DirectorDailyDigest;
+      delivered: boolean;
+      message: OrgMessage | null;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/org/director/digest/deliver`, {
+      method: "POST",
+      body: JSON.stringify({ force }),
     });
   },
 };
