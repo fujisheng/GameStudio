@@ -6,6 +6,8 @@ import {
 } from "@gamestudio/protocol";
 import { BridgeClient } from "./bridge-client.js";
 import { MCP_TOOL_DESCRIPTIONS, isMainModule } from "./mcp-server.js";
+import { runOrgCli } from "./org-cli.js";
+import type { OrgHttpClient } from "./org-client.js";
 import {
   formatZodIssues,
   zodToJsonSchema,
@@ -17,7 +19,9 @@ export interface StudioCliIo {
   stderr?: (chunk: string) => void;
   env?: Record<string, string | undefined>;
   client?: BridgeClient;
+  orgClient?: OrgHttpClient;
   bridgeUrl?: string;
+  configPath?: string;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -29,10 +33,14 @@ function getUsageText(): string {
     "用法:",
     "  studio-cli tools",
     "  studio-cli <toolName> [--json '<json>'] [--<arg> <value> ...]",
+    "  studio-cli org <subcommand> [options]   (同 gs org ...)",
     "",
     "环境变量:",
-    "  STUDIO_BRIDGE_URL  Loopback 桥地址（默认 http://127.0.0.1:3910）",
-    "  STUDIO_RUN_ID      当未传 --runId 时自动注入的默认 runId",
+    "  STUDIO_BRIDGE_URL     Loopback 桥地址（默认 http://127.0.0.1:3910）",
+    "  STUDIO_RUN_ID         当未传 --runId 时自动注入的默认 runId",
+    "  STUDIO_SERVER_URL     gs org 控制面地址（默认 http://127.0.0.1:3900）",
+    "  STUDIO_BRIDGE_TOKEN   gs org 认证令牌（支持 gsb_* 桥接令牌）",
+    "  STUDIO_PROJECT_ID     gs org 默认项目 ID",
     "",
   ].join("\n");
 }
@@ -197,6 +205,16 @@ export async function runStudioCli(
   if (command === "--help" || command === "-h" || command === "help") {
     writeOut(getUsageText());
     return 0;
+  }
+
+  if (command === "org") {
+    return runOrgCli(argv.slice(1), {
+      stdout: writeOut,
+      stderr: writeErr,
+      env,
+      orgClient: io.orgClient,
+      configPath: io.configPath,
+    });
   }
 
   if (command === "tools") {

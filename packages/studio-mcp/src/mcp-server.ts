@@ -7,6 +7,7 @@ import {
   type McpToolName,
 } from "@gamestudio/protocol";
 import { BridgeClient } from "./bridge-client.js";
+import { OrgHttpClient } from "./org-client.js";
 import { formatZodIssues, zodToJsonSchema } from "./schema-to-json.js";
 
 /** 13 个标准 studio-mcp 工具的语义与行为说明 */
@@ -43,7 +44,110 @@ export interface McpStdioServerOptions {
   defaultRunId?: string;
   serverName?: string;
   serverVersion?: string;
+  enableOrgTools?: boolean;
+  orgClient?: OrgHttpClient;
   onError?: (err: unknown) => void;
+}
+
+export const GSORG_MCP_TOOL_SPECS: ReadonlyArray<{
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}> = [
+  { name: "org_members", description: "列出项目成员或工作室跨项目共享成员目录。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, studioSharedOnly: { type: "boolean" } } } },
+  { name: "org_send", description: "通过认证桥接向项目成员/@发送结构化消息。", inputSchema: { type: "object", required: ["projectId", "bodyMd"], properties: { projectId: { type: "string" }, to: { type: "array", items: { type: "string" } }, msgType: { type: "string" }, subject: { type: "string" }, bodyMd: { type: "string" }, workItemId: { type: "string" } } } },
+  { name: "org_inbox", description: "拉取当前身份的待办、决策卡与 @ 未读投递。", inputSchema: { type: "object", properties: { includeRead: { type: "boolean" } } } },
+  { name: "org_item_list", description: "查询项目 Work Items 列表。", inputSchema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" }, status: { type: "string" }, q: { type: "string" } } } },
+  { name: "org_item_show", description: "读取单个 Work Item 详情。", inputSchema: { type: "object", required: ["projectId", "itemId"], properties: { projectId: { type: "string" }, itemId: { type: "string" } } } },
+  { name: "org_item_add", description: "创建新的 Work Item 承诺。", inputSchema: { type: "object", required: ["projectId", "title"], properties: { projectId: { type: "string" }, title: { type: "string" }, doneMeans: { type: "string" }, descriptionMd: { type: "string" }, priority: { type: "string" } } } },
+  { name: "org_item_set", description: "流转 Work Item 状态或更新核心字段。", inputSchema: { type: "object", required: ["projectId", "itemId", "expectedVersion"], properties: { projectId: { type: "string" }, itemId: { type: "string" }, expectedVersion: { type: "integer" }, status: { type: "string" }, reason: { type: "string" } } } },
+  { name: "org_persona_show", description: "只读查看成员人设档案。", inputSchema: { type: "object", required: ["projectId", "memberId"], properties: { projectId: { type: "string" }, memberId: { type: "string" } } } },
+  { name: "org_templates_list", description: "列出可用的成员模板。", inputSchema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { name: "org_automations_list", description: "列出项目成员自动化与等待规则。", inputSchema: { type: "object", required: ["projectId"], properties: { projectId: { type: "string" } } } },
+  { name: "org_channels_list", description: "列出外部渠道绑定（密钥已脱敏）。", inputSchema: { type: "object", properties: { projectId: { type: "string" } } } },
+  { name: "org_bridge_send", description: "通过 /api/org/bridge/send 发送跨端桥接消息。", inputSchema: { type: "object", required: ["projectId", "bodyMd"], properties: { projectId: { type: "string" }, to: { type: "array", items: { type: "string" } }, msgType: { type: "string" }, subject: { type: "string" }, bodyMd: { type: "string" }, idempotencyKey: { type: "string" } } } },
+  { name: "org_bridge_poll", description: "轮询未读桥接投递消息。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, since: { type: "integer" }, limit: { type: "integer" } } } },
+];
+
+const GSORG_TOOL_NAME_SET = new Set(GSORG_MCP_TOOL_SPECS.map((t) => t.name));
+
+async function invokeGsorgMcpTool(
+  orgClient: OrgHttpClient,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const pid = typeof args.projectId === "string" ? args.projectId : undefined;
+  switch (name) {
+    case "org_members":
+      return args.studioSharedOnly || !pid
+        ? orgClient.request("GET", "/api/org/studio-members", {
+            query: { sharedOnly: Boolean(args.studioSharedOnly) },
+          })
+        : orgClient.request("GET", `/api/projects/${pid}/org/members`);
+    case "org_send":
+    case "org_bridge_send":
+      return orgClient.request("POST", "/api/org/bridge/send", { body: args });
+    case "org_inbox":
+      return orgClient.request("GET", "/api/org/inbox", {
+        query: { includeRead: Boolean(args.includeRead) },
+      });
+    case "org_item_list":
+      return orgClient.request("GET", `/api/projects/${orgClient.resolveProjectId(pid)}/work-items`, {
+        query: {
+          status: typeof args.status === "string" ? args.status : undefined,
+          q: typeof args.q === "string" ? args.q : undefined,
+        },
+      });
+    case "org_item_show":
+      return orgClient.request(
+        "GET",
+        `/api/projects/${orgClient.resolveProjectId(pid)}/work-items/${String(args.itemId)}`,
+      );
+    case "org_item_add":
+      return orgClient.request("POST", `/api/projects/${orgClient.resolveProjectId(pid)}/work-items`, {
+        body: args,
+      });
+    case "org_item_set": {
+      const resolvedPid = orgClient.resolveProjectId(pid);
+      const itemId = String(args.itemId);
+      if (typeof args.status === "string") {
+        return orgClient.request("POST", `/api/projects/${resolvedPid}/work-items/${itemId}/transition`, {
+          body: {
+            toStatus: args.status,
+            expectedVersion: args.expectedVersion,
+            reason: args.reason,
+          },
+        });
+      }
+      return orgClient.request("PATCH", `/api/projects/${resolvedPid}/work-items/${itemId}`, {
+        body: args,
+      });
+    }
+    case "org_persona_show":
+      return orgClient.request(
+        "GET",
+        `/api/projects/${orgClient.resolveProjectId(pid)}/members/${String(args.memberId)}/profile`,
+      );
+    case "org_templates_list":
+      return orgClient.request("GET", "/api/member-templates", { query: { projectId: pid } });
+    case "org_automations_list":
+      return orgClient.request(
+        "GET",
+        `/api/projects/${orgClient.resolveProjectId(pid)}/org/automations`,
+      );
+    case "org_channels_list":
+      return orgClient.request("GET", "/api/org/channels", { query: { projectId: pid } });
+    case "org_bridge_poll":
+      return orgClient.request("GET", "/api/org/bridge/poll", {
+        query: {
+          projectId: pid,
+          since: typeof args.since === "number" ? args.since : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        },
+      });
+    default:
+      throw new Error(`Unsupported gsorg MCP tool: ${name}`);
+  }
 }
 
 export interface McpStdioServerHandle {
@@ -324,6 +428,8 @@ export function startMcpStdioServer(
           defaultRunId: options.defaultRunId,
           serverName,
           serverVersion,
+          orgClient: options.orgClient ?? (options.enableOrgTools ? new OrgHttpClient() : undefined),
+          enableOrgTools: Boolean(options.enableOrgTools || options.orgClient),
         },
       );
       writeResponse(
@@ -423,6 +529,8 @@ async function dispatchJsonRpcMethod(
     defaultRunId?: string;
     serverName: string;
     serverVersion: string;
+    enableOrgTools?: boolean;
+    orgClient?: OrgHttpClient;
   },
 ): Promise<unknown> {
   switch (method) {
@@ -447,17 +555,36 @@ async function dispatchJsonRpcMethod(
       return {};
 
     case "tools/list": {
-      const tools = McpToolNameSchema.options.map((toolName) => ({
-        name: toolName,
-        description: MCP_TOOL_DESCRIPTIONS[toolName],
-        inputSchema: zodToJsonSchema(McpToolInputSchemas[toolName]),
-      }));
+      const tools = [
+        ...McpToolNameSchema.options.map((toolName) => ({
+          name: toolName,
+          description: MCP_TOOL_DESCRIPTIONS[toolName],
+          inputSchema: zodToJsonSchema(McpToolInputSchemas[toolName]),
+        })),
+        ...(context.enableOrgTools ? GSORG_MCP_TOOL_SPECS : []),
+      ];
       return { tools };
     }
 
     case "tools/call": {
       if (!isPlainRecord(params) || typeof params.name !== "string") {
         throw new JsonRpcError(-32602, "Invalid params: missing tool name");
+      }
+
+      if (context.enableOrgTools && context.orgClient && GSORG_TOOL_NAME_SET.has(params.name)) {
+        const rawArgs = isPlainRecord(params.arguments) ? params.arguments : {};
+        try {
+          const result = await invokeGsorgMcpTool(context.orgClient, params.name, rawArgs);
+          return {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+            isError: false,
+          };
+        } catch (err) {
+          return {
+            content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+            isError: true,
+          };
+        }
       }
 
       const parsedTool = McpToolNameSchema.safeParse(params.name);
@@ -532,7 +659,10 @@ async function dispatchJsonRpcMethod(
 
 if (isMainModule(import.meta.url)) {
   const client = new BridgeClient();
+  const enableOrgTools =
+    process.argv.includes("--org") || process.env.STUDIO_MCP_ENABLE_ORG === "1";
   startMcpStdioServer(process.stdin, process.stdout, client, {
+    enableOrgTools,
     onError: (err) => {
       process.stderr.write(
         `[studio-mcp] ${err instanceof Error ? err.message : String(err)}\n`,
