@@ -1134,9 +1134,17 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     expect(
       resolveWindowsSystemBinary("taskkill.exe", {
-        SystemRoot: "C:\\Windows",
+        SystemRoot: "Z:\\__gamestudio_nonexistent_windows_root__",
       }),
     ).toBe("taskkill.exe");
+    const resolvedWinTaskkill = resolveWindowsSystemBinary("taskkill.exe", {
+      SystemRoot: "C:\\Windows",
+    });
+    if (process.platform === "win32") {
+      expect(resolvedWinTaskkill).toBe("C:\\Windows\\System32\\taskkill.exe");
+    } else {
+      expect(resolvedWinTaskkill).toBe("taskkill.exe");
+    }
 
     // Strong GameStudio Windows & cross-platform signatures
     expect(
@@ -1469,6 +1477,15 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       try {
         process.kill(otherPid, "SIGKILL");
       } catch {}
+      const exitDeadline = Date.now() + 2000;
+      while (Date.now() < exitDeadline) {
+        try {
+          process.kill(otherPid, 0);
+          await new Promise((r) => setTimeout(r, 50));
+        } catch {
+          break;
+        }
+      }
     }
   }, 15_000);
 
@@ -1593,7 +1610,22 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(fs.existsSync(path.join(dataDir, "gamestudio-server.pid"))).toBe(false);
       expect(fs.existsSync(path.join(dataDir, "server.lock"))).toBe(false);
     } finally {
+      const spawnedPid = mgr.getDaemonPid();
       await mgr.stopDaemonServerGracefully();
+      if (spawnedPid && spawnedPid !== 42424) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {}
+        const exitDeadline = Date.now() + 3000;
+        while (Date.now() < exitDeadline) {
+          try {
+            process.kill(spawnedPid, 0);
+            await new Promise((r) => setTimeout(r, 50));
+          } catch {
+            break;
+          }
+        }
+      }
     }
   }, 15_000);
 
@@ -1641,6 +1673,16 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       },
     });
 
-    await expect(mgr.spawnLocalServerOnPort(49999, 600)).rejects.toThrow(/0\.4\.12|不兼容|跨域/);
+    try {
+      await expect(mgr.spawnLocalServerOnPort(49999, 600)).rejects.toThrow(/0\.4\.12|不兼容|跨域/);
+    } finally {
+      const spawnedPid = mgr.getDaemonPid();
+      await mgr.stopDaemonServerGracefully();
+      if (spawnedPid) {
+        try {
+          process.kill(spawnedPid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 });
