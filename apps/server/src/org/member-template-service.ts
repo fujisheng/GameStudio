@@ -163,12 +163,15 @@ interface ProjectOrgMemberRow {
   overrides_json: string | null;
   enabled: number;
   joined_at: number | null;
+  budget_override_json?: string | null;
+  read_scope_override_json?: string | null;
   m_kind: string;
   m_slug: string | null;
   m_display_name: string;
   m_user_id: string | null;
   m_avatar_json: string | null;
   m_is_active: number;
+  m_studio_shared?: number | null;
   m_source_template_id: string | null;
   m_source_template_version: number | null;
   t_latest_version: number | null;
@@ -1261,6 +1264,7 @@ export class MemberTemplateService {
                 m.kind AS m_kind, m.slug AS m_slug, m.display_name AS m_display_name,
                 m.user_id AS m_user_id, m.avatar_json AS m_avatar_json,
                 m.is_active AS m_is_active,
+                m.studio_shared AS m_studio_shared,
                 m.source_template_id AS m_source_template_id,
                 m.source_template_version AS m_source_template_version,
                 mt.template_version AS t_latest_version
@@ -1335,6 +1339,9 @@ export class MemberTemplateService {
         hasTemplateUpdate,
         activeWorkItemsCount: workCounts.get(row.member_id) ?? 0,
         activeTicketsCount: ticketCounts.get(row.member_id) ?? 0,
+        studioShared: row.m_studio_shared === 1,
+        budgetOverride: parseJson<Record<string, unknown>>(row.budget_override_json ?? "{}", {}),
+        readScopeOverride: parseJson<Record<string, unknown>>(row.read_scope_override_json ?? "{}", {}),
       });
     });
   }

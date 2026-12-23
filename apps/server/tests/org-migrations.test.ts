@@ -44,6 +44,14 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     expect(memberCols).toContain("avatar_json");
     expect(memberCols).toContain("source_template_id");
     expect(memberCols).toContain("source_template_version");
+    expect(memberCols).toContain("studio_shared");
+    expect(memberCols).toContain("studio_member_note");
+
+    const pmCols = (
+      db.pragma("table_info(project_members)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(pmCols).toContain("budget_override_json");
+    expect(pmCols).toContain("read_scope_override_json");
 
     // 'bot' kind must be accepted on members
     db.prepare(
@@ -104,6 +112,11 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
       "bot_turns",
       "org_member_proposals",
       "org_guardrail_events",
+      "org_member_automations",
+      "org_automation_runs",
+      "org_external_channel_bindings",
+      "org_external_channel_deliveries",
+      "org_bridge_tokens",
     ]) {
       expect(tables).toContain(name);
     }
@@ -242,6 +255,12 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     // Running migrations again stays idempotent
     runMigrations(db, { migrationDirs: [srcMigDir] });
     expect(db.pragma("foreign_key_check")).toEqual([]);
+    const phase3Tables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'org_%'").all() as Array<{ name: string }>
+    ).map((t) => t.name);
+    expect(phase3Tables).toContain("org_member_automations");
+    expect(phase3Tables).toContain("org_external_channel_bindings");
+    expect(phase3Tables).toContain("org_bridge_tokens");
   });
 
   it("does NOT backfill a director bot onto starter-blank projects during upgrade", () => {

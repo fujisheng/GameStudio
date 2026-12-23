@@ -322,8 +322,22 @@ export class OrgGuardrailService {
       }
     }
 
-    // 5. Hourly & daily per-bot turn rate limits
-    const budget = (profile?.budget ?? {}) as Record<string, unknown>;
+    // 5. Hourly & daily per-bot turn rate limits (per-project budget_override_json wins over persona budget)
+    const pmBudgetRow = this.db
+      .prepare(
+        `SELECT budget_override_json FROM project_members
+         WHERE project_id = ? AND member_id = ?
+         LIMIT 1`,
+      )
+      .get(input.projectId, input.memberId) as { budget_override_json?: string | null } | undefined;
+    const projBudgetOverride = parseJson<Record<string, unknown>>(
+      pmBudgetRow?.budget_override_json ?? "{}",
+      {},
+    );
+    const budget = {
+      ...((profile?.budget ?? {}) as Record<string, unknown>),
+      ...projBudgetOverride,
+    };
     const hourlyLimit =
       typeof budget.hourlyTurns === "number" && budget.hourlyTurns > 0
         ? budget.hourlyTurns

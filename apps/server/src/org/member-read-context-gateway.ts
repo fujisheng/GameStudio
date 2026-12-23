@@ -115,23 +115,34 @@ export class MemberReadContextGateway {
     memberId: string,
   ): { tier: ReadScopeTier; allowedDocGlobs: string[] } {
     const profile = this.memberProfileService.getBotProfile(memberId);
-    const desiredTier: ReadScopeTier = profile?.readScope?.tier ?? "R0";
-    const allowedDocGlobs =
-      profile?.readScope?.allowedDocGlobs && profile.readScope.allowedDocGlobs.length > 0
-        ? profile.readScope.allowedDocGlobs
-        : [...DEFAULT_R1_DOC_GLOBS];
-
-    // Clamp against archetype ceiling
+    // Clamp against archetype ceiling & apply per-project read_scope_override_json
     const row = this.db
       .prepare(
-        `SELECT a.max_read_scope
+        `SELECT a.max_read_scope, pm.read_scope_override_json
          FROM project_members pm
          LEFT JOIN member_templates mt ON mt.id = pm.source_template_id
          LEFT JOIN archetypes a ON a.id = mt.archetype_id
          WHERE pm.project_id = ? AND pm.member_id = ?
          LIMIT 1`,
       )
-      .get(projectId, memberId) as { max_read_scope?: ReadScopeTier | null } | undefined;
+      .get(projectId, memberId) as
+      | { max_read_scope?: ReadScopeTier | null; read_scope_override_json?: string | null }
+      | undefined;
+
+    const projOverride = parseJson<{ tier?: ReadScopeTier; allowedDocGlobs?: string[] }>(
+      row?.read_scope_override_json ?? "{}",
+      {},
+    );
+    const desiredTier: ReadScopeTier =
+      projOverride.tier === "R0" || projOverride.tier === "R1" || projOverride.tier === "R2"
+        ? projOverride.tier
+        : profile?.readScope?.tier ?? "R0";
+    const allowedDocGlobs =
+      Array.isArray(projOverride.allowedDocGlobs) && projOverride.allowedDocGlobs.length > 0
+        ? projOverride.allowedDocGlobs
+        : profile?.readScope?.allowedDocGlobs && profile.readScope.allowedDocGlobs.length > 0
+          ? profile.readScope.allowedDocGlobs
+          : [...DEFAULT_R1_DOC_GLOBS];
 
     let maxTier: ReadScopeTier = row?.max_read_scope ?? "R2";
     const limits = this.orgGraphService.getEffectiveProjectLimits(projectId);

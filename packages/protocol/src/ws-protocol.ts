@@ -495,5 +495,18 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     status: z.string().min(1),
     ts: z.number().int(),
   }),
+  z.object({
+    type: z.literal("org.automation.updated"),
+    projectId: z.string().min(1),
+    automationId: z.string().min(1),
+    status: z.string().min(1),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("org.channel.updated"),
+    projectId: z.string().min(1),
+    bindingId: z.string().min(1),
+    ts: z.number().int(),
+  }),
 ]);
 export type ServerToWebEvent = z.infer<typeof ServerToWebEventSchema>;

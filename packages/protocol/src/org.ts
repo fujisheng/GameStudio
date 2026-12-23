@@ -13,6 +13,7 @@ export const OrgFeatureFlagsSchema = z.object({
   org_gantt_view_v1: z.boolean().default(true),
   org_memory_freshness_v1: z.boolean().default(true),
   org_multi_bot_v1: z.boolean().default(true),
+  org_cross_project_v1: z.boolean().default(true),
 });
 export type OrgFeatureFlags = z.infer<typeof OrgFeatureFlagsSchema>;
 
@@ -22,6 +23,7 @@ export const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   org_gantt_view_v1: true,
   org_memory_freshness_v1: true,
   org_multi_bot_v1: true,
+  org_cross_project_v1: true,
 };
 
 /** Studio-wide org configuration & safe defaults (OD-2, OD-10, D13). */
@@ -334,6 +336,9 @@ export const ProjectOrgMemberSchema = z.object({
   hasTemplateUpdate: z.boolean().optional(),
   activeWorkItemsCount: z.number().int().nonnegative().optional(),
   activeTicketsCount: z.number().int().nonnegative().optional(),
+  studioShared: z.boolean().optional().default(false),
+  budgetOverride: z.record(z.unknown()).optional().default({}),
+  readScopeOverride: z.record(z.unknown()).optional().default({}),
 });
 export type ProjectOrgMember = z.infer<typeof ProjectOrgMemberSchema>;
 

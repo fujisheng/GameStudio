@@ -102,6 +102,7 @@ const UpdateStudioSettingsSchema = z.object({
           org_gantt_view_v1: z.boolean().optional(),
           org_memory_freshness_v1: z.boolean().optional(),
           org_multi_bot_v1: z.boolean().optional(),
+          org_cross_project_v1: z.boolean().optional(),
         })
         .optional(),
       defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).optional(),
