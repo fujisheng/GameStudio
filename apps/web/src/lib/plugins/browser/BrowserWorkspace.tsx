@@ -2231,6 +2231,7 @@ function BrowserWorkspaceDesktop({
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={() => {
+          setErrorMsg(null);
           void refreshStatus();
           if (isElectronLocal && !isAgentSpace) {
             void getElectronVaultOriginMatches(activeTab?.id)

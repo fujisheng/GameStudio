@@ -1823,18 +1823,77 @@ export interface ElectronDetectedChromiumBrowser {
   profiles: ElectronDetectedChromiumProfile[];
 }
 
-export interface ElectronImportExecuteArgs {
+export type ElectronImportPhase =
+  | "detecting"
+  | "preparing"
+  | "keychain"
+  | "reading"
+  | "bookmarks"
+  | "history"
+  | "cookies"
+  | "passwords"
+  | "reloading"
+  | "done"
+  | "cancelled"
+  | "error";
+
+export interface ElectronImportProgressPayload {
+  jobId: string;
+  phase: ElectronImportPhase;
+  browserId?: ElectronImportBrowserId;
+  browserName?: string;
+  profileDirName?: string;
+  targetIndex: number;
+  targetCount: number;
+  processed: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
+export interface ElectronImportTargetProfile {
   browserId: ElectronImportBrowserId;
   profileDirName: string;
+}
+
+export interface ElectronImportProfileResult {
+  ok: boolean;
+  browserId: ElectronImportBrowserId;
+  browserName: string;
+  profileDirName: string;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+  cookiesImported: number;
+  cookiesSkipped: number;
+  cookiesExpiredSkipped?: number;
+  cookiesPartitionedSkipped?: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  v20BlockedCount: number;
+  warnings: string[];
+  error?: string | null;
+}
+
+export interface ElectronImportExecuteArgs {
+  jobId?: string;
+  browserId?: ElectronImportBrowserId;
+  profileDirName?: string;
+  targets?: ElectronImportTargetProfile[];
   includeBookmarks?: boolean;
   includeHistory?: boolean;
   includeCookies?: boolean;
   includePasswords?: boolean;
   domainFilter?: string[];
+  reloadActiveTabAfterCookieImport?: boolean;
 }
 
 export interface ElectronImportExecuteResult {
   ok: boolean;
+  jobId?: string;
+  cancelled?: boolean;
   browserId: ElectronImportBrowserId;
   profileDirName: string;
   bookmarksImported: number;
@@ -1843,10 +1902,14 @@ export interface ElectronImportExecuteResult {
   historySkipped: number;
   cookiesImported: number;
   cookiesSkipped: number;
+  cookiesExpiredSkipped?: number;
+  cookiesPartitionedSkipped?: number;
   passwordsImported: number;
   passwordsUpdated: number;
   passwordsSkipped: number;
   v20BlockedCount: number;
+  reloadedTabs?: number;
+  profileResults?: ElectronImportProfileResult[];
   warnings: string[];
   needsFallback: boolean;
 }
@@ -2107,14 +2170,24 @@ export async function queryElectronOmniboxSuggestions(
   return Array.isArray(res?.suggestions) ? res.suggestions : [];
 }
 
-export async function detectElectronChromiumBrowsers(): Promise<
-  ElectronDetectedChromiumBrowser[]
-> {
+export async function detectElectronChromiumBrowsers(
+  jobId?: string,
+): Promise<ElectronDetectedChromiumBrowser[]> {
   if (!isElectronRuntime()) return [];
   const res = await invokeDesktopCommand<{ browsers?: ElectronDetectedChromiumBrowser[] }>(
     "browser_import_detect",
+    jobId ? { jobId } : undefined,
   );
   return Array.isArray(res?.browsers) ? res.browsers : [];
+}
+
+export async function cancelElectronBrowserImport(jobId?: string): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ cancelled?: boolean }>(
+    "browser_import_cancel",
+    jobId ? { jobId } : {},
+  );
+  return Boolean(res?.cancelled);
 }
 
 export async function executeElectronBrowserImport(
