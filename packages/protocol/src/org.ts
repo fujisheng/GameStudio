@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { MemberKindSchema, type MemberKind, type UserPermission, type UserRole } from "./enums.js";
+import {
+  DEFAULT_ORG_GUARDRAIL_CONFIG,
+  OrgGuardrailConfigSchema,
+  normalizeOrgGuardrailConfig,
+} from "./org-phase2.js";
 
 /** Multi-member org feature flags (persisted in studio_settings.org_settings_json). */
 export const OrgFeatureFlagsSchema = z.object({
@@ -7,6 +12,7 @@ export const OrgFeatureFlagsSchema = z.object({
   org_work_items_board_v1: z.boolean().default(true),
   org_gantt_view_v1: z.boolean().default(true),
   org_memory_freshness_v1: z.boolean().default(true),
+  org_multi_bot_v1: z.boolean().default(true),
 });
 export type OrgFeatureFlags = z.infer<typeof OrgFeatureFlagsSchema>;
 
@@ -15,6 +21,7 @@ export const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   org_work_items_board_v1: true,
   org_gantt_view_v1: true,
   org_memory_freshness_v1: true,
+  org_multi_bot_v1: true,
 };
 
 /** Studio-wide org configuration & safe defaults (OD-2, OD-10, D13). */
@@ -29,6 +36,7 @@ export const OrgSettingsSchema = z.object({
   memorySweepIntervalHours: z.number().int().min(1).max(168).default(24),
   memoryCompactionIntervalDays: z.number().int().min(1).max(90).default(14),
   exportMemoryMirrorToWorkspace: z.boolean().default(false),
+  guardrails: OrgGuardrailConfigSchema.default(DEFAULT_ORG_GUARDRAIL_CONFIG),
 });
 export type OrgSettings = z.infer<typeof OrgSettingsSchema>;
 
@@ -36,23 +44,33 @@ export const DEFAULT_ORG_SETTINGS: OrgSettings = OrgSettingsSchema.parse({});
 
 export function normalizeOrgSettings(raw: unknown): OrgSettings {
   if (!raw || typeof raw !== "object") {
-    return { ...DEFAULT_ORG_SETTINGS, featureFlags: { ...DEFAULT_ORG_FEATURE_FLAGS } };
+    return {
+      ...DEFAULT_ORG_SETTINGS,
+      featureFlags: { ...DEFAULT_ORG_FEATURE_FLAGS },
+      guardrails: { ...DEFAULT_ORG_GUARDRAIL_CONFIG },
+    };
   }
   const obj = raw as Record<string, unknown>;
   const rawFlags =
     obj.featureFlags && typeof obj.featureFlags === "object"
       ? (obj.featureFlags as Record<string, unknown>)
       : {};
+  const mergedGuardrails = normalizeOrgGuardrailConfig(obj.guardrails);
   const parsed = OrgSettingsSchema.safeParse({
     ...obj,
     featureFlags: {
       ...DEFAULT_ORG_FEATURE_FLAGS,
       ...rawFlags,
     },
+    guardrails: mergedGuardrails,
   });
   return parsed.success
     ? parsed.data
-    : { ...DEFAULT_ORG_SETTINGS, featureFlags: { ...DEFAULT_ORG_FEATURE_FLAGS } };
+    : {
+        ...DEFAULT_ORG_SETTINGS,
+        featureFlags: { ...DEFAULT_ORG_FEATURE_FLAGS },
+        guardrails: { ...DEFAULT_ORG_GUARDRAIL_CONFIG },
+      };
 }
 
 /** Fine-grained project-level org permissions (16 keys covering templates, claim, schedule, memory & org). */
@@ -325,6 +343,10 @@ export interface ProjectOrgSettings {
   orgMode: OrgProjectMode;
   autoCreateItemForL1Tickets: boolean;
   appliedOrgTemplateSlug?: string | null;
+  maxOrgDepth?: number | null;
+  maxBots?: number | null;
+  dailyBudgetUsd?: number | null;
+  allowR2CodeSummary?: boolean;
 }
 
 export function isBotMemberKind(kind: MemberKind | string | null | undefined): boolean {

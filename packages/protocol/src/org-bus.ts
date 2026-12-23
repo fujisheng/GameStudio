@@ -390,6 +390,9 @@ export const FORBIDDEN_BOT_EXECUTION_TOOLS: ReadonlySet<string> = new Set([
   "gen_audio",
   "create_member",
   "edit_charter",
+  "org_memory_note",
+  "org_memory_topic_write",
+  "org_memory_forget",
 ]);
 
 export function assertBotToolSurfaceReadOnlyAndCoordination(toolNames: readonly string[]): {

@@ -22,6 +22,7 @@ import {
   computeMemoryNormalizedKey,
   detectMemorySecret,
   detectPromptInjection,
+  detectWorkContentOverlap,
   detectWorkStateText,
   formatMemberMemoryPromptSection,
   hasProjectEntityReference,
@@ -399,6 +400,39 @@ export class MemoryFreshnessService {
       throw new ServiceError("记忆内容不能为空", 400, "MEMORY_EMPTY_TEXT");
     }
 
+    if (params.actor.actorKind === "bot") {
+      this.recordAudit({
+        memberId: params.memberId,
+        projectId: params.projectId,
+        action: "reject_guard",
+        actor: params.actor,
+        detail: { guard: "bot_memory_write_forbidden" },
+        nowMs: params.nowMs,
+      });
+      throw new ServiceError(
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
+        403,
+        "BOT_MEMORY_WRITE_FORBIDDEN",
+      );
+    }
+
+    const overlapHit = detectWorkContentOverlap(normalizedText, params.kind);
+    if (overlapHit) {
+      this.recordAudit({
+        memberId: params.memberId,
+        projectId: params.projectId,
+        action: "reject_guard",
+        actor: params.actor,
+        detail: { guard: "work_content_overlap", rule: overlapHit, kind: params.kind },
+        nowMs: params.nowMs,
+      });
+      throw new ServiceError(
+        `人设偏好记忆禁止写入工作内容或非偏好类型 (${overlapHit})；Wiki、任务报告、Work Items、产物与代码请通过只读工具按需实时读取。`,
+        400,
+        "MEMORY_WORK_CONTENT_OVERLAP",
+      );
+    }
+
     // Guard 1: Secrets & credentials rejection
     const secretHit = detectMemorySecret(params.rawText);
     if (secretHit) {
@@ -476,16 +510,7 @@ export class MemoryFreshnessService {
     let effectivePinned = params.pinnedRequested;
     let effectiveKind = params.kind;
 
-    if (params.actor.actorKind === "bot") {
-      // Bots cannot impersonate owner_direct, pin entries, or write preferences directly
-      if (effectiveSourceKind === "owner_direct" || effectiveSourceKind === "manual_ui") {
-        effectiveSourceKind = "bot_observation";
-      }
-      effectivePinned = false;
-      if (effectiveKind === "preference" && effectiveSourceKind === "bot_observation") {
-        effectiveKind = "fact";
-      }
-    } else if (
+    if (
       params.actor.actorKind === "human" &&
       !params.actor.isOwner &&
       effectiveSourceKind === "owner_direct"
@@ -953,11 +978,43 @@ export class MemoryFreshnessService {
   ): MemberMemoryFact {
     const data = parseWithSchema(UpdateMemoryFactInputSchema, input, "INVALID_MEMORY_UPDATE");
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    if (actor.actorKind === "bot") {
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "reject_guard",
+        factId,
+        actor,
+        detail: { guard: "bot_memory_write_forbidden" },
+        nowMs,
+      });
+      throw new ServiceError(
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
+        403,
+        "BOT_MEMORY_WRITE_FORBIDDEN",
+      );
+    }
     if (existing.version !== data.expectedVersion) {
       throw new ServiceError("记忆版本冲突，请刷新后重试", 409, "MEMORY_VERSION_CONFLICT");
     }
     const policy = this.getPolicy(existing.member_id);
     const nextKind = data.kind ?? (existing.kind as MemberMemoryFact["kind"]);
+    if (data.kind !== undefined && data.kind !== "preference") {
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "reject_guard",
+        factId,
+        actor,
+        detail: { guard: "work_content_overlap", rule: "non_persona_kind", kind: data.kind },
+        nowMs,
+      });
+      throw new ServiceError(
+        "人设偏好记忆仅支持 preference（个人交互偏好）类型",
+        400,
+        "MEMORY_WORK_CONTENT_OVERLAP",
+      );
+    }
     const nextPinned = data.pinned !== undefined ? data.pinned : existing.pinned === 1;
     let nextText = existing.text;
     let nextHash = existing.normalized_hash;
@@ -1033,6 +1090,22 @@ export class MemoryFreshnessService {
 
   verifyFact(factId: string, actor: MemoryActor, nowMs = Date.now()): MemberMemoryFact {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    if (actor.actorKind === "bot") {
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "reject_guard",
+        factId,
+        actor,
+        detail: { guard: "bot_memory_write_forbidden" },
+        nowMs,
+      });
+      throw new ServiceError(
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
+        403,
+        "BOT_MEMORY_WRITE_FORBIDDEN",
+      );
+    }
     if (existing.freshness_state === "forgotten") {
       throw new ServiceError("已遗忘条目不可直接复核，请先恢复", 409, "MEMORY_FORGOTTEN");
     }
@@ -1090,11 +1163,20 @@ export class MemoryFreshnessService {
     nowMs = Date.now(),
   ): MemberMemoryFact {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
-    if (actor.actorKind === "bot" && existing.source_kind !== "bot_observation") {
+    if (actor.actorKind === "bot") {
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "reject_guard",
+        factId,
+        actor,
+        detail: { guard: "bot_memory_write_forbidden" },
+        nowMs,
+      });
       throw new ServiceError(
-        "机器人不能遗忘人类或权威来源编写的记忆条目",
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
         403,
-        "MEMORY_BOT_FORGET_FORBIDDEN",
+        "BOT_MEMORY_WRITE_FORBIDDEN",
       );
     }
     this.db
@@ -1230,12 +1312,44 @@ export class MemoryFreshnessService {
     actor: MemoryActor,
     nowMs = Date.now(),
   ): MemberMemoryTopic {
+    if (actor.actorKind === "bot") {
+      this.recordAudit({
+        memberId,
+        projectId,
+        action: "reject_guard",
+        actor,
+        detail: { guard: "bot_memory_write_forbidden", target: "topic" },
+        nowMs,
+      });
+      throw new ServiceError(
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
+        403,
+        "BOT_MEMORY_WRITE_FORBIDDEN",
+      );
+    }
     const data = parseWithSchema(CreateMemoryTopicInputSchema, input, "INVALID_TOPIC_INPUT");
     const policy = this.getPolicy(memberId);
     if (data.isFromPrivateDm && policy.privateDmIngestion === "never") {
       throw new ServiceError("私信内容禁止写入主题记忆", 403, "MEMORY_PRIVATE_DM_FORBIDDEN");
     }
-    const secretHit = detectMemorySecret(`${data.title}\n${data.summary}\n${data.bodyMd}`);
+    const topicCombined = `${data.title}\n${data.summary}\n${data.bodyMd}`;
+    const overlapHit = detectWorkContentOverlap(topicCombined, "preference");
+    if (overlapHit) {
+      this.recordAudit({
+        memberId,
+        projectId,
+        action: "reject_guard",
+        actor,
+        detail: { guard: "work_content_overlap", rule: overlapHit, target: "topic" },
+        nowMs,
+      });
+      throw new ServiceError(
+        `人设偏好档案禁止写入工作内容 (${overlapHit})；Wiki、任务报告、Work Items、产物与代码请按需实时读取。`,
+        400,
+        "MEMORY_WORK_CONTENT_OVERLAP",
+      );
+    }
+    const secretHit = detectMemorySecret(topicCombined);
     if (secretHit) {
       throw new ServiceError(`主题记忆检测到密钥 (${secretHit})`, 400, "MEMORY_SECRET_DETECTED");
     }
@@ -1306,7 +1420,15 @@ export class MemoryFreshnessService {
     topicId: string,
     input: unknown,
     nowMs = Date.now(),
+    actor?: MemoryActor,
   ): MemberMemoryTopic {
+    if (actor?.actorKind === "bot") {
+      throw new ServiceError(
+        "机器人禁止自行写入或修改人设偏好记忆，仅具备权限的人类可维护",
+        403,
+        "BOT_MEMORY_WRITE_FORBIDDEN",
+      );
+    }
     const data = parseWithSchema(UpdateMemoryTopicInputSchema, input, "INVALID_TOPIC_UPDATE");
     const row = assertFound(
       this.db.prepare("SELECT * FROM member_memory_topics WHERE id = ? LIMIT 1").get(topicId) as TopicRow | undefined,
@@ -1317,6 +1439,14 @@ export class MemoryFreshnessService {
       throw new ServiceError("主题记忆版本冲突", 409, "TOPIC_VERSION_CONFLICT");
     }
     const mergedText = `${data.title ?? row.title}\n${data.summary ?? row.summary}\n${data.bodyMd ?? row.body_md}`;
+    const overlapHit = detectWorkContentOverlap(mergedText, "preference");
+    if (overlapHit) {
+      throw new ServiceError(
+        `人设偏好档案禁止写入工作内容 (${overlapHit})；Wiki、任务报告、Work Items、产物与代码请按需实时读取。`,
+        400,
+        "MEMORY_WORK_CONTENT_OVERLAP",
+      );
+    }
     const secretHit = detectMemorySecret(mergedText);
     if (secretHit) {
       throw new ServiceError(`主题记忆检测到密钥 (${secretHit})`, 400, "MEMORY_SECRET_DETECTED");
@@ -1395,76 +1525,9 @@ export class MemoryFreshnessService {
     return rows.map(mapJournalRow);
   }
 
-  /** Automatically records journal lines and updates linked fact freshness when a Work Item closes. */
-  onWorkItemClosed(item: WorkItem, nowMs = Date.now()): void {
-    if (item.status !== "done" && item.status !== "canceled") return;
-
-    const targetMembers = new Set<string>();
-    if (item.ownerMemberId) targetMembers.add(item.ownerMemberId);
-    if (item.assigneeMemberId) targetMembers.add(item.assigneeMemberId);
-    const director = this.memberProfileService.getProjectDirectorMember(item.projectId);
-    if (director) targetMembers.add(director.memberId);
-
-    const entryKind: MemoryJournalEntryKind = item.status === "done" ? "item_done" : "item_canceled";
-    const lineText = `${formatDateYmd(nowMs)} | item #${item.number} | ${item.status} | ${item.title}`;
-    const sourceRef = `item:${item.id}`;
-    const numRef = `item:${item.number}`;
-    const hashRef = `item:#${item.number}`;
-
-    for (const memberId of targetMembers) {
-      this.appendJournalEntry({
-        memberId,
-        projectId: item.projectId,
-        entryKind,
-        sourceRef,
-        lineText,
-        nowMs,
-      });
-
-      const candidateFacts = this.db
-        .prepare(
-          `SELECT id, source_ref, text, pinned, ttl_days, freshness_state FROM member_memory_facts
-           WHERE member_id = ? AND project_id = ?
-             AND freshness_state IN ('fresh', 'aging', 'stale', 'needs_review')`,
-        )
-        .all(memberId, item.projectId) as Array<{
-        id: string;
-        source_ref: string | null;
-        text: string;
-        pinned: number;
-        ttl_days: number;
-        freshness_state: string;
-      }>;
-
-      for (const f of candidateFacts) {
-        const refMatch =
-          f.source_ref === sourceRef ||
-          f.source_ref === numRef ||
-          f.source_ref === hashRef ||
-          f.text.includes(numRef) ||
-          f.text.includes(hashRef);
-        if (!refMatch) continue;
-
-        if (item.status === "canceled") {
-          this.flagFactNeedsReview(
-            f.id,
-            `关联任务 item #${item.number} 已取消`,
-            { actorKind: "system" },
-            nowMs,
-          );
-        } else if (item.status === "done") {
-          this.db
-            .prepare(
-              `UPDATE member_memory_facts SET
-                 freshness_state = 'fresh', last_verified_at = ?,
-                 expires_at = CASE WHEN pinned = 1 THEN NULL ELSE ? END,
-                 updated_at = ?
-               WHERE id = ?`,
-            )
-            .run(nowMs, nowMs + f.ttl_days * DAY_MS, nowMs, f.id);
-        }
-      }
-    }
+  /** No-op by owner directive: persona-only memory must never auto-record Work Item closures into journal or mutate facts. */
+  onWorkItemClosed(_item: WorkItem, _nowMs = Date.now()): void {
+    // Work Item history is read live from work_items; never duplicated into bot memory.
   }
 
   // ==================== Audit & Search ====================
@@ -1547,13 +1610,11 @@ export class MemoryFreshnessService {
     const nowMs = opts?.nowMs ?? Date.now();
     const policy = this.getPolicy(memberId);
     const { facts } = this.listFacts(memberId, projectId, { state: "active", nowMs });
-    const topics = this.listTopics(memberId, projectId).filter(
-      (t) => t.freshnessState !== "archived",
-    );
+    const personaPreferences = facts.filter((f) => f.kind === "preference");
 
     const formatted = formatMemberMemoryPromptSection({
-      facts,
-      topics,
+      facts: personaPreferences,
+      topics: [],
       nowMs,
       maxActiveFacts: policy.maxActiveFacts,
       loadTokenBudget: policy.loadTokenBudget,
@@ -1727,31 +1788,7 @@ export class MemoryFreshnessService {
           archivedStaleCount += 1;
         }
       }
-
-      // Backfill missing journal entries for closed Work Items owned by or assigned to this member
-      const closedItems = this.db
-        .prepare(
-          `SELECT id, number, title, status FROM work_items
-           WHERE project_id = ? AND status IN ('done', 'canceled')
-             AND (owner_member_id = ? OR assignee_member_id = ?)`,
-        )
-        .all(projectId, memberId, memberId) as Array<{
-        id: string;
-        number: number;
-        title: string;
-        status: string;
-      }>;
-      for (const item of closedItems) {
-        const appended = this.appendJournalEntry({
-          memberId,
-          projectId,
-          entryKind: item.status === "done" ? "item_done" : "item_canceled",
-          sourceRef: `item:${item.id}`,
-          lineText: `${formatDateYmd(nowMs)} | item #${item.number} | ${item.status} | ${item.title}`,
-          nowMs,
-        });
-        if (appended) backfilledJournalCount += 1;
-      }
+      // Persona-only memory: never backfill closed Work Items into member_memory_journal.
     })();
 
     // Stage 2 (OD-7 human-confirm proposals; NEVER auto-deletes pinned or owner_direct facts)
@@ -1935,7 +1972,7 @@ export class MemoryFreshnessService {
           const keeper = this.writeFact(
             row.member_id,
             row.project_id,
-            { text: mergedText, sourceKind: "manual_ui", kind: "fact" },
+            { text: mergedText, sourceKind: "manual_ui", kind: "preference" },
             { actorKind: "human", userId: actorUserId },
             { nowMs },
           );
@@ -1992,12 +2029,9 @@ export class MemoryFreshnessService {
       .get(memberId) as { slug?: string | null; id: string } | undefined;
     const memberSlug = sanitizeMemoryMirrorSlug(memberRow?.slug || memberRow?.id || memberId);
     const { facts } = this.listFacts(memberId, projectId, { state: "active", nowMs });
-    const topics = this.listTopics(memberId, projectId).filter(
-      (t) => t.freshnessState !== "archived",
-    );
 
     const safeFacts = facts
-      .filter((f) => detectMemorySecret(f.text) === null)
+      .filter((f) => f.kind === "preference" && detectMemorySecret(f.text) === null)
       .map((f) => ({
         scope: f.scope,
         kind: f.kind,
@@ -2008,16 +2042,14 @@ export class MemoryFreshnessService {
         ttlDays: f.ttlDays,
       }));
 
-    const safeTopics = topics
-      .filter((t) => detectMemorySecret(`${t.title}\n${t.summary}\n${t.bodyMd}`) === null)
-      .map((t) => ({
-        slug: t.slug,
-        title: t.title,
-        summary: t.summary,
-        bodyMd: t.bodyMd,
-        sourceRefs: t.sourceRefs,
-        ttlDays: t.ttlDays,
-      }));
+    const safeTopics: Array<{
+      slug: string;
+      title: string;
+      summary: string;
+      bodyMd: string;
+      sourceRefs: string[];
+      ttlDays?: number;
+    }> = [];
 
     this.recordAudit({
       memberId,
@@ -2159,12 +2191,13 @@ export class MemoryFreshnessService {
     files.push(charterPath);
 
     const { facts } = this.listFacts(memberId, projectId, { state: "active", nowMs });
+    const personaPreferences = facts.filter((f) => f.kind === "preference");
     const memoryContent = [
-      `# ${memberRow.display_name} · 活跃记忆（只读镜像 · ${formatDateYmd(nowMs)}）`,
+      `# ${memberRow.display_name} · 成员人设与偏好（只读镜像 · ${formatDateYmd(nowMs)}）`,
       "",
-      "> 权威真源在 GameStudio SQLite 数据库，手动编辑不会回写。",
+      "> 权威真源在 GameStudio SQLite 数据库，手动编辑不会回写。仅同步个人交互偏好，不含 Wiki/任务报告/Work Items/日志内容。",
       "",
-      ...facts.map((f) => {
+      ...personaPreferences.map((f) => {
         const state = f.computedFreshnessState ?? f.freshnessState;
         return `- [${formatDateYmd(f.lastVerifiedAt)} | ${f.sourceKind} | ${state}] ${f.text}`;
       }),
@@ -2172,32 +2205,6 @@ export class MemoryFreshnessService {
     const memoryPath = path.join(targetDir, "MEMORY.md");
     fs.writeFileSync(memoryPath, memoryContent, "utf8");
     files.push(memoryPath);
-
-    const topics = this.listTopics(memberId, projectId).filter(
-      (t) => t.freshnessState !== "archived",
-    );
-    for (const topic of topics) {
-      const topicFile = path.join(memoryDir, `${sanitizeMemoryMirrorSlug(topic.slug)}.md`);
-      fs.writeFileSync(
-        topicFile,
-        `# ${topic.title}\n\n${topic.summary}\n\n${topic.bodyMd}\n`,
-        "utf8",
-      );
-      files.push(topicFile);
-    }
-
-    const journalEntries = this.listJournal(memberId, projectId);
-    const byMonth = new Map<string, string[]>();
-    for (const entry of journalEntries) {
-      const arr = byMonth.get(entry.monthKey) ?? [];
-      arr.push(`- ${entry.lineText}`);
-      byMonth.set(entry.monthKey, arr);
-    }
-    for (const [monthKey, lines] of byMonth.entries()) {
-      const jFile = path.join(journalDir, `${monthKey}.md`);
-      fs.writeFileSync(jFile, `# Journal ${monthKey}\n\n${lines.join("\n")}\n`, "utf8");
-      files.push(jFile);
-    }
 
     return { written: true, targetDir, files };
   }

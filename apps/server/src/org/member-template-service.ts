@@ -298,6 +298,12 @@ export interface MemberTemplateServiceOptions {
     memberId: string,
     template: MemberTemplate | null,
   ) => void;
+  validateBotAddition?: (projectId: string, additionalBots: number) => void;
+  validateReportingChange?: (
+    projectId: string,
+    memberId: string,
+    reportsToMemberId: string | null,
+  ) => void;
 }
 
 /**
@@ -1189,35 +1195,53 @@ export class MemberTemplateService {
     reportsToMemberId: string | null,
     maxOrgDepth: number,
   ): void {
+    if (this.options.validateReportingChange) {
+      this.options.validateReportingChange(projectId, memberId, reportsToMemberId);
+      return;
+    }
     if (!reportsToMemberId) return;
     if (reportsToMemberId === memberId) {
       throw new ServiceError("汇报线不能指向自己", 409, "ORG_CYCLE");
     }
     const rows = this.db
       .prepare(
-        "SELECT member_id, reports_to_member_id FROM project_members WHERE project_id = ? AND enabled = 1",
+        "SELECT member_id, org_role, reports_to_member_id FROM project_members WHERE project_id = ? AND enabled = 1",
       )
-      .all(projectId) as Array<{ member_id: string; reports_to_member_id: string | null }>;
+      .all(projectId) as Array<{
+      member_id: string;
+      org_role: string;
+      reports_to_member_id: string | null;
+    }>;
+    if (!rows.some((r) => r.member_id === reportsToMemberId)) {
+      throw new ServiceError(
+        `目标上级 '${reportsToMemberId}' 不属于当前项目或未启用`,
+        400,
+        "ORG_CROSS_PROJECT_PARENT",
+      );
+    }
     const parentOf = new Map(rows.map((r) => [r.member_id, r.reports_to_member_id]));
+    const roleOf = new Map(rows.map((r) => [r.member_id, r.org_role]));
     parentOf.set(memberId, reportsToMemberId);
 
     const visited = new Set<string>([memberId]);
+    const chain: string[] = [];
     let cur: string | null | undefined = reportsToMemberId;
-    let depth = 0;
     while (cur) {
       if (visited.has(cur)) {
         throw new ServiceError("汇报线存在循环引用", 409, "ORG_CYCLE");
       }
       visited.add(cur);
-      depth += 1;
-      if (depth > maxOrgDepth + 1) {
-        throw new ServiceError(
-          `组织层级超过上限（maxOrgDepth=${maxOrgDepth}）`,
-          409,
-          "ORG_DEPTH_EXCEEDED",
-        );
-      }
+      chain.push(cur);
       cur = parentOf.get(cur) ?? null;
+    }
+    const topIsOwner = roleOf.get(chain[chain.length - 1]!) === "owner";
+    const depth = topIsOwner ? chain.length : chain.length + 1;
+    if (depth > maxOrgDepth) {
+      throw new ServiceError(
+        `组织层级超过上限（maxOrgDepth=${maxOrgDepth}）`,
+        409,
+        "ORG_DEPTH_EXCEEDED",
+      );
     }
   }
 
@@ -1390,13 +1414,17 @@ export class MemberTemplateService {
 
     const existingMembers = this.listProjectOrgMembers(projectId);
     if (resolvedKind === "bot") {
-      const botCount = existingMembers.filter((m) => isBotMemberKind(m.kind) && m.enabled).length;
-      if (botCount >= orgSettings.maxBots) {
-        throw new ServiceError(
-          `项目机器人成员数量已达上限 (${orgSettings.maxBots})`,
-          409,
-          "ORG_BOT_LIMIT",
-        );
+      if (this.options.validateBotAddition) {
+        this.options.validateBotAddition(projectId, 1);
+      } else {
+        const botCount = existingMembers.filter((m) => isBotMemberKind(m.kind) && m.enabled).length;
+        if (botCount >= orgSettings.maxBots) {
+          throw new ServiceError(
+            `项目机器人成员数量已达上限 (${orgSettings.maxBots})`,
+            409,
+            "ORG_BOT_LIMIT",
+          );
+        }
       }
     }
 
@@ -1522,13 +1550,17 @@ export class MemberTemplateService {
     const orgSettings = this.orgSettingsService.getOrgSettings();
     const existing = this.listProjectOrgMembers(projectId);
     if (input.kind === "bot") {
-      const botCount = existing.filter((m) => isBotMemberKind(m.kind) && m.enabled).length;
-      if (botCount >= orgSettings.maxBots) {
-        throw new ServiceError(
-          `项目机器人成员数量已达上限 (${orgSettings.maxBots})`,
-          409,
-          "ORG_BOT_LIMIT",
-        );
+      if (this.options.validateBotAddition) {
+        this.options.validateBotAddition(projectId, 1);
+      } else {
+        const botCount = existing.filter((m) => isBotMemberKind(m.kind) && m.enabled).length;
+        if (botCount >= orgSettings.maxBots) {
+          throw new ServiceError(
+            `项目机器人成员数量已达上限 (${orgSettings.maxBots})`,
+            409,
+            "ORG_BOT_LIMIT",
+          );
+        }
       }
     }
     const defaultPerms =

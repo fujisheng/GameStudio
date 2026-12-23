@@ -7,6 +7,7 @@ import {
   computeMemoryNormalizedKey,
   detectMemorySecret,
   detectPromptInjection,
+  detectWorkContentOverlap,
   detectWorkStateText,
   formatMemberMemoryPromptSection,
   hasProjectEntityReference,
@@ -80,6 +81,16 @@ describe("member-memory protocol helpers", () => {
     expect(hasProjectEntityReference("修改位于 apps/web/src/App.tsx")).toBe(true);
     expect(hasProjectEntityReference("绝对路径 /Volumes/FData/GameStudio")).toBe(true);
     expect(hasProjectEntityReference("制作人偏好结论先行、少用长文")).toBe(false);
+
+    // 5. Work-content overlap (persona-only memory boundary)
+    expect(detectWorkContentOverlap("偏好结论先行", "fact")).toBe("non_persona_kind");
+    expect(detectWorkContentOverlap("偏好结论先行", "convention")).toBe("non_persona_kind");
+    expect(detectWorkContentOverlap("参考 wiki 上的美术规范", "preference")).toBe("wiki_ref");
+    expect(detectWorkContentOverlap("查阅 docs/design.md 了解详情", "preference")).toBe("doc_path");
+    expect(detectWorkContentOverlap("上次任务报告已说明原因", "preference")).toBe("task_report");
+    expect(detectWorkContentOverlap("跟进 item:42 进展", "preference")).toBe("work_item_or_ticket");
+    expect(detectWorkContentOverlap("检查 apps/web/src/App.tsx 样式", "preference")).toBe("artifact_or_code_path");
+    expect(detectWorkContentOverlap("回答先给结论再给三点依据，保持克制语气", "preference")).toBeNull();
   });
 
   it("blocks forgotten tombstones by exact normalized hash or Jaccard >= 0.85", () => {
@@ -211,16 +222,16 @@ describe("member-memory protocol helpers", () => {
     expect(reviewItem.rankScore).toBeLessThan(fresh.rankScore);
   });
 
-  it("formats provenance prompt section with staleness warnings, topic index, and token budget", () => {
+  it("formats persona-only preference prompt section excluding non-preference facts, work overlaps, and topics", () => {
     const now = Date.UTC(2026, 11, 22, 12, 0, 0);
     const out = formatMemberMemoryPromptSection({
       nowMs: now,
-      maxActiveFacts: 2,
+      maxActiveFacts: 3,
       loadTokenBudget: 1500,
       facts: [
         {
           id: "f1",
-          text: "所有新UI下拉框统一使用 StudioSelect",
+          text: "沟通时偏好结论先行、少用客套开场",
           kind: "preference",
           sourceKind: "owner_direct",
           sourceRef: "message:m_1",
@@ -233,21 +244,47 @@ describe("member-memory protocol helpers", () => {
         },
         {
           id: "f2",
-          text: "音效池上限暂定 16 路并发",
-          kind: "fact",
-          sourceKind: "bot_observation",
-          sourceRef: "item:9",
-          confidence: 0.7,
-          authorityWeight: 0.65,
+          text: "汇报风险时直接列影响与备选方案",
+          kind: "preference",
+          sourceKind: "manual_ui",
+          sourceRef: null,
+          confidence: 0.9,
+          authorityWeight: 0.95,
           pinned: false,
           ttlDays: 30,
           freshnessState: "stale",
           lastVerifiedAt: now - 40 * DAY_MS,
         },
         {
-          id: "f3",
-          text: "低置信推断不应注入",
+          id: "f_non_pref",
+          text: "音效池上限暂定 16 路并发",
           kind: "fact",
+          sourceKind: "owner_direct",
+          sourceRef: null,
+          confidence: 1,
+          authorityWeight: 1,
+          pinned: false,
+          ttlDays: 30,
+          freshnessState: "fresh",
+          lastVerifiedAt: now,
+        },
+        {
+          id: "f_overlap",
+          text: "默认优先阅读 docs/design.md 里的规格",
+          kind: "preference",
+          sourceKind: "owner_direct",
+          sourceRef: null,
+          confidence: 1,
+          authorityWeight: 1,
+          pinned: false,
+          ttlDays: 180,
+          freshnessState: "fresh",
+          lastVerifiedAt: now,
+        },
+        {
+          id: "f3",
+          text: "低置信观察不应注入",
+          kind: "preference",
           sourceKind: "bot_observation",
           sourceRef: null,
           confidence: 0.3,
@@ -260,7 +297,7 @@ describe("member-memory protocol helpers", () => {
         {
           id: "f4",
           text: "已被遗忘条目绝不注入",
-          kind: "fact",
+          kind: "preference",
           sourceKind: "owner_direct",
           sourceRef: null,
           confidence: 1,
@@ -281,13 +318,16 @@ describe("member-memory protocol helpers", () => {
       ],
     });
 
-    expect(out.text).toContain("长期记忆");
+    expect(out.text).toContain("成员人设与交互偏好");
+    expect(out.text).toContain("按需实时读取");
     expect(out.text).toContain("可能过期");
-    expect(out.text).toContain("StudioSelect");
-    expect(out.text).toContain("音效池上限暂定 16 路并发");
-    expect(out.text).not.toContain("低置信推断不应注入");
+    expect(out.text).toContain("沟通时偏好结论先行");
+    expect(out.text).toContain("汇报风险时直接列影响与备选方案");
+    expect(out.text).not.toContain("音效池上限暂定 16 路并发");
+    expect(out.text).not.toContain("docs/design.md");
+    expect(out.text).not.toContain("低置信观察不应注入");
     expect(out.text).not.toContain("已被遗忘条目绝不注入");
-    expect(out.text).toContain("topic:ui-tokens");
+    expect(out.text).not.toContain("topic:ui-tokens");
     expect(out.includedFactIds).toEqual(["f1", "f2"]);
   });
 

@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import {
+  ALL_TRUE_ORG_PERMISSIONS,
+  BOT_HARD_FORBIDDEN_PERMISSIONS,
+  DEFAULT_ORG_GUARDRAIL_CONFIG,
+  assertBotToolSurfaceReadOnlyAndCoordination,
+  auditCoordinatorBoundary,
+  evaluateBotEffectivePermissions,
+  getAllowedGsorgToolNames,
+  isBotAckOnlyMessage,
+  isNoReplyResponse,
+  makeOrgPermissionsMap,
+  normalizeOrgSettings,
+} from "../src/index.js";
+
+describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surface", () => {
+  it("normalizes pre-Phase-2 org settings with org_multi_bot_v1 and partial guardrails", () => {
+    const legacy = {
+      featureFlags: { org_member_templates_v1: true },
+      maxOrgDepth: 3,
+      guardrails: { maxHopCount: 6 },
+    };
+    const normalized = normalizeOrgSettings(legacy);
+    expect(normalized.featureFlags.org_multi_bot_v1).toBe(true);
+    expect(normalized.featureFlags.org_member_templates_v1).toBe(true);
+    expect(normalized.maxOrgDepth).toBe(3);
+    expect(normalized.guardrails.maxHopCount).toBe(6);
+    expect(normalized.guardrails.maxTurnsPerBotPerHour).toBe(
+      DEFAULT_ORG_GUARDRAIL_CONFIG.maxTurnsPerBotPerHour,
+    );
+    expect(normalized.guardrails.suppressBotAckOnlyMessages).toBe(true);
+    expect(normalized.guardrails.defaultAllowR2CodeSummary).toBe(false);
+  });
+
+  it("detects NO_REPLY and suppresses pure ack/courtesy messages while preserving actionable ones", () => {
+    expect(isNoReplyResponse("")).toBe(true);
+    expect(isNoReplyResponse("  NO_REPLY  ")).toBe(true);
+    expect(isNoReplyResponse("no_reply")).toBe(true);
+    expect(isNoReplyResponse("已完成")).toBe(false);
+
+    for (const ack of ["收到", "好的！", "收到！谢谢", "好的，谢谢！", "谢谢", "感谢配合。", "OK", "ok, thanks!", "thanks", "got it", "+1", "👍", "NO_REPLY"]) {
+      expect(isBotAckOnlyMessage(ack)).toBe(true);
+    }
+    for (const real of [
+      "收到，请 @art-bot 检查图标尺寸",
+      "好的，item:12 已更新状态",
+      "谢谢，是否继续派单？",
+      "已完成第一阶段评审，发现两个需要确认的阻塞点，详见报告摘要。",
+    ]) {
+      expect(isBotAckOnlyMessage(real)).toBe(false);
+    }
+  });
+
+  it("enforces bot hard-forbidden perms, autonomy ceiling, and min(requester, bot) intersection", () => {
+    // Even if someone passes ALL_TRUE_ORG_PERMISSIONS for a bot, forbidden perms are stripped
+    const ownerReq = evaluateBotEffectivePermissions({
+      botAcl: ALL_TRUE_ORG_PERMISSIONS,
+      autonomy: "key_decisions",
+    });
+    for (const p of BOT_HARD_FORBIDDEN_PERMISSIONS) {
+      expect(ownerReq.effective[p]).toBe(false);
+    }
+    expect(ownerReq.effective.approve_merge).toBe(false);
+    expect(ownerReq.effective.dispatch).toBe(true);
+    expect(ownerReq.effective.assign).toBe(true);
+    expect(ownerReq.restrictedByRequester).toEqual([]);
+
+    // Low-privilege requester causes confused-deputy restriction
+    const lowHumanAcl = makeOrgPermissionsMap({
+      message: true,
+      edit_items: true,
+      claim: true,
+      dispatch: false,
+      assign: false,
+    });
+    const restricted = evaluateBotEffectivePermissions({
+      botAcl: ALL_TRUE_ORG_PERMISSIONS,
+      autonomy: "full_auto",
+      requesterEffective: lowHumanAcl,
+    });
+    expect(restricted.effective.message).toBe(true);
+    expect(restricted.effective.dispatch).toBe(false);
+    expect(restricted.effective.assign).toBe(false);
+    expect(restricted.effective.approve_merge).toBe(false);
+    expect(restricted.restrictedByRequester).toContain("dispatch");
+    expect(restricted.restrictedByRequester).toContain("assign");
+
+    // read_only autonomy ceiling blocks assign/plan/timeline/approve_merge
+    const ro = evaluateBotEffectivePermissions({
+      botAcl: ALL_TRUE_ORG_PERMISSIONS,
+      autonomy: "read_only",
+    });
+    expect(ro.effective.assign).toBe(false);
+    expect(ro.effective.plan_schedule).toBe(false);
+    expect(ro.effective.manage_timeline).toBe(false);
+    expect(ro.effective.approve_merge).toBe(false);
+    expect(ro.effective.dispatch).toBe(true);
+  });
+
+  it("exposes strictly read-only + coordination gsorg tools gated by R0/R1/R2", () => {
+    const r0 = getAllowedGsorgToolNames("R0");
+    const r1 = getAllowedGsorgToolNames("R1");
+    const r2 = getAllowedGsorgToolNames("R2");
+
+    expect(r0).toContain("org_members");
+    expect(r0).toContain("org_route_ticket");
+    expect(r0).toContain("org_propose_member");
+    expect(r0).not.toContain("org_read_doc");
+    expect(r0).not.toContain("org_read_diff_summary");
+
+    expect(r1).toContain("org_read_doc");
+    expect(r1).toContain("org_read_artifact");
+    expect(r1).not.toContain("org_read_diff_summary");
+
+    expect(r2).toContain("org_read_doc");
+    expect(r2).toContain("org_read_diff_summary");
+
+    for (const tools of [r0, r1, r2]) {
+      expect(tools.some((t) => t.startsWith("org_memory_"))).toBe(false);
+      expect(assertBotToolSurfaceReadOnlyAndCoordination(tools)).toEqual({
+        valid: true,
+        forbiddenTools: [],
+      });
+    }
+    expect(
+      assertBotToolSurfaceReadOnlyAndCoordination(["org_send", "write_file", "create_member", "org_memory_note"]),
+    ).toEqual({
+      valid: false,
+      forbiddenTools: ["write_file", "create_member", "org_memory_note"],
+    });
+  });
+
+  it("audits coordinator boundary across all 4 org_* channels", () => {
+    for (const channel of [
+      "org_send",
+      "org_item_description",
+      "org_ask_human",
+      "org_route_ticket_mandate",
+    ] as const) {
+      const blocked = auditCoordinatorBoundary({
+        channel,
+        text: "架构方案：采用如下拓扑：\n```ts\nconst x = 1;\n```",
+      });
+      expect(blocked.allowed).toBe(false);
+      expect(blocked.violations.length).toBeGreaterThan(0);
+
+      const allowed = auditCoordinatorBoundary({
+        channel,
+        text: "请跟进 item:12 的验收结果，具体方案由 Worker 自主设计。",
+      });
+      expect(allowed.allowed).toBe(true);
+    }
+  });
+});

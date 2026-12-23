@@ -229,7 +229,7 @@ export type MemberMemoryFact = z.infer<typeof MemberMemoryFactSchema>;
 
 export const CreateMemoryFactInputSchema = z.object({
   scope: MemoryFactScopeSchema.default("project"),
-  kind: MemoryFactKindSchema.default("fact"),
+  kind: MemoryFactKindSchema.default("preference"),
   topicKey: z.string().trim().min(1).max(120).nullable().optional(),
   text: z.string().trim().min(1).max(2000),
   sourceKind: MemorySourceKindSchema.optional(),
@@ -547,6 +547,33 @@ export function hasProjectEntityReference(text: string): boolean {
   return PROJECT_ENTITY_REF_RE.test(text);
 }
 
+const WORK_CONTENT_OVERLAP_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
+  { label: "wiki_ref", re: /\bwiki\b|知识库/i },
+  {
+    label: "doc_path",
+    re: /(?:^|[\s(`"'])(?:docs|\.gamestudio)\/[a-zA-Z0-9._/-]+|\b(?:README|AGENTS|CONSTRAINTS|REPO_MAP|STATE_DIGEST)\.md\b|\b[a-zA-Z0-9_.-]+\.md\b/i,
+  },
+  { label: "task_report", re: /任务报告|\btask_report\b|报告摘要|\breport:[a-z0-9_-]+/i },
+  { label: "work_item_or_ticket", re: /\bwork\s*items?\b|\bitem:#?\d+\b|工单|\btickets?\b|\bPR\s*#\d+\b/i },
+  {
+    label: "artifact_or_code_path",
+    re: /交付产物|\bartifact:[a-z0-9_-]+|(?:^|[\s(`"'])(?:apps|packages|src|assets)\/[a-zA-Z0-9._/-]+|\/(?:Users|Volumes)\/[^\s]+|[A-Za-z]:\\[^\s]+/i,
+  },
+];
+
+/** Rejects non-preference kinds and text overlapping with authoritative work sources (wiki/docs/reports/items/artifacts/code). */
+export function detectWorkContentOverlap(text: string, kind?: MemoryFactKind): string | null {
+  if (kind !== undefined && kind !== "preference") {
+    return "non_persona_kind";
+  }
+  for (const pattern of WORK_CONTENT_OVERLAP_PATTERNS) {
+    if (pattern.re.test(text)) {
+      return pattern.label;
+    }
+  }
+  return null;
+}
+
 export function matchesForgottenTombstone(
   candidateNormalizedHash: string,
   candidateText: string,
@@ -717,6 +744,8 @@ export function formatMemberMemoryPromptSection(input: {
   const scored = input.facts
     .filter((f) => {
       if (f.freshnessState === "forgotten" || f.freshnessState === "superseded") return false;
+      if (f.kind !== "preference") return false;
+      if (detectWorkContentOverlap(f.text, "preference") !== null) return false;
       if (f.sourceKind === "bot_observation" && f.confidence < 0.5 && !f.pinned) return false;
       return true;
     })
@@ -745,8 +774,8 @@ export function formatMemberMemoryPromptSection(input: {
   const dateHeader = latestVerified > 0 ? formatDateYmd(latestVerified) : formatDateYmd(input.nowMs);
 
   const lines: string[] = [
-    `## 你的长期记忆（按新鲜度排序；共 ${Math.min(totalEligible, maxActiveFacts)}/${totalEligible} 条，更新至 ${dateHeader}）`,
-    "> 注意：以下记忆仅作参考背景，不代表实时状态。标有 [⚠️可能过期] 或 [❓待复核] 的条目，在据此派单或做决策前必须先核实现状，严禁盲信。",
+    `## 成员人设与交互偏好（仅个人风格与沟通偏好，不含 Wiki/任务报告/Work Items 内容；共 ${Math.min(totalEligible, maxActiveFacts)}/${totalEligible} 条，更新至 ${dateHeader}）`,
+    "> 注意：本区块仅包含由人类维护的人设与沟通偏好；Wiki 文档、任务报告、Work Items、线程消息与产物等工作内容必须通过 R0/R1/R2 只读工具按需实时读取，严禁写入或沉淀进记忆。",
   ];
 
   let approxTokens = estimateApproxTokens(lines.join("\n"));
@@ -773,17 +802,6 @@ export function formatMemberMemoryPromptSection(input: {
     lines.push(line);
     approxTokens += lineTokens;
     includedFactIds.push(fact.id);
-  }
-
-  const topics = input.topics ?? [];
-  if (topics.length > 0) {
-    lines.push("");
-    lines.push("## 可按需查阅的主题笔记（调用 org_memory_read_topic）");
-    for (const topic of topics.slice(0, 12)) {
-      const tLine = `- topic:${topic.slug} — ${topic.title}${topic.summary ? `：${topic.summary}` : ""}（验证于 ${formatDateYmd(topic.lastVerifiedAt)}）`;
-      lines.push(tLine);
-      approxTokens += estimateApproxTokens(tLine) + 1;
-    }
   }
 
   return {

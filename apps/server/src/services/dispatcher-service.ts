@@ -11,10 +11,12 @@ import {
   normalizeCapabilityPoolsConfig,
   normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
+  normalizeOrgGuardrailConfig,
   normalizeOrgSettings,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type OrgFeatureFlags,
+  type OrgGuardrailConfig,
   type OrgSettings,
   type ActivityRoutingConfig,
   type ApplyProjectStandardizationBody,
@@ -953,6 +955,7 @@ export class DispatcherService {
         memorySweepIntervalHours: number;
         memoryCompactionIntervalDays: number;
         exportMemoryMirrorToWorkspace: boolean;
+        guardrails: Partial<OrgGuardrailConfig>;
       }>;
     }>,
   ): StudioSettings {
@@ -1024,6 +1027,10 @@ export class DispatcherService {
               ...previous.orgSettings.featureFlags,
               ...(patch.orgSettings.featureFlags ?? {}),
             },
+            guardrails: normalizeOrgGuardrailConfig({
+              ...previous.orgSettings.guardrails,
+              ...(patch.orgSettings.guardrails ?? {}),
+            }),
           })
         : undefined;
     const nextSchemaVersion =

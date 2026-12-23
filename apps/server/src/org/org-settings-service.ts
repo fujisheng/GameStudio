@@ -1,8 +1,10 @@
 import type Database from "better-sqlite3";
 import {
   DEFAULT_ORG_SETTINGS,
+  normalizeOrgGuardrailConfig,
   normalizeOrgSettings,
   type OrgFeatureFlags,
+  type OrgGuardrailConfig,
   type OrgSettings,
   type OrgProjectMode,
   type ProjectOrgSettings,
@@ -38,6 +40,7 @@ export class OrgSettingsService {
       memorySweepIntervalHours: number;
       memoryCompactionIntervalDays: number;
       exportMemoryMirrorToWorkspace: boolean;
+      guardrails: Partial<OrgGuardrailConfig>;
     }>,
   ): OrgSettings {
     const current = this.getOrgSettings();
@@ -48,6 +51,10 @@ export class OrgSettingsService {
         ...current.featureFlags,
         ...(patch.featureFlags ?? {}),
       },
+      guardrails: normalizeOrgGuardrailConfig({
+        ...current.guardrails,
+        ...(patch.guardrails ?? {}),
+      }),
     });
     const now = Date.now();
     this.db
@@ -90,6 +97,22 @@ export class OrgSettingsService {
         typeof rawOrg.appliedOrgTemplateSlug === "string"
           ? rawOrg.appliedOrgTemplateSlug
           : null,
+      maxOrgDepth:
+        typeof rawOrg.maxOrgDepth === "number" && Number.isFinite(rawOrg.maxOrgDepth)
+          ? Math.min(4, Math.max(1, Math.floor(rawOrg.maxOrgDepth)))
+          : null,
+      maxBots:
+        typeof rawOrg.maxBots === "number" && Number.isFinite(rawOrg.maxBots)
+          ? Math.min(32, Math.max(1, Math.floor(rawOrg.maxBots)))
+          : null,
+      dailyBudgetUsd:
+        typeof rawOrg.dailyBudgetUsd === "number" && Number.isFinite(rawOrg.dailyBudgetUsd) && rawOrg.dailyBudgetUsd >= 0
+          ? rawOrg.dailyBudgetUsd
+          : null,
+      allowR2CodeSummary:
+        typeof rawOrg.allowR2CodeSummary === "boolean"
+          ? rawOrg.allowR2CodeSummary
+          : undefined,
     };
   }
 
@@ -110,6 +133,15 @@ export class OrgSettingsService {
         patch.appliedOrgTemplateSlug !== undefined
           ? patch.appliedOrgTemplateSlug
           : current.appliedOrgTemplateSlug,
+      maxOrgDepth:
+        patch.maxOrgDepth !== undefined ? patch.maxOrgDepth : current.maxOrgDepth,
+      maxBots: patch.maxBots !== undefined ? patch.maxBots : current.maxBots,
+      dailyBudgetUsd:
+        patch.dailyBudgetUsd !== undefined ? patch.dailyBudgetUsd : current.dailyBudgetUsd,
+      allowR2CodeSummary:
+        patch.allowR2CodeSummary !== undefined
+          ? patch.allowR2CodeSummary
+          : current.allowR2CodeSummary,
     };
     const nextSettings = { ...settings, org: next };
     this.db

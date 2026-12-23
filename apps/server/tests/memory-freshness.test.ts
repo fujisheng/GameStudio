@@ -166,10 +166,37 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     void adminUserId;
   });
 
-  it("enforces all 5 memory write guards, tombstone anti-resurrection, dedup refresh, and authority supersede", async () => {
+  it("enforces persona-only memory guards, blocks bot writes & work-content overlap, tombstone anti-resurrection, dedup refresh, and authority supersede", async () => {
     const { server, adminCookie, adminUserId, adminMemberId, projectId, directorId } =
       await bootServer();
     const svc = server.ctx.memoryFreshnessService;
+
+    // Bot cannot write, verify, forget, or upsert topic
+    expect(() =>
+      svc.writeFact(directorId, projectId, { kind: "preference", text: "机器人尝试自写人设" }, { actorKind: "bot", memberId: directorId }),
+    ).toThrow(/机器人禁止/);
+    expect(() =>
+      svc.upsertTopic(directorId, projectId, { slug: "bot-note", title: "笔记", summary: "", bodyMd: "内容" }, { actorKind: "bot", memberId: directorId }),
+    ).toThrow(/机器人禁止/);
+
+    // Non-preference kinds and work-content overlap rejected
+    const nonPrefRes = await server.app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/members/${directorId}/memory/facts`,
+      headers: { cookie: adminCookie },
+      payload: { kind: "fact", text: "音效池上限 16 路并发" },
+    });
+    expect(nonPrefRes.statusCode).toBe(400);
+    expect(nonPrefRes.json().error).toBe("MEMORY_WORK_CONTENT_OVERLAP");
+
+    const wikiOverlapRes = await server.app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/members/${directorId}/memory/facts`,
+      headers: { cookie: adminCookie },
+      payload: { kind: "preference", text: "每次回答先读 docs/design.md 和 wiki 摘要" },
+    });
+    expect(wikiOverlapRes.statusCode).toBe(400);
+    expect(wikiOverlapRes.json().error).toBe("MEMORY_WORK_CONTENT_OVERLAP");
 
     // Guard 1: Secret detected
     const secretRes = await server.app.inject({
@@ -181,15 +208,15 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     expect(secretRes.statusCode).toBe(400);
     expect(secretRes.json().error).toBe("MEMORY_SECRET_DETECTED");
 
-    // Guard 2: Work-state rejected
+    // Guard 2: Work-state rejected (or work-content overlap)
     const wsRes = await server.app.inject({
       method: "POST",
       url: `/api/projects/${projectId}/members/${directorId}/memory/facts`,
       headers: { cookie: adminCookie },
-      payload: { text: "工单 #12 正在运行中，等待 CI 完成" },
+      payload: { text: "正在等待 CI 完成，当前排队中" },
     });
     expect(wsRes.statusCode).toBe(400);
-    expect(wsRes.json().error).toBe("MEMORY_WORK_STATE_REJECTED");
+    expect(["MEMORY_WORK_STATE_REJECTED", "MEMORY_WORK_CONTENT_OVERLAP"]).toContain(wsRes.json().error);
 
     // Guard 3: Prompt injection & private DM rejected
     const injRes = await server.app.inject({
@@ -205,33 +232,22 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       method: "POST",
       url: `/api/projects/${projectId}/members/${directorId}/memory/facts`,
       headers: { cookie: adminCookie },
-      payload: { text: "私信中的内部约定", isFromPrivateDm: true },
+      payload: { text: "私信中的个人沟通习惯", isFromPrivateDm: true },
     });
     expect(dmRes.statusCode).toBe(403);
     expect(dmRes.json().error).toBe("MEMORY_PRIVATE_DM_FORBIDDEN");
 
-    // Guard 3b: project entity ref inside studio_shared auto-reroutes to project
-    const reroute = svc.writeFact(
-      directorId,
-      projectId,
-      { scope: "studio_shared", text: "参考 apps/web/src/App.tsx 的入口结构" },
-      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
-    );
-    expect(reroute.reroutedScope).toBe("project");
-    expect(reroute.fact.scope).toBe("project");
-    expect(reroute.fact.projectId).toBe(projectId);
-
-    // Guard 5a: Exact dedup refreshes instead of inserting duplicate
+    // Guard 5a: Exact dedup refreshes instead of inserting duplicate (lower authority human_member vs owner_direct)
     const first = svc.writeFact(
       directorId,
       projectId,
       {
-        kind: "convention",
-        topicKey: "art.icon_size",
-        text: "图标导出统一使用 128x128 RGBA PNG",
-        sourceKind: "bot_observation",
+        kind: "preference",
+        topicKey: "style.reply",
+        text: "回复统一先给结论再给三点依据",
+        sourceKind: "human_member",
       },
-      { actorKind: "bot", memberId: directorId },
+      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: false },
     );
     expect(first.action).toBe("added");
 
@@ -239,9 +255,9 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       directorId,
       projectId,
       {
-        kind: "convention",
-        topicKey: "art.icon_size",
-        text: "图标导出统一使用 128x128 RGBA PNG。",
+        kind: "preference",
+        topicKey: "style.reply",
+        text: "回复统一先给结论再给三点依据。",
         sourceKind: "owner_direct",
       },
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
@@ -255,25 +271,29 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       directorId,
       projectId,
       {
-        kind: "convention",
-        topicKey: "art.icon_size",
-        text: "图标导出改成 64x64 JPEG",
-        sourceKind: "bot_observation",
+        kind: "preference",
+        topicKey: "style.reply",
+        text: "回复改成先铺垫背景再给结论",
+        sourceKind: "human_member",
       },
-      { actorKind: "bot", memberId: directorId },
+      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: false },
     );
     expect(lowConflict.action).toBe("flagged_review");
     expect(lowConflict.fact.freshnessState).toBe("needs_review");
     expect(svc.getFact(first.fact.id)?.freshnessState).toBe("fresh");
+
+    // Bot cannot verify or forget human-maintained preference facts
+    expect(() => svc.verifyFact(first.fact.id, { actorKind: "bot", memberId: directorId })).toThrow(/机器人禁止/);
+    expect(() => svc.forgetFact(first.fact.id, { actorKind: "bot", memberId: directorId }, "test")).toThrow(/机器人禁止/);
 
     // Higher/equal authority conflict -> supersedes previous entry
     const highConflict = svc.writeFact(
       directorId,
       projectId,
       {
-        kind: "convention",
-        topicKey: "art.icon_size",
-        text: "图标导出升级为 256x256 RGBA PNG",
+        kind: "preference",
+        topicKey: "style.reply",
+        text: "回复保持极简表格形式列出风险和选项",
         sourceKind: "owner_direct",
       },
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
@@ -282,11 +302,11 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     expect(svc.getFact(first.fact.id)?.freshnessState).toBe("superseded");
     expect(svc.getFact(first.fact.id)?.supersededByFactId).toBe(highConflict.fact.id);
 
-    // Guard 4: Forget tombstone blocks exact & near-duplicate resurrection (bot & human write)
+    // Guard 4: Forget tombstone blocks exact & near-duplicate resurrection
     const forgotten = svc.forgetFact(
       highConflict.fact.id,
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId },
-      "过时规范",
+      "过时偏好",
     );
     expect(forgotten.freshnessState).toBe("forgotten");
 
@@ -294,7 +314,7 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       method: "POST",
       url: `/api/projects/${projectId}/members/${directorId}/memory/facts`,
       headers: { cookie: adminCookie },
-      payload: { text: "图标导出升级为 256x256 RGBA PNG。" },
+      payload: { text: "回复保持极简表格形式列出风险和选项。" },
     });
     expect(resurrectRes.statusCode).toBe(409);
     expect(resurrectRes.json().error).toBe("MEMORY_PREVIOUSLY_FORGOTTEN");
@@ -311,13 +331,12 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     expect(restored.freshnessState).toBe("fresh");
   });
 
-  it("enforces project isolation, writes L4 journal on Work Item close, sweeps stale/missing paths, and supports OD-7 compaction", async () => {
+  it("enforces project isolation, never writes L4 journal on Work Item close, sweeps stale preferences, and supports OD-7 compaction", async () => {
     const { server, workspaceDir, adminUserId, adminMemberId, projectId, project2Id, directorId } =
       await bootServer();
     const svc = server.ctx.memoryFreshnessService;
     const now = Date.now();
 
-    // Bind project 1 local workspace so entity_ref sweep checks real files
     server.db
       .prepare(
         `INSERT OR IGNORE INTO runners (id, name, os, arch, installed_agents_json, status)
@@ -331,61 +350,58 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       )
       .run(projectId, workspaceDir);
 
-    // Project 1 fact must NOT leak into Project 2 queries
+    // Project 1 preference must NOT leak into Project 2 queries
     svc.writeFact(
       directorId,
       projectId,
-      { scope: "project", kind: "fact", text: "项目一专属机密架构约定" },
+      { scope: "project", kind: "preference", text: "项目一专属沟通语气偏向简洁专业" },
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
       { nowMs: now },
     );
     const p2List = svc.listFacts(directorId, project2Id, { nowMs: now });
     expect(p2List.facts.some((f) => f.text.includes("项目一专属"))).toBe(false);
 
-    // Missing entity_ref path -> flagged needs_review on 0-token sweep
-    const missingRef = svc.writeFact(
+    // Deep stale non-owner_direct preference -> Stage 2 OD-7 proposal
+    const oldPref = svc.writeFact(
       directorId,
       projectId,
-      { kind: "entity_ref", text: "规范文件在 docs/deleted-file.md" },
-      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
-      { nowMs: now },
-    );
-    // Deep stale non-owner_direct fact -> Stage 2 OD-7 proposal
-    const oldFact = svc.writeFact(
-      directorId,
-      projectId,
-      { kind: "fact", text: "旧版音效池上限 16 路并发测试记录", sourceKind: "bot_observation" },
-      { actorKind: "bot", memberId: directorId },
+      {
+        kind: "preference",
+        text: "汇报风险时先口头列三条要点",
+        sourceKind: "human_member",
+        ttlDays: 30,
+      },
+      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: false },
       { nowMs: now - 70 * DAY_MS },
     );
-    // Pinned old fact must NEVER be proposed for deletion
+    // Pinned old preference must NEVER be proposed for deletion
     const pinnedOld = svc.writeFact(
       directorId,
       projectId,
-      { kind: "fact", text: "永久保留的项目核心原则", sourceKind: "owner_direct", pinned: true },
+      { kind: "preference", text: "永久保持客观克制且不吹捧的语气", sourceKind: "owner_direct", pinned: true },
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
       { nowMs: now - 200 * DAY_MS },
     );
 
     const sweep = svc.runFreshnessSweep({ memberId: directorId, projectId, nowMs: now });
-    expect(sweep.flaggedMissingPathCount).toBe(1);
-    expect(svc.getFact(missingRef.fact.id)?.freshnessState).toBe("needs_review");
-    expect(svc.getFact(oldFact.fact.id)?.freshnessState).toBe("stale");
+    expect(sweep.flaggedMissingPathCount).toBe(0);
+    expect(svc.getFact(oldPref.fact.id)?.freshnessState).toBe("stale");
     expect(svc.getFact(pinnedOld.fact.id)?.freshnessState).toBe("fresh");
 
     const compaction = svc.runCompaction(directorId, projectId, { nowMs: now });
+    expect(compaction.backfilledJournalCount).toBe(0);
     const forgetProposal = compaction.proposalsCreated.find((p) => p.proposalKind === "forget_stale");
     expect(forgetProposal).toBeTruthy();
-    expect(forgetProposal!.sourceFactIds).toContain(oldFact.fact.id);
+    expect(forgetProposal!.sourceFactIds).toContain(oldPref.fact.id);
     expect(forgetProposal!.sourceFactIds).not.toContain(pinnedOld.fact.id);
 
     // Not auto-deleted until human approves
-    expect(svc.getFact(oldFact.fact.id)?.freshnessState).toBe("stale");
+    expect(svc.getFact(oldPref.fact.id)?.freshnessState).toBe("stale");
     const approved = svc.decideCompactionProposal(forgetProposal!.id, "approved", adminUserId, now);
     expect(approved.status).toBe("approved");
-    expect(svc.getFact(oldFact.fact.id)?.freshnessState).toBe("forgotten");
+    expect(svc.getFact(oldPref.fact.id)?.freshnessState).toBe("forgotten");
 
-    // Work Item close -> automatic L4 journal entry
+    // Work Item close MUST NOT auto-write journal entries into persona memory
     const item = server.ctx.workItemService.createWorkItem(
       projectId,
       { title: "完成背包界面联调", ownerMemberId: directorId },
@@ -397,25 +413,25 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
       { expectedVersion: item.version, toStatus: "done" },
       { userId: adminUserId, memberId: adminMemberId },
     );
-    const journal = svc.listJournal(directorId, projectId);
-    expect(journal.some((j) => j.lineText.includes("完成背包界面联调") && j.entryKind === "item_done")).toBe(
-      true,
-    );
+    expect(svc.listJournal(directorId, projectId)).toHaveLength(0);
 
-    // One-way workspace mirror
+    // One-way workspace mirror (persona & preferences only, no journal/topic dump)
     const mirror = svc.syncWorkspaceMirror(directorId, projectId, now, workspaceDir);
     expect(mirror.written).toBe(true);
     expect(mirror.targetDir).toContain(path.join(".gamestudio", "members"));
-    expect(fs.existsSync(path.join(mirror.targetDir!, "MEMORY.md"))).toBe(true);
+    const memoryMd = fs.readFileSync(path.join(mirror.targetDir!, "MEMORY.md"), "utf8");
+    expect(memoryMd).toContain("成员人设与偏好");
+    expect(mirror.files.some((f) => f.includes(`${path.sep}journal${path.sep}`))).toBe(false);
     expect(fs.existsSync(path.join(mirror.targetDir!, "CHARTER.md"))).toBe(true);
 
-    // Export sanitized JSON and import lands in needs_review (D25)
+    // Export sanitized JSON (preference only, topics=[]) and import lands in needs_review (D25)
     const bundle = svc.exportMemoryBundle(directorId, projectId, {
       actorKind: "human",
       userId: adminUserId,
       memberId: adminMemberId,
     });
     expect(bundle.format).toBe("gamestudio.member-memory.v1");
+    expect(bundle.topics).toEqual([]);
     const imported = svc.importMemoryBundle(
       directorId,
       project2Id,
@@ -432,23 +448,23 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     const svc = server.ctx.memoryFreshnessService;
     const now = Date.now();
 
-    // Seed a fresh fact + stale fact for the director
+    // Seed a fresh preference + stale preference for the director
     const freshFact = svc.writeFact(
       directorId,
       projectId,
-      { kind: "convention", text: "UI 下拉组件统一复用 StudioSelect", sourceKind: "owner_direct" },
+      { kind: "preference", text: "沟通时偏好结论先行且语言简洁", sourceKind: "owner_direct" },
       { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: true },
       { nowMs: now },
     );
     const staleFact = svc.writeFact(
       directorId,
       projectId,
-      { kind: "fact", text: "旧版帧率监控上限 30fps 记录", sourceKind: "bot_observation" },
-      { actorKind: "bot", memberId: directorId },
+      { kind: "preference", text: "决策对比偏好用简短要点展示", sourceKind: "human_member", ttlDays: 30 },
+      { actorKind: "human", userId: adminUserId, memberId: adminMemberId, isOwner: false },
       { nowMs: now - 40 * DAY_MS },
     );
 
-    // Flag ON -> getCoordinatorPromptAppendix injects charter + facts + staleness warning
+    // Flag ON -> getCoordinatorPromptAppendix injects charter + persona preferences + staleness warning
     const hooks = (server.schedulingOrchestrator as unknown as {
       orgHooks: {
         getCoordinatorPromptAppendix?: (pid: string) => string | null;
@@ -459,7 +475,7 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     const appendixOn = hooks!.getCoordinatorPromptAppendix!(projectId);
     expect(appendixOn).toBeTruthy();
     expect(appendixOn!).toContain("项目总管");
-    expect(appendixOn!).toContain("StudioSelect");
+    expect(appendixOn!).toContain("沟通时偏好结论先行");
     expect(appendixOn!).toContain("可能过期");
 
     // Flag OFF -> returns null

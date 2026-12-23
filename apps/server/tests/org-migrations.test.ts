@@ -101,9 +101,18 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
       "org_messages",
       "org_deliveries",
       "org_mentions",
+      "bot_turns",
+      "org_member_proposals",
+      "org_guardrail_events",
     ]) {
       expect(tables).toContain(name);
     }
+
+    const botProfileCols = (
+      db.pragma("table_info(bot_profiles)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(botProfileCols).toContain("consecutive_empty_turns");
+    expect(botProfileCols).toContain("last_turn_at");
 
     const archetypes = db.prepare("SELECT slug FROM archetypes").all() as Array<{ slug: string }>;
     expect(archetypes.map((a) => a.slug).sort()).toEqual([

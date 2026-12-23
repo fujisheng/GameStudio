@@ -1,0 +1,556 @@
+import crypto from "node:crypto";
+import type Database from "better-sqlite3";
+import {
+  OrgGuardrailEventSchema,
+  isBotAckOnlyMessage,
+  isBotMemberKind,
+  type BotTurnOutcome,
+  type OrgGuardrailConfig,
+  type OrgGuardrailEvent,
+  type OrgMessageType,
+} from "@gamestudio/protocol";
+import { parseJson, stringifyJson } from "../services/json-helpers.js";
+import type { MemberProfileService } from "./member-profile-service.js";
+import type { OrgGraphService } from "./org-graph-service.js";
+import type { OrgSettingsService } from "./org-settings-service.js";
+
+function newId(prefix: string): string {
+  return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+function startOfLocalDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+interface GuardrailEventRow {
+  id: string;
+  project_id: string;
+  member_id: string | null;
+  turn_id: string | null;
+  thread_id: string | null;
+  message_id: string | null;
+  work_item_id: string | null;
+  guardrail_code: string;
+  severity: "info" | "warning" | "critical";
+  summary: string;
+  detail_json: string;
+  created_at: number;
+}
+
+function mapEventRow(row: GuardrailEventRow): OrgGuardrailEvent {
+  return OrgGuardrailEventSchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    memberId: row.member_id ?? null,
+    turnId: row.turn_id ?? null,
+    threadId: row.thread_id ?? null,
+    messageId: row.message_id ?? null,
+    workItemId: row.work_item_id ?? null,
+    guardrailCode: row.guardrail_code,
+    severity: row.severity,
+    summary: row.summary ?? "",
+    detail: parseJson<Record<string, unknown>>(row.detail_json ?? "{}", {}),
+    createdAt: row.created_at,
+  });
+}
+
+export interface MessageGuardrailDecision {
+  action: "allow" | "suppress_ack" | "hold_and_escalate";
+  heldReason: string | null;
+  detail?: Record<string, unknown>;
+}
+
+export interface PreTurnGuardrailDecision {
+  allowed: boolean;
+  heldReason: string | null;
+  shouldEscalate: boolean;
+  detail?: Record<string, unknown>;
+}
+
+/**
+ * Server-enforced runaway guardrails for multi-bot organizations:
+ * hop_limit, thread_bot_roundtrip_limit, rate_limit (hour/day), daily budget (tokens/USD/project),
+ * consecutive empty turns auto-pause, ticket failure circuit breaker, ack suppression,
+ * and guardrail audit event log.
+ */
+export class OrgGuardrailService {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly orgSettingsService: OrgSettingsService,
+    private readonly memberProfileService: MemberProfileService,
+    private readonly orgGraphService: OrgGraphService,
+  ) {}
+
+  getEffectiveConfig(projectId: string): OrgGuardrailConfig & {
+    maxOrgDepth: number;
+    maxBots: number;
+    effectiveProjectDailyBudgetUsd: number | null;
+    effectiveAllowR2CodeSummary: boolean;
+  } {
+    const studio = this.orgSettingsService.getOrgSettings();
+    const limits = this.orgGraphService.getEffectiveProjectLimits(projectId);
+    const studioDailyBudgetRow = this.db
+      .prepare("SELECT daily_budget_usd FROM studio_settings WHERE id = 'default' LIMIT 1")
+      .get() as { daily_budget_usd?: number | null } | undefined;
+    const studioBudget =
+      typeof studioDailyBudgetRow?.daily_budget_usd === "number" &&
+      studioDailyBudgetRow.daily_budget_usd > 0
+        ? studioDailyBudgetRow.daily_budget_usd
+        : null;
+    return {
+      ...studio.guardrails,
+      maxOrgDepth: limits.maxOrgDepth,
+      maxBots: limits.maxBots,
+      effectiveProjectDailyBudgetUsd: limits.dailyBudgetUsd ?? studioBudget,
+      effectiveAllowR2CodeSummary: limits.allowR2CodeSummary,
+    };
+  }
+
+  recordEvent(input: {
+    projectId: string;
+    memberId?: string | null;
+    turnId?: string | null;
+    threadId?: string | null;
+    messageId?: string | null;
+    workItemId?: string | null;
+    guardrailCode: string;
+    severity?: "info" | "warning" | "critical";
+    summary: string;
+    detail?: Record<string, unknown>;
+  }): OrgGuardrailEvent {
+    const id = newId("grde");
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO org_guardrail_events (
+           id, project_id, member_id, turn_id, thread_id, message_id, work_item_id,
+           guardrail_code, severity, summary, detail_json, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.projectId,
+        input.memberId ?? null,
+        input.turnId ?? null,
+        input.threadId ?? null,
+        input.messageId ?? null,
+        input.workItemId ?? null,
+        input.guardrailCode,
+        input.severity ?? "warning",
+        input.summary,
+        stringifyJson(input.detail ?? {}),
+        now,
+      );
+    const row = this.db
+      .prepare("SELECT * FROM org_guardrail_events WHERE id = ? LIMIT 1")
+      .get(id) as GuardrailEventRow;
+    return mapEventRow(row);
+  }
+
+  listEvents(projectId: string, limit = 50): OrgGuardrailEvent[] {
+    const clamped = Math.min(200, Math.max(1, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM org_guardrail_events
+         WHERE project_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(projectId, clamped) as GuardrailEventRow[];
+    return rows.map(mapEventRow);
+  }
+
+  countConsecutiveBotMessagesInThread(projectId: string, threadId: string): number {
+    const rows = this.db
+      .prepare(
+        `SELECT om.msg_type, m.kind AS author_kind
+         FROM org_messages om
+         LEFT JOIN members m ON m.id = om.author_member_id
+         WHERE om.project_id = ? AND om.thread_id = ?
+         ORDER BY om.created_at DESC, om.rowid DESC
+         LIMIT 60`,
+      )
+      .all(projectId, threadId) as Array<{ msg_type: string; author_kind: string | null }>;
+
+    let streak = 0;
+    for (const r of rows) {
+      if (r.msg_type === "system") continue;
+      if (r.author_kind === "human") break;
+      if (isBotMemberKind(r.author_kind)) {
+        streak += 1;
+      }
+    }
+    return streak;
+  }
+
+  getLatestBotHopInThread(projectId: string, threadId: string): number {
+    const rows = this.db
+      .prepare(
+        `SELECT om.hop_count, om.msg_type, m.kind AS author_kind
+         FROM org_messages om
+         LEFT JOIN members m ON m.id = om.author_member_id
+         WHERE om.project_id = ? AND om.thread_id = ?
+         ORDER BY om.created_at DESC, om.rowid DESC
+         LIMIT 20`,
+      )
+      .all(projectId, threadId) as Array<{
+      hop_count: number;
+      msg_type: string;
+      author_kind: string | null;
+    }>;
+    for (const r of rows) {
+      if (r.msg_type === "system") continue;
+      if (r.author_kind === "human") return 0;
+      if (isBotMemberKind(r.author_kind)) return r.hop_count ?? 0;
+    }
+    return 0;
+  }
+
+  checkMessageGuardrails(input: {
+    projectId: string;
+    threadId: string;
+    senderKind: "human" | "bot" | "agent" | "pipeline";
+    msgType: OrgMessageType;
+    bodyMd: string;
+    hopCount: number;
+  }): MessageGuardrailDecision {
+    if (!isBotMemberKind(input.senderKind)) {
+      return { action: "allow", heldReason: null };
+    }
+    const cfg = this.getEffectiveConfig(input.projectId);
+
+    // Ack-only courtesy suppression
+    if (
+      cfg.suppressBotAckOnlyMessages &&
+      (input.msgType === "chat" ||
+        input.msgType === "answer" ||
+        input.msgType === "status" ||
+        input.msgType === "report") &&
+      isBotAckOnlyMessage(input.bodyMd)
+    ) {
+      return {
+        action: "suppress_ack",
+        heldReason: "ack_suppressed",
+        detail: { msgType: input.msgType, textPreview: input.bodyMd.slice(0, 60) },
+      };
+    }
+
+    // Never hold escalation / system messages so guardrails can always report up
+    if (input.msgType === "escalation" || input.msgType === "system") {
+      return { action: "allow", heldReason: null };
+    }
+
+    if (input.hopCount > cfg.maxHopCount) {
+      return {
+        action: "hold_and_escalate",
+        heldReason: "hop_limit",
+        detail: { hopCount: input.hopCount, maxHopCount: cfg.maxHopCount },
+      };
+    }
+
+    const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
+    if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
+      return {
+        action: "hold_and_escalate",
+        heldReason: "thread_bot_roundtrip_limit",
+        detail: {
+          consecutiveBotMessages: consecutive,
+          maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
+        },
+      };
+    }
+
+    return { action: "allow", heldReason: null };
+  }
+
+  checkPreTurnGuardrails(input: {
+    projectId: string;
+    memberId: string;
+    hopCount: number;
+    threadId?: string | null;
+    isDirector: boolean;
+    now?: number;
+  }): PreTurnGuardrailDecision {
+    const now = input.now ?? Date.now();
+    const cfg = this.getEffectiveConfig(input.projectId);
+
+    // 1. Multi-bot feature flag rollback guard
+    if (!this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1") && !input.isDirector) {
+      return {
+        allowed: false,
+        heldReason: "multi_bot_disabled",
+        shouldEscalate: false,
+      };
+    }
+
+    // 2. Bot paused guard (manual pause or consecutive empty turns auto-pause)
+    const profile = this.memberProfileService.getBotProfile(input.memberId);
+    if (profile?.isPaused) {
+      return {
+        allowed: false,
+        heldReason: "bot_paused",
+        shouldEscalate: false,
+        detail: { pausedReason: profile.pausedReason },
+      };
+    }
+
+    // 3. Hop limit (default maxHopCount=4 -> 5th hop triggers held(hop_limit))
+    if (input.hopCount > cfg.maxHopCount) {
+      return {
+        allowed: false,
+        heldReason: "hop_limit",
+        shouldEscalate: true,
+        detail: { hopCount: input.hopCount, maxHopCount: cfg.maxHopCount },
+      };
+    }
+
+    // 4. Thread consecutive bot messages roundtrip limit
+    if (input.threadId) {
+      const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
+      if (consecutive > cfg.maxConsecutiveBotMessagesInThread) {
+        return {
+          allowed: false,
+          heldReason: "thread_bot_roundtrip_limit",
+          shouldEscalate: true,
+          detail: {
+            consecutiveBotMessages: consecutive,
+            maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
+          },
+        };
+      }
+    }
+
+    // 5. Hourly & daily per-bot turn rate limits
+    const budget = (profile?.budget ?? {}) as Record<string, unknown>;
+    const hourlyLimit =
+      typeof budget.hourlyTurns === "number" && budget.hourlyTurns > 0
+        ? budget.hourlyTurns
+        : cfg.maxTurnsPerBotPerHour;
+    const dailyLimit =
+      typeof budget.dailyTurns === "number" && budget.dailyTurns > 0
+        ? budget.dailyTurns
+        : cfg.maxTurnsPerBotPerDay;
+
+    const hourAgo = now - 3_600_000;
+    const dayStart = startOfLocalDay(now);
+
+    const hourCnt = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM bot_turns
+           WHERE project_id = ? AND member_id = ? AND created_at >= ?
+             AND status NOT IN ('held', 'canceled')`,
+        )
+        .get(input.projectId, input.memberId, hourAgo) as { cnt: number }
+    ).cnt;
+    if (hourCnt >= hourlyLimit) {
+      return {
+        allowed: false,
+        heldReason: "rate_limit_hour",
+        shouldEscalate: false,
+        detail: { hourTurns: hourCnt, hourlyLimit },
+      };
+    }
+
+    const dayUsage = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt,
+                COALESCE(SUM(total_tokens), 0) AS tokens,
+                COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+         FROM bot_turns
+         WHERE project_id = ? AND member_id = ? AND created_at >= ?
+           AND status NOT IN ('held', 'canceled')`,
+      )
+      .get(input.projectId, input.memberId, dayStart) as {
+      cnt: number;
+      tokens: number;
+      cost_usd: number;
+    };
+    if (dayUsage.cnt >= dailyLimit) {
+      return {
+        allowed: false,
+        heldReason: "rate_limit_day",
+        shouldEscalate: false,
+        detail: { dayTurns: dayUsage.cnt, dailyLimit },
+      };
+    }
+
+    // 6. Token & USD budgets (per-bot + project-wide)
+    const botTokenLimit =
+      typeof budget.dailyTokens === "number" && budget.dailyTokens >= 0
+        ? budget.dailyTokens
+        : cfg.defaultBotDailyTokens;
+    if (botTokenLimit > 0 && dayUsage.tokens >= botTokenLimit) {
+      return {
+        allowed: false,
+        heldReason: "budget_exceeded",
+        shouldEscalate: true,
+        detail: { kind: "bot_daily_tokens", used: dayUsage.tokens, limit: botTokenLimit },
+      };
+    }
+
+    const botUsdLimit =
+      typeof budget.dailyUsd === "number" && budget.dailyUsd >= 0
+        ? budget.dailyUsd
+        : cfg.defaultBotDailyUsd;
+    if (botUsdLimit > 0 && dayUsage.cost_usd >= botUsdLimit) {
+      return {
+        allowed: false,
+        heldReason: "budget_exceeded",
+        shouldEscalate: true,
+        detail: { kind: "bot_daily_usd", used: dayUsage.cost_usd, limit: botUsdLimit },
+      };
+    }
+
+    if (cfg.effectiveProjectDailyBudgetUsd && cfg.effectiveProjectDailyBudgetUsd > 0) {
+      const projBotUsd = (
+        this.db
+          .prepare(
+            `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
+             FROM bot_turns
+             WHERE project_id = ? AND created_at >= ?`,
+          )
+          .get(input.projectId, dayStart) as { cost_usd: number }
+      ).cost_usd;
+      const projWorkerUsd = (
+        this.db
+          .prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd
+             FROM orca_worker_jobs
+             WHERE project_id = ? AND updated_at >= ?`,
+          )
+          .get(input.projectId, dayStart) as { cost_usd: number }
+      ).cost_usd;
+      const combined = projBotUsd + projWorkerUsd;
+      if (combined >= cfg.effectiveProjectDailyBudgetUsd) {
+        return {
+          allowed: false,
+          heldReason: "budget_exceeded",
+          shouldEscalate: true,
+          detail: {
+            kind: "project_daily_usd",
+            used: Number(combined.toFixed(4)),
+            limit: cfg.effectiveProjectDailyBudgetUsd,
+          },
+        };
+      }
+    }
+
+    return { allowed: true, heldReason: null, shouldEscalate: false };
+  }
+
+  checkTicketFailureCircuitBreaker(
+    projectId: string,
+    itemId: string,
+  ): { tripped: boolean; count: number; threshold: number; fingerprint: string | null } {
+    const cfg = this.getEffectiveConfig(projectId);
+    const threshold = cfg.ticketFailureCircuitBreakerThreshold;
+
+    const rows = this.db
+      .prepare(
+        `SELECT t.id, t.latest_report_json, t.retained_reason
+         FROM scheduling_tickets t
+         WHERE t.project_id = ?
+           AND t.status IN ('failed', 'blocked')
+           AND (t.item_id = ? OR EXISTS (
+             SELECT 1 FROM work_item_links l
+             WHERE l.item_id = ? AND l.kind = 'ticket' AND l.ref = t.id
+           ))
+         ORDER BY t.updated_at DESC`,
+      )
+      .all(projectId, itemId, itemId) as Array<{
+      id: string;
+      latest_report_json: string | null;
+      retained_reason: string | null;
+    }>;
+
+    const counts = new Map<string, number>();
+    let topFp: string | null = null;
+    let topCount = 0;
+
+    for (const r of rows) {
+      const report = r.latest_report_json
+        ? parseJson<{ summary?: string }>(r.latest_report_json, {})
+        : {};
+      const raw = (report.summary || r.retained_reason || "unknown_failure")
+        .trim()
+        .toLowerCase()
+        .replace(/\d+/g, "#")
+        .replace(/\s+/g, " ")
+        .slice(0, 120);
+      const next = (counts.get(raw) ?? 0) + 1;
+      counts.set(raw, next);
+      if (next > topCount) {
+        topCount = next;
+        topFp = raw;
+      }
+    }
+
+    return {
+      tripped: topCount >= threshold,
+      count: topCount,
+      threshold,
+      fingerprint: topFp,
+    };
+  }
+
+  recordTurnCompletionAndCheckEmptyStreak(
+    projectId: string,
+    memberId: string,
+    outcome: BotTurnOutcome,
+  ): { autoPaused: boolean; streak: number } {
+    const now = Date.now();
+    const cfg = this.getEffectiveConfig(projectId);
+    if (outcome === "acted" || outcome === "no_reply") {
+      this.db
+        .prepare(
+          `UPDATE bot_profiles
+           SET consecutive_empty_turns = 0, last_turn_at = ?, updated_at = ?
+           WHERE member_id = ?`,
+        )
+        .run(now, now, memberId);
+      return { autoPaused: false, streak: 0 };
+    }
+
+    if (outcome === "empty_turn") {
+      this.db
+        .prepare(
+          `UPDATE bot_profiles
+           SET consecutive_empty_turns = consecutive_empty_turns + 1,
+               last_turn_at = ?, updated_at = ?
+           WHERE member_id = ?`,
+        )
+        .run(now, now, memberId);
+      const row = this.db
+        .prepare("SELECT consecutive_empty_turns FROM bot_profiles WHERE member_id = ? LIMIT 1")
+        .get(memberId) as { consecutive_empty_turns: number } | undefined;
+      const streak = row?.consecutive_empty_turns ?? 1;
+      if (streak >= cfg.maxConsecutiveEmptyTurns) {
+        this.db
+          .prepare(
+            `UPDATE bot_profiles
+             SET is_paused = 1, paused_reason = 'consecutive_empty_turns', updated_at = ?
+             WHERE member_id = ?`,
+          )
+          .run(now, memberId);
+        this.recordEvent({
+          projectId,
+          memberId,
+          guardrailCode: "consecutive_empty_turns",
+          severity: "critical",
+          summary: `连续 ${streak} 个空回合，已自动暂停该 Bot`,
+          detail: { streak, threshold: cfg.maxConsecutiveEmptyTurns },
+        });
+        return { autoPaused: true, streak };
+      }
+      return { autoPaused: false, streak };
+    }
+
+    this.db
+      .prepare("UPDATE bot_profiles SET last_turn_at = ? WHERE member_id = ?")
+      .run(now, memberId);
+    return { autoPaused: false, streak: 0 };
+  }
+}

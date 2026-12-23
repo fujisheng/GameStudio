@@ -101,6 +101,7 @@ const UpdateStudioSettingsSchema = z.object({
           org_work_items_board_v1: z.boolean().optional(),
           org_gantt_view_v1: z.boolean().optional(),
           org_memory_freshness_v1: z.boolean().optional(),
+          org_multi_bot_v1: z.boolean().optional(),
         })
         .optional(),
       defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).optional(),
@@ -112,6 +113,23 @@ const UpdateStudioSettingsSchema = z.object({
       memorySweepIntervalHours: z.number().int().min(1).max(168).optional(),
       memoryCompactionIntervalDays: z.number().int().min(1).max(90).optional(),
       exportMemoryMirrorToWorkspace: z.boolean().optional(),
+      guardrails: z
+        .object({
+          maxHopCount: z.number().int().min(1).max(20).optional(),
+          maxConsecutiveBotMessagesInThread: z.number().int().min(1).max(50).optional(),
+          maxTurnsPerBotPerHour: z.number().int().min(1).max(500).optional(),
+          maxTurnsPerBotPerDay: z.number().int().min(1).max(5000).optional(),
+          defaultBotDailyTokens: z.number().int().min(0).max(50_000_000).optional(),
+          defaultBotDailyUsd: z.number().min(0).max(10_000).optional(),
+          projectDailyBudgetUsd: z.number().min(0).max(100_000).optional(),
+          maxConsecutiveEmptyTurns: z.number().int().min(1).max(10).optional(),
+          ticketFailureCircuitBreakerThreshold: z.number().int().min(1).max(10).optional(),
+          suppressBotAckOnlyMessages: z.boolean().optional(),
+          botPoolProjectConcurrency: z.number().int().min(1).max(8).optional(),
+          botPoolStudioConcurrency: z.number().int().min(1).max(16).optional(),
+          defaultAllowR2CodeSummary: z.boolean().optional(),
+        })
+        .optional(),
     })
     .optional(),
 });
