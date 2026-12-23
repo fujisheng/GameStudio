@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -74,13 +74,56 @@ function makeHealthyProbe(overrides: Partial<LocalServerProbeInfo> = {}): LocalS
   };
 }
 
+async function forceKillTestPid(pid: number, child?: ChildProcess | null): Promise<void> {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  let closePromise: Promise<void> | null = null;
+  if (child && child.exitCode === null && child.signalCode === null) {
+    closePromise = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      timer.unref?.();
+      child.once("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  if (process.platform === "win32") {
+    spawnSync(resolveWindowsSystemBinary("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5000,
+    });
+  } else {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+  if (closePromise) {
+    await closePromise;
+  }
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((r) => setTimeout(r, 50));
+    } catch {
+      break;
+    }
+  }
+}
+
 afterEach(async () => {
   while (servers.length > 0) {
     const srv = servers.pop()!;
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+    await fs.promises.rm(tempDirs.pop()!, {
+      recursive: true,
+      force: true,
+      maxRetries: 15,
+      retryDelay: 150,
+    });
   }
 });
 
@@ -1407,9 +1450,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(fs.existsSync(path.join(dataDir, "server.lock"))).toBe(false);
     } finally {
       await mgr.stopDaemonServerGracefully();
-      try {
-        process.kill(oldPid, "SIGKILL");
-      } catch {}
+      await forceKillTestPid(oldPid, legacyChild);
     }
   }, 20_000);
 
@@ -1436,7 +1477,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       "utf8",
     );
     const otherProc = spawn(process.execPath, [unrelatedScript], {
-      cwd: unrelatedDir,
+      cwd: TEMP_BASE,
       windowsHide: true,
       stdio: "ignore",
     });
@@ -1474,18 +1515,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       // Unrelated process MUST still be alive!
       expect(() => process.kill(otherPid, 0)).not.toThrow();
     } finally {
-      try {
-        process.kill(otherPid, "SIGKILL");
-      } catch {}
-      const exitDeadline = Date.now() + 2000;
-      while (Date.now() < exitDeadline) {
-        try {
-          process.kill(otherPid, 0);
-          await new Promise((r) => setTimeout(r, 50));
-        } catch {
-          break;
-        }
-      }
+      await forceKillTestPid(otherPid, otherProc);
     }
   }, 15_000);
 
@@ -1557,8 +1587,20 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
           executablePath: "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\bin\\node.exe",
           commandLine: '"node.exe" "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\apps\\server\\dist\\index.js"',
         }),
-        isPidAlive: (pid) => pid === 42424 && oldAlive,
-        killProcess: async (_pid, opts) => {
+        isPidAlive: (pid) => {
+          if (pid === 42424) return oldAlive;
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        killProcess: async (pid, opts) => {
+          if (pid !== 42424) {
+            await forceKillTestPid(pid);
+            return { ok: true, exited: true, accessDenied: false, error: null };
+          }
           killPrompts.push(Boolean(opts.allowElevationPrompt));
           if (!opts.allowElevationPrompt) {
             return {
@@ -1613,18 +1655,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const spawnedPid = mgr.getDaemonPid();
       await mgr.stopDaemonServerGracefully();
       if (spawnedPid && spawnedPid !== 42424) {
-        try {
-          process.kill(spawnedPid, "SIGKILL");
-        } catch {}
-        const exitDeadline = Date.now() + 3000;
-        while (Date.now() < exitDeadline) {
-          try {
-            process.kill(spawnedPid, 0);
-            await new Promise((r) => setTimeout(r, 50));
-          } catch {
-            break;
-          }
-        }
+        await forceKillTestPid(spawnedPid);
       }
     }
   }, 15_000);
@@ -1679,9 +1710,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const spawnedPid = mgr.getDaemonPid();
       await mgr.stopDaemonServerGracefully();
       if (spawnedPid) {
-        try {
-          process.kill(spawnedPid, "SIGKILL");
-        } catch {}
+        await forceKillTestPid(spawnedPid);
       }
     }
   });
