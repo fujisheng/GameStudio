@@ -10,7 +10,7 @@
 用一次自然语言指令调度多角色 AI 并行推进，在隔离分支、确定性门禁与全端自动热更的守护下，安静把想法变成可玩的游戏。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-v0.5.3-111827?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-v0.6.0-111827?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web-2563EB?style=flat-square" />
   <img alt="Runtime" src="https://img.shields.io/badge/Multi--CLI-ACP%20%2B%20MCP-059669?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/badge/Release-Auto%20Build%20%26%20Hot--Update-7C3AED?style=flat-square" />
@@ -77,6 +77,7 @@ flowchart LR
     C --> D["4. 自动发包与热更<br/>macOS · Windows · Android<br/>Ed25519 验签一键同步"]
 ```
 
+- **多成员组织协作体系（Phase 0–3，Migrations `039`–`043`）**：补齐多用户归属与成员身份映射、系统/自定义组织与成员模板（快照版本化、默认 `starter-solo`）、Work Items 四视图看板与甘特图及个人 Needs You 收件箱/全局看板筛选；引入仅存人设/偏好/约定的 Bot 档案与记忆新鲜度机制（5 道写入守卫、TTL/衰减/清理/压缩提案/审阅界面，项目 Wiki、报告与工作项始终实时读取）、显式总监回填、`OrgMessageBus` 唤醒矩阵与总监日报；落地独立于 `WorkerSlots` 的多 Bot 运行时（`BotTurnPool` / `BotTurnRunner`）、`OrgGraphService` 限额、`MemberReadContextGateway`（R0–R2）、9 项护栏/权限交集/透传、`bot_turns` 回放与成本账本、人工审批成员提案及多线程协作；并支持跨项目工作室成员（共享人设、隔离项目上下文）、可配置最大层级深度 4、`OrgAutomationService`（定时/事件/回查/`watch_merge` 与 24h 防风暴仿真）、外部渠道适配（AES-GCM 加密凭据、HMAC Webhook、Slack/飞书/Telegram/通用/`orca_bridge`）、`OrgBridgeService` 作用域令牌与 `gs org` CLI。
 - **Super Agent Harness v2（低心智负担与目标一致闭环）**：自动识别 L1/L2/L3 意图车道，支持 `Shift+Tab` 在「自动 | 探索」间无缝切换；复杂任务经 C2 只读 `Explorer` 共创活方案并附带 `Sprint Contract` 验收边界，结合 0-Token 受保护路径门禁、分级异构盲审、双层品味档案（Taste Profile）与单跳项目钩子持续防跑偏。
 - **八类任务报告分型与内联划词批注/引用**：针对功能架构、缺陷修复、界面交互、美术视听、玩法策划、调研评估、QA 验收与发布运维提供专属版式渲染；支持在任务报告、Wiki 文档与会话流中进行卡片右键引用或划词内联批注锚定，并一键忠实编译直达总控拆单执行。
 - **任务前置依赖调度与快照锁集屏障**：支持多工单前置依赖（`dependsOn`）编排、快照锁集屏障阻塞校验与异常决策卡审批放行，防止未就绪前置任务串联导致的主干污染。
