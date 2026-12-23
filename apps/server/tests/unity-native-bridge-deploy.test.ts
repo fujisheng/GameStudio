@@ -9,6 +9,12 @@ import {
   UNITY_STANDALONE_BUILDER_CS,
   ensureUnityLiveBridgeInstalled,
 } from "../src/plugins/unity-preview/bridge-generator.js";
+import {
+  buildStandaloneLaunchEnv,
+  ensureMacOsStandalonePlistSilent,
+  isMachODylib,
+  syncCachedStandaloneNativePlugin,
+} from "../src/plugins/unity-preview/live-stream-service.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const BUILD_SCRIPT_PATH = path.join(REPO_ROOT, "scripts/build-unity-native-bridge.mjs");
@@ -549,5 +555,121 @@ int main(int argc, char** argv) {
         `GameStudioLiveBridge.${member} must be declared public static for cross-assembly access from Assembly-CSharp-Editor`,
       ).toMatch(publicDecl);
     }
+  });
+
+  it("5. detects Mach-O MH_DYLIB vs MH_BUNDLE, patches LSUIElement, syncs cached native plugin, and builds silent launch env safely", () => {
+    const tmp = makeTmp("gs-silent-launch-");
+
+    // 5a. Synthetic Mach-O 64-bit LE MH_DYLIB (0xfeedfacf, filetype=6) vs MH_BUNDLE (filetype=8)
+    const dylibPath = path.join(tmp, "libtest_dylib");
+    const dylibHdr = Buffer.alloc(32);
+    dylibHdr.writeUInt32LE(0xfeedfacf, 0);
+    dylibHdr.writeUInt32LE(0x0100000c, 4); // arm64
+    dylibHdr.writeUInt32LE(0, 8);
+    dylibHdr.writeUInt32LE(6, 12); // MH_DYLIB
+    fs.writeFileSync(dylibPath, dylibHdr);
+    expect(isMachODylib(dylibPath)).toBe(true);
+
+    const bundleBinPath = path.join(tmp, "libtest_bundle");
+    const bundleHdr = Buffer.alloc(32);
+    bundleHdr.writeUInt32LE(0xfeedfacf, 0);
+    bundleHdr.writeUInt32LE(0x0100000c, 4);
+    bundleHdr.writeUInt32LE(0, 8);
+    bundleHdr.writeUInt32LE(8, 12); // MH_BUNDLE
+    fs.writeFileSync(bundleBinPath, bundleHdr);
+    expect(isMachODylib(bundleBinPath)).toBe(false);
+
+    // Fat Mach-O (0xcafebabe BE) wrapping a 64-bit LE MH_DYLIB slice at offset 64
+    const fatPath = path.join(tmp, "libtest_fat");
+    const fatBuf = Buffer.alloc(96);
+    fatBuf.writeUInt32BE(0xcafebabe, 0);
+    fatBuf.writeUInt32BE(1, 4); // nfat_arch = 1
+    fatBuf.writeUInt32BE(0x0100000c, 8); // arm64
+    fatBuf.writeUInt32BE(0, 12);
+    fatBuf.writeUInt32BE(64, 16); // offset
+    fatBuf.writeUInt32BE(32, 20); // size
+    fatBuf.writeUInt32BE(0, 24);
+    dylibHdr.copy(fatBuf, 64);
+    fs.writeFileSync(fatPath, fatBuf);
+    expect(isMachODylib(fatPath)).toBe(true);
+
+    const garbagePath = path.join(tmp, "not_macho");
+    fs.writeFileSync(garbagePath, Buffer.from("NOT_A_BINARY"));
+    expect(isMachODylib(garbagePath)).toBe(false);
+    expect(isMachODylib(path.join(tmp, "missing"))).toBe(false);
+
+    // 5b. ensureMacOsStandalonePlistSilent patches LSUIElement idempotently & clears LSBackgroundOnly
+    const appPath = path.join(tmp, "GameStudioPreviewPlayer.app");
+    const plistPath = path.join(appPath, "Contents", "Info.plist");
+    fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+    fs.writeFileSync(
+      plistPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>Player</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+</dict>
+</plist>
+`,
+      "utf8",
+    );
+    expect(ensureMacOsStandalonePlistSilent(appPath)).toBe(true);
+    const patched = fs.readFileSync(plistPath, "utf8");
+    expect(patched).toMatch(/<key>LSUIElement<\/key>\s*<true\s*\/>/);
+    expect(patched).not.toMatch(/<key>LSBackgroundOnly<\/key>\s*<true\s*\/>/);
+    // Idempotent second call
+    expect(ensureMacOsStandalonePlistSilent(appPath)).toBe(false);
+
+    // 5c. syncCachedStandaloneNativePlugin upgrades a stale cached .app plugin bundle
+    const builtBundle = path.join(tmp, "built", "GameStudioUnityBridge.bundle");
+    const builtBin = path.join(builtBundle, "Contents", "MacOS", "GameStudioUnityBridge");
+    fs.mkdirSync(path.dirname(builtBin), { recursive: true });
+    fs.writeFileSync(builtBin, dylibHdr);
+    fs.writeFileSync(path.join(builtBundle, "Contents", "Info.plist"), "<plist/>", "utf8");
+
+    const cachedBundle = path.join(appPath, "Contents", "PlugIns", "GameStudioUnityBridge.bundle");
+    const cachedBin = path.join(cachedBundle, "Contents", "MacOS", "GameStudioUnityBridge");
+    fs.mkdirSync(path.dirname(cachedBin), { recursive: true });
+    fs.writeFileSync(cachedBin, bundleHdr);
+
+    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle)).toBe(true);
+    expect(isMachODylib(cachedBin)).toBe(true);
+    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle)).toBe(false);
+
+    // 5d. buildStandaloneLaunchEnv guards DYLD_INSERT_LIBRARIES on isMachODylib
+    const envDylib = buildStandaloneLaunchEnv({
+      platform: "darwin",
+      appBundlePath: appPath,
+      baseEnv: { DYLD_INSERT_LIBRARIES: "/existing/foo.dylib" },
+    });
+    expect(envDylib.GAMESTUDIO_SILENT_PLAYER).toBe("1");
+    expect(envDylib.DYLD_INSERT_LIBRARIES).toBe(`${cachedBin}:/existing/foo.dylib`);
+
+    // Replace cached binary with MH_BUNDLE -> DYLD_INSERT_LIBRARIES must be omitted
+    fs.writeFileSync(cachedBin, bundleHdr);
+    const envBundle = buildStandaloneLaunchEnv({
+      platform: "darwin",
+      appBundlePath: appPath,
+      baseEnv: {},
+    });
+    expect(envBundle.GAMESTUDIO_SILENT_PLAYER).toBe("1");
+    expect(envBundle.DYLD_INSERT_LIBRARIES).toBeUndefined();
+
+    // Windows env
+    const envWin = buildStandaloneLaunchEnv({
+      platform: "win32",
+      appBundlePath: path.join(tmp, "Player.exe"),
+      baseEnv: {},
+    });
+    expect(envWin.GAMESTUDIO_SILENT_PLAYER).toBe("1");
+    expect(envWin.DYLD_INSERT_LIBRARIES).toBeUndefined();
+
+    // 5e. Generated C# has BeforeSplashScreen early silent bootstrap under #if !UNITY_EDITOR
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("RuntimeInitializeLoadType.BeforeSplashScreen");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("EarlySilentPlayerBootstrap");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("GAMESTUDIO_SILENT_PLAYER");
   });
 });

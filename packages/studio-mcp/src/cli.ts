@@ -8,6 +8,7 @@ import { BridgeClient } from "./bridge-client.js";
 import { MCP_TOOL_DESCRIPTIONS, isMainModule } from "./mcp-server.js";
 import { runOrgCli } from "./org-cli.js";
 import type { OrgHttpClient } from "./org-client.js";
+import { runPreviewCli } from "./preview-cli.js";
 import {
   formatZodIssues,
   zodToJsonSchema,
@@ -34,6 +35,7 @@ function getUsageText(): string {
     "  studio-cli tools",
     "  studio-cli <toolName> [--json '<json>'] [--<arg> <value> ...]",
     "  studio-cli org <subcommand> [options]   (同 gs org ...)",
+    "  studio-cli preview <subcommand> [options] (同 gs preview / gs-preview ...)",
     "",
     "环境变量:",
     "  STUDIO_BRIDGE_URL     Loopback 桥地址（默认 http://127.0.0.1:3910）",
@@ -213,6 +215,15 @@ export async function runStudioCli(
       stderr: writeErr,
       env,
       orgClient: io.orgClient,
+      configPath: io.configPath,
+    });
+  }
+
+  if (command === "preview") {
+    return runPreviewCli(argv.slice(1), {
+      stdout: writeOut,
+      stderr: writeErr,
+      env,
       configPath: io.configPath,
     });
   }

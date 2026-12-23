@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -11,6 +11,8 @@ import {
   UNITY_LIVE_FRAME_HEADER_BYTES,
   UNITY_LIVE_FRAME_MAGIC,
   UNITY_LIVE_MAX_DIMENSION,
+  UnityLiveControlBodySchema,
+  UnityLiveInputEventSchema,
   UnityNativeSurfaceInfoSchema,
   type UnityLiveCaptureMode,
   type UnityLiveCarrier,
@@ -41,6 +43,7 @@ import {
   computeUnityBridgeRuntimeSha256,
   ensureUnityLiveBridgeInstalled,
 } from "./bridge-generator.js";
+import type { StudioPluginAgentCallerContext } from "../types.js";
 
 const BRIDGE_CHANNEL_JSON = 1;
 const BRIDGE_CHANNEL_VIDEO = 2;
@@ -182,6 +185,7 @@ export interface UnityLiveHooks {
     executablePath: string;
     cwd: string;
     args: string[];
+    env?: Record<string, string>;
   }) => Promise<{ stop: () => Promise<void> }>;
   launchUnityEditor?: (params: {
     projectId: string;
@@ -541,7 +545,144 @@ function evaluateStandaloneBuildStaleness(
   return { stale, reason, builtAt };
 }
 
-function syncCachedStandaloneNativePlugin(
+const MH_MAGIC_32 = 0xfeedface;
+const MH_CIGAM_32 = 0xcefaedfe;
+const MH_MAGIC_64 = 0xfeedfacf;
+const MH_CIGAM_64 = 0xcffaedfe;
+const FAT_MAGIC = 0xcafebabe;
+const FAT_CIGAM = 0xbebafeca;
+const MH_DYLIB = 6;
+
+function isMachOSliceDylib(buf: Buffer, offset: number): boolean {
+  if (offset < 0 || offset + 16 > buf.length) return false;
+  const magicLE = buf.readUInt32LE(offset);
+  if (magicLE === MH_MAGIC_64 || magicLE === MH_MAGIC_32) {
+    return buf.readUInt32LE(offset + 12) === MH_DYLIB;
+  }
+  if (magicLE === MH_CIGAM_64 || magicLE === MH_CIGAM_32) {
+    return buf.readUInt32BE(offset + 12) === MH_DYLIB;
+  }
+  return false;
+}
+
+export function isMachODylib(filePath: string): boolean {
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 16) return false;
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const readLen = Math.min(stat.size, 64 * 1024);
+      const buf = Buffer.allocUnsafe(readLen);
+      const n = fs.readSync(fd, buf, 0, readLen, 0);
+      if (n < 16) return false;
+      const head = buf.subarray(0, n);
+      const magicBE = head.readUInt32BE(0);
+      if (magicBE === FAT_MAGIC || magicBE === FAT_CIGAM) {
+        const isLE = magicBE === FAT_CIGAM;
+        const nfat = isLE ? head.readUInt32LE(4) : head.readUInt32BE(4);
+        const maxArchs = Math.min(nfat, 16);
+        for (let i = 0; i < maxArchs; i += 1) {
+          const entryOff = 8 + i * 20;
+          if (entryOff + 20 > head.length) break;
+          const sliceOff = isLE
+            ? head.readUInt32LE(entryOff + 8)
+            : head.readUInt32BE(entryOff + 8);
+          if (sliceOff + 16 <= head.length) {
+            if (isMachOSliceDylib(head, sliceOff)) return true;
+          } else if (sliceOff + 16 <= stat.size) {
+            const sliceHdr = Buffer.allocUnsafe(16);
+            const sn = fs.readSync(fd, sliceHdr, 0, 16, sliceOff);
+            if (sn === 16 && isMachOSliceDylib(sliceHdr, 0)) return true;
+          }
+        }
+        return false;
+      }
+      return isMachOSliceDylib(head, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function resolveMacAppBundleFromPath(inputPath: string): string | null {
+  let cur = inputPath;
+  for (let i = 0; i < 6; i += 1) {
+    if (cur.endsWith(".app")) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+export function ensureMacOsStandalonePlistSilent(appOrExecPath: string): boolean {
+  const appPath = resolveMacAppBundleFromPath(appOrExecPath);
+  if (!appPath) return false;
+  const plistPath = path.join(appPath, "Contents", "Info.plist");
+  if (!fs.existsSync(plistPath)) return false;
+  try {
+    const orig = fs.readFileSync(plistPath, "utf8");
+    let next = orig;
+    if (/<key>\s*LSUIElement\s*<\/key>\s*<(?:true|false)\s*\/>/i.test(next)) {
+      next = next.replace(
+        /<key>\s*LSUIElement\s*<\/key>\s*<(?:true|false)\s*\/>/i,
+        "<key>LSUIElement</key>\n\t<true/>",
+      );
+    } else if (next.includes("</dict>")) {
+      const idx = next.lastIndexOf("</dict>");
+      next = `${next.slice(0, idx)}\t<key>LSUIElement</key>\n\t<true/>\n${next.slice(idx)}`;
+    }
+    if (/<key>\s*LSBackgroundOnly\s*<\/key>\s*<true\s*\/>/i.test(next)) {
+      next = next.replace(
+        /<key>\s*LSBackgroundOnly\s*<\/key>\s*<true\s*\/>/i,
+        "<key>LSBackgroundOnly</key>\n\t<false/>",
+      );
+    }
+    if (next === orig) return false;
+    fs.writeFileSync(plistPath, next, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function buildStandaloneLaunchEnv(params: {
+  platform?: NodeJS.Platform;
+  appBundlePath: string;
+  baseEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+}): Record<string, string> {
+  const platform = params.platform ?? process.platform;
+  const baseEnv = params.baseEnv ?? process.env;
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (typeof v === "string") env[k] = v;
+  }
+  env.GAMESTUDIO_SILENT_PLAYER = "1";
+  if (platform === "darwin") {
+    const appPath = resolveMacAppBundleFromPath(params.appBundlePath);
+    if (appPath) {
+      const pluginBin = path.join(
+        appPath,
+        "Contents",
+        "PlugIns",
+        "GameStudioUnityBridge.bundle",
+        "Contents",
+        "MacOS",
+        "GameStudioUnityBridge",
+      );
+      if (isMachODylib(pluginBin)) {
+        const existing = env.DYLD_INSERT_LIBRARIES?.trim();
+        env.DYLD_INSERT_LIBRARIES = existing ? `${pluginBin}:${existing}` : pluginBin;
+      }
+    }
+  }
+  return env;
+}
+
+export function syncCachedStandaloneNativePlugin(
   outputPath: string,
   sourceNativePluginPath: string | null,
 ): boolean {
@@ -572,6 +713,16 @@ function syncCachedStandaloneNativePlugin(
     if (!srcHash || srcHash === dstHash) return false;
     fs.rmSync(destPath, { recursive: true, force: true });
     fs.cpSync(sourceNativePluginPath, destPath, { recursive: true, dereference: true });
+    if (process.platform === "darwin" && destPath.endsWith(".bundle")) {
+      try {
+        execFileSync("codesign", ["--force", "--sign", "-", destPath], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+      } catch {
+        // Non-fatal in mock/minimal environments
+      }
+    }
     return true;
   } catch {
     return false;
@@ -1668,6 +1819,7 @@ export class UnityLiveStreamService {
     executablePath: string;
     cwd: string;
     args: string[];
+    env?: Record<string, string>;
   }): Promise<{ stop: () => Promise<void> }> {
     if (this.opts.hooks?.spawnStandalonePlayer) {
       return this.opts.hooks.spawnStandalonePlayer({
@@ -1675,6 +1827,7 @@ export class UnityLiveStreamService {
         executablePath: params.executablePath,
         cwd: params.cwd,
         args: params.args,
+        env: params.env,
       });
     }
     const child = spawn(params.executablePath, params.args, {
@@ -1682,6 +1835,7 @@ export class UnityLiveStreamService {
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
+      ...(params.env ? { env: params.env } : {}),
     });
     child.once("close", () => {
       if (params.sess.state === "streaming" || params.sess.state === "starting") {
@@ -1792,12 +1946,16 @@ export class UnityLiveStreamService {
         sess.state === "streaming" ||
         sess.state === "paused"
       ) {
-        const tail = readUnityEditorLogTail(logPath);
-        sess.buildLogTail = tail;
+        const tail = readUnityEditorLogTail(logPath, 60);
+        sess.buildLogTail = tail.slice(-12);
         sess.state = "error";
         sess.reconnecting = false;
         sess.isPlaying = false;
-        const summary = tail.length > 0 ? `：${tail[tail.length - 1]}` : "";
+        const primaryErrorLine =
+          [...tail].reverse().find((line) => /\berror\s+CS\d+\b/i.test(line)) ??
+          [...tail].reverse().find((line) => /compilation failed|fatal error/i.test(line)) ??
+          tail[tail.length - 1];
+        const summary = primaryErrorLine ? `：${primaryErrorLine}` : "";
         sess.error = `${message}${summary}`;
         this.broadcastState(sess);
       }
@@ -2255,11 +2413,19 @@ export class UnityLiveStreamService {
       String(sess.quality),
       ...(process.platform === "win32" ? ["-popupwindow"] : []),
     ];
+    if (process.platform === "darwin") {
+      ensureMacOsStandalonePlistSilent(executablePath);
+    }
+    const launchEnv = buildStandaloneLaunchEnv({
+      appBundlePath: executablePath,
+      baseEnv: process.env,
+    });
     sess.playerHandle = await this.spawnPlayerRuntime({
       sess,
       executablePath,
       cwd: path.dirname(executablePath),
       args,
+      env: launchEnv,
     });
     this.scheduleIdleReclaimIfNeeded(sess);
     this.broadcastState(sess);
@@ -2512,7 +2678,7 @@ export class UnityLiveStreamService {
 
   async captureScreenshot(
     projectId: string,
-    options?: { fileName?: string; timeoutMs?: number },
+    options?: { fileName?: string; timeoutMs?: number; fresh?: boolean },
   ): Promise<{
     filePath: string;
     width: number;
@@ -2554,7 +2720,7 @@ export class UnityLiveStreamService {
 
     const sessionLive = sess.bridgeAuthenticated && sess.captureMode !== "off";
 
-    if (sessionLive && !inNonJpegMode && sess.lastJpegFrame) {
+    if (!options?.fresh && sessionLive && !inNonJpegMode && sess.lastJpegFrame) {
       snap = {
         width: sess.lastJpegFrame.width,
         height: sess.lastJpegFrame.height,
@@ -2600,7 +2766,7 @@ export class UnityLiveStreamService {
         }
       });
       snap = { ...onDemand, codec: "jpeg" };
-    } else if (sessionLive && sess.lastFrame) {
+    } else if (!options?.fresh && sessionLive && sess.lastFrame) {
       snap = {
         width: sess.lastFrame.width,
         height: sess.lastFrame.height,
@@ -2628,6 +2794,320 @@ export class UnityLiveStreamService {
       ts: snap.ts,
       dataBase64: snap.buffer.toString("base64"),
     };
+  }
+
+  shouldAutoInjectWorkerCli(): boolean {
+    return this.shouldAutoMountWorkerMcp();
+  }
+
+  getCliPromptHint(_role: string): string | null {
+    if (!this.shouldAutoInjectWorkerCli()) return null;
+    return "Unity 实时预览自动化：可用 `gs-preview` CLI（projects/status/start/wait/stop/click/drag/key/type/wheel/interact/control/screenshot/console）直接操作预览窗口并取帧。";
+  }
+
+  listUnityProjects(): Array<{
+    id: string;
+    slug: string;
+    name: string;
+    engineType: string;
+    unityProjectPath: string | null;
+    liveState: UnityLiveSessionState;
+    carrier: UnityLiveCarrier | null;
+    bridgeConnected: boolean;
+  }> {
+    this.assertActive();
+    return this.opts.projectService
+      .listProjects()
+      .filter((p) => p.engineType === "unity")
+      .map((p) => {
+        const live = this.getLiveStatus(p.id);
+        const settingsObj = p.settings as Record<string, unknown> | undefined;
+        const unityPath =
+          typeof settingsObj?.unityProjectPath === "string"
+            ? settingsObj.unityProjectPath
+            : null;
+        return {
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          engineType: p.engineType,
+          unityProjectPath: unityPath,
+          liveState: live.state,
+          carrier: live.carrier,
+          bridgeConnected: live.bridgeConnected,
+        };
+      });
+  }
+
+  resolveProjectId(projectRef: string): string {
+    const trimmed = projectRef.trim();
+    if (!trimmed) {
+      throw new ServiceError("缺少目标 Unity 项目标识 (project)。", 400, "MISSING_PROJECT");
+    }
+    const direct = this.opts.projectService.getProjectById(trimmed);
+    if (direct) return direct.id;
+    const bySlug = this.opts.projectService.getProjectBySlug(trimmed);
+    if (bySlug) return bySlug.id;
+
+    const lower = trimmed.toLowerCase();
+    const projects = this.opts.projectService.listProjects();
+    const byName = projects.find((p) => p.name.trim().toLowerCase() === lower);
+    if (byName) return byName.id;
+
+    const normalizedRef = path.resolve(trimmed);
+    const byPath = projects.find((p) => {
+      if (p.engineType !== "unity") return false;
+      const settingsObj = p.settings as Record<string, unknown> | undefined;
+      const rawCfg =
+        typeof settingsObj?.unityProjectPath === "string"
+          ? settingsObj.unityProjectPath.trim()
+          : "";
+      if (!rawCfg) return false;
+      const resolvedCfg = path.resolve(rawCfg);
+      if (resolvedCfg === normalizedRef) return true;
+      if (normalizedRef.startsWith(`${resolvedCfg}${path.sep}`)) return true;
+      return false;
+    });
+    if (byPath) return byPath.id;
+
+    throw new ServiceError(
+      `未找到匹配的 Unity 项目: ${trimmed}`,
+      404,
+      "PROJECT_NOT_FOUND",
+    );
+  }
+
+  async waitUntilReady(
+    projectId: string,
+    options?: { timeoutMs?: number; requireFrame?: boolean },
+  ): Promise<UnityLiveStatus> {
+    this.assertActive();
+    const timeoutMs = Math.max(500, Math.min(300_000, options?.timeoutMs ?? 90_000));
+    const requireFrame = options?.requireFrame === true;
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+      const status = this.getLiveStatus(projectId);
+      const sess = this.sessions.get(projectId);
+      if (status.state === "error") {
+        throw new ServiceError(
+          status.error || "Unity 实时预览启动失败",
+          502,
+          "UNITY_PREVIEW_START_FAILED",
+        );
+      }
+      if (status.state === "idle") {
+        throw new ServiceError(
+          status.error || "Unity 实时预览会话已退出（idle）。",
+          409,
+          "UNITY_PREVIEW_NOT_RUNNING",
+        );
+      }
+      if (status.state === "streaming" && status.bridgeConnected) {
+        if (!requireFrame) {
+          return status;
+        }
+        if (sess?.lastFrame || status.nativeSurface) {
+          return status;
+        }
+        // With 0 WS subscribers, verify Unity can deliver a real snapshot frame
+        if (sess && sess.subscribers.size === 0) {
+          try {
+            await this.captureScreenshot(projectId, {
+              fresh: true,
+              timeoutMs: Math.min(5_000, Math.max(500, deadline - Date.now())),
+            });
+            return this.getLiveStatus(projectId);
+          } catch {
+            // keep polling until deadline
+          }
+        }
+      }
+      await new Promise<void>((r) => setTimeout(r, 200));
+    }
+
+    const last = this.getLiveStatus(projectId);
+    throw new ServiceError(
+      `等待 Unity 实时预览就绪超时（${timeoutMs}ms，当前状态=${last.state}，bridgeConnected=${last.bridgeConnected}）${last.error ? `：${last.error}` : ""}`,
+      504,
+      "UNITY_PREVIEW_WAIT_TIMEOUT",
+    );
+  }
+
+  async dispatchInteractBatch(
+    projectId: string,
+    events: ReadonlyArray<Record<string, unknown>>,
+  ): Promise<{ dispatched: number; results: Array<{ index: number; type: string; sent: boolean }> }> {
+    this.assertActive();
+    const results: Array<{ index: number; type: string; sent: boolean }> = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const raw = events[i] ?? {};
+      const delayMsRaw = typeof raw.delayMs === "number" ? raw.delayMs : 0;
+      const delayMs = Math.max(0, Math.min(2_000, Math.round(delayMsRaw)));
+      if (delayMs > 0) {
+        await new Promise<void>((r) => setTimeout(r, delayMs));
+      }
+      const { delayMs: _d, ...eventBody } = raw;
+      const parsed = UnityLiveInputEventSchema.safeParse(eventBody);
+      if (!parsed.success) {
+        throw new ServiceError(
+          `interact 事件 #${i} 参数非法: ${parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ")}`,
+          400,
+          "INVALID_INPUT_EVENT",
+        );
+      }
+      const sent = this.sendInput(projectId, parsed.data);
+      results.push({ index: i, type: parsed.data.type, sent: sent.sent });
+    }
+    return { dispatched: results.length, results };
+  }
+
+  async handleAgentRpc(
+    body: Record<string, unknown>,
+    caller?: StudioPluginAgentCallerContext,
+  ): Promise<Record<string, unknown>> {
+    this.assertActive();
+    const method = String(body.method ?? body.action ?? "").trim();
+    if (!method) {
+      throw new ServiceError("缺少 RPC method 字段", 400, "MISSING_METHOD");
+    }
+
+    if (method === "projects") {
+      return { ok: true, data: { projects: this.listUnityProjects() } };
+    }
+
+    const rawProjectRef =
+      typeof body.project === "string" && body.project.trim()
+        ? body.project.trim()
+        : typeof body.projectId === "string" && body.projectId.trim()
+          ? body.projectId.trim()
+          : caller?.projectId && caller.projectId !== "local-cli"
+            ? caller.projectId
+            : "";
+    const projectId = this.resolveProjectId(rawProjectRef);
+
+    if (method === "status") {
+      return {
+        ok: true,
+        data: {
+          projectId,
+          preview: this.opts.unityPreviewService.getUnityPreviewStatus(projectId),
+          live: this.getLiveStatus(projectId),
+        },
+      };
+    }
+
+    if (method === "start") {
+      const startStatus = await this.startLiveSession(projectId, {
+        carrier: body.carrier as UnityLiveCarrier | undefined,
+        fps: typeof body.fps === "number" ? body.fps : undefined,
+        quality: typeof body.quality === "number" ? body.quality : undefined,
+        width: typeof body.width === "number" ? body.width : undefined,
+        height: typeof body.height === "number" ? body.height : undefined,
+        sceneName: typeof body.sceneName === "string" ? body.sceneName : undefined,
+        rebuildPlayer: body.rebuildPlayer === true,
+        launchEditor: body.launchEditor !== undefined ? Boolean(body.launchEditor) : true,
+        autoEnterPlay:
+          typeof body.autoEnterPlay === "boolean" ? body.autoEnterPlay : undefined,
+        backgroundEditor:
+          typeof body.backgroundEditor === "boolean" ? body.backgroundEditor : undefined,
+      });
+      if (body.wait === true) {
+        const ready = await this.waitUntilReady(projectId, {
+          timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : 90_000,
+          requireFrame: body.requireFrame === true,
+        });
+        return { ok: true, data: ready };
+      }
+      return { ok: true, data: startStatus };
+    }
+
+    if (method === "wait") {
+      const ready = await this.waitUntilReady(projectId, {
+        timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : 90_000,
+        requireFrame: body.requireFrame === true,
+      });
+      return { ok: true, data: ready };
+    }
+
+    if (method === "stop") {
+      const stopped = await this.stopLiveSession(projectId);
+      return { ok: true, data: stopped };
+    }
+
+    if (method === "interact") {
+      if (Array.isArray(body.events)) {
+        const res = await this.dispatchInteractBatch(
+          projectId,
+          body.events as Array<Record<string, unknown>>,
+        );
+        return { ok: true, data: res };
+      }
+      if (body.event && typeof body.event === "object" && !Array.isArray(body.event)) {
+        const res = await this.dispatchInteractBatch(projectId, [
+          body.event as Record<string, unknown>,
+        ]);
+        return { ok: true, data: res };
+      }
+      throw new ServiceError("interact 需要提供 event 或 events 数组", 400, "INVALID_INPUT_EVENT");
+    }
+
+    if (method === "control") {
+      const rawAction = String(body.action ?? "").trim();
+      const mappedAction = rawAction === "resume" ? "play" : rawAction;
+      if (mappedAction === "open_visible_editor") {
+        const status = await this.openVisibleEditor(projectId);
+        return { ok: true, data: { sent: true, status } };
+      }
+      const parsedCtrl = UnityLiveControlBodySchema.safeParse({
+        action: mappedAction,
+        sceneName: typeof body.sceneName === "string" ? body.sceneName : undefined,
+        fps: typeof body.fps === "number" ? body.fps : undefined,
+        quality: typeof body.quality === "number" ? body.quality : undefined,
+        width: typeof body.width === "number" ? body.width : undefined,
+        height: typeof body.height === "number" ? body.height : undefined,
+      });
+      if (!parsedCtrl.success) {
+        throw new ServiceError(
+          `control 参数非法: ${parsedCtrl.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ")}`,
+          400,
+          "INVALID_CONTROL_COMMAND",
+        );
+      }
+      return { ok: true, data: this.sendControl(projectId, parsedCtrl.data) };
+    }
+
+    if (method === "screenshot") {
+      const shot = await this.captureScreenshot(projectId, {
+        fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+        timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+        fresh: body.fresh === true,
+      });
+      const includeBase64 = body.includeBase64 !== false;
+      return {
+        ok: true,
+        data: {
+          filePath: shot.filePath,
+          width: shot.width,
+          height: shot.height,
+          codec: shot.codec,
+          ts: shot.ts,
+          ...(includeBase64 ? { dataBase64: shot.dataBase64 } : {}),
+        },
+      };
+    }
+
+    if (method === "console") {
+      const limit = typeof body.limit === "number" ? body.limit : 100;
+      const level = typeof body.level === "string" ? body.level.trim().toLowerCase() : "";
+      let entries = this.getConsoleEntries(projectId, limit);
+      if (level) {
+        entries = entries.filter((e) => e.level === level);
+      }
+      return { ok: true, data: { entries } };
+    }
+
+    throw new ServiceError(`未知的 preview RPC method: ${method}`, 400, "UNKNOWN_METHOD");
   }
 
   async handleMcpRpcRequest(
@@ -2680,6 +3160,12 @@ export class UnityLiveStreamService {
                   carrier: { type: "string", enum: ["editor_attach", "standalone_player"] },
                   fps: { type: "number" },
                   quality: { type: "number" },
+                  width: { type: "number" },
+                  height: { type: "number" },
+                  sceneName: { type: "string" },
+                  launchEditor: { type: "boolean" },
+                  autoEnterPlay: { type: "boolean" },
+                  backgroundEditor: { type: "boolean" },
                   rebuildPlayer: { type: "boolean" },
                 },
                 required: ["projectId"],
@@ -2696,18 +3182,31 @@ export class UnityLiveStreamService {
             },
             {
               name: "unity_preview_control",
-              description: "向运行中的 Unity 实例发送控制指令（play / pause / step / load_scene / reload_scene）",
+              description: "向运行中的 Unity 实例发送控制指令（play / pause / step / load_scene / reload_scene / set_quality / set_resolution / exit_play / refresh_assets / open_visible_editor）",
               inputSchema: {
                 type: "object",
                 properties: {
                   projectId: { type: "string" },
                   action: {
                     type: "string",
-                    enum: ["play", "pause", "step", "load_scene", "reload_scene", "set_quality"],
+                    enum: [
+                      "play",
+                      "pause",
+                      "step",
+                      "load_scene",
+                      "reload_scene",
+                      "set_quality",
+                      "set_resolution",
+                      "exit_play",
+                      "refresh_assets",
+                      "open_visible_editor",
+                    ],
                   },
                   sceneName: { type: "string" },
                   fps: { type: "number" },
                   quality: { type: "number" },
+                  width: { type: "number" },
+                  height: { type: "number" },
                 },
                 required: ["projectId", "action"],
               },
@@ -2764,6 +3263,7 @@ export class UnityLiveStreamService {
                 properties: {
                   projectId: { type: "string" },
                   fileName: { type: "string" },
+                  fresh: { type: "boolean" },
                 },
                 required: ["projectId"],
               },
@@ -2808,6 +3308,15 @@ export class UnityLiveStreamService {
             carrier: args.carrier as UnityLiveCarrier | undefined,
             fps: typeof args.fps === "number" ? args.fps : undefined,
             quality: typeof args.quality === "number" ? args.quality : undefined,
+            width: typeof args.width === "number" ? args.width : undefined,
+            height: typeof args.height === "number" ? args.height : undefined,
+            sceneName: typeof args.sceneName === "string" ? args.sceneName : undefined,
+            launchEditor:
+              typeof args.launchEditor === "boolean" ? args.launchEditor : undefined,
+            autoEnterPlay:
+              typeof args.autoEnterPlay === "boolean" ? args.autoEnterPlay : undefined,
+            backgroundEditor:
+              typeof args.backgroundEditor === "boolean" ? args.backgroundEditor : undefined,
             rebuildPlayer: Boolean(args.rebuildPlayer),
           });
         } else if (name === "unity_preview_stop_live") {
@@ -2818,6 +3327,8 @@ export class UnityLiveStreamService {
             sceneName: typeof args.sceneName === "string" ? args.sceneName : undefined,
             fps: typeof args.fps === "number" ? args.fps : undefined,
             quality: typeof args.quality === "number" ? args.quality : undefined,
+            width: typeof args.width === "number" ? args.width : undefined,
+            height: typeof args.height === "number" ? args.height : undefined,
           });
         } else if (name === "unity_preview_interact") {
           const { projectId: _pid, ...ev } = args;
@@ -2825,6 +3336,7 @@ export class UnityLiveStreamService {
         } else if (name === "unity_preview_screenshot") {
           const shot = await this.captureScreenshot(projectId, {
             fileName: typeof args.fileName === "string" ? args.fileName : undefined,
+            fresh: args.fresh === true,
           });
           resultData = {
             filePath: shot.filePath,
