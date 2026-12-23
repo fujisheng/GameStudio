@@ -3455,7 +3455,7 @@ export function ProjectDispatcherChatView({
                                     if (typeof openRightDockPane === "function") {
                                       openRightDockPane({
                                         kind: "game_preview",
-                                        singletonKey: `preview:${projectId}`,
+                                        singletonKey: "game_preview",
                                         payload: { projectId },
                                       });
                                     }

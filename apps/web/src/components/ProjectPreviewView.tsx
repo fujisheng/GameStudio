@@ -61,6 +61,7 @@ export interface ProjectPreviewViewProps {
   onBackToChat: () => void;
   studioPlugins?: ReadonlyArray<StudioPluginRecord>;
   onOpenPluginStore?: () => void;
+  onLiveActiveChange?: (active: boolean) => void;
   variant?: "page" | "dock";
   active?: boolean;
   wide?: boolean;
@@ -91,6 +92,7 @@ export function ProjectPreviewView({
   onBackToChat,
   studioPlugins: studioPluginsProp,
   onOpenPluginStore: onOpenPluginStoreProp,
+  onLiveActiveChange,
   variant = "page",
   active = true,
   wide = false,
@@ -1018,6 +1020,7 @@ export function ProjectPreviewView({
                 onOpenReport,
                 onOpenPluginStore: handleOpenPluginStore,
                 onCanPreviewChange: handleCanPreviewChange,
+                onLiveActiveChange,
                 onSuggestDefaultViewport: handleSuggestDefaultViewport,
                 isFullscreen,
                 onToggleFullscreen: () => void toggleFullscreen(),

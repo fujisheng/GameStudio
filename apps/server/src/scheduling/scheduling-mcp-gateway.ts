@@ -2165,6 +2165,10 @@ export class SchedulingMcpGateway {
   private unixSocketPath: string | null = null;
   private localBrowserCliToken: string | null = null;
   private localBrowserCliConfigPath: string | null = null;
+  private readonly localAgentCliStates = new Map<
+    string,
+    { token: string; configPath: string }
+  >();
   private boundPort: number | null = null;
 
   constructor(private readonly deps: SchedulingMcpGatewayDeps) {
@@ -2186,6 +2190,8 @@ export class SchedulingMcpGateway {
     this.agentCliByRoute.set(provider.routeName, provider);
     if (provider.routeName === "browser" && this.boundPort !== null) {
       this.syncLocalBrowserCliConfig();
+    } else if (provider.routeName === "preview" && this.boundPort !== null) {
+      this.syncLocalAgentCliConfig("preview", "preview-cli.json");
     }
   }
 
@@ -2197,6 +2203,8 @@ export class SchedulingMcpGateway {
     this.agentCliProviders.delete(pluginId);
     if (existing?.routeName === "browser") {
       this.cleanupLocalBrowserCliConfig();
+    } else if (existing?.routeName === "preview") {
+      this.cleanupLocalAgentCliConfig("preview");
     }
   }
 
@@ -2325,6 +2333,61 @@ export class SchedulingMcpGateway {
     this.localBrowserCliConfigPath = null;
   }
 
+  private syncLocalAgentCliConfig(routeName: string, fileName: string): void {
+    if (!this.deps.dataDir || this.boundPort === null) return;
+    if (!this.agentCliByRoute.has(routeName)) return;
+    const runDir = path.join(this.deps.dataDir, "run");
+    fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    let existing = this.localAgentCliStates.get(routeName);
+    if (!existing || !this.tokens.has(existing.token)) {
+      const token = this.issueToken({
+        role: "worker",
+        projectId: "local-cli",
+        isLocalCli: true,
+      });
+      existing = { token, configPath: path.join(runDir, fileName) };
+      this.localAgentCliStates.set(routeName, existing);
+    }
+    const payload = {
+      schemaVersion: 1,
+      pid: process.pid,
+      endpoint: this.getAgentCliEndpoint(routeName),
+      socketPath: this.unixSocketPath,
+      token: existing.token,
+      updatedAt: Date.now(),
+    };
+    fs.writeFileSync(existing.configPath, JSON.stringify(payload, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(existing.configPath, 0o600);
+      } catch {
+        // ignore chmod errors on restricted filesystems
+      }
+    }
+  }
+
+  private cleanupLocalAgentCliConfig(routeName: string): void {
+    const existing = this.localAgentCliStates.get(routeName);
+    if (!existing) return;
+    this.localAgentCliStates.delete(routeName);
+    this.revokeToken(existing.token);
+    if (fs.existsSync(existing.configPath)) {
+      try {
+        const raw = JSON.parse(
+          fs.readFileSync(existing.configPath, "utf8"),
+        ) as { pid?: number };
+        if (!raw.pid || raw.pid === process.pid) {
+          fs.rmSync(existing.configPath, { force: true });
+        }
+      } catch {
+        fs.rmSync(existing.configPath, { force: true });
+      }
+    }
+  }
+
   private isPluginMcpAllowedForRole(
     provider: PluginMcpProvider,
     role: SessionRole,
@@ -2427,12 +2490,18 @@ export class SchedulingMcpGateway {
     if (this.agentCliByRoute.has("browser")) {
       this.syncLocalBrowserCliConfig();
     }
+    if (this.agentCliByRoute.has("preview")) {
+      this.syncLocalAgentCliConfig("preview", "preview-cli.json");
+    }
 
     return { port: addr.port, baseUrl: `http://127.0.0.1:${addr.port}` };
   }
 
   async stop(): Promise<void> {
     this.cleanupLocalBrowserCliConfig();
+    for (const routeName of Array.from(this.localAgentCliStates.keys())) {
+      this.cleanupLocalAgentCliConfig(routeName);
+    }
     if (this.unixServer) {
       const us = this.unixServer;
       const sp = this.unixSocketPath;
@@ -2699,9 +2768,12 @@ export class SchedulingMcpGateway {
       return;
     }
     const authHeader = String(req.headers.authorization ?? "").trim();
+    const routeHeaderName = `x-gs-${routeName.toLowerCase()}-token`;
     const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
       ? authHeader.slice(7).trim()
-      : String(req.headers["x-gs-browser-token"] ?? "").trim();
+      : String(
+          req.headers[routeHeaderName] ?? req.headers["x-gs-browser-token"] ?? "",
+        ).trim();
     const tokenRecord = bearerToken ? this.tokens.get(bearerToken) : undefined;
     if (!tokenRecord) {
       res.writeHead(401, { "Content-Type": "application/json" });

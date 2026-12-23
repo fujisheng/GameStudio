@@ -33,6 +33,7 @@ import {
 } from "../../lib/plugins";
 import { StudioIcon } from "../icons";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
+import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
 
 /**
  * Slim fixed desktop utility rail driven by active plugin `rightDockUtility`
@@ -41,6 +42,9 @@ import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 export function RightDockUtilityRail() {
   const isWindowsElectron = isWindowsElectronRuntime();
   const {
+    projects,
+    selectedProjectId,
+    activeTab,
     studioPlugins,
     rightDockOpen,
     activeRightDockTab,
@@ -58,8 +62,28 @@ export function RightDockUtilityRail() {
       ),
     [studioPlugins],
   );
+  const previewActive =
+    rightDockOpen && activeRightDockTab?.kind === "game_preview";
   const connectorsActive =
     rightDockOpen && activeRightDockTab?.kind === "connectors";
+
+  const handleTogglePreview = () => {
+    if (previewActive) {
+      closeRightDock();
+      return;
+    }
+    const scope = resolveActiveScopeProject({
+      projects,
+      selectedProjectId,
+      activeTab,
+    });
+    openRightDockPane({
+      kind: "game_preview",
+      singletonKey: "game_preview",
+      title: scope.project ? `预览 · ${scope.project.name}` : "游戏预览",
+      payload: { projectId: scope.projectId, mode: null },
+    });
+  };
 
   const handleToggleUtility = (kind: string, singletonKey: string) => {
     const isActive = rightDockOpen && activeRightDockTab?.kind === kind;
@@ -123,6 +147,27 @@ export function RightDockUtilityRail() {
           </button>
         );
       })}
+
+      <button
+        type="button"
+        data-testid="right-dock-rail-preview"
+        aria-label="预览"
+        aria-pressed={previewActive}
+        data-active={previewActive ? "true" : "false"}
+        title="预览"
+        onClick={handleTogglePreview}
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+          previewActive
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+        }`}
+      >
+        <StudioIcon
+          name="gamepad"
+          size="md"
+          weight={previewActive ? "bold" : "regular"}
+        />
+      </button>
 
       <button
         type="button"
@@ -243,6 +288,9 @@ function RightDockPaneSlot({
 export function RightDockHost() {
   const isWindowsElectron = isWindowsElectronRuntime();
   const {
+    projects,
+    selectedProjectId,
+    activeTab,
     studioPlugins,
     rightDockOpen,
     rightDockTabs,
@@ -659,6 +707,28 @@ export function RightDockHost() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                data-testid="right-dock-mobile-preview"
+                aria-label="预览"
+                title="预览"
+                onClick={() => {
+                  const scope = resolveActiveScopeProject({
+                    projects,
+                    selectedProjectId,
+                    activeTab,
+                  });
+                  handleOpenPane({
+                    kind: "game_preview",
+                    singletonKey: "game_preview",
+                    title: scope.project ? `预览 · ${scope.project.name}` : "游戏预览",
+                    payload: { projectId: scope.projectId, mode: null },
+                  });
+                }}
+                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
+              >
+                <StudioIcon name="gamepad" size="xs" />
+              </button>
               <button
                 type="button"
                 aria-label="连接器"

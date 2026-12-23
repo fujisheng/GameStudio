@@ -1183,6 +1183,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           GS_BROWSER_TOKEN: undefined,
           GS_BROWSER_SOCKET: undefined,
           GS_BROWSER_SPACE: undefined,
+          GS_PREVIEW_ENDPOINT: undefined,
+          GS_PREVIEW_TOKEN: undefined,
+          GS_PREVIEW_SOCKET: undefined,
+          GS_PREVIEW_PROJECT_ID: undefined,
         },
         trackWarm: true,
         onClientCreated: (created) => {
@@ -1398,6 +1402,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       sessionExtraEnv.GS_BROWSER_TOKEN = undefined;
       sessionExtraEnv.GS_BROWSER_SOCKET = undefined;
       sessionExtraEnv.GS_BROWSER_SPACE = undefined;
+      sessionExtraEnv.GS_PREVIEW_ENDPOINT = undefined;
+      sessionExtraEnv.GS_PREVIEW_TOKEN = undefined;
+      sessionExtraEnv.GS_PREVIEW_SOCKET = undefined;
+      sessionExtraEnv.GS_PREVIEW_PROJECT_ID = undefined;
     }
 
     let activeSessionId = "";

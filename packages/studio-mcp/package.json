@@ -15,7 +15,8 @@
   "bin": {
     "studio-mcp": "./dist/mcp-server.js",
     "studio-cli": "./dist/cli.js",
-    "gs": "./dist/cli.js"
+    "gs": "./dist/cli.js",
+    "gs-preview": "./dist/preview-bin.js"
   },
   "scripts": {
     "build": "tsc -b",

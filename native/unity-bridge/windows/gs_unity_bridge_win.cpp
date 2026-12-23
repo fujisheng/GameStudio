@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <mutex>
@@ -249,6 +250,8 @@ struct WinBridgeState {
     std::vector<uint8_t> cached_sps;
     std::vector<uint8_t> cached_pps;
 
+    std::atomic<bool> silent_player_enabled{false};
+    HWINEVENTHOOK silent_win_event_hook = nullptr;
     BoundedPacketRing packet_ring;
 };
 
@@ -1115,13 +1118,55 @@ BOOL CALLBACK CollectProcessWindowsProc(HWND hwnd, LPARAM lparam) {
 void ApplyWindowCloak(HWND hwnd, bool cloak) {
     LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if (cloak) {
-        ex_style = (ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW);
+        ex_style = (ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED) & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
         SetWindowPos(hwnd, HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     } else {
         ex_style = (ex_style & ~static_cast<LONG_PTR>(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) | WS_EX_APPWINDOW;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
         SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED);
+    }
+}
+
+void CALLBACK GsSilentWinEventProc(
+    HWINEVENTHOOK /*hook*/,
+    DWORD event,
+    HWND hwnd,
+    LONG id_object,
+    LONG /*id_child*/,
+    DWORD /*event_thread*/,
+    DWORD /*event_time*/
+) {
+    if (!hwnd || id_object != OBJID_WINDOW) return;
+    if (!g_state.silent_player_enabled.load(std::memory_order_acquire)) return;
+    if (event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_SHOW) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != GetCurrentProcessId()) return;
+    if (GetAncestor(hwnd, GA_ROOT) != hwnd) return;
+    ApplyWindowCloak(hwnd, true);
+}
+
+void EnsureSilentWinEventHookLocked() {
+    if (!g_state.silent_win_event_hook) {
+        g_state.silent_win_event_hook = SetWinEventHook(
+            EVENT_OBJECT_CREATE,
+            EVENT_OBJECT_SHOW,
+            nullptr,
+            GsSilentWinEventProc,
+            GetCurrentProcessId(),
+            0,
+            WINEVENT_OUTOFCONTEXT
+        );
+    }
+}
+
+void RemoveSilentWinEventHookLocked() {
+    if (g_state.silent_win_event_hook) {
+        UnhookWinEvent(g_state.silent_win_event_hook);
+        g_state.silent_win_event_hook = nullptr;
     }
 }
 
@@ -1277,12 +1322,22 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
     if (cloak_enabled == 2) {
         return 0;
     }
+    const bool enable_cloak = cloak_enabled == 1 || cloak_enabled == 3;
+    g_state.silent_player_enabled.store(enable_cloak, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        if (enable_cloak) {
+            EnsureSilentWinEventHookLocked();
+        } else {
+            RemoveSilentWinEventHookLocked();
+        }
+    }
     EnumWindowsCtx ctx;
     ctx.pid = GetCurrentProcessId();
     EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
     const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
     for (HWND hwnd : targets) {
-        ApplyWindowCloak(hwnd, cloak_enabled == 1 || cloak_enabled == 3);
+        ApplyWindowCloak(hwnd, enable_cloak);
     }
     return 0;
 }
@@ -1427,6 +1482,8 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_key(
 
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
+    g_state.silent_player_enabled.store(false, std::memory_order_release);
+    RemoveSilentWinEventHookLocked();
     ReleaseEncoderLocked();
     ReleaseSharedSurfaceLocked();
     ReleaseFlipResourcesLocked();
@@ -1442,5 +1499,15 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
 }
 
 } // extern "C"
+
+BOOL APIENTRY DllMain(HMODULE /*module*/, DWORD reason, LPVOID /*reserved*/) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        const char* env = std::getenv("GAMESTUDIO_SILENT_PLAYER");
+        if (env && std::strcmp(env, "1") == 0) {
+            g_state.silent_player_enabled.store(true, std::memory_order_release);
+        }
+    }
+    return TRUE;
+}
 
 #endif // _WIN32

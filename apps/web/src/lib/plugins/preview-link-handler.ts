@@ -61,7 +61,7 @@ export const builtinGamePreviewLinkHandler: StudioLinkHandlerContribution = {
     const projectId = parsed?.projectId ?? null;
     return {
       kind: "game_preview",
-      singletonKey: projectId ? `preview:${projectId}` : "preview:current",
+      singletonKey: "game_preview",
       payload: {
         projectId,
         ...(parsed?.mode ? { mode: parsed.mode } : {}),

@@ -1445,14 +1445,13 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(
       defaultStudioToolPluginRegistry.getPlugin(BUILTIN_BROWSER_PLUGIN_ID)?.sidebarNav,
     ).toBeUndefined();
-    expect(
-      within(sidebar).getByTestId("project-view-tab-preview"),
-    ).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     const rail = screen.getByTestId("right-dock-utility-rail");
     const railButtons = within(rail).getAllByRole("button");
-    expect(railButtons).toHaveLength(2);
+    expect(railButtons).toHaveLength(3);
     expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
+    expect(within(rail).getByTestId("right-dock-rail-preview")).toBeInTheDocument();
     expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
 
     // Preview CTA opens game_preview in right dock while keeping center chat visible
@@ -1920,7 +1919,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(await screen.findByTestId("capability-detail-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    await user.click(screen.getByTestId("project-view-tab-preview"));
+    await user.click(screen.getByTestId("right-dock-rail-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(
       await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
@@ -1972,8 +1971,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(rail.className).not.toMatch(/\bborder-l\b/);
     expect(rail.className).toContain("bg-[var(--gs-shell-frame,var(--gs-sidebar))]");
     const railButtons = within(rail).getAllByRole("button");
-    expect(railButtons).toHaveLength(2);
+    expect(railButtons).toHaveLength(3);
     expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
+    expect(within(rail).getByTestId("right-dock-rail-preview")).toBeInTheDocument();
     expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
 
     await user.click(within(rail).getByTestId("right-dock-rail-connectors"));

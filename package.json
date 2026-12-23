@@ -17,6 +17,7 @@
     "gs-browser": "node packages/browser-cli/dist/cli.js",
     "gs-cap": "node scripts/capabilities/gs-cap.mjs",
     "gs-org": "node packages/studio-mcp/dist/cli.js org",
+    "gs-preview": "node packages/studio-mcp/dist/preview-bin.js",
     "release:keys": "node scripts/init-release-keys.mjs",
     "release:lan": "node scripts/release-lan.mjs",
     "release:sync-github": "node scripts/sync-github-release.mjs",

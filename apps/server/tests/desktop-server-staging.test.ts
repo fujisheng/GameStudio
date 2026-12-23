@@ -111,6 +111,12 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
     if (process.platform !== "win32") {
       expect((fs.statSync(path.join(stageDir, "bin/gs-browser")).mode & 0o111) !== 0).toBe(true);
     }
+    expect(fs.existsSync(path.join(stageDir, "packages/studio-mcp/dist/preview-bin.js"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "bin/gs-preview"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "bin/gs-preview.cmd"))).toBe(true);
+    if (process.platform !== "win32") {
+      expect((fs.statSync(path.join(stageDir, "bin/gs-preview")).mode & 0o111) !== 0).toBe(true);
+    }
 
     const nodeBinName = process.platform === "win32" ? "node.exe" : "node";
     const bundledNode = path.join(stageDir, "bin", nodeBinName);

@@ -875,8 +875,8 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
       { testId: "project-view-tab-kb", exactLabel: "Wiki", mode: "knowledge" },
       { testId: "project-view-tab-skills", exactLabel: "项目能力", mode: "skills" },
-      { testId: "project-view-tab-preview", exactLabel: "预览", mode: "preview" },
     ];
+    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
 
     for (const item of tabExpectations) {
       const btn = within(tree).getByTestId(item.testId);
@@ -901,7 +901,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
     expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
     expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-preview")).toHaveAttribute("data-unread", "false");
+    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
 
     // Simulate backend producing new content across board, reports, Wiki, and preview
     const now = 1_765_300_500_000;
@@ -955,19 +955,16 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
       expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
       expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
-      expect(within(tree).getByTestId("project-view-tab-preview")).toHaveAttribute("data-unread", "true");
     });
 
     expect(within(tree).getByTestId("project-view-unread-board")).toBeInTheDocument();
     expect(within(tree).getByTestId("project-view-unread-reports")).toBeInTheDocument();
     expect(within(tree).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
-    expect(within(tree).getByTestId("project-view-unread-preview")).toBeInTheDocument();
 
     // Still zero permanent numbers on every sub-item
     expect(within(tree).getByTestId("project-view-tab-board").textContent?.trim()).toBe("任务看板");
     expect(within(tree).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告");
     expect(within(tree).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("Wiki");
-    expect(within(tree).getByTestId("project-view-tab-preview").textContent?.trim()).toBe("预览");
 
     // Currently active "总控对话" must NOT show unread on itself, and unchanged "项目能力" stays clean
     expect(within(tree).getByTestId("project-view-tab-chat")).toHaveAttribute("data-unread", "false");
@@ -996,19 +993,11 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     });
     expect(within(tree).queryByTestId("project-view-unread-knowledge")).toBeNull();
 
-    // Click「预览」-> preview unread clears immediately
-    await user.click(within(tree).getByTestId("project-view-tab-preview"));
-    await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-preview")).toHaveAttribute("data-unread", "false");
-    });
-    expect(within(tree).queryByTestId("project-view-unread-preview")).toBeNull();
-
     // Switching back to「总控对话」does NOT resurrect any cleared dots
     await user.click(within(tree).getByTestId("project-view-tab-chat"));
     expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
     expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
     expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-preview")).toHaveAttribute("data-unread", "false");
   });
 
   it("shows unread indicator for newly added project skill and clears after visiting 项目能力", async () => {

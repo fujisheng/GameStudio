@@ -192,14 +192,14 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("registers game_preview pane with gamepad icon, wide support, keepAlive, and singleton key per project", () => {
+  it("registers game_preview pane with gamepad icon, wide support, keepAlive, and shared singleton key", () => {
     ensureBuiltinRightDockPanesRegistered();
     const def = defaultRightDockPaneRegistry.get("game_preview");
     expect(def).toBeDefined();
     expect(def?.icon).toBe("gamepad");
     expect(def?.supportsWide).toBe(true);
     expect(def?.keepAlive).toBe(true);
-    expect(def?.resolveSingletonKey?.({ projectId: "proj-42" })).toBe("preview:proj-42");
+    expect(def?.resolveSingletonKey?.({ projectId: "proj-42" })).toBe("game_preview");
     expect(def?.render).toBeTypeOf("function");
     expect(GamePreviewRightDockPane).toBeTypeOf("function");
   });
@@ -226,7 +226,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     );
     expect(openInput).toEqual({
       kind: "game_preview",
-      singletonKey: "preview:p-beta",
+      singletonKey: "game_preview",
       payload: { projectId: "p-beta", mode: "packaged" },
     });
 
@@ -241,7 +241,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
         )?.openInput,
       ).toEqual({
         kind: "game_preview",
-        singletonKey: "preview:p-alpha",
+        singletonKey: "game_preview",
         payload: { projectId: "p-alpha", mode: "webgl" },
       });
       expect(
@@ -371,18 +371,18 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
 
     expect(opened[0]).toEqual({
       kind: "game_preview",
-      singletonKey: "preview:p-md",
+      singletonKey: "game_preview",
       payload: { projectId: "p-md", mode: "webgl" },
     });
     expect(opened[1]?.kind).toBe("browser");
     expect(opened[2]).toEqual({
       kind: "game_preview",
-      singletonKey: "preview:p-bare",
+      singletonKey: "game_preview",
       payload: { projectId: "p-bare", mode: "packaged" },
     });
     expect(opened[3]).toEqual({
       kind: "game_preview",
-      singletonKey: "preview:p-rep",
+      singletonKey: "game_preview",
       payload: { projectId: "p-rep" },
     });
   });
@@ -468,17 +468,15 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const sidebarPreview = await screen.findByTestId("project-view-tab-preview");
-    expect(sidebarPreview.tagName).toBe("A");
-    expect(sidebarPreview).toHaveAttribute("href", `gamestudio://preview/${project.id}`);
-    expect(sidebarPreview).toHaveAttribute("data-right-dock-preview-link", "true");
+    expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
+    const railPreview = await screen.findByTestId("right-dock-rail-preview");
+    expect(railPreview).toHaveAttribute("aria-label", "预览");
 
-    await user.click(sidebarPreview);
+    await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
-    expect(sidebarPreview).toHaveAttribute("data-active", "true");
-    expect(sidebarPreview).toHaveAttribute("data-unread", "false");
+    expect(railPreview).toHaveAttribute("data-active", "true");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
     await user.click(await screen.findByTestId("outcome-open-report-msg-out-1"));

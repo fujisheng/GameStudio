@@ -184,6 +184,8 @@ export function stageDesktopServerRuntime(options = {}) {
     path.join(repoRoot, "packages/protocol/package.json"),
     path.join(repoRoot, "packages/browser-cli/dist/cli.js"),
     path.join(repoRoot, "packages/browser-cli/package.json"),
+    path.join(repoRoot, "packages/studio-mcp/dist/preview-bin.js"),
+    path.join(repoRoot, "packages/studio-mcp/package.json"),
   ];
   for (const required of requiredFiles) {
     if (!fs.existsSync(required)) {
@@ -317,6 +319,52 @@ export function stageDesktopServerRuntime(options = {}) {
       '  "%GS_BIN%node.exe" "%GS_BIN%..\\packages\\browser-cli\\dist\\cli.js" %*',
       ") else (",
       '  node "%GS_BIN%..\\packages\\browser-cli\\dist\\cli.js" %*',
+      ")",
+      "",
+    ].join("\r\n"),
+    "utf8",
+  );
+
+  // 5c. Copy @gamestudio/studio-mcp (gs-preview / gs) and materialize bin/gs-preview wrappers
+  const destStudioMcpDir = path.join(outputDir, "packages/studio-mcp");
+  fs.mkdirSync(destStudioMcpDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(repoRoot, "packages/studio-mcp/package.json"),
+    path.join(destStudioMcpDir, "package.json"),
+  );
+  fs.cpSync(
+    path.join(repoRoot, "packages/studio-mcp/dist"),
+    path.join(destStudioMcpDir, "dist"),
+    { recursive: true, dereference: true },
+  );
+  const posixPreviewBin = path.join(binDir, "gs-preview");
+  fs.writeFileSync(
+    posixPreviewBin,
+    [
+      "#!/bin/sh",
+      'DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+      'if [ -x "$DIR/node" ]; then',
+      '  NODE_BIN="$DIR/node"',
+      "else",
+      '  NODE_BIN="node"',
+      "fi",
+      'exec "$NODE_BIN" "$DIR/../packages/studio-mcp/dist/preview-bin.js" "$@"',
+      "",
+    ].join("\n"),
+    { encoding: "utf8", mode: 0o755 },
+  );
+  if (process.platform !== "win32") {
+    fs.chmodSync(posixPreviewBin, 0o755);
+  }
+  fs.writeFileSync(
+    path.join(binDir, "gs-preview.cmd"),
+    [
+      "@echo off",
+      'set "GS_BIN=%~dp0"',
+      'if exist "%GS_BIN%node.exe" (',
+      '  "%GS_BIN%node.exe" "%GS_BIN%..\\packages\\studio-mcp\\dist\\preview-bin.js" %*',
+      ") else (",
+      '  node "%GS_BIN%..\\packages\\studio-mcp\\dist\\preview-bin.js" %*',
       ")",
       "",
     ].join("\r\n"),

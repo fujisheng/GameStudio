@@ -1218,4 +1218,77 @@ exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const ar
       "mjpeg_binary 5120x1440 -> 1280x360",
     );
   });
+
+  it("7. prioritizes concrete C# compiler error lines (e.g. error CS0176) over generic tail line on managed editor exit", async () => {
+    const tmp = makeTmp("gs-unity-cs-err-");
+    const repoRoot = path.join(tmp, "CsErrRepo");
+    createUnityGitRepo(repoRoot);
+
+    const server = await buildServer(
+      loadServerConfig({
+        ...process.env,
+        STUDIO_DATA_DIR: path.join(tmp, "data"),
+        STUDIO_HOST: "127.0.0.1",
+        STUDIO_PORT: "0",
+        STUDIO_ADMIN_USERNAME: "admin",
+        STUDIO_ADMIN_PASSWORD: "test-password-123",
+        STUDIO_TOKEN_SECRET: "unity-cs-err-secret-0123456789abcdef",
+      }),
+      { runtimeDriver: new FakeAcpDriver() },
+    );
+    cleanups.push(() => server.close());
+
+    const project = server.ctx.projectService.createProject({
+      name: "CsErrUnity",
+      slug: "cs-err-unity",
+      engineType: "unity",
+      settings: { unityProjectPath: repoRoot },
+    });
+
+    const failingEditor = path.join(tmp, "FailingCsEditor.sh");
+    fs.writeFileSync(
+      failingEditor,
+      `#!/bin/sh
+LOG=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-logFile" ]; then LOG="$2"; shift 2; continue; fi
+  shift
+done
+cat > "$LOG" <<'EOF'
+Refresh completed in 0.123 seconds.
+Assets/GameStudioPreviewBridge/GameStudioLiveBridge.cs(1828,141): error CS0176: Member 'GameStudioLiveBridge.TryGetEditorGameViewScreenRect(out Rect)' cannot be accessed with an instance reference; qualify it with a type name instead
+*** Tundra build failed (0.45 seconds)
+Scripts have compiler errors.
+EOF
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const liveService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      hooks: {
+        buildStandalonePlayer: async () => {},
+        spawnStandalonePlayer: async () => ({ stop: async () => {} }),
+      },
+    });
+    cleanups.push(() => liveService.close());
+
+    await liveService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      editorPath: failingEditor,
+    });
+    const errDeadline = Date.now() + 3000;
+    while (Date.now() < errDeadline && liveService.getLiveStatus(project.id).state !== "error") {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    const status = liveService.getLiveStatus(project.id);
+    expect(status.state).toBe("error");
+    expect(status.error).toContain("error CS0176");
+    expect(status.error).not.toMatch(/：Scripts have compiler errors\.$/);
+  });
 });

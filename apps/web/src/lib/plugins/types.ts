@@ -72,6 +72,7 @@ export interface GamePreviewStageProps {
   onOpenReport: (jobId?: string | null) => void;
   onOpenPluginStore: () => void;
   onCanPreviewChange?: (canPreview: boolean, externalUrl?: string | null) => void;
+  onLiveActiveChange?: (active: boolean) => void;
   onSuggestDefaultViewport?: (viewport: GamePreviewViewport) => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;

@@ -95,8 +95,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ariaLabel: "游戏预览",
     keepAlive: true,
     supportsWide: true,
-    resolveSingletonKey: (p) =>
-      p.projectId?.trim() ? `preview:${p.projectId.trim()}` : "preview:current",
+    resolveSingletonKey: () => "game_preview",
     resolveTitle: (tab) => tab.title?.trim() || "游戏预览",
     render: (ctx) => <GamePreviewRightDockPane {...ctx} />,
   });

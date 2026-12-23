@@ -26,6 +26,7 @@ import type { ProjectService } from "../../services/project-service.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import type { UnityPreviewService } from "../../services/unity-preview-service.js";
 import type { StudioServerPlugin } from "../types.js";
+import { resolvePreviewCliBinDir } from "./cli-wrapper.js";
 import {
   UnityLiveStreamService,
   type UnityLiveHooks,
@@ -36,6 +37,11 @@ import {
 const UNITY_MCP_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
   "explorer",
+  "integrator",
+]);
+
+const UNITY_PREVIEW_CLI_ALLOWED_ROLES = new Set<SessionRole>([
+  "worker",
   "integrator",
 ]);
 
@@ -390,6 +396,22 @@ export function createUnityPreviewServerPlugin(deps: {
       allowedRoles: UNITY_MCP_ALLOWED_ROLES,
       isEnabled: () => liveService.shouldAutoMountWorkerMcp(),
       handleRpc: (body) => liveService.handleMcpRpcRequest(body),
+    },
+
+    agentCliProvider: {
+      routeName: "preview",
+      commandName: "gs-preview",
+      allowedRoles: UNITY_PREVIEW_CLI_ALLOWED_ROLES,
+      isEnabled: () => liveService.shouldAutoInjectWorkerCli(),
+      handleAgentRpc: (body, caller) => liveService.handleAgentRpc(body, caller),
+      getPromptHint: (role) => liveService.getCliPromptHint(role),
+      resolveBinDir: () => resolvePreviewCliBinDir({ dataDir: deps.config.dataDir }),
+      buildEnv: ({ endpoint, socketPath, token, projectId }) => ({
+        GS_PREVIEW_ENDPOINT: endpoint,
+        GS_PREVIEW_TOKEN: token,
+        ...(socketPath ? { GS_PREVIEW_SOCKET: socketPath } : {}),
+        ...(projectId ? { GS_PREVIEW_PROJECT_ID: projectId } : {}),
+      }),
     },
 
     async onStateChanged(record) {

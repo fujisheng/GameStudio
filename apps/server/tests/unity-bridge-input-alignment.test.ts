@@ -176,4 +176,31 @@ describe("Unity Input Alignment Protocol & UPM-Ready Pluggable Input Adapters", 
     expect(cs).toContain("CleanupLegacySimulatedTouch");
     expect(cs).toContain("_simMultiTouches");
   });
+
+  it("qualifies static bridge calls, UnityEngine.TouchPhase, Unity 6 FindObjectsByType, and queues player loop on input", () => {
+    const cs = UNITY_LIVE_BRIDGE_RUNTIME_CS;
+
+    // 1. No instance reference (_owner.<StaticMethod>) calls to any static method declared on GameStudioLiveBridge
+    expect(cs).not.toContain("_owner.TryGetEditorGameViewScreenRect(");
+    expect(cs).toContain("GameStudioLiveBridge.TryGetEditorGameViewScreenRect(");
+    const staticMethodMatches = Array.from(
+      cs.matchAll(/^\s*(?:private|internal|public|protected)\s+static\s+(?:[\w<>\[\],.]+\s+)+(\w+)\s*\(/gm),
+    );
+    const staticNames = new Set(staticMethodMatches.map((m) => m[1]).filter(Boolean));
+    expect(staticNames.has("TryGetEditorGameViewScreenRect")).toBe(true);
+    for (const name of staticNames) {
+      expect(cs).not.toContain(`_owner.${name}(`);
+    }
+
+    // 2. All TouchPhase references in LegacySimulatedTouchInputAdapter must be qualified to avoid CS0104 under Both input handling
+    const bareTouchPhases = cs.match(/(?<!UnityEngine\.|InputSystem\.)\bTouchPhase\./g) ?? [];
+    expect(bareTouchPhases).toHaveLength(0);
+
+    // 3. Unity 6 FindObjectsByType guard in UruiReflectionInputAdapter to eliminate CS0618 warnings
+    expect(cs).toContain("#if UNITY_2023_1_OR_NEWER");
+    expect(cs).toContain("UnityEngine.Object.FindObjectsByType(_uruiSurfaceType, FindObjectsSortMode.None)");
+
+    // 4. QueuePlayerLoopUpdate ticks immediately when input arrives even when _captureMode == "off"
+    expect(cs).toMatch(/handledAnyInput\s*\|\|\s*_incomingInputs\.Count\s*>\s*0\s*\|\|\s*_pendingSnapshots\.Count\s*>\s*0/);
+  });
 });
