@@ -925,7 +925,7 @@ export class BotTurnRunner {
     const ownerPm = this.memberTemplateService
       .listProjectOrgMembers(row.project_id)
       .find((m) => m.memberId === row.owner_member_id && m.enabled);
-    if (!ownerPm || !isBotMemberKind(ownerPm.kind)) return;
+    if (!ownerPm || !isBotMemberKind(ownerPm.kind) || ownerPm.orgRole === "director") return;
 
     this.scheduleBotTurn({
       projectId: row.project_id,
@@ -1005,7 +1005,11 @@ export class BotTurnRunner {
         .all(...ids) as Array<{ id: string; display_name: string; kind: string }>;
       for (const row of extraRows) {
         if (row.display_name?.trim()) {
-          memberMeta.set(row.id, { displayName: row.display_name.trim(), kind: row.kind });
+          const kind: "human" | "bot" | "agent" | "pipeline" =
+            row.kind === "bot" || row.kind === "agent" || row.kind === "pipeline"
+              ? row.kind
+              : "human";
+          memberMeta.set(row.id, { displayName: row.display_name.trim(), kind });
         }
       }
     }

@@ -304,4 +304,76 @@ describe("Craft project org bootstrap, watcher hydration & global member cost na
       await server.close();
     }
   });
+
+  it("skips scheduling ticket_result bot turns for director bot while still waking non-director owning bots", async () => {
+    const { server, cookie, dataDir } = await bootServer();
+    try {
+      const projRes = await server.app.inject({
+        method: "POST",
+        url: "/api/dispatch/projects",
+        headers: { cookie },
+        payload: {
+          name: "Director Skip Proj",
+          idea: "测试 director 不触发 ticket_result 回流",
+          engineType: "web",
+          parentDir: path.join(dataDir, "games"),
+          autoStart: false,
+        },
+      });
+      expect(projRes.statusCode).toBe(201);
+      const projectId = projRes.json().project.id as string;
+      const membersRes = await server.app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/org/members`,
+        headers: { cookie },
+      });
+      const director = (
+        membersRes.json().members as Array<{ memberId: string; orgRole: string; kind: string }>
+      ).find((m) => m.orgRole === "director" && m.kind === "bot");
+      expect(director?.memberId).toBeTruthy();
+
+      const now = Date.now();
+      const nonDirectorBotId = "bot-specialist-1";
+      server.ctx.db
+        .prepare(
+          `INSERT INTO members (id, kind, slug, display_name, role_profile_id, agent_override_json, avatar_json, is_active, created_at, updated_at)
+           VALUES (?, 'bot', 'specialist-1', '数值专员', NULL, '{}', '{}', 1, ?, ?)`,
+        )
+        .run(nonDirectorBotId, now, now);
+      server.ctx.db
+        .prepare(
+          `INSERT INTO project_members (
+             id, project_id, member_id, org_role, title, permissions_json,
+             notify_prefs_json, template_snapshot_json, overrides_json, enabled, joined_at
+           ) VALUES ('pm-spec-1', ?, ?, 'member', '数值专员', '{}', '{}', '{}', '{}', 1, ?)`,
+        )
+        .run(projectId, nonDirectorBotId, now);
+
+      server.ctx.db
+        .prepare(
+          `INSERT INTO scheduling_tickets (
+             id, project_id, title, mandate, role_label, status, workspace_mode,
+             depends_on_json, provider_id, owner_member_id, latest_report_json, created_at, updated_at
+           ) VALUES ('tkt-dir-merged', ?, 'Director Ticket', 'mandate', 'worker', 'merged', 'isolated_worktree', '[]', 'fake', ?, '{}', ?, ?)`,
+        )
+        .run(projectId, director!.memberId, now, now);
+      server.ctx.db
+        .prepare(
+          `INSERT INTO scheduling_tickets (
+             id, project_id, title, mandate, role_label, status, workspace_mode,
+             depends_on_json, provider_id, owner_member_id, latest_report_json, created_at, updated_at
+           ) VALUES ('tkt-spec-merged', ?, 'Specialist Ticket', 'mandate', 'worker', 'merged', 'isolated_worktree', '[]', 'fake', ?, '{}', ?, ?)`,
+        )
+        .run(projectId, nonDirectorBotId, now, now);
+
+      server.ctx.botTurnRunner.onTicketResultForBot("tkt-dir-merged");
+      server.ctx.botTurnRunner.onTicketResultForBot("tkt-spec-merged");
+
+      const turns = server.ctx.botTurnRunner.listProjectTurns(projectId, 20);
+      expect(turns.some((t) => t.memberId === director!.memberId && t.triggerKind === "ticket_result")).toBe(false);
+      expect(turns.some((t) => t.memberId === nonDirectorBotId && t.triggerKind === "ticket_result")).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
 });
