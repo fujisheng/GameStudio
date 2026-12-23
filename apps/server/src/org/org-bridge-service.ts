@@ -61,6 +61,7 @@ const defaultOrcaCommandRunner: OrcaCommandRunner = async (args) =>
     try {
       const child = spawn("orca", args, {
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       });
       const timer = setTimeout(() => {
         child.kill("SIGTERM");

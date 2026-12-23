@@ -48,8 +48,8 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
         api.listExternalChannels(projectId),
         api.listOrgBridgeTokens(projectId),
       ]);
-      setBindings(cRes.bindings);
-      setTokens(tRes.tokens);
+      setBindings(Array.isArray(cRes?.bindings) ? cRes.bindings : []);
+      setTokens(Array.isArray(tRes?.tokens) ? tRes.tokens : []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载外部渠道与桥接配置失败");

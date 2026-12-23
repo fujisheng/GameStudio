@@ -17,7 +17,7 @@ export function StudioMembersPanel() {
   const load = useCallback(async () => {
     try {
       const res = await api.listStudioMembers({ sharedOnly });
-      setMembers(res.members);
+      setMembers(Array.isArray(res?.members) ? res.members : []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载工作室成员目录失败");

@@ -55,7 +55,7 @@ async function gsRequest(serverUrl, token, method, path, body) {
 
 function runOrcaSend(args) {
   return new Promise((resolve) => {
-    const child = spawn("orca", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("orca", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (d) => (stdout += d.toString("utf8")));

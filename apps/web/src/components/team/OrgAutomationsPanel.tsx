@@ -66,7 +66,7 @@ export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelP
   const load = useCallback(async () => {
     try {
       const res = await api.listProjectAutomations(projectId);
-      setAutomations(res.automations);
+      setAutomations(Array.isArray(res?.automations) ? res.automations : []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载自动化规则失败");
