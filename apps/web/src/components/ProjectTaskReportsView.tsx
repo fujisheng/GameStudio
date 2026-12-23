@@ -9,6 +9,7 @@ import {
 import { isExplorePlanConverted, type ChatQuote, type ExplorePlan } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import {
   api,
@@ -3394,9 +3395,15 @@ export function ProjectTaskReportsView({
                 />
               </div>
             ) : (
-              <pre className="gs-doc-surface py-2 font-mono text-xs overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                {previewArtifactContent ?? ""}
-              </pre>
+              <EmbeddedScrollRegion
+                axes="horizontal"
+                ariaLabel="历史产物源码"
+                className="gs-doc-surface py-2"
+              >
+                <pre className="font-mono text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                  {previewArtifactContent ?? ""}
+                </pre>
+              </EmbeddedScrollRegion>
             )}
             <ReportInlineAnnotationLayer
               key={

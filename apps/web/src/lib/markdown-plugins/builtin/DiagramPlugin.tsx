@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { StudioIcon } from "../../../components/icons";
+import { EmbeddedScrollRegion } from "../../../components/ui/EmbeddedScrollRegion";
 import type { MarkdownRendererPlugin } from "../types";
 import {
   estimateTextUnits,
@@ -670,9 +671,16 @@ function DiagramCard({
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
-        <pre className="gs-keep-dark gs-terminal overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)]">
-          <code>{code}</code>
-        </pre>
+        <EmbeddedScrollRegion
+          axes="horizontal"
+          ariaLabel="图表降级源码"
+          className="gs-keep-dark gs-terminal"
+          viewportClassName="p-3.5"
+        >
+          <pre className="font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)] whitespace-pre">
+            <code>{code}</code>
+          </pre>
+        </EmbeddedScrollRegion>
       </div>
     );
   }
@@ -694,7 +702,14 @@ function DiagramCard({
   const renderSvgCanvas = () => {
     const fitWidth = zoom === 1;
     return (
-      <div className="overflow-auto gs-scroll-pane p-4 bg-[var(--gs-bg)]/45">
+      <EmbeddedScrollRegion
+        axes="both"
+        maxHeightClassName={zoom > 1 ? "max-h-[440px]" : undefined}
+        measureKey={`${zoom}-${viewMode}`}
+        ariaLabel="图表画布"
+        className="bg-[var(--gs-bg)]/45"
+        viewportClassName="p-4"
+      >
         <div
           className={
             fitWidth
@@ -717,7 +732,7 @@ function DiagramCard({
             />
           )}
         </div>
-      </div>
+      </EmbeddedScrollRegion>
     );
   };
 
@@ -826,9 +841,17 @@ function DiagramCard({
         {viewMode === "diagram" ? (
           renderSvgCanvas()
         ) : (
-          <pre className="gs-keep-dark gs-terminal overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)]">
-            <code>{code}</code>
-          </pre>
+          <EmbeddedScrollRegion
+            axes="both"
+            maxHeightClassName="max-h-[420px]"
+            ariaLabel="图表源码"
+            className="gs-keep-dark gs-terminal"
+            viewportClassName="p-3.5"
+          >
+            <pre className="font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)] whitespace-pre">
+              <code>{code}</code>
+            </pre>
+          </EmbeddedScrollRegion>
         )}
       </div>
 

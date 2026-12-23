@@ -10,6 +10,10 @@ import {
 import { formatBytes } from "../lib/format";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import {
+  EmbeddedIframeScrollRegion,
+  EmbeddedScrollRegion,
+} from "./ui/EmbeddedScrollRegion";
 
 interface ArtifactPreviewProps {
   artifact: ArtifactRecord;
@@ -183,9 +187,15 @@ export function ArtifactPreview({
       {(artifact.kind === "markdown" || artifact.kind === "json") && (
         <div className="space-y-2">
           {metaPreview && (
-            <div className="gs-surface-subtle rounded-lg border p-2.5 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-h-36 overflow-y-auto overflow-x-hidden gs-scroll-pane">
+            <EmbeddedScrollRegion
+              axes="vertical"
+              maxHeightClassName="max-h-36"
+              ariaLabel="产物摘要预览"
+              className="gs-surface-subtle rounded-lg border"
+              viewportClassName="p-2.5 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+            >
               {metaPreview}
-            </div>
+            </EmbeddedScrollRegion>
           )}
           <div className="flex items-center justify-end gap-2">
             <button
@@ -198,15 +208,21 @@ export function ArtifactPreview({
             </button>
           </div>
           {rawTextOpen && (
-            <div className="gs-keep-dark gs-terminal rounded-lg border p-3 text-xs max-h-72 overflow-auto gs-scroll-pane">
+            <EmbeddedScrollRegion
+              axes="both"
+              maxHeightClassName="max-h-72"
+              ariaLabel="产物源码预览"
+              className="gs-keep-dark gs-terminal rounded-lg border"
+              viewportClassName="p-3 text-xs"
+            >
               {loadingRaw && <p className="text-[var(--gs-terminal-muted)]">正在加载原文...</p>}
               {rawError && <p className="gs-status-text-danger">{rawError}</p>}
               {!loadingRaw && !rawError && (
-                <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] gs-code-block-pre font-mono text-[var(--gs-terminal-text)]">
+                <pre className="whitespace-pre gs-code-block-pre font-mono text-[var(--gs-terminal-text)]">
                   {rawTextContent ?? metaPreview ?? "（空内容）"}
                 </pre>
               )}
-            </div>
+            </EmbeddedScrollRegion>
           )}
         </div>
       )}
@@ -214,12 +230,13 @@ export function ArtifactPreview({
       {artifact.kind === "html_bundle" && (
         <div className="space-y-2">
           {/* CRITICAL: never grant allow-same-origin to sandboxed HTML bundles */}
-          <iframe
-            ref={inlineIframeRef}
+          <EmbeddedIframeScrollRegion
+            iframeRef={inlineIframeRef}
             title={`沙箱预览: ${artifact.name}`}
             src={artifactSandboxUrl(artifact.id)}
             sandbox="allow-scripts allow-forms"
-            className="h-60 w-full rounded-lg border border-[var(--gs-border)] bg-white"
+            heightClassName="h-60"
+            ariaLabel={`沙箱预览: ${artifact.name}`}
           />
           <div className="flex items-center justify-between text-[11px] gs-text-muted">
             <span>安全沙箱隔离运行（无同源权限）</span>

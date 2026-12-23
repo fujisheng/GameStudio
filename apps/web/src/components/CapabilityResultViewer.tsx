@@ -4,6 +4,10 @@ import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
 import { StudioIcon } from "./icons";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import {
+  EmbeddedIframeScrollRegion,
+  EmbeddedScrollRegion,
+} from "./ui/EmbeddedScrollRegion";
 
 export interface CapabilityResultViewerProps {
   result: CapabilityRunResult;
@@ -233,7 +237,12 @@ export function CapabilityResultViewer({
             />
           )}
           {Array.isArray(data.slices) && (
-            <div className={`grid gap-1.5 ${compact ? "grid-cols-1" : "sm:grid-cols-2"} max-h-40 overflow-y-auto gs-scroll-pane`}>
+            <EmbeddedScrollRegion
+              axes="vertical"
+              maxHeightClassName="max-h-40"
+              ariaLabel="切图列表"
+              viewportClassName={`grid gap-1.5 ${compact ? "grid-cols-1" : "sm:grid-cols-2"}`}
+            >
               {(
                 data.slices as Array<{
                   id: string;
@@ -252,7 +261,7 @@ export function CapabilityResultViewer({
                   </span>
                 </div>
               ))}
-            </div>
+            </EmbeddedScrollRegion>
           )}
         </div>
       )}
@@ -392,7 +401,12 @@ export function CapabilityResultViewer({
           <div className="font-semibold text-[11px] text-[var(--gs-text)]">
             叙事分支节点拓扑（{String((data.nodes as unknown[]).length)} 节点）
           </div>
-          <div className="space-y-1 max-h-40 overflow-y-auto overflow-x-hidden gs-scroll-pane">
+          <EmbeddedScrollRegion
+            axes="vertical"
+            maxHeightClassName="max-h-40"
+            ariaLabel="叙事节点列表"
+            viewportClassName="space-y-1"
+          >
             {(
               data.nodes as Array<{
                 id: string;
@@ -414,7 +428,7 @@ export function CapabilityResultViewer({
                 <div className="text-[10.5px] gs-text-muted truncate">{n.speaker}: {n.text}</div>
               </div>
             ))}
-          </div>
+          </EmbeddedScrollRegion>
         </div>
       )}
 
@@ -464,11 +478,13 @@ export function CapabilityResultViewer({
             </div>
           )}
           {htmlArtifact && (
-            <iframe
+            <EmbeddedIframeScrollRegion
               title={htmlArtifact.name}
               src={resolveMediaUrl(htmlArtifact.url)}
               sandbox="allow-scripts"
-              className="w-full h-56 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface)]"
+              heightClassName="h-56"
+              ariaLabel={htmlArtifact.name}
+              iframeClassName="bg-[var(--gs-surface)] border-[var(--gs-hairline)]"
             />
           )}
         </div>

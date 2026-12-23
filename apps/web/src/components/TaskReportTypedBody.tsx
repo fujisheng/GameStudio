@@ -28,6 +28,7 @@ import {
 } from "../lib/task-report-presentation";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { InlineMediaThumbnail } from "./media";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { MarkdownContent } from "./MarkdownContent";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
 import {
@@ -540,14 +541,18 @@ export function TaskReportTypedBody({
               })}
             </div>
             {previewArtifactPath && (
-              <div
-                ref={artifactPreviewRef}
-                data-testid="process-artifact-preview"
+              <EmbeddedScrollRegion
+                axes="vertical"
+                maxHeightClassName="max-h-96"
+                viewportRef={artifactPreviewRef}
+                viewportTestId="process-artifact-preview"
                 data-annotation-nested-root="true"
+                ariaLabel="过程产物正文"
                 onContextMenu={(e) =>
                   handleOpenArtifactPreviewContextMenu(e, previewArtifactPath)
                 }
-                className="relative border-t border-[var(--gs-hairline)] pt-3 pr-10 max-h-96 overflow-y-auto gs-scroll-pane flex flex-col gap-2"
+                className="border-t border-[var(--gs-hairline)] pt-3"
+                viewportClassName="relative pr-6 flex flex-col gap-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10.5px] gs-text-muted truncate">
@@ -609,7 +614,7 @@ export function TaskReportTypedBody({
                     suppressedToolbar={Boolean(artifactContextMenu?.open)}
                   />
                 )}
-              </div>
+              </EmbeddedScrollRegion>
             )}
             <QuoteContextMenu
               open={Boolean(artifactContextMenu?.open)}

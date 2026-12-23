@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { ChatQuote } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import {
   api,
   type KnowledgeCategory,
@@ -1718,10 +1719,14 @@ export function ProjectKnowledgeBaseView({
 
           {/* 按需展开的 Wiki 准入边界治理审计面板（默认收起，不占常规目录高度） */}
           {governanceOpen && listing?.governance && listing.governance.excludedCount > 0 && (
-            <div
-              ref={govScrollRef}
-              data-testid="wiki-governance-panel"
-              className="max-h-56 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 flex flex-col gap-1.5 min-w-0"
+            <EmbeddedScrollRegion
+              axes="vertical"
+              maxHeightClassName="max-h-56"
+              viewportRef={govScrollRef}
+              viewportTestId="wiki-governance-panel"
+              ariaLabel="Wiki 准入治理列表"
+              className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] min-w-0"
+              viewportClassName="p-2 flex flex-col gap-1.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 border-b border-[var(--gs-wiki-hairline)] min-w-0">
                 <span className="min-w-0 text-[10.5px] gs-text-muted break-words">
@@ -1785,7 +1790,7 @@ export function ProjectKnowledgeBaseView({
                   )}
                 </div>
               ))}
-            </div>
+            </EmbeddedScrollRegion>
           )}
 
           {/* 4. Notion 风格领域分段筛选轨道（移动端单行横滑，桌面 3 列网格） */}
@@ -2818,12 +2823,18 @@ export function ProjectKnowledgeBaseView({
                       )}
                     </button>
                   </div>
-                  <pre
-                    data-testid="kb-doc-viewer"
-                    className="gs-selectable overflow-x-auto p-4 font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)]"
+                  <EmbeddedScrollRegion
+                    axes="horizontal"
+                    ariaLabel="文档源码预览"
+                    viewportClassName="p-4"
                   >
-                    {fileContent ?? ""}
-                  </pre>
+                    <pre
+                      data-testid="kb-doc-viewer"
+                      className="gs-selectable font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)] whitespace-pre"
+                    >
+                      {fileContent ?? ""}
+                    </pre>
+                  </EmbeddedScrollRegion>
                 </div>
               )}
               <ReportInlineAnnotationLayer

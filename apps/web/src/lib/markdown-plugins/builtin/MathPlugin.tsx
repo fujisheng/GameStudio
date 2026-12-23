@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { StudioIcon } from "../../../components/icons";
+import { EmbeddedScrollRegion } from "../../../components/ui/EmbeddedScrollRegion";
 import type { MarkdownRendererPlugin } from "../types";
 import {
   MATH_INLINE_SENTINEL_PREFIX,
@@ -96,9 +97,13 @@ function MathBlock({ expr }: { expr: string }) {
           <span>{copied ? "已复制" : "复制源码"}</span>
         </button>
       </div>
-      <div className="overflow-x-auto px-4 py-4 text-center font-serif text-[16px] leading-relaxed text-[var(--gs-text)]">
+      <EmbeddedScrollRegion
+        axes="horizontal"
+        ariaLabel="数学公式"
+        viewportClassName="px-4 py-4 text-center font-serif text-[16px] leading-relaxed text-[var(--gs-text)]"
+      >
         {renderMathNodes(ast, "mb")}
-      </div>
+      </EmbeddedScrollRegion>
     </div>
   );
 }
