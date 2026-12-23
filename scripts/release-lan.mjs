@@ -495,6 +495,16 @@ function runCli() {
           stdio: "inherit",
           env: envBase,
         });
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/studio-mcp"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
+        execFileSync("npm", ["run", "build", "-w", "@gamestudio/browser-cli"], {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: envBase,
+        });
         execFileSync("npm", ["run", "build", "-w", "@gamestudio/server"], {
           cwd: REPO_ROOT,
           stdio: "inherit",
