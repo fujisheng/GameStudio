@@ -8,14 +8,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { StudioIcon } from "./icons";
-import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
   type SubscriptionQuotaItem,
   type SubscriptionUsageSummary,
   type UsageRangeLevel,
 } from "@gamestudio/protocol";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
-import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import {
   formatCompactNumber,
@@ -42,12 +40,12 @@ export interface SubscriptionQuotaEntryProps {
   onRefresh: (forceRefresh?: boolean) => Promise<void> | void;
   onOpenQuotaSettings: () => void;
   onClearCooldown?: (poolKey: string) => Promise<void> | void;
-  variant?: "sidebar" | "compact";
+  variant?: "sidebar" | "compact" | "statusbar";
   testIdPrefix?: string;
 }
 
 const POPOVER_ID = "subscription-quota-popover";
-const DESKTOP_POPOVER_WIDTH = 368;
+const DESKTOP_POPOVER_WIDTH = 340;
 const VIEWPORT_MARGIN = 10;
 const HOVER_CLOSE_DELAY_MS = 180;
 const DIAL_RADIUS = 7.5;
@@ -72,11 +70,13 @@ function QuotaCooldownDial({
   level,
   remainingRatio,
   loading,
+  size = 18,
   testId,
 }: {
   level: UsageRangeLevel;
   remainingRatio: number | null;
   loading?: boolean;
+  size?: number;
   testId?: string;
 }) {
   const ratioAttr =
@@ -90,8 +90,8 @@ function QuotaCooldownDial({
 
   return (
     <svg
-      width={18}
-      height={18}
+      width={size}
+      height={size}
       viewBox="0 0 20 20"
       fill="none"
       data-testid={testId}
@@ -169,10 +169,10 @@ function resolveRemainingBarWidth(remainingPercent: number | null): number {
   }
   const clamped = Math.max(0, Math.min(100, remainingPercent));
   if (clamped === 0) return 0;
-  return Math.max(4, clamped);
+  return Math.max(3, clamped);
 }
 
-function SubscriptionItemCard({ item }: { item: SubscriptionQuotaItem }) {
+function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
   const remainingPct = getRemainingPercent(item.quota);
   const itemTier = getRemainingProgressTier(remainingPct, item.quota.level);
   const iconName = resolveSubscriptionIconName(item);
@@ -186,95 +186,84 @@ function SubscriptionItemCard({ item }: { item: SubscriptionQuotaItem }) {
   const sourceLabel = getQuotaSourceLabel(item.quota.source);
   const windows = item.quota.windows ?? [];
   const hasMultiWindows = isMeasurable && windows.length > 0;
+  const roleHint = item.roles.includes("coordinator")
+    ? "总控"
+    : item.roles.includes("worker")
+      ? "Worker"
+      : null;
 
   return (
     <div
       data-testid={`quota-item-${item.id}`}
       data-level={itemTier}
-      className="gs-quota-card rounded-xl px-3 py-2.5 space-y-2.5"
+      className="gs-quota-card px-3.5 py-2.5 space-y-1.5"
     >
-      {/* Card Header */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <span className="gs-quota-provider-badge mt-0.5" aria-hidden="true">
-            <StudioIcon name={iconName} size="md" weight="duotone" />
+      {/* Primary line: provider + name | remaining value */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <StudioIcon
+            name={iconName}
+            size="xs"
+            tone="muted"
+            className="shrink-0"
+          />
+          <span className="truncate text-[12px] font-medium text-[var(--gs-text)]">
+            {item.displayName}
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-[var(--gs-text)]">
-                {item.displayName}
-              </span>
-              {item.roles.includes("coordinator") && (
-                <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-[1px] text-[9.5px] font-medium gs-text-secondary shrink-0">
-                  总控
-                </span>
-              )}
-              {item.roles.includes("worker") && (
-                <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-[1px] text-[9.5px] font-medium gs-text-secondary shrink-0">
-                  Worker
-                </span>
-              )}
-            </div>
-            {(item.planLabel || item.activeModel) && (
-              <div className="mt-0.5 flex min-w-0 overflow-hidden items-center gap-1.5 text-[10.5px] gs-text-muted">
-                {item.planLabel && <span className="min-w-0 truncate">{item.planLabel}</span>}
-                {item.planLabel && item.activeModel && (
-                  <span aria-hidden="true" className="shrink-0">·</span>
-                )}
-                {item.activeModel && (
-                  <span className="min-w-0 font-mono text-[10px] truncate">
-                    {item.activeModel}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+          {roleHint && (
+            <span className="shrink-0 text-[10px] gs-text-muted">{roleHint}</span>
+          )}
         </div>
-
-        <div className="flex flex-col items-end gap-1 shrink-0">
-          <div
-            data-testid={`quota-item-remaining-${item.id}`}
-            className="text-[13px] font-semibold leading-none tabular-nums tracking-[-0.01em] text-[var(--gs-text)]"
-          >
-            {isMeasurable ? `剩余 ${remainingShort}` : "未知"}
-          </div>
-          <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-[1px] text-[9.5px] font-medium gs-text-muted shrink-0">
-            {item.quota.levelLabel}
-          </span>
-        </div>
+        <span
+          data-testid={`quota-item-remaining-${item.id}`}
+          className="shrink-0 text-[12px] font-semibold tabular-nums text-[var(--gs-text-strong)]"
+        >
+          {isMeasurable ? `剩余 ${remainingShort}` : "未知"}
+        </span>
       </div>
 
-      {/* Quota Progress Section */}
+      {/* Subtle plan / model line */}
+      {(item.planLabel || item.activeModel) && (
+        <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] gs-text-muted">
+          {item.planLabel && <span className="truncate">{item.planLabel}</span>}
+          {item.planLabel && item.activeModel && <span aria-hidden="true">·</span>}
+          {item.activeModel && (
+            <span className="truncate font-mono text-[10px]">
+              {item.activeModel}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Flat progress bar(s) — zero nested boxes */}
       {hasMultiWindows ? (
-        <div className="gs-quota-windows-panel rounded-lg p-2.5 space-y-2">
+        <div className="space-y-1.5 pt-0.5">
           {windows.map((win) => {
             const winTier = getRemainingProgressTier(
               win.remainingPercent,
               win.level,
             );
-            const winRemainingBarPct = resolveRemainingBarWidth(
-              win.remainingPercent,
-            );
+            const winBarPct = resolveRemainingBarWidth(win.remainingPercent);
             const countdown = formatResetCountdown(win.resetAt);
             return (
               <div
                 key={win.id}
                 data-testid={`quota-window-${item.id}-${win.id}`}
                 data-level={winTier}
-                className="space-y-1.5"
+                className="space-y-1"
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="truncate font-medium text-[var(--gs-text-secondary)]">
+                <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums gs-text-muted">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-[var(--gs-text-secondary)]">
                       {win.label}
                     </span>
                     {countdown && (
-                      <span className="rounded bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-1 py-0 text-[9.5px] gs-text-muted shrink-0">
+                      <span className="shrink-0 text-[10px] gs-text-muted">
                         {countdown}
                       </span>
                     )}
                   </span>
-                  <span className="shrink-0 font-semibold text-[var(--gs-text-secondary)]">
+                  <span className="shrink-0 text-[var(--gs-text-secondary)]">
                     剩 {win.remainingPercent}%
                   </span>
                 </div>
@@ -289,7 +278,7 @@ function SubscriptionItemCard({ item }: { item: SubscriptionQuotaItem }) {
                   <div
                     data-level={winTier}
                     className="gs-quota-bar-fill"
-                    style={{ width: `${winRemainingBarPct}%` }}
+                    style={{ width: `${winBarPct}%` }}
                   />
                 </div>
               </div>
@@ -297,7 +286,7 @@ function SubscriptionItemCard({ item }: { item: SubscriptionQuotaItem }) {
           })}
         </div>
       ) : isMeasurable ? (
-        <div className="space-y-1.5">
+        <div className="space-y-1 pt-0.5">
           <div
             data-testid={`quota-bar-${item.id}`}
             role="progressbar"
@@ -313,59 +302,47 @@ function SubscriptionItemCard({ item }: { item: SubscriptionQuotaItem }) {
               style={{ width: `${remainingBarPct}%` }}
             />
           </div>
-
           {item.quota.unit !== "percent" && item.quota.limit !== null && (
-            <div className="flex items-center justify-between gap-2 text-[10.5px] gs-text-muted tabular-nums">
-              <span>
-                周期上限 {formatQuotaValue(item.quota.limit, item.quota.unit)}
-              </span>
+            <div className="text-[10px] gs-text-muted tabular-nums">
+              周期上限 {formatQuotaValue(item.quota.limit, item.quota.unit)}
             </div>
           )}
         </div>
       ) : (
-        <div className="space-y-1.5">
+        <div className="space-y-1 pt-0.5">
           <div
             data-testid={`quota-bar-unknown-${item.id}`}
             className="gs-quota-bar gs-quota-bar-unknown"
             aria-hidden="true"
           />
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="gs-text-muted">额度未知 / 不可用</span>
-            <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0 text-[9.5px] gs-text-muted shrink-0">
-              {sourceLabel}
-            </span>
+          <div className="text-[10.5px] gs-text-muted">
+            额度未知 / 不可用{item.quota.note ? ` · ${item.quota.note}` : ""}
           </div>
-          {item.quota.note && (
-            <div className="text-[10px] leading-relaxed gs-text-muted">
-              {item.quota.note}
-            </div>
-          )}
         </div>
       )}
 
-      {/* Card Footer Meta Row */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-[var(--gs-hairline)] pt-2 text-[10px] gs-text-muted tabular-nums">
-        <span className="inline-flex items-center gap-1.5 flex-wrap">
-          <span>今日 {item.localUsage.todayRuns} 次</span>
+      {/* Flat inline telemetry & reset time */}
+      <div className="flex items-center justify-between gap-2 text-[10px] gs-text-muted tabular-nums">
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <span className="truncate">
+            今日 {item.localUsage.todayRuns} 次
+            {item.localUsage.todayTokens > 0
+              ? ` · ${formatCompactNumber(item.localUsage.todayTokens)} tok`
+              : ""}
+            {item.localUsage.todayCostUsd > 0
+              ? ` · $${item.localUsage.todayCostUsd.toFixed(2)}`
+              : ""}
+          </span>
           {item.localUsage.activeRuns > 0 && (
-            <span className="inline-flex items-center gap-1 font-medium text-[var(--gs-text-secondary)]">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[var(--gs-text-secondary)]">
               <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
-              {item.localUsage.activeRuns} 运行中
+              {item.localUsage.activeRuns}
             </span>
-          )}
-          {item.localUsage.todayTokens > 0 && (
-            <span>· {formatCompactNumber(item.localUsage.todayTokens)} tok</span>
-          )}
-          {item.localUsage.todayCostUsd > 0 && (
-            <span>· ${item.localUsage.todayCostUsd.toFixed(2)}</span>
           )}
         </span>
-        <span className="inline-flex items-center gap-1.5 shrink-0 max-w-full">
-          {isMeasurable && (
-            <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0 text-[9.5px] shrink-0">
-              {sourceLabel}
-            </span>
-          )}
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span>{sourceLabel}</span>
+          <span>·</span>
           <span className="truncate">{resetText}</span>
         </span>
       </div>
@@ -430,6 +407,8 @@ export function SubscriptionQuotaEntry({
     Number.isFinite(usage.overall.ratio)
       ? Math.max(0, Math.min(1, 1 - usage.overall.ratio))
       : null;
+  const remainingPctLabel =
+    remainingRatio !== null ? `${Math.round(remainingRatio * 100)}%` : null;
   const summaryText = getIndicatorSummaryText(usage, loading, error);
 
   const orderedPopoverItems = selectTriggerSubscriptionItems(
@@ -446,6 +425,22 @@ export function SubscriptionQuotaEntry({
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const width = Math.min(DESKTOP_POPOVER_WIDTH, vw - VIEWPORT_MARGIN * 2);
+
+    if (variant === "statusbar") {
+      const left = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(rect.right - width, vw - width - VIEWPORT_MARGIN),
+      );
+      const bottom = Math.max(VIEWPORT_MARGIN, vh - rect.top + 6);
+      setPopoverStyle({
+        position: "fixed",
+        left,
+        bottom,
+        width,
+        transformOrigin: "bottom right",
+      });
+      return;
+    }
 
     if (variant === "compact") {
       const left = Math.max(
@@ -580,44 +575,27 @@ export function SubscriptionQuotaEntry({
       style={popoverStyle}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="gs-quota-popover z-50 overflow-hidden rounded-[12px] border text-xs"
+      className="gs-quota-popover z-50 overflow-hidden rounded-[10px] border text-xs"
     >
-      {/* Header */}
-      <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="gs-quota-provider-badge" aria-hidden="true">
-            <QuotaCooldownDial
-              level={overallLevel}
-              remainingRatio={remainingRatio}
-              loading={loading && !usage}
-            />
+      {/* Flat Header */}
+      <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <QuotaCooldownDial
+            level={overallLevel}
+            remainingRatio={remainingRatio}
+            loading={loading && !usage}
+            size={15}
+          />
+          <span className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+            订阅额度
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-semibold text-[13.5px] tracking-[-0.015em] text-[var(--gs-text-strong)] truncate">
-                订阅额度
-              </span>
-              <StudioHelpTip
-                testId="quota-popover-help"
-                title={UI_HELP_COPY.subscriptionQuota.title}
-                content={UI_HELP_COPY.subscriptionQuota.body}
-              />
-              {usage && (
-                <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-[1px] text-[10px] font-medium gs-text-secondary shrink-0">
-                  {usage.overall.label}
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 text-[10.5px] gs-text-muted truncate tabular-nums">
-              {usage
-                ? `共 ${usage.overall.enabledCount} 项已启用订阅`
-                : loading
-                  ? "正在同步各订阅剩余额度"
-                  : "悬停或点击查看实时额度"}
-            </div>
-          </div>
+          {usage && (
+            <span className="shrink-0 text-[10.5px] gs-text-muted">
+              {usage.overall.label}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             data-testid="quota-popover-refresh-button"
@@ -625,9 +603,9 @@ export function SubscriptionQuotaEntry({
             title="刷新订阅额度与本地用量"
             disabled={refreshing || loading}
             onClick={() => void handleManualRefresh()}
-            className="gs-icon-btn rounded-lg p-1.5 gs-text-muted disabled:opacity-50"
+            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
           >
-            <StudioIcon name="refresh" size="sm" spin={refreshing || loading} />
+            <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
           </button>
           <button
             type="button"
@@ -637,58 +615,38 @@ export function SubscriptionQuotaEntry({
               closeAll();
               triggerRef.current?.focus();
             }}
-            className="gs-icon-btn rounded-lg p-1.5 gs-text-muted"
+            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)]"
           >
-            <StudioIcon name="close" size="sm" />
+            <StudioIcon name="close" size="xs" />
           </button>
         </div>
       </div>
 
-      {/* Body */}
-      <div className="p-3">
+      {/* Flat Body */}
+      <div>
         {loading && !usage ? (
           <div
             data-testid="quota-popover-loading"
-            className="space-y-2.5 py-0.5"
+            className="px-3.5 py-5 space-y-2 text-center"
           >
-            <div className="grid grid-cols-2 gap-2">
-              {[0, 1].map((i) => (
-                <div
-                  key={i}
-                  className="gs-quota-metric-tile rounded-xl p-2 space-y-1.5 animate-pulse"
-                >
-                  <div className="h-2.5 w-10 rounded bg-[var(--gs-surface-hover)]" />
-                  <div className="h-3.5 w-12 rounded bg-[var(--gs-surface-hover)]" />
-                </div>
-              ))}
-            </div>
-            <div className="gs-quota-card rounded-xl p-3 space-y-2.5 animate-pulse">
-              <div className="flex items-center gap-2.5">
-                <div className="h-7 w-7 rounded-lg bg-[var(--gs-surface-hover)]" />
-                <div className="space-y-1.5 flex-1">
-                  <div className="h-3 w-28 rounded bg-[var(--gs-surface-hover)]" />
-                  <div className="h-2 w-20 rounded bg-[var(--gs-surface-hover)]" />
-                </div>
-              </div>
-              <div className="h-2 w-full rounded-full bg-[var(--gs-surface-hover)]" />
-            </div>
-            <div className="text-center text-[11px] gs-text-muted">
+            <div className="mx-auto h-2 w-24 rounded-full bg-[var(--gs-surface-hover)] animate-pulse" />
+            <div className="text-[11px] gs-text-muted">
               正在汇总订阅额度与本机用量…
             </div>
           </div>
         ) : error && !usage ? (
           <div
             data-testid="quota-popover-error"
-            className="gs-callout gs-callout-warning rounded-xl p-3.5 space-y-2.5"
+            className="px-3.5 py-3.5 space-y-2.5"
           >
-            <div className="flex items-start gap-2 text-[11.5px] leading-snug text-[var(--gs-text-secondary)]">
-              <StudioIcon name="alert-circle" size="sm" tone="muted" className="mt-0.5" />
+            <div className="flex items-start gap-2 text-[11px] leading-snug text-[var(--gs-text-secondary)]">
+              <StudioIcon name="alert-circle" size="xs" tone="muted" className="mt-0.5 shrink-0" />
               <span>{error}</span>
             </div>
             <button
               type="button"
               onClick={() => void handleManualRefresh()}
-              className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium"
+              className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px] font-medium"
             >
               <StudioIcon name="refresh" size="xs" />
               <span>重试拉取</span>
@@ -697,12 +655,9 @@ export function SubscriptionQuotaEntry({
         ) : !usage || (usage.items.length === 0 && (usage.quotaCooldowns?.length ?? 0) === 0) ? (
           <div
             data-testid="quota-popover-empty"
-            className="gs-quota-windows-panel rounded-xl p-5 text-center space-y-2.5"
+            className="px-3.5 py-6 text-center space-y-2"
           >
-            <div className="mx-auto gs-empty-medallion">
-              <StudioIcon name="sliders" size="md" tone="muted" />
-            </div>
-            <div className="text-[12.5px] font-semibold text-[var(--gs-text)]">
+            <div className="text-[12px] font-medium text-[var(--gs-text)]">
               暂未检测到已启用的订阅
             </div>
             <p className="text-[11px] gs-text-muted leading-relaxed">
@@ -714,88 +669,74 @@ export function SubscriptionQuotaEntry({
                 closeAll();
                 onOpenQuotaSettings();
               }}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[11.5px] font-medium"
+              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium"
             >
               <StudioIcon name="sliders" size="xs" tone="on-accent" />
               <span>前往设置</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div>
             {error && (
-              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] text-[var(--gs-text-secondary)]">
-                最近刷新失败：{error}（当前展示上次快照）
+              <div className="border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[10.5px] gs-text-muted">
+                刷新失败：{error}（展示上次快照）
               </div>
             )}
 
-            {/* Compact Telemetry Summary Strip */}
-            {orderedPopoverItems.length > 1 &&
-              (() => {
-                const showCostTile =
-                  usage.overall.totalTodayCostUsd > 0 ||
-                  usage.overall.totalTodayTokens > 0;
-                return (
-                  <div
-                    data-testid="quota-popover-summary-strip"
-                    className={`grid gap-2 tabular-nums ${
-                      showCostTile ? "grid-cols-2" : "grid-cols-1"
-                    }`}
-                  >
-                    <div className="gs-quota-metric-tile rounded-xl px-2.5 py-1.5">
-                      <div className="text-[10px] gs-text-muted">今日调用</div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[13px] font-semibold leading-tight text-[var(--gs-text)]">
-                        <span>{usage.overall.totalTodayRuns} 次</span>
-                        {usage.overall.totalActiveRuns > 0 && (
-                          <span
-                            title={`${usage.overall.totalActiveRuns} 个任务运行中`}
-                            className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0"
-                          />
-                        )}
-                      </div>
-                    </div>
-                    {showCostTile && (
-                      <div className="gs-quota-metric-tile rounded-xl px-2.5 py-1.5">
-                        <div className="text-[10px] gs-text-muted">今日消耗</div>
-                        <div className="mt-0.5 text-[12.5px] font-semibold leading-tight text-[var(--gs-text)] truncate">
-                          {usage.overall.totalTodayCostUsd > 0
-                            ? `$${usage.overall.totalTodayCostUsd.toFixed(2)}`
-                            : `${formatCompactNumber(usage.overall.totalTodayTokens)} tok`}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
+            {/* Flat 1-line Summary Strip */}
+            {orderedPopoverItems.length > 1 && (
+              <div
+                data-testid="quota-popover-summary-strip"
+                className="flex items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[10.5px] gs-text-muted tabular-nums"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span>今日调用</span>
+                  <span className="font-medium text-[var(--gs-text-secondary)]">
+                    {usage.overall.totalTodayRuns} 次
+                  </span>
+                  {usage.overall.totalActiveRuns > 0 && (
+                    <span
+                      title={`${usage.overall.totalActiveRuns} 个任务运行中`}
+                      className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0"
+                    />
+                  )}
+                </span>
+                {(usage.overall.totalTodayCostUsd > 0 ||
+                  usage.overall.totalTodayTokens > 0) && (
+                  <span className="inline-flex shrink-0 items-center gap-1">
+                    <span>今日消耗</span>
+                    <span className="font-medium text-[var(--gs-text-secondary)]">
+                      {usage.overall.totalTodayCostUsd > 0
+                        ? `$${usage.overall.totalTodayCostUsd.toFixed(2)}`
+                        : `${formatCompactNumber(usage.overall.totalTodayTokens)} tok`}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
 
-            {/* Per-Subscription Detail Cards */}
+            {/* Flat Divided Rows */}
             {orderedPopoverItems.length > 0 && (
               <div
                 ref={quotaCardsScrollRef}
-                className="max-h-[min(340px,50dvh)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather space-y-2 pr-0.5"
+                className="max-h-[min(360px,54dvh)] divide-y divide-[var(--gs-hairline)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather"
               >
                 {orderedPopoverItems.map((item) => (
-                  <SubscriptionItemCard key={item.id} item={item} />
+                  <SubscriptionItemRow key={item.id} item={item} />
                 ))}
               </div>
             )}
 
-            {/* Active Quota Cooldown Pools */}
+            {/* Flat Cooldown Pools Section */}
             {(usage.quotaCooldowns?.length ?? 0) > 0 && (
               <div
                 data-testid="quota-cooldowns-section"
-                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1.5"
+                className="border-t border-[var(--gs-hairline)] px-3.5 py-2 space-y-1.5"
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[var(--gs-text-strong)]">
-                  <span className="inline-flex items-center gap-1">
-                    <span>限额冷却池</span>
-                    <StudioHelpTip
-                      testId="quota-cooldown-help"
-                      title={UI_HELP_COPY.quotaCooldownPool.title}
-                      content={UI_HELP_COPY.quotaCooldownPool.body}
-                    />
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-[10.5px] font-medium text-[var(--gs-text-secondary)]">
+                  <span>限额冷却池</span>
                   <span className="gs-text-muted tabular-nums">
-                    {usage.quotaCooldowns!.length} 项
+                    {usage.quotaCooldowns!.length}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -807,13 +748,13 @@ export function SubscriptionQuotaEntry({
                     return (
                       <div
                         key={cd.quotaPoolKey}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[10.5px]"
+                        className="flex items-center justify-between gap-2 text-[10.5px]"
                       >
                         <div className="min-w-0">
-                          <div className="font-mono font-medium text-[var(--gs-text)] truncate">
+                          <div className="truncate font-mono text-[var(--gs-text)]">
                             {cd.quotaPoolKey}
                           </div>
-                          <div className="text-[10px] gs-text-muted truncate">
+                          <div className="truncate text-[10px] gs-text-muted">
                             约 {remainMin} 分钟后解除
                             {cd.resetHint ? ` · ${cd.resetHint}` : ""}
                           </div>
@@ -831,7 +772,7 @@ export function SubscriptionQuotaEntry({
                                 setClearingPoolKey(null);
                               }
                             }}
-                            className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50"
+                            className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-50"
                           >
                             {clearingPoolKey === cd.quotaPoolKey
                               ? "重置中…"
@@ -848,15 +789,12 @@ export function SubscriptionQuotaEntry({
         )}
       </div>
 
-      {/* Footer */}
-      <div className="gs-quota-popover-footer px-3.5 py-2.5 flex items-center justify-between gap-2 min-w-0 text-[10.5px] gs-text-muted">
-        <span className="inline-flex min-w-0 overflow-hidden items-center gap-1.5 tabular-nums">
-          <StudioIcon name="clock" size="xs" tone="muted" className="shrink-0" />
-          <span className="min-w-0 truncate">
-            {usage
-              ? `更新于 ${formatUpdatedClock(usage.generatedAt)}`
-              : "实时按需汇总"}
-          </span>
+      {/* Flat Footer */}
+      <div className="gs-quota-popover-footer px-3.5 py-2 flex items-center justify-between gap-2 min-w-0 text-[10.5px] gs-text-muted">
+        <span className="truncate tabular-nums">
+          {usage
+            ? `更新于 ${formatUpdatedClock(usage.generatedAt)}`
+            : "按需汇总"}
         </span>
         <button
           type="button"
@@ -865,15 +803,16 @@ export function SubscriptionQuotaEntry({
             closeAll();
             onOpenQuotaSettings();
           }}
-          className="gs-nav-item inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium shrink-0"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
         >
-          <StudioIcon name="sliders" size="xs" />
           <span>额度配置</span>
           <StudioIcon name="chevron-right" size="xs" tone="muted" />
         </button>
       </div>
     </div>
   ) : null;
+
+  const isStatusBar = variant === "statusbar";
 
   return (
     <>
@@ -897,16 +836,26 @@ export function SubscriptionQuotaEntry({
           }
         }}
         data-open={effectiveOpen ? "true" : "false"}
-        className={`gs-quota-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center ${
-          variant === "compact" ? "rounded-full" : "rounded-lg"
-        }`}
+        className={
+          isStatusBar
+            ? "gs-quota-trigger gs-status-bar-item text-[11px] tabular-nums"
+            : `gs-quota-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center ${
+                variant === "compact" ? "rounded-full" : "rounded-lg"
+              }`
+        }
       >
         <QuotaCooldownDial
           level={overallLevel}
           remainingRatio={remainingRatio}
           loading={loading && !usage}
+          size={isStatusBar ? 14 : 18}
           testId={`${testIdPrefix}-dial`}
         />
+        {isStatusBar && (
+          <span className="leading-none">
+            {remainingPctLabel ? `剩 ${remainingPctLabel}` : "额度"}
+          </span>
+        )}
       </button>
 
       {popoverNode &&

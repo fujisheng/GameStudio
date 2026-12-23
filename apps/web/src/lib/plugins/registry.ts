@@ -9,6 +9,8 @@ import type {
   PluginLinkSurface,
   StudioLinkHandlerContribution,
   StudioRightDockUtilityContribution,
+  StudioStatusBarAlignment,
+  StudioStatusBarItemContribution,
   StudioToolPlugin,
 } from "./types";
 import { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
@@ -207,11 +209,15 @@ export interface ResolvedStudioToolPlugin {
 export class StudioToolPluginRegistry {
   private readonly plugins = new Map<string, StudioToolPlugin>();
   private readonly coreLinkHandlers = new Map<string, StudioLinkHandlerContribution>();
+  private readonly coreStatusBarItems = new Map<string, StudioStatusBarItemContribution>();
+  private readonly statusBarRegistrationOrder = new Map<string, number>();
   private readonly registrationOrder = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private seq = 0;
+  private statusBarSeq = 0;
   private cachedList: StudioToolPlugin[] = [];
   private cachedCoreLinkHandlers: Array<{ id: string; handler: StudioLinkHandlerContribution }> = [];
+  private cachedCoreStatusBarItems: Array<{ id: string; item: StudioStatusBarItemContribution; orderSeq: number }> = [];
 
   private rebuildList(): void {
     this.cachedList = Array.from(this.plugins.values()).sort((a, b) => {
@@ -225,7 +231,40 @@ export class StudioToolPluginRegistry {
     this.cachedCoreLinkHandlers = Array.from(this.coreLinkHandlers.entries()).map(
       ([id, handler]) => ({ id, handler }),
     );
+    this.cachedCoreStatusBarItems = Array.from(this.coreStatusBarItems.entries()).map(
+      ([id, item]) => ({
+        id,
+        item,
+        orderSeq: this.statusBarRegistrationOrder.get(id) ?? 0,
+      }),
+    );
   }
+
+  registerCoreStatusBarItem(id: string, item: StudioStatusBarItemContribution): this {
+    if (!this.statusBarRegistrationOrder.has(id)) {
+      this.statusBarRegistrationOrder.set(id, ++this.statusBarSeq);
+    }
+    this.coreStatusBarItems.set(id, item);
+    this.notify();
+    return this;
+  }
+
+  unregisterCoreStatusBarItem(id: string): boolean {
+    const removed = this.coreStatusBarItems.delete(id);
+    this.statusBarRegistrationOrder.delete(id);
+    if (removed) {
+      this.notify();
+    }
+    return removed;
+  }
+
+  listCoreStatusBarItems = (): Array<{
+    id: string;
+    item: StudioStatusBarItemContribution;
+    orderSeq: number;
+  }> => {
+    return this.cachedCoreStatusBarItems;
+  };
 
   registerCoreLinkHandler(id: string, handler: StudioLinkHandlerContribution): this {
     this.coreLinkHandlers.set(id, handler);
@@ -389,6 +428,85 @@ export function resolveActiveRightDockUtilities(
     });
   }
   return utilities.sort((a, b) => b.priority - a.priority);
+}
+
+export interface ResolvedStatusBarItem {
+  id: string;
+  plugin: StudioToolPlugin | null;
+  record: StudioPluginRecord | null;
+  item: StudioStatusBarItemContribution;
+  alignment: StudioStatusBarAlignment;
+  priority: number;
+  order: number;
+  registrationIndex: number;
+}
+
+/** 解析核心状态栏项及已安装且启用插件声明的 statusBar 贡献项，按 priority 降序、order 升序、注册顺序排序 */
+export function resolveActiveStatusBarItems(
+  registry: StudioToolPluginRegistry,
+  records?: ReadonlyArray<StudioPluginRecord>,
+  options?: { isMobile?: boolean },
+): ResolvedStatusBarItem[] {
+  const isMobile = Boolean(options?.isMobile || isCapacitorRuntime());
+  const resolved: ResolvedStatusBarItem[] = [];
+  let seq = 0;
+
+  for (const { item } of registry.listCoreStatusBarItems()) {
+    const desktopOnly = Boolean(item.desktopOnly);
+    if (desktopOnly && isMobile) continue;
+    resolved.push({
+      id: item.id,
+      plugin: null,
+      record: null,
+      item,
+      alignment: item.alignment ?? "right",
+      priority: item.priority ?? 100,
+      order: item.order ?? 100,
+      registrationIndex: seq++,
+    });
+  }
+
+  const activeTools = resolveActiveToolPlugins(registry, records);
+  for (const { plugin, record } of activeTools) {
+    const list: StudioStatusBarItemContribution[] = [];
+    if (plugin.statusBar) list.push(plugin.statusBar);
+    if (Array.isArray(plugin.statusBarItems)) list.push(...plugin.statusBarItems);
+    for (const item of list) {
+      const desktopOnly = Boolean(item.desktopOnly || plugin.desktopOnly);
+      if (desktopOnly && isMobile) continue;
+      resolved.push({
+        id: `${plugin.id}:${item.id}`,
+        plugin,
+        record,
+        item,
+        alignment: item.alignment ?? "right",
+        priority: item.priority ?? plugin.priority ?? 100,
+        order: item.order ?? 100,
+        registrationIndex: seq++,
+      });
+    }
+  }
+
+  return resolved.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.order !== b.order) return a.order - b.order;
+    if (a.registrationIndex !== b.registrationIndex) return a.registrationIndex - b.registrationIndex;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function useStatusBarItems(
+  records?: ReadonlyArray<StudioPluginRecord>,
+  options?: { isMobile?: boolean; registry?: StudioToolPluginRegistry },
+): ResolvedStatusBarItem[] {
+  const registry = options?.registry ?? defaultStudioToolPluginRegistry;
+  useSyncExternalStore(registry.subscribe, registry.listPlugins, registry.listPlugins);
+  useSyncExternalStore(
+    registry.subscribe,
+    registry.listCoreStatusBarItems,
+    registry.listCoreStatusBarItems,
+  );
+  return resolveActiveStatusBarItems(registry, records, { isMobile: options?.isMobile });
 }
 
 export interface ResolvedLinkHandler {

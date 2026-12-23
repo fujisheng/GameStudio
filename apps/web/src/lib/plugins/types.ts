@@ -158,7 +158,26 @@ export interface PluginSettingsPanelProps {
   onRefreshPlugins?: () => Promise<void>;
 }
 
-/** 通用工具类前端插件契约（支持声明侧栏入口、右侧常驻工具栏、链接拦截、停靠面板、设置面板与预览工具栏扩展点） */
+export type StudioStatusBarAlignment = "left" | "right";
+
+export interface StatusBarItemRenderContext {
+  isMobile: boolean;
+  record: StudioPluginRecord | null;
+}
+
+export interface StudioStatusBarItemContribution {
+  id: string;
+  testId?: string;
+  label: string;
+  icon?: "globe" | "blocks" | "gamepad" | "code" | "wrench" | "activity" | "sliders";
+  alignment?: StudioStatusBarAlignment;
+  priority?: number;
+  order?: number;
+  desktopOnly?: boolean;
+  render: (ctx: StatusBarItemRenderContext) => ReactNode;
+}
+
+/** 通用工具类前端插件契约（支持声明侧栏入口、右侧常驻工具栏、底部状态栏、链接拦截、停靠面板、设置面板与预览工具栏扩展点） */
 export interface StudioToolPlugin {
   id: string;
   name: string;
@@ -168,6 +187,8 @@ export interface StudioToolPlugin {
   sidebarNav?: StudioSidebarNavContribution;
   previewToolbarAction?: StudioPreviewToolbarActionContribution;
   rightDockUtility?: StudioRightDockUtilityContribution;
+  statusBar?: StudioStatusBarItemContribution;
+  statusBarItems?: ReadonlyArray<StudioStatusBarItemContribution>;
   linkHandler?: StudioLinkHandlerContribution;
   settingsPanel?: {
     render: (props: PluginSettingsPanelProps) => ReactNode;

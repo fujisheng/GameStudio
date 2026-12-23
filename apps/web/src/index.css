@@ -2594,16 +2594,16 @@ html[data-theme="dark"] {
   color: currentColor;
 }
 
-/* Popover Surface & Calm Monochrome Hierarchy */
+/* Popover Surface & Calm Flat Hierarchy (Item 69) */
 .gs-quota-popover {
-  background-color: var(--gs-quota-popover-bg);
-  border-color: var(--gs-glass-border);
-  box-shadow: var(--gs-shadow-floating);
+  background-color: var(--gs-surface-elevated);
+  border-color: var(--gs-border);
+  box-shadow: none;
   opacity: 0;
-  transform: translateY(7px) scale(0.975);
+  transform: translateY(6px) scale(0.985);
   transition:
-    opacity 160ms var(--gs-ease-standard),
-    transform 180ms var(--gs-ease-standard);
+    opacity 150ms var(--gs-ease-standard),
+    transform 160ms var(--gs-ease-standard);
 }
 
 .gs-quota-popover[data-motion-state="entered"] {
@@ -2613,42 +2613,39 @@ html[data-theme="dark"] {
 
 .gs-quota-popover[data-motion-state="exiting"] {
   opacity: 0;
-  transform: translateY(5px) scale(0.98);
+  transform: translateY(4px) scale(0.985);
   pointer-events: none;
-  transition-duration: 130ms;
+  transition-duration: 120ms;
   transition-timing-function: var(--gs-ease-exit);
 }
 
 .gs-quota-popover-header {
-  background-color: var(--gs-quota-header-bg);
+  background-color: transparent;
   border-bottom: 1px solid var(--gs-hairline);
 }
 
 .gs-quota-popover-footer {
-  background-color: var(--gs-quota-footer-bg);
+  background-color: transparent;
   border-top: 1px solid var(--gs-hairline);
 }
 
 .gs-quota-metric-tile {
-  background-color: var(--gs-quota-metric-bg);
-  border: 1px solid transparent;
+  background-color: transparent;
+  border: 0;
 }
 
 .gs-quota-card {
   position: relative;
   overflow: hidden;
-  background-color: var(--gs-quota-card-bg);
-  border: 1px solid transparent;
+  background-color: transparent;
+  border: 0;
   box-shadow: none;
-  transition:
-    border-color var(--gs-dur-fast) var(--gs-ease-standard),
-    box-shadow var(--gs-dur-fast) var(--gs-ease-standard),
-    background-color var(--gs-dur-fast) var(--gs-ease-standard);
+  transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
 }
 
 .gs-quota-card:hover {
   border-color: transparent;
-  background-color: var(--gs-surface-hover);
+  background-color: color-mix(in srgb, var(--gs-surface-hover) 55%, transparent);
   box-shadow: none;
 }
 
@@ -2656,25 +2653,23 @@ html[data-theme="dark"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  border-width: 1px;
-  border-style: solid;
-  border-color: transparent;
-  background-color: var(--gs-surface-subtle);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 0;
+  background-color: transparent;
   color: var(--gs-text-secondary);
   flex-shrink: 0;
 }
 
 .gs-quota-windows-panel {
-  background-color: var(--gs-quota-subpanel-bg);
-  border: 1px solid transparent;
+  background-color: transparent;
+  border: 0;
 }
 
 .gs-quota-bar {
   position: relative;
-  height: 7px;
+  height: 4px;
   width: 100%;
   border-radius: 9999px;
   background-color: var(--gs-quota-track-bg);
@@ -2714,8 +2709,36 @@ html[data-theme="dark"] .gs-quota-bar {
     transparent 5px,
     transparent 10px
   );
-  border: 1px solid var(--gs-border);
+  border: 1px solid var(--gs-hairline);
   box-shadow: none;
+}
+
+/* Plugin-extensible thin bottom status bar (Item 70) */
+.gs-bottom-status-bar {
+  background-color: var(--gs-sidebar);
+  border-top: 1px solid var(--gs-hairline);
+  color: var(--gs-text-muted);
+}
+
+.gs-status-bar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 22px;
+  padding: 0 0.375rem;
+  border-radius: 4px;
+  color: var(--gs-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--gs-dur-fast) var(--gs-ease-standard),
+    color var(--gs-dur-fast) var(--gs-ease-standard);
+}
+
+.gs-status-bar-item:hover,
+.gs-status-bar-item[data-open="true"] {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text);
 }
 
 /* Redesigned Inspector (Report / Trace / Workers), Capabilities & Preview Studio Surfaces */

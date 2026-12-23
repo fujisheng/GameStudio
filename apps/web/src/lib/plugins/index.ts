@@ -29,10 +29,13 @@ export type {
   PluginLinkSurface,
   PluginSettingsPanelProps,
   PreviewToolbarSlots,
+  StatusBarItemRenderContext,
   StudioLinkHandlerContribution,
   StudioPreviewToolbarActionContribution,
   StudioRightDockUtilityContribution,
   StudioSidebarNavContribution,
+  StudioStatusBarAlignment,
+  StudioStatusBarItemContribution,
   StudioToolPlugin,
 } from "./types";
 export {
@@ -48,6 +51,7 @@ export {
   resolveActiveGamePreviewPlugin,
   resolveActiveLinkHandler,
   resolveActiveRightDockUtilities,
+  resolveActiveStatusBarItems,
   resolveActiveToolPlugins,
   resolvePluginIdForRightDockTab,
   resolveRightDockOpenInputForToolPlugin,
@@ -55,11 +59,13 @@ export {
   syncToolPluginRightDockPanes,
   useGamePreviewPlugins,
   usePluginUtilityBadges,
+  useStatusBarItems,
   useStudioToolPlugins,
   type PluginUtilityBadge,
   type ResolvedGamePreviewPlugin,
   type ResolvedLinkHandler,
   type ResolvedRightDockUtility,
+  type ResolvedStatusBarItem,
   type ResolvedStudioToolPlugin,
 } from "./registry";
 export { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
