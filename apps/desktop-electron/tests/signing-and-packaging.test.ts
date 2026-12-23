@@ -145,6 +145,7 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     expect(cleanupHelperSrc).toContain("Get-AncestorPidSet");
     expect(cleanupHelperSrc).toContain("Test-GameStudioHealthz");
     expect(cleanupHelperSrc).toContain("Test-IsAccessDeniedText");
+    expect(cleanupHelperSrc).toContain("Test-PidIsAlive");
     expect(cleanupHelperSrc).toContain("exit 0");
     expect(cleanupHelperSrc).not.toContain('$$\\"');
 

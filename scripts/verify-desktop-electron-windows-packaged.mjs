@@ -1390,6 +1390,10 @@ async function main() {
     };
 
     // Phase C1b: Safety check — unrelated node.exe listening on test port MUST NOT be killed
+    const unrelatedNodeDir = path.join(workDir, "unrelated-node-runtime");
+    fs.mkdirSync(unrelatedNodeDir, { recursive: true });
+    const unrelatedNode = path.join(unrelatedNodeDir, "node.exe");
+    fs.copyFileSync(bundledNode, unrelatedNode);
     const unrelatedDir = path.join(workDir, "unrelated-app");
     fs.mkdirSync(unrelatedDir, { recursive: true });
     const unrelatedScript = path.join(unrelatedDir, "worker.js");
@@ -1406,7 +1410,7 @@ async function main() {
       ].join("\n"),
       "utf8",
     );
-    const unrelatedProc = spawn(legacyNode, [unrelatedScript], {
+    const unrelatedProc = spawn(unrelatedNode, [unrelatedScript], {
       cwd: unrelatedDir,
       windowsHide: true,
       stdio: "ignore",
@@ -1486,12 +1490,12 @@ async function main() {
       windowsHide: true,
       stdio: "ignore",
     });
-    const fakeRuntimeProc = spawn(legacyNode, [fakeServerIndex], {
-      cwd: legacyDir,
+    const fakeRuntimeProc = spawn(unrelatedNode, [fakeServerIndex], {
+      cwd: path.dirname(fakeServerIndex),
       windowsHide: true,
       stdio: "ignore",
     });
-    const unrelatedNsisProc = spawn(legacyNode, [unrelatedNsisScript], {
+    const unrelatedNsisProc = spawn(unrelatedNode, [unrelatedNsisScript], {
       cwd: unrelatedNsisDir,
       windowsHide: true,
       stdio: "ignore",

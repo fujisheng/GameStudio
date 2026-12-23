@@ -37,6 +37,22 @@ function Test-IsAccessDeniedText([string]$text) {
   return $text -match "(?i)(access\s+is\s+denied|access\s+denied|拒绝访问|unauthorizedaccess|operation\s+not\s+permitted|\bEPERM\b)"
 }
 
+function Test-PidIsAlive($procMap, [int]$targetPid) {
+  if ($targetPid -le 0) { return $false }
+  if ($null -ne $procMap -and $procMap.Count -gt 0) {
+    return $procMap.ContainsKey($targetPid)
+  }
+  try {
+    $null = Get-Process -Id $targetPid -ErrorAction Stop
+    return $true
+  } catch [System.UnauthorizedAccessException] {
+    return $true
+  } catch {
+    if (Test-IsAccessDeniedText $_.Exception.Message) { return $true }
+    return $false
+  }
+}
+
 function Test-IsGameStudioServerCommand([string]$exePath, [string]$cmdLine) {
   $e = ([string]$exePath).Replace("\", "/").ToLowerInvariant()
   $c = ([string]$cmdLine).Replace("\", "/").ToLowerInvariant()
@@ -351,7 +367,7 @@ foreach ($d in $candidateDataDirs) {
     $fp = Join-Path $d $fn
     $meta = Read-PidFromFile $fp
     if (-not $meta.exists) { continue }
-    $shouldRemove = (-not $meta.parsed) -or (-not $finalMap.ContainsKey([int]$meta.pid))
+    $shouldRemove = (-not $meta.parsed) -or (-not (Test-PidIsAlive $finalMap ([int]$meta.pid)))
     if ($shouldRemove) {
       try {
         Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue
