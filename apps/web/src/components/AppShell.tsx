@@ -3220,6 +3220,16 @@ export function AppShell() {
           setActiveTab("global_home", { navigationMode: "peer" });
           clearNavigationBackTarget();
         }}
+        onSelectGlobalTab={(tab) => {
+          setActiveTab(tab, { navigationMode: "peer" });
+          clearNavigationBackTarget();
+        }}
+        showMemberTemplates={orgFeatureFlags?.org_member_templates_v1 !== false}
+        teamVisibleByProject={
+          orgFeatureFlags?.org_member_templates_v1 !== false
+            ? teamVisibleByProject
+            : undefined
+        }
         onSelectProjectChat={openProjectChat}
         onOpenProjectView={(projectId, mode) => {
           if (mode === "preview") {

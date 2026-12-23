@@ -148,7 +148,7 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
       data-testid="native-update-toast"
       role="status"
       aria-live="polite"
-      className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-40 flex max-w-sm flex-col gap-1.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2.5 text-xs"
+      className="gs-surface-elevated gs-floating fixed bottom-[calc(env(safe-area-inset-bottom,0px)+12px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2.5 text-xs"
     >
       <div className="flex items-center gap-2">
         <StudioIcon name="sparkles" size="sm" tone="accent" />

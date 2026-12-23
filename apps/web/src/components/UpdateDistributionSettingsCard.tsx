@@ -48,10 +48,12 @@ import {
   checkForUpdates,
   clearBlacklistedUpdateVersions,
   getBlacklistedUpdateVersions,
+  getInstalledMobileAppInfo,
   loadUpdatePreferences,
   openAndroidUnknownSourcesSettings,
   rollbackMobileWebBundle,
   saveUpdatePreferences,
+  type InstalledMobileAppInfo,
   type UpdateCheckOutcome,
   type UpdatePreferences,
 } from "../lib/update-manager";
@@ -102,6 +104,7 @@ export function UpdateDistributionSettingsCard({
   const clientBuildId = getClientWebBuildId();
   const clientAppVersion = getClientAppVersion();
   const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
+  const [mobileAppInfo, setMobileAppInfo] = useState<InstalledMobileAppInfo | null>(null);
   const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
 
   const [prefs, setPrefs] = useState<UpdatePreferences>(() =>
@@ -210,6 +213,21 @@ export function UpdateDistributionSettingsCard({
       active = false;
     };
   }, [isDesktop]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    let active = true;
+    void getInstalledMobileAppInfo()
+      .then((info) => {
+        if (active && info?.versionName) {
+          setMobileAppInfo(info);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isMobile]);
 
   const activeSources = buildUpdateSources({
     channel: prefs.channel,
@@ -676,6 +694,9 @@ export function UpdateDistributionSettingsCard({
             className="font-mono text-[11px] text-[var(--gs-text)] tabular-nums"
           >
             {desktopAppVersion ? `桌面端 v${desktopAppVersion} · ` : ""}
+            {isMobile && mobileAppInfo?.versionName
+              ? `原生壳 v${mobileAppInfo.versionName} (b${mobileAppInfo.versionCode}) · `
+              : ""}
             {isMobile && clientAppVersion ? `界面 v${clientAppVersion} · ` : ""}
             服务端 v{effectiveServerVersion ?? "—"} · Build{" "}
             {clientBuildId ?? "dev"}
@@ -823,6 +844,16 @@ export function UpdateDistributionSettingsCard({
                 ? `（来源：${checkOutcome.sourceLabel}）`
                 : ""}
             </div>
+            {checkOutcome.mobilePlan?.action === "native_apk_required" && (
+              <div
+                data-testid="update-native-apk-required-banner"
+                className="mt-1.5 rounded-lg border border-[var(--gs-warning)]/35 bg-[var(--gs-warning-soft,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] text-[var(--gs-text)]"
+              >
+                当前原生壳版本低于最低热更新要求（v
+                {checkOutcome.mobilePlan.webBundle?.minNativeVersion ?? "0.5.0"}
+                ），界面热更新（L1 OTA）已暂停。请点击上方「立即更新」安装最新 APK，升级后将恢复自动热更新。
+              </div>
+            )}
             {checkOutcome.desktopUpdate &&
               !checkOutcome.desktopUpdate.installDirWritable && (
                 <div className="mt-1 text-[var(--gs-warning)]">
