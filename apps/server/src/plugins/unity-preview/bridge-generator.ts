@@ -294,6 +294,38 @@ namespace GameStudio.Preview.Live
         private readonly ConcurrentQueue<IncomingCmd> _incomingInputs = new ConcurrentQueue<IncomingCmd>();
         private readonly ConcurrentQueue<string> _pendingSnapshots = new ConcurrentQueue<string>();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSplashScreen)]
+        private static void EarlySilentPlayerBootstrap()
+        {
+#if !UNITY_EDITOR
+            try
+            {
+                bool silent = string.Equals(
+                    Environment.GetEnvironmentVariable("GAMESTUDIO_SILENT_PLAYER"),
+                    "1",
+                    StringComparison.Ordinal
+                );
+                if (!silent)
+                {
+                    var args = Environment.GetCommandLineArgs();
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        if (args[i] == "-gsSilentPlayer" || args[i] == "-gsBridgePort")
+                        {
+                            silent = true;
+                            break;
+                        }
+                    }
+                }
+                if (silent)
+                {
+                    gs_bridge_configure_background_window(1);
+                }
+            }
+            catch { }
+#endif
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoBootstrap()
         {
@@ -1264,7 +1296,7 @@ namespace GameStudio.Preview.Live
             if (_running)
             {
 #if UNITY_EDITOR
-                if (_carrier == "editor_attach" && ((_streamingActive && _captureMode != "off") || _pendingSnapshots.Count > 0))
+                if (_carrier == "editor_attach" && ((_streamingActive && _captureMode != "off") || handledAnyInput || _incomingInputs.Count > 0 || _pendingSnapshots.Count > 0))
                 {
                     EditorApplication.QueuePlayerLoopUpdate();
                 }
@@ -1843,7 +1875,7 @@ namespace GameStudio.Preview.Live
                     catch { }
                 }
 #if UNITY_EDITOR
-                else if (ctx.Carrier == "editor_attach" && !ctx.BackgroundEditor && !Application.isBatchMode && !ctx.LegacyTouchInjected && _owner.TryGetEditorGameViewScreenRect(out var gvRect))
+                else if (ctx.Carrier == "editor_attach" && !ctx.BackgroundEditor && !Application.isBatchMode && !ctx.LegacyTouchInjected && GameStudioLiveBridge.TryGetEditorGameViewScreenRect(out var gvRect))
                 {
                     try
                     {
@@ -1967,7 +1999,11 @@ namespace GameStudio.Preview.Live
                 if (!ResolveUruiReflection()) return false;
                 try
                 {
+#if UNITY_2023_1_OR_NEWER
+                    var surfaces = UnityEngine.Object.FindObjectsByType(_uruiSurfaceType, FindObjectsSortMode.None);
+#else
                     var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
+#endif
                     if (surfaces == null || surfaces.Length == 0) return false;
                     object modsObj = Enum.ToObject(_uruiInputModifiersType, ev.ModifiersMask);
                     bool dispatched = false;
@@ -2013,7 +2049,11 @@ namespace GameStudio.Preview.Live
 
                 try
                 {
+#if UNITY_2023_1_OR_NEWER
+                    var surfaces = UnityEngine.Object.FindObjectsByType(_uruiSurfaceType, FindObjectsSortMode.None);
+#else
                     var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
+#endif
                     if (surfaces == null || surfaces.Length == 0) return false;
                     object phaseObj = Enum.ToObject(_uruiPointerPhaseType, phaseVal);
                     object modsObj = Enum.ToObject(_uruiInputModifiersType, ev.ModifiersMask);
@@ -2191,7 +2231,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = Vector2.zero,
                             deltaTime = 0f,
                             tapCount = Mathf.Max(1, ev.ClickCount),
-                            phase = TouchPhase.Began,
+                            phase = UnityEngine.TouchPhase.Began,
                             type = TouchType.Direct,
                             pressure = ev.Pressure > 0f ? ev.Pressure : 1f,
                             maximumPossiblePressure = 1f,
@@ -2214,7 +2254,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = active.FrameDelta,
                             deltaTime = dt,
                             tapCount = Mathf.Max(1, ev.ClickCount),
-                            phase = active.FrameDelta.sqrMagnitude > 0.0001f ? TouchPhase.Moved : TouchPhase.Stationary,
+                            phase = active.FrameDelta.sqrMagnitude > 0.0001f ? UnityEngine.TouchPhase.Moved : UnityEngine.TouchPhase.Stationary,
                             type = TouchType.Direct,
                             pressure = ev.Pressure > 0f ? ev.Pressure : 1f,
                             maximumPossiblePressure = 1f,
@@ -2234,7 +2274,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = delta,
                             deltaTime = dt,
                             tapCount = 1,
-                            phase = ev.InputType == "pointer_cancel" ? TouchPhase.Canceled : TouchPhase.Ended,
+                            phase = ev.InputType == "pointer_cancel" ? UnityEngine.TouchPhase.Canceled : UnityEngine.TouchPhase.Ended,
                             type = TouchType.Direct,
                             pressure = 0f,
                             maximumPossiblePressure = 1f,
@@ -2271,7 +2311,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = Vector2.zero,
                             deltaTime = 0f,
                             tapCount = Mathf.Max(1, clickCount),
-                            phase = TouchPhase.Began,
+                            phase = UnityEngine.TouchPhase.Began,
                             type = TouchType.Direct,
                             pressure = 1f,
                             maximumPossiblePressure = 1f,
@@ -2299,7 +2339,7 @@ namespace GameStudio.Preview.Live
                                     deltaPosition = Vector2.zero,
                                     deltaTime = 0f,
                                     tapCount = 1,
-                                    phase = TouchPhase.Began,
+                                    phase = UnityEngine.TouchPhase.Began,
                                     type = TouchType.Direct,
                                     pressure = 1f,
                                     maximumPossiblePressure = 1f,
@@ -2312,9 +2352,9 @@ namespace GameStudio.Preview.Live
                             _simTouchPos = screenPos;
                             _simTouchLastTime = now;
                             _simTouchLastFrame = frame;
-                            TouchPhase phase = _simTouchFrameDelta.sqrMagnitude > 0.0001f
-                                ? TouchPhase.Moved
-                                : TouchPhase.Stationary;
+                            UnityEngine.TouchPhase phase = _simTouchFrameDelta.sqrMagnitude > 0.0001f
+                                ? UnityEngine.TouchPhase.Moved
+                                : UnityEngine.TouchPhase.Stationary;
                             _legacySimulateTouch(new UnityEngine.Touch
                             {
                                 fingerId = 0,
@@ -2347,7 +2387,7 @@ namespace GameStudio.Preview.Live
                                 deltaPosition = delta,
                                 deltaTime = dt,
                                 tapCount = 1,
-                                phase = TouchPhase.Ended,
+                                phase = UnityEngine.TouchPhase.Ended,
                                 type = TouchType.Direct,
                                 pressure = 0f,
                                 maximumPossiblePressure = 1f,
@@ -2374,7 +2414,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = delta,
                             deltaTime = dt,
                             tapCount = 1,
-                            phase = inputType == "pointer_cancel" ? TouchPhase.Canceled : TouchPhase.Ended,
+                            phase = inputType == "pointer_cancel" ? UnityEngine.TouchPhase.Canceled : UnityEngine.TouchPhase.Ended,
                             type = TouchType.Direct,
                             pressure = 0f,
                             maximumPossiblePressure = 1f,
@@ -2415,7 +2455,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = Vector2.zero,
                             deltaTime = 0f,
                             tapCount = 1,
-                            phase = TouchPhase.Stationary,
+                            phase = UnityEngine.TouchPhase.Stationary,
                             type = TouchType.Direct,
                             pressure = 1f,
                             maximumPossiblePressure = 1f,
@@ -2443,7 +2483,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = Vector2.zero,
                             deltaTime = 0f,
                             tapCount = 1,
-                            phase = TouchPhase.Stationary,
+                            phase = UnityEngine.TouchPhase.Stationary,
                             type = TouchType.Direct,
                             pressure = 1f,
                             maximumPossiblePressure = 1f,
@@ -2467,7 +2507,7 @@ namespace GameStudio.Preview.Live
                             deltaPosition = Vector2.zero,
                             deltaTime = 0f,
                             tapCount = 1,
-                            phase = TouchPhase.Canceled,
+                            phase = UnityEngine.TouchPhase.Canceled,
                             type = TouchType.Direct,
                             pressure = 0f,
                             maximumPossiblePressure = 1f,
@@ -2492,7 +2532,7 @@ namespace GameStudio.Preview.Live
                                 deltaPosition = Vector2.zero,
                                 deltaTime = 0f,
                                 tapCount = 1,
-                                phase = TouchPhase.Canceled,
+                                phase = UnityEngine.TouchPhase.Canceled,
                                 type = TouchType.Direct,
                                 pressure = 0f,
                                 maximumPossiblePressure = 1f,
