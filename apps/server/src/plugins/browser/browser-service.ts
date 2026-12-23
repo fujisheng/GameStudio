@@ -1727,14 +1727,27 @@ export class BuiltinBrowserPluginService {
     tab.url = normalizedUrl;
     this.broadcastState();
 
-    const patch = await adapter.navigate(tab.targetId, normalizedUrl);
-    if (patch.url) tab.url = patch.url;
-    if (patch.title) tab.title = patch.title;
-    if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
-    if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
-    tab.loading = false;
-    this.broadcastState();
-    return this.getStatus();
+    try {
+      const patch = await adapter.navigate(tab.targetId, normalizedUrl);
+      if (patch.url) tab.url = patch.url;
+      if (patch.title) tab.title = patch.title;
+      if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+      if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
+      tab.loading = patch.loading ?? false;
+      this.broadcastState();
+      return this.getStatus();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/\bERR_ABORTED\b|\(-3\)/i.test(msg)) {
+        await this.refreshTabHistory(tab).catch(() => undefined);
+        tab.loading = false;
+        this.broadcastState();
+        return this.getStatus();
+      }
+      tab.loading = false;
+      this.broadcastState();
+      throw err;
+    }
   }
 
   async reload(

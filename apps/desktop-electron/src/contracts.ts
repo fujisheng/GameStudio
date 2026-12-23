@@ -274,11 +274,14 @@ export interface ElectronBrowserUiEvent {
     | "devtools_changed"
     | "bridge_ready"
     | "stopped"
+    | "navigation_error"
+    | "navigation_error_cleared"
     | "http_auth_required"
     | "http_auth_resolved"
     | "vault_save_offer"
     | "vault_origin_matches"
-    | "vault_state_changed";
+    | "vault_state_changed"
+    | "import_progress";
   payload?: Record<string, unknown>;
 }
 

@@ -1137,4 +1137,167 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
       globalThis.fetch = origFetch;
     }
   });
+
+  it("ignores ERR_ABORTED (-3) navigation errors and clears real navigation error banner on navigation_error_cleared or WS state transition", async () => {
+    const prevDesktop = (window as unknown as { gsDesktop?: unknown }).gsDesktop;
+    const origWs = globalThis.WebSocket;
+    const origFetch = globalThis.fetch;
+    const listeners = new Map<string, Array<(ev: { event: string; payload: unknown }) => void>>();
+    let lastWs: MockBrowserWs | null = null;
+
+    class MockBrowserWs {
+      static OPEN = 1;
+      readyState = 1;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      constructor() {
+        lastWs = this;
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", MockBrowserWs as unknown as typeof WebSocket);
+
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      arch: "arm64",
+      versions: { electron: "45.8.2", chrome: "156.0.0.0", node: "24.24.0" },
+      invoke: async (cmd: string) => {
+        if (cmd === "browser_get_bridge_info") return null;
+        if (cmd === "browser_vault_origin_matches") return { origin: null, matches: [] };
+        return { ok: true };
+      },
+      listen: (evName: string, handler: (ev: { event: string; payload: unknown }) => void) => {
+        const list = listeners.get(evName) ?? [];
+        list.push(handler);
+        listeners.set(evName, list);
+        return () => {
+          listeners.set(evName, (listeners.get(evName) ?? []).filter((h) => h !== handler));
+        };
+      },
+    };
+
+    const emitBrowserEvent = (payload: Record<string, unknown>) => {
+      for (const h of listeners.get("browser-event") ?? []) {
+        h({ event: "browser-event", payload });
+      }
+    };
+
+    const baseTab = {
+      id: "t-nav",
+      title: "Example",
+      url: "https://example.com",
+      active: true,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/navigate`)) {
+        return makeJsonResponse(
+          {
+            error: "BRIDGE_RPC_FAILED",
+            message: "ERR_ABORTED (-3) loading 'https://accounts.google.com/ServiceLogin'",
+          },
+          500,
+        );
+      }
+      return makeJsonResponse(
+        makeStatus({
+          running: true,
+          status: "running",
+          engineMode: "electron-native",
+          renderMode: "direct",
+          bridgeConnected: true,
+          activeTabId: "t-nav",
+          tabs: [baseTab],
+        }),
+      );
+    }) as typeof fetch;
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<BrowserWorkspace variant="docked" />);
+      await waitFor(() => {
+        expect(screen.getByTestId("browser-url-input")).toBeInTheDocument();
+      });
+
+      const urlInput = screen.getByTestId("browser-url-input");
+      await user.click(urlInput);
+      await user.clear(urlInput);
+      await user.type(urlInput, "https://accounts.google.com/ServiceLogin{Enter}");
+
+      await waitFor(() => {
+        expect(globalThis.fetch).toHaveBeenCalledWith(
+          expect.stringContaining("/navigate"),
+          expect.anything(),
+        );
+      });
+      expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      expect(container.textContent ?? "").not.toContain("ERR_ABORTED");
+
+      // Genuine navigation_error shows banner, navigation_error_cleared hides it
+      emitBrowserEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: "t-nav",
+          code: -105,
+          description: "ERR_NAME_NOT_RESOLVED",
+          url: "https://missing.invalid/",
+          message: "ERR_NAME_NOT_RESOLVED (-105) loading 'https://missing.invalid/'",
+        },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toHaveTextContent("ERR_NAME_NOT_RESOLVED");
+      });
+      emitBrowserEvent({
+        kind: "navigation_error_cleared",
+        payload: { tabId: "t-nav" },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      });
+
+      // Also clears automatically on WS state transition when active tab URL changes / finishes loading
+      emitBrowserEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: "t-nav",
+          code: -105,
+          description: "ERR_NAME_NOT_RESOLVED",
+          url: "https://missing.invalid/",
+          message: "ERR_NAME_NOT_RESOLVED (-105)",
+        },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeInTheDocument();
+      });
+      expect(lastWs).not.toBeNull();
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://accounts.google.com/v3/signin/accountchooser", loading: false }],
+          }),
+        }),
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      });
+    } finally {
+      (window as unknown as { gsDesktop?: unknown }).gsDesktop = prevDesktop;
+      globalThis.WebSocket = origWs;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

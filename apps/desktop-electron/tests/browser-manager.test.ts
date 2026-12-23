@@ -789,4 +789,121 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
       h.vault?.close();
     }
   });
+
+  it("ignores ERR_ABORTED (-3) on navigate() redirects, supersedes stale load errors, filters did-fail-load, keeps popup creation working, and times out stalled capturePage()", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({
+      spaceId: "space-user",
+      spaceKind: "user",
+      url: "https://example.com",
+      readOnly: false,
+    });
+    const view = h.views[0]!;
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    // 1. Simulate Google multi-hop redirect rejecting loadURL with ERR_ABORTED (-3)
+    const loadUrlMock = view.webContents.loadURL as ReturnType<typeof vi.fn>;
+    loadUrlMock.mockImplementationOnce(async () => {
+      // Simulate redirect committing to final account chooser URL while loadURL rejects with ERR_ABORTED
+      view.emitWcEvent("did-redirect-navigation", {}, "https://accounts.google.com/v3/signin/accountchooser", false, true);
+      view.emitWcEvent("did-fail-load", {}, -3, "ERR_ABORTED", "https://accounts.google.com/ServiceLogin", true);
+      const err = Object.assign(
+        new Error("ERR_ABORTED (-3) loading 'https://accounts.google.com/ServiceLogin'"),
+        { errno: -3, code: "ERR_ABORTED" },
+      );
+      throw err;
+    });
+
+    const navTab = await h.manager.navigate({
+      tabId: userTab.id,
+      url: "https://accounts.google.com/ServiceLogin",
+    });
+    expect(navTab.url).toBe("https://accounts.google.com/v3/signin/accountchooser");
+    expect(navTab.canGoBack).toBe(true);
+    expect(navTab.canGoForward).toBe(false);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    // 2. Superseded non-aborted load error is ignored when a newer navigation started
+    let rejectStale!: (e: Error) => void;
+    loadUrlMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectStale = reject;
+        }),
+    );
+    const stalePromise = h.manager.navigate({ tabId: userTab.id, url: "https://stale.example.com" });
+    loadUrlMock.mockImplementationOnce(async () => {
+      view.emitWcEvent("did-navigate", {}, "https://fresh.example.com");
+      view.emitWcEvent("did-finish-load");
+    });
+    await h.manager.navigate({ tabId: userTab.id, url: "https://fresh.example.com" });
+    rejectStale(new Error("ERR_FAILED (-2) loading 'https://stale.example.com'"));
+    await expect(stalePromise).resolves.toBeDefined();
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    // 3. Subframe, ERR_ABORTED & stale URL did-fail-load are ignored; real main-frame failure emits navigation_error and clears on navigation/finish
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://ads.example.com", false);
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://stale-old.invalid/", true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    view.emitWcEvent("did-start-navigation", {}, "https://missing.invalid/", false, true);
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/", true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(1);
+    expect(h.uiEvents.find((e) => e.kind === "navigation_error")?.payload).toMatchObject({
+      tabId: userTab.id,
+      code: -105,
+      description: "ERR_NAME_NOT_RESOLVED",
+    });
+
+    const clearedBefore = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+    view.emitWcEvent("did-start-navigation", {}, "https://ok.example.com", false, true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBeGreaterThan(clearedBefore);
+
+    // Also clears on did-finish-load
+    const clearedBeforeFinish = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+    view.emitWcEvent("did-finish-load");
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBeGreaterThan(clearedBeforeFinish);
+
+    // 4. createTab() with redirecting ERR_ABORTED URL still succeeds and emits popup_created
+    const bridgeEvents: Array<Record<string, unknown>> = [];
+    h.manager.onEvent((ev) => bridgeEvents.push(ev as unknown as Record<string, unknown>));
+    loadUrlMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("ERR_ABORTED (-3) loading 'https://redirect.example.com'"), {
+        errno: -3,
+        code: "ERR_ABORTED",
+      });
+    });
+    const createdPopupTab = await h.manager.createTab({
+      spaceId: "space-user",
+      spaceKind: "user",
+      url: "https://redirect.example.com",
+      readOnly: false,
+    });
+    expect(createdPopupTab.id).toBeTruthy();
+
+    loadUrlMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("ERR_ABORTED (-3) loading 'https://fg.example.com'"), {
+        errno: -3,
+        code: "ERR_ABORTED",
+      });
+    });
+    view.invokeWindowOpen({ url: "https://fg.example.com", disposition: "foreground-tab" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(
+      bridgeEvents.some((e) => e.type === "popup_created" && e.openerTabId === userTab.id && e.activate === true),
+    ).toBe(true);
+
+    // 5. freezeForOverlay() still hides WebContentsView when capturePage() stalls past timeout
+    (view.webContents.capturePage as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    const t0 = Date.now();
+    const frozen = await h.manager.freezeForOverlay(99);
+    const elapsed = Date.now() - t0;
+    expect(frozen.ok).toBe(true);
+    expect(view.isVisible()).toBe(false);
+    expect(elapsed).toBeLessThan(2000);
+  });
 });

@@ -270,6 +270,50 @@ interface ManagedTab {
   domainsEnabled: boolean;
   debuggerListenersBound: boolean;
   prewarmed: boolean;
+  navigationSeq: number;
+  lastLoadError: { code: number; description: string; url: string } | null;
+}
+
+export const CHROMIUM_ERR_ABORTED = -3;
+const FREEZE_CAPTURE_TIMEOUT_MS = 600;
+
+export function isAbortedNavigationError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return typeof err === "string" && /\bERR_ABORTED\b|\(-3\)/i.test(err);
+  }
+  const e = err as { errno?: unknown; code?: unknown; message?: unknown };
+  if (e.errno === CHROMIUM_ERR_ABORTED) return true;
+  if (typeof e.code === "string" && e.code.toUpperCase() === "ERR_ABORTED") return true;
+  if (typeof e.message === "string" && /\bERR_ABORTED\b|\(-3\)/i.test(e.message)) return true;
+  return false;
+}
+
+export function shouldReportDidFailLoad(params: {
+  errorCode: number;
+  errorDescription?: string;
+  validatedURL?: string;
+  isMainFrame?: boolean;
+  currentUrl?: string;
+  pendingUrl?: string;
+}): boolean {
+  if (params.isMainFrame === false) return false;
+  if (params.errorCode === CHROMIUM_ERR_ABORTED) return false;
+  if (
+    typeof params.errorDescription === "string" &&
+    /\bERR_ABORTED\b/i.test(params.errorDescription)
+  ) {
+    return false;
+  }
+  const failedUrl = (params.validatedURL ?? "").trim();
+  if (!failedUrl || failedUrl === "about:blank") return false;
+  const currentUrl = (params.currentUrl ?? "").trim();
+  const pendingUrl = (params.pendingUrl ?? "").trim();
+  const matchesCurrent = !currentUrl || currentUrl === "about:blank" || currentUrl === failedUrl;
+  const matchesPending = Boolean(pendingUrl && pendingUrl === failedUrl);
+  if (!matchesCurrent && !matchesPending) {
+    return false;
+  }
+  return true;
 }
 
 const DEFAULT_VIEWPORT: BrowserViewportConfig = {
@@ -777,12 +821,14 @@ export class ElectronBrowserManager {
     };
   }
 
-  private syncTabMeta(tab: ManagedTab): void {
+  private syncTabMeta(tab: ManagedTab, opts?: { preferTabUrl?: boolean }): void {
     const wc = tab.view.webContents;
     if (wc.isDestroyed()) return;
     try {
-      const u = wc.getURL();
-      if (u) tab.url = u;
+      if (!opts?.preferTabUrl) {
+        const u = wc.getURL();
+        if (u) tab.url = u;
+      }
       const t = wc.getTitle();
       if (t) tab.title = t;
       tab.loading = wc.isLoading();
@@ -1247,6 +1293,17 @@ export class ElectronBrowserManager {
     return { ok: true };
   }
 
+  private clearTabLoadError(tab: ManagedTab): void {
+    const hadError = tab.lastLoadError !== null;
+    tab.lastLoadError = null;
+    if (hadError || tab.spaceKind === "user") {
+      this.emitUiEvent({
+        kind: "navigation_error_cleared",
+        payload: { tabId: tab.id, url: tab.url },
+      });
+    }
+  }
+
   private bindTabEvents(tab: ManagedTab): void {
     const wc = tab.view.webContents;
     const onMetaEvent = () => {
@@ -1275,8 +1332,93 @@ export class ElectronBrowserManager {
         this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
       }
     });
-    wc.on("did-navigate", onMetaEvent);
-    wc.on("did-navigate-in-page", onMetaEvent);
+    wc.on("did-start-navigation", (_ev, urlRaw, isInPlaceRaw, isMainFrameRaw) => {
+      if (isMainFrameRaw === false) return;
+      tab.navigationSeq += 1;
+      const isInPlace = Boolean(isInPlaceRaw);
+      if (!isInPlace) {
+        tab.loading = true;
+      }
+      if (typeof urlRaw === "string" && urlRaw.trim()) {
+        tab.url = urlRaw.trim();
+      }
+      this.clearTabLoadError(tab);
+      this.syncTabMeta(tab, { preferTabUrl: typeof urlRaw === "string" && Boolean(urlRaw.trim()) });
+    });
+    wc.on("did-redirect-navigation", (_ev, urlRaw, _isInPlaceRaw, isMainFrameRaw) => {
+      if (isMainFrameRaw === false) return;
+      tab.navigationSeq += 1;
+      if (typeof urlRaw === "string" && urlRaw.trim()) {
+        tab.url = urlRaw.trim();
+      }
+      this.clearTabLoadError(tab);
+      this.syncTabMeta(tab, { preferTabUrl: typeof urlRaw === "string" && Boolean(urlRaw.trim()) });
+    });
+    wc.on("did-finish-load", () => {
+      tab.loading = false;
+      this.clearTabLoadError(tab);
+      this.syncTabMeta(tab);
+      if (
+        tab.id === this.attachedTabId &&
+        this.shouldShowAttachedView() &&
+        !wc.isDestroyed()
+      ) {
+        this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+      }
+    });
+    const onFailLoad = (
+      _ev: unknown,
+      errorCodeRaw: unknown,
+      errorDescriptionRaw: unknown,
+      validatedURLRaw: unknown,
+      isMainFrameRaw: unknown,
+    ) => {
+      const errorCode = Number(errorCodeRaw ?? 0);
+      const errorDescription = String(errorDescriptionRaw ?? "");
+      const validatedURL = String(validatedURLRaw ?? "");
+      const isMainFrame = isMainFrameRaw !== false;
+      const currentUrl = wc.isDestroyed() ? "" : wc.getURL();
+      if (
+        !shouldReportDidFailLoad({
+          errorCode,
+          errorDescription,
+          validatedURL,
+          isMainFrame,
+          currentUrl,
+          pendingUrl: tab.url,
+        })
+      ) {
+        return;
+      }
+      tab.lastLoadError = {
+        code: errorCode,
+        description: errorDescription,
+        url: validatedURL,
+      };
+      tab.loading = false;
+      this.syncTabMeta(tab);
+      const label = errorDescription || `Error ${errorCode}`;
+      this.emitUiEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: tab.id,
+          code: errorCode,
+          description: errorDescription,
+          url: validatedURL,
+          message: `${label} (${errorCode}) loading '${validatedURL}'`,
+        },
+      });
+    };
+    wc.on("did-fail-load", onFailLoad);
+    wc.on("did-fail-provisional-load", onFailLoad);
+    wc.on("did-navigate", () => {
+      this.clearTabLoadError(tab);
+      onMetaEvent();
+    });
+    wc.on("did-navigate-in-page", () => {
+      this.clearTabLoadError(tab);
+      onMetaEvent();
+    });
     wc.on("page-title-updated", (_ev, title) => {
       if (typeof title === "string" && title.trim()) {
         tab.title = title.trim();
@@ -1349,7 +1491,13 @@ export class ElectronBrowserManager {
     if (!currentUrl) {
       // CRITICAL (Electron 45 POC): Load about:blank before debugger.attach("1.3") + Page.enable
       // to prevent Page.enable from hanging indefinitely on fresh views.
-      await tab.view.webContents.loadURL("about:blank");
+      try {
+        await tab.view.webContents.loadURL("about:blank");
+      } catch (err) {
+        if (!isAbortedNavigationError(err)) {
+          throw err;
+        }
+      }
     }
     tab.prewarmed = true;
   }
@@ -1583,6 +1731,8 @@ export class ElectronBrowserManager {
       domainsEnabled: false,
       debuggerListenersBound: false,
       prewarmed: false,
+      navigationSeq: 0,
+      lastLoadError: null,
     };
     this.tabs.set(tabId, tab);
     this.tabByWebContents.set(view.webContents as unknown as object, tab);
@@ -1795,24 +1945,35 @@ export class ElectronBrowserManager {
     let width = 0;
     let height = 0;
     if (activeTab && !activeTab.view.webContents.isDestroyed()) {
+      let timer: ReturnType<typeof setTimeout> | null = null;
       try {
-        const img = await activeTab.view.webContents.capturePage();
-        const size = img.getSize();
-        width = size.width;
-        height = size.height;
-        if (typeof img.toJPEG === "function") {
-          const jpg = img.toJPEG(82);
-          if (jpg.length > 0) {
-            dataUrl = `data:image/jpeg;base64,${jpg.toString("base64")}`;
-          }
-        } else {
-          const png = img.toPNG();
-          if (png.length > 0) {
-            dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+        const img = await Promise.race([
+          activeTab.view.webContents.capturePage(),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), FREEZE_CAPTURE_TIMEOUT_MS);
+            timer.unref?.();
+          }),
+        ]);
+        if (img) {
+          const size = img.getSize();
+          width = size.width;
+          height = size.height;
+          if (typeof img.toJPEG === "function") {
+            const jpg = img.toJPEG(82);
+            if (jpg.length > 0) {
+              dataUrl = `data:image/jpeg;base64,${jpg.toString("base64")}`;
+            }
+          } else {
+            const png = img.toPNG();
+            if (png.length > 0) {
+              dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+            }
           }
         }
       } catch {
         // still hide native view to prevent z-order penetration
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
     // Race guard: if a newer restore arrived while capturePage() was awaiting, do NOT hide.
@@ -2036,22 +2197,63 @@ export class ElectronBrowserManager {
 
   async navigate(input: { tabId: string; url: string }): Promise<BrowserTabDescriptor> {
     const tab = this.getTabOrThrow(input.tabId);
+    const wc = tab.view.webContents;
     const normalized = normalizeNavigateUrl(input.url);
+    const prevCommittedUrl = wc.isDestroyed() ? "" : wc.getURL();
+    const navSeq = ++tab.navigationSeq;
     tab.loading = true;
     tab.url = normalized;
-    this.syncTabMeta(tab);
-    await tab.view.webContents.loadURL(normalized);
-    tab.prewarmed = true;
-    tab.loading = false;
-    this.syncTabMeta(tab);
-    if (
-      tab.id === this.attachedTabId &&
-      this.shouldShowAttachedView() &&
-      !tab.view.webContents.isDestroyed()
-    ) {
-      this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+    this.clearTabLoadError(tab);
+    this.syncTabMeta(tab, { preferTabUrl: true });
+    try {
+      await wc.loadURL(normalized);
+      tab.prewarmed = true;
+      tab.loading = wc.isDestroyed() ? false : wc.isLoading();
+      const postUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const hasNewerTabUrl = tab.navigationSeq !== navSeq && tab.url !== normalized;
+      if (postUrl && (!hasNewerTabUrl || postUrl !== prevCommittedUrl)) {
+        tab.url = postUrl;
+      }
+      this.syncTabMeta(tab, { preferTabUrl: hasNewerTabUrl && postUrl === prevCommittedUrl });
+      if (
+        tab.id === this.attachedTabId &&
+        this.shouldShowAttachedView() &&
+        !wc.isDestroyed()
+      ) {
+        this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+      }
+      return this.serializeTab(tab);
+    } catch (err) {
+      if (isAbortedNavigationError(err) || tab.navigationSeq !== navSeq) {
+        tab.prewarmed = true;
+        const postUrl = wc.isDestroyed() ? "" : wc.getURL();
+        const urlAdvancedInWc = Boolean(postUrl && postUrl !== prevCommittedUrl);
+        if (urlAdvancedInWc) {
+          tab.url = postUrl;
+        }
+        tab.loading = wc.isDestroyed() ? false : wc.isLoading();
+        this.syncTabMeta(tab, { preferTabUrl: !urlAdvancedInWc });
+        if (
+          tab.id === this.attachedTabId &&
+          this.shouldShowAttachedView() &&
+          !wc.isDestroyed()
+        ) {
+          this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+        }
+        return this.serializeTab(tab);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      tab.loading = false;
+      tab.lastLoadError = {
+        code: typeof (err as { errno?: unknown })?.errno === "number"
+          ? Number((err as { errno?: unknown }).errno)
+          : -2,
+        description: message,
+        url: normalized,
+      };
+      this.syncTabMeta(tab);
+      throw err;
     }
-    return this.serializeTab(tab);
   }
 
   async reload(tabId: string): Promise<BrowserTabDescriptor> {
@@ -2300,7 +2502,11 @@ export class ElectronBrowserManager {
     hostWin.contentView.addChildView(tempView);
     tempView.setBounds({ x: 0, y: 0, width: 640, height: 480 });
     try {
-      await tempView.webContents.loadURL(origin);
+      try {
+        await tempView.webContents.loadURL(origin);
+      } catch (err) {
+        if (!isAbortedNavigationError(err)) throw err;
+      }
       await tempView.webContents.executeJavaScript(expr, false);
       return { ok: true };
     } finally {
