@@ -59,7 +59,6 @@ export function MemberMemoryPanel({
   const [scopeFilter, setScopeFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [newText, setNewText] = useState("");
-  const [newKind, setNewKind] = useState<"fact" | "preference" | "decision" | "convention" | "entity_ref">("fact");
   const [newTopicKey, setNewTopicKey] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -83,7 +82,7 @@ export function MemberMemoryPanel({
       setSummary(fRes.summary ?? null);
       setProposals(pRes.proposals ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载记忆失败");
+      setError(err instanceof Error ? err.message : "加载交互偏好失败");
     }
   }, [projectId, memberId, stateFilter, scopeFilter, query]);
 
@@ -115,6 +114,10 @@ export function MemberMemoryPanel({
 
   return (
     <div className="space-y-3 text-xs" data-testid="member-memory-panel">
+      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-2 text-[11px] text-[var(--gs-text-secondary)]">
+        仅保存人类维护的个人风格与沟通偏好；Wiki 文档、任务报告、Work Items、线程消息与产物均由 Bot 按需实时读取，严禁写入记忆。
+      </div>
+
       {/* Freshness health micro-bar */}
       {summary && (
         <div
@@ -123,7 +126,7 @@ export function MemberMemoryPanel({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-medium text-[var(--gs-text)]">
-              活跃记忆 {summary.totalActive} 条（置顶 {summary.pinned}）
+              活跃交互偏好 {summary.totalActive} 条（置顶 {summary.pinned}）
             </span>
             <span className="text-[var(--gs-text-muted)]">
               新鲜 {summary.fresh} · 老化 {summary.aging} · 过期 {summary.stale} · 待复核 {summary.needsReview}
@@ -262,7 +265,7 @@ export function MemberMemoryPanel({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索记忆文本 / 主题 / 来源…"
+          placeholder="搜索交互偏好 / 槽位 / 来源…"
           className="min-w-[140px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px]"
         />
         {canReview && (
@@ -353,7 +356,7 @@ export function MemberMemoryPanel({
         </div>
       )}
 
-      {/* Add new fact form */}
+      {/* Add new preference form */}
       {canReview && (
         <form
           onSubmit={(e) => {
@@ -363,39 +366,27 @@ export function MemberMemoryPanel({
               async () => {
                 await api.createMemberMemoryFact(projectId, memberId, {
                   scope: scopeFilter === "studio_shared" ? "studio_shared" : "project",
-                  kind: newKind,
+                  kind: "preference",
                   topicKey: newTopicKey.trim() || undefined,
                   text: newText.trim(),
                 });
                 setNewText("");
                 setNewTopicKey("");
               },
-              "记忆已保存",
+              "交互偏好已保存",
             );
           }}
           className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="w-[100px] shrink-0">
-              <StudioSelect
-                ariaLabel="记忆类型"
-                size="sm"
-                value={newKind}
-                onChange={(v) => setNewKind(v as typeof newKind)}
-                options={[
-                  { value: "fact", label: "事实" },
-                  { value: "preference", label: "偏好" },
-                  { value: "decision", label: "决策" },
-                  { value: "convention", label: "规范" },
-                  { value: "entity_ref", label: "引用" },
-                ]}
-              />
-            </div>
+            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-2 py-1 text-[10px] font-medium text-[var(--gs-accent)]">
+              仅限交互偏好
+            </span>
             <input
               type="text"
               value={newTopicKey}
               onChange={(e) => setNewTopicKey(e.target.value)}
-              placeholder="主题槽位（可选，如 art.icon）"
+              placeholder="偏好槽位（可选，如 style.reply）"
               className="min-w-[120px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px]"
             />
           </div>
@@ -405,7 +396,7 @@ export function MemberMemoryPanel({
               data-testid="memory-add-input"
               value={newText}
               onChange={(e) => setNewText(e.target.value)}
-              placeholder="一行一事实（≤280 字，禁止密钥与瞬态进度）"
+              placeholder="一行一条个人交互偏好（≤280 字，禁止写入 Wiki/报告/任务/代码内容或密钥）"
               className="min-w-0 flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
             />
             <button
@@ -424,7 +415,7 @@ export function MemberMemoryPanel({
       <div className="space-y-1.5">
         {facts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] text-[var(--gs-text-muted)]">
-            当前筛选下暂无记忆条目
+            当前筛选下暂无交互偏好条目
           </div>
         ) : (
           facts.map((fact) => {

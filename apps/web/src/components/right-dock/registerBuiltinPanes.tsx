@@ -22,6 +22,7 @@ import {
   type TracePanePayload,
   type WorkItemPanePayload,
   type MemberProfilePanePayload,
+  type BotTurnReplayPanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
 import { PluginUtilityRightDockPane } from "./BrowserRightDockPane";
@@ -48,6 +49,12 @@ const LazyWorkItemRightDockPane = lazy(() =>
 const LazyMemberProfileRightDockPane = lazy(() =>
   import("./MemberProfileRightDockPane").then((m) => ({
     default: m.MemberProfileRightDockPane,
+  })),
+);
+
+const LazyBotTurnReplayRightDockPane = lazy(() =>
+  import("./BotTurnReplayRightDockPane").then((m) => ({
+    default: m.BotTurnReplayRightDockPane,
   })),
 );
 
@@ -214,18 +221,36 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<MemberProfilePanePayload>({
     kind: "member_profile",
-    defaultTitle: "成员档案",
+    defaultTitle: "成员档案与人设",
     icon: "bot",
-    ariaLabel: "成员档案与记忆",
+    ariaLabel: "成员档案与人设",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.projectId?.trim() && p.memberId?.trim()
         ? `mprof:${p.projectId.trim()}:${p.memberId.trim()}`
         : null,
-    resolveTitle: (tab) => tab.title || "成员档案",
+    resolveTitle: (tab) => tab.title || "成员档案与人设",
     render: (ctx) => (
       <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
         <LazyMemberProfileRightDockPane {...ctx} />
+      </Suspense>
+    ),
+  });
+
+  registerRightDockPane<BotTurnReplayPanePayload>({
+    kind: "bot_turn_replay",
+    defaultTitle: "Bot 回合回放",
+    icon: "activity",
+    ariaLabel: "Bot 回合回放",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.projectId?.trim() && p.turnId?.trim()
+        ? `bturn:${p.projectId.trim()}:${p.turnId.trim()}`
+        : null,
+    resolveTitle: (tab) => tab.title || "Bot 回合回放",
+    render: (ctx) => (
+      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+        <LazyBotTurnReplayRightDockPane {...ctx} />
       </Suspense>
     ),
   });

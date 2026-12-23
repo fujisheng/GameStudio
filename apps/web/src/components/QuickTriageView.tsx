@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { DirectorDailyDigest, OrgInboxMessageItem, WorkItem } from "@gamestudio/protocol";
+import type {
+  DirectorDailyDigest,
+  OrgInboxMessageItem,
+  OrgMemberProposal,
+  WorkItem,
+} from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { api, type ProjectDispatchThread } from "../lib/api";
 import { useStudio } from "../lib/store";
@@ -47,13 +52,16 @@ export function QuickTriageView() {
     refreshRuntimeAndDispatch,
   } = useStudio();
   const rightDockActions = useOptionalRightDockActions();
-  const [orgTab, setOrgTab] = useState<"all" | "needs_you" | "mentions" | "assigned" | "unclaimed">("all");
+  const [orgTab, setOrgTab] = useState<
+    "all" | "needs_you" | "mentions" | "assigned" | "unclaimed" | "proposals"
+  >("all");
   const [personalInbox, setPersonalInbox] = useState<{
     needsYouItems: WorkItem[];
     assignedToMeItems: WorkItem[];
     unclaimedItems: WorkItem[];
     deliveries: OrgInboxMessageItem[];
     directorDigests: OrgInboxMessageItem[];
+    pendingMemberProposals: OrgMemberProposal[];
     unreadMentions: number;
   }>({
     needsYouItems: [],
@@ -61,6 +69,7 @@ export function QuickTriageView() {
     unclaimedItems: [],
     deliveries: [],
     directorDigests: [],
+    pendingMemberProposals: [],
     unreadMentions: 0,
   });
   const loadPersonalInbox = useCallback(async () => {
@@ -73,6 +82,9 @@ export function QuickTriageView() {
           unclaimedItems: Array.isArray(res.unclaimedItems) ? res.unclaimedItems : [],
           deliveries: Array.isArray(res.deliveries) ? res.deliveries : [],
           directorDigests: Array.isArray(res.directorDigests) ? res.directorDigests : [],
+          pendingMemberProposals: Array.isArray(res.pendingMemberProposals)
+            ? res.pendingMemberProposals
+            : [],
           unreadMentions: typeof res.unreadMentions === "number" ? res.unreadMentions : 0,
         });
       }
@@ -89,6 +101,7 @@ export function QuickTriageView() {
     personalInbox.needsYouItems.length +
     personalInbox.assignedToMeItems.length +
     personalInbox.unclaimedItems.length +
+    personalInbox.pendingMemberProposals.length +
     unreadDeliveryCount;
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +123,7 @@ export function QuickTriageView() {
     pendingEvolutions.length +
     legacyCount +
     personalInbox.needsYouItems.length +
+    personalInbox.pendingMemberProposals.length +
     unreadDeliveryCount;
 
   const handleResolve = async (
@@ -246,6 +260,7 @@ export function QuickTriageView() {
                   ["mentions", `@我的与消息 (${unreadDeliveryCount})`],
                   ["assigned", `分配给我 (${personalInbox.assignedToMeItems.length})`],
                   ["unclaimed", `未认领 (${personalInbox.unclaimedItems.length})`],
+                  ["proposals", `成员提议 (${personalInbox.pendingMemberProposals.length})`],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -276,6 +291,66 @@ export function QuickTriageView() {
               </button>
             )}
           </div>
+
+          {(orgTab === "all" || orgTab === "proposals") &&
+            personalInbox.pendingMemberProposals.map((p) => (
+              <div
+                key={`prop-${p.id}`}
+                data-testid={`triage-proposal-${p.id}`}
+                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-1.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
+                      成员提议
+                    </span>
+                    <span className="font-semibold text-[var(--gs-text)]">{p.displayName}</span>
+                    <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
+                      · {p.projectName || p.projectId} · 提议人：{p.proposedByDisplayName || p.proposedByMemberId || "成员"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`triage-proposal-approve-${p.id}`}
+                      disabled={resolvingId === p.id}
+                      onClick={() => {
+                        setResolvingId(p.id);
+                        void api
+                          .decideOrgMemberProposal(p.projectId, p.id, { decision: "approved" })
+                          .then(() => loadPersonalInbox())
+                          .catch((err) => setError(err instanceof Error ? err.message : "审批成员提议失败"))
+                          .finally(() => setResolvingId(null));
+                      }}
+                      className="rounded bg-[var(--gs-accent)] px-2.5 py-1 text-[10px] font-medium text-[var(--gs-accent-fg)]"
+                    >
+                      批准创建
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`triage-proposal-reject-${p.id}`}
+                      disabled={resolvingId === p.id}
+                      onClick={() => {
+                        setResolvingId(p.id);
+                        void api
+                          .decideOrgMemberProposal(p.projectId, p.id, { decision: "rejected" })
+                          .then(() => loadPersonalInbox())
+                          .catch((err) => setError(err instanceof Error ? err.message : "拒绝成员提议失败"))
+                          .finally(() => setResolvingId(null));
+                      }}
+                      className="rounded border border-[var(--gs-border)] px-2.5 py-1 text-[10px] text-[var(--gs-text-secondary)]"
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                </div>
+                {p.purposeMd && (
+                  <div className="text-[11px] text-[var(--gs-text-secondary)] break-words">
+                    {p.purposeMd}
+                  </div>
+                )}
+              </div>
+            ))}
 
           {(orgTab === "all" || orgTab === "mentions") &&
             personalInbox.directorDigests.map((item) => {

@@ -35,6 +35,7 @@ export type BuiltinRightDockPaneKind =
   | "dag_task"
   | "work_item"
   | "member_profile"
+  | "bot_turn_replay"
   | "global_queue"
   | "project_overview"
   | "plugin";
@@ -114,7 +115,13 @@ export interface WorkItemPanePayload {
 export interface MemberProfilePanePayload {
   projectId: string;
   memberId: string;
-  initialTab?: "profile" | "memory" | "journal" | "revisions";
+  initialTab?: "profile" | "memory" | "turns" | "revisions";
+}
+
+export interface BotTurnReplayPanePayload {
+  projectId: string;
+  turnId: string;
+  memberId?: string;
 }
 
 export interface GlobalQueuePanePayload {

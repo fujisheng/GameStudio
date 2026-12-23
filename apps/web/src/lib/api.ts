@@ -93,13 +93,21 @@ import type {
   MemoryFreshnessSummary,
   OrgDelivery,
   OrgFeatureFlags,
+  OrgGraphResponse,
+  OrgGuardrailConfig,
+  OrgGuardrailEvent,
   OrgInboxMessageItem,
+  OrgMemberProposal,
   OrgMessage,
+  OrgProjectCostSummary,
   OrgProjectPermissionsMap,
   OrgSettings,
   OrgTemplate,
   OrgTemplateExportBundle,
   OrgThread,
+  BotTurn,
+  CreateOrgMemberProposalInput,
+  DecideOrgMemberProposalInput,
   PostOrgMessageInput,
   ProjectOrgMember,
   ProjectOrgSettings,
@@ -3527,6 +3535,7 @@ export const api = {
         memorySweepIntervalHours: number;
         memoryCompactionIntervalDays: number;
         exportMemoryMirrorToWorkspace: boolean;
+        guardrails: Partial<OrgGuardrailConfig>;
       }>;
     }>,
   ) {
@@ -4954,6 +4963,7 @@ export const api = {
       memorySweepIntervalHours?: number;
       memoryCompactionIntervalDays?: number;
       exportMemoryMirrorToWorkspace?: boolean;
+      guardrails?: OrgGuardrailConfig;
     }>("/api/org/feature-flags");
   },
 
@@ -4967,6 +4977,7 @@ export const api = {
       unreadDecisions: number;
       deliveries?: OrgInboxMessageItem[];
       directorDigests?: OrgInboxMessageItem[];
+      pendingMemberProposals?: OrgMemberProposal[];
       unreadMentions?: number;
       unreadMessages?: number;
     }>(`/api/org/inbox${includeRead ? "?includeRead=true" : ""}`);
@@ -5145,7 +5156,14 @@ export const api = {
 
   updateProjectOrgSettings(
     projectId: string,
-    patch: Partial<{ orgMode: "solo" | "team"; autoCreateItemForL1Tickets: boolean }>,
+    patch: Partial<{
+      orgMode: "solo" | "team";
+      autoCreateItemForL1Tickets: boolean;
+      maxOrgDepth: number | null;
+      maxBots: number | null;
+      dailyBudgetUsd: number | null;
+      allowR2CodeSummary: boolean;
+    }>,
   ) {
     return requestJson<{ orgSettings: ProjectOrgSettings }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/settings`,
@@ -5759,5 +5777,119 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ force }),
     });
+  },
+
+  // ==================== Phase 2: Org Graph, Proposals, Bot Turns, Costs & Guardrails ====================
+
+  getProjectOrgGraph(projectId: string) {
+    return requestJson<OrgGraphResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/graph`,
+    );
+  },
+
+  updateMemberReporting(
+    projectId: string,
+    memberId: string,
+    reportsToMemberId: string | null,
+  ) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/reporting`,
+      { method: "PATCH", body: JSON.stringify({ reportsToMemberId }) },
+    );
+  },
+
+  setBotMemberPaused(
+    projectId: string,
+    memberId: string,
+    paused: boolean,
+    reason?: string | null,
+  ) {
+    return requestJson<{ ok: true; profile: BotProfile | null }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/pause`,
+      { method: "POST", body: JSON.stringify({ paused, reason: reason ?? null }) },
+    );
+  },
+
+  listOrgMemberProposals(
+    projectId: string,
+    status?: "pending" | "approved" | "rejected" | "canceled",
+  ) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return requestJson<{ proposals: OrgMemberProposal[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/proposals${qs}`,
+    );
+  },
+
+  createOrgMemberProposal(projectId: string, input: CreateOrgMemberProposalInput) {
+    return requestJson<{ proposal: OrgMemberProposal }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/proposals`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  decideOrgMemberProposal(
+    projectId: string,
+    proposalId: string,
+    input: DecideOrgMemberProposalInput,
+  ) {
+    return requestJson<{
+      proposal: OrgMemberProposal;
+      createdMember?: ProjectOrgMember | null;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  listProjectBotTurns(projectId: string, limit = 50) {
+    return requestJson<{
+      turns: BotTurn[];
+      pool: {
+        studioActive: number;
+        studioMax: number;
+        projectActive: number;
+        projectMax: number;
+      };
+    }>(`/api/projects/${encodeURIComponent(projectId)}/org/turns?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  listMemberBotTurns(projectId: string, memberId: string, limit = 50) {
+    return requestJson<{ turns: BotTurn[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/turns?limit=${encodeURIComponent(String(limit))}`,
+    );
+  },
+
+  getBotTurnDetail(projectId: string, turnId: string) {
+    return requestJson<{ turn: BotTurn }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/turns/${encodeURIComponent(turnId)}`,
+    );
+  },
+
+  triggerBotTurn(
+    projectId: string,
+    memberId: string,
+    input?: { prompt?: string; workItemId?: string; idempotencyKey?: string },
+  ) {
+    return requestJson<{
+      turn: BotTurn;
+      held: boolean;
+      heldReason: string | null;
+      deduplicated: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/turns/trigger`,
+      { method: "POST", body: JSON.stringify(input ?? {}) },
+    );
+  },
+
+  getProjectOrgCosts(projectId: string, windowDays = 7) {
+    return requestJson<OrgProjectCostSummary>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/costs?windowDays=${encodeURIComponent(String(windowDays))}`,
+    );
+  },
+
+  getProjectOrgGuardrails(projectId: string, limit = 50) {
+    return requestJson<{ config: OrgGuardrailConfig; events: OrgGuardrailEvent[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/guardrails?limit=${encodeURIComponent(String(limit))}`,
+    );
   },
 };

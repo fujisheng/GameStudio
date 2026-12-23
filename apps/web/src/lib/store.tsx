@@ -394,10 +394,12 @@ interface StudioContextValue {
     org_work_items_board_v1: boolean;
     org_gantt_view_v1: boolean;
     org_memory_freshness_v1?: boolean;
+    org_multi_bot_v1?: boolean;
   };
   workItemsVersionByProject: Record<string, number>;
   orgMembersVersionByProject: Record<string, number>;
   orgMessagesVersionByProject: Record<string, number>;
+  orgTurnsVersionByProject: Record<string, number>;
   orgInboxVersion: number;
   unreadOrgMentions: number;
   bumpWorkItemsVersion: (projectId: string) => void;
@@ -814,6 +816,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     org_work_items_board_v1: true,
     org_gantt_view_v1: true,
     org_memory_freshness_v1: true,
+    org_multi_bot_v1: true,
   });
   const [workItemsVersionByProject, setWorkItemsVersionByProject] = useState<
     Record<string, number>
@@ -822,6 +825,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     Record<string, number>
   >({});
   const [orgMessagesVersionByProject, setOrgMessagesVersionByProject] = useState<
+    Record<string, number>
+  >({});
+  const [orgTurnsVersionByProject, setOrgTurnsVersionByProject] = useState<
     Record<string, number>
   >({});
   const [orgInboxVersion, setOrgInboxVersion] = useState(0);
@@ -4296,6 +4302,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           setUnreadOrgMentions(ev.unreadMentions ?? 0);
           break;
         }
+        case "bot_turn.updated": {
+          setOrgTurnsVersionByProject((prev) => ({
+            ...prev,
+            [ev.projectId]: (prev[ev.projectId] ?? 0) + 1,
+          }));
+          setOrgMembersVersionByProject((prev) => ({
+            ...prev,
+            [ev.projectId]: (prev[ev.projectId] ?? 0) + 1,
+          }));
+          break;
+        }
         case "studio_dispatch.updated": {
           bumpGlobalDispatchVersion();
           const affected = ev.affectedProjectIds ?? [];
@@ -6146,6 +6163,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workItemsVersionByProject,
       orgMembersVersionByProject,
       orgMessagesVersionByProject,
+      orgTurnsVersionByProject,
       orgInboxVersion,
       unreadOrgMentions,
       bumpWorkItemsVersion,
@@ -6409,6 +6427,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workItemsVersionByProject,
       orgMembersVersionByProject,
       orgMessagesVersionByProject,
+      orgTurnsVersionByProject,
       orgInboxVersion,
       unreadOrgMentions,
       bumpWorkItemsVersion,

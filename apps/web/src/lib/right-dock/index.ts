@@ -22,6 +22,7 @@ export type {
   TracePanePayload,
   WorkItemPanePayload,
   MemberProfilePanePayload,
+  BotTurnReplayPanePayload,
   WorkerSessionPanePayload,
 } from "./types";
 export {

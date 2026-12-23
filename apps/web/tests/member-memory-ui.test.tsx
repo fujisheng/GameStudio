@@ -21,9 +21,9 @@ function makeFact(overrides: Partial<MemberMemoryFact> = {}): MemberMemoryFact {
     memberId: "bot-dir",
     projectId: "p-1",
     scope: "project",
-    kind: "convention",
-    topicKey: "art.icon",
-    text: "图标导出统一 128x128 RGBA PNG",
+    kind: "preference",
+    topicKey: "style.reply",
+    text: "沟通时偏好结论先行且语言简洁",
     normalizedHash: "hash-1",
     sourceKind: "owner_direct",
     sourceRef: "message:m1",
@@ -31,7 +31,7 @@ function makeFact(overrides: Partial<MemberMemoryFact> = {}): MemberMemoryFact {
     confidence: 1,
     authorityWeight: 1,
     pinned: false,
-    ttlDays: 90,
+    ttlDays: 180,
     freshnessState: "fresh",
     computedFreshnessState: "fresh",
     ageDays: 2,
@@ -39,7 +39,7 @@ function makeFact(overrides: Partial<MemberMemoryFact> = {}): MemberMemoryFact {
     excludeFromPrompt: false,
     observedAt: NOW,
     lastVerifiedAt: NOW - 2 * 86_400_000,
-    expiresAt: NOW + 88 * 86_400_000,
+    expiresAt: NOW + 178 * 86_400_000,
     supersededByFactId: null,
     forgottenAt: null,
     forgottenByUserId: null,
@@ -199,13 +199,19 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     await waitFor(() => {
       expect(screen.getByTestId("memory-freshness-bar")).toBeTruthy();
       expect(screen.getByTestId("memory-fact-mfact-1")).toBeTruthy();
+      expect(screen.getByText(/活跃交互偏好/)).toBeTruthy();
+      expect(screen.getByText(/严禁写入记忆/)).toBeTruthy();
     });
 
-    // Write-guard error display
+    // Write-guard error display & fixed kind='preference'
     fireEvent.change(screen.getByTestId("memory-add-input"), { target: { value: "sk-1234567890" } });
     fireEvent.click(screen.getByTestId("memory-add-submit"));
     await waitFor(() => {
-      expect(createSpy).toHaveBeenCalled();
+      expect(createSpy).toHaveBeenCalledWith(
+        "p-1",
+        "bot-dir",
+        expect.objectContaining({ kind: "preference", text: "sk-1234567890" }),
+      );
       expect(screen.getByTestId("memory-error-banner").textContent).toContain("密钥");
     });
 
@@ -248,7 +254,7 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
       latestRevision: REVISIONS[0]!,
     });
     vi.spyOn(api, "listMemberProfileRevisions").mockResolvedValue({ revisions: REVISIONS });
-    vi.spyOn(api, "listMemberMemoryJournal").mockResolvedValue({ entries: [] });
+    vi.spyOn(api, "listMemberBotTurns").mockResolvedValue({ turns: [] });
     vi.spyOn(api, "listMemberMemoryAudit").mockResolvedValue({ entries: [] });
     vi.spyOn(api, "listMemberMemoryFacts").mockResolvedValue({ facts: [], summary: SUMMARY });
     vi.spyOn(api, "listMemberMemoryProposals").mockResolvedValue({ proposals: [] });
@@ -279,15 +285,15 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
       .spyOn(api, "rollbackMemberProfile")
       .mockResolvedValue({ profile: { ...BASE_PROFILE, profileVersion: 3 }, revision: REVISIONS[0]! });
 
-    const makeCtx = (): RightDockPaneRenderContext<MemberProfilePanePayload> => ({
+    const makeCtx = (initialTab?: MemberProfilePanePayload["initialTab"]): RightDockPaneRenderContext<MemberProfilePanePayload> => ({
       tab: {
         id: "t-1",
         kind: "member_profile",
         singletonKey: "mprof:p-1:bot-dir",
-        payload: { projectId: "p-1", memberId: "bot-dir", initialTab: "profile" },
+        payload: { projectId: "p-1", memberId: "bot-dir", initialTab },
         openedAt: NOW,
       },
-      payload: { projectId: "p-1", memberId: "bot-dir", initialTab: "profile" },
+      payload: { projectId: "p-1", memberId: "bot-dir", initialTab },
       active: true,
       wide: false,
       isMobileViewport: false,
@@ -303,6 +309,11 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
       const textarea = screen.getByTestId("charter-editor-textarea") as HTMLTextAreaElement;
       expect(textarea.disabled).toBe(true);
     });
+    // Default tab is persona/profile; journal tab removed; turns tab present
+    expect(screen.queryByTestId("profile-tab-journal")).toBeNull();
+    expect(screen.getByTestId("profile-tab-turns")).toBeTruthy();
+    expect(screen.getByTestId("profile-tab-profile").textContent).toContain("人设与章程");
+    expect(screen.getByTestId("profile-tab-memory").textContent).toContain("交互偏好");
     expect(screen.queryByTestId("charter-save-btn")).toBeNull();
     unmount();
 

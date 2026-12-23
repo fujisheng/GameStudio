@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   BotProfile,
   BotProfileRevision,
+  BotTurn,
   Member,
   MemberMemoryAuditEntry,
-  MemberMemoryJournalEntry,
   ProjectOrgMember,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
@@ -12,20 +12,21 @@ import type { MemberProfilePanePayload, RightDockPaneRenderContext } from "../..
 import { StudioIcon } from "../icons";
 import { MemberMemoryPanel } from "../team/MemberMemoryPanel";
 
-type ProfileTab = "profile" | "memory" | "journal" | "revisions";
+type ProfileTab = "profile" | "memory" | "turns" | "revisions";
 
 export function MemberProfileRightDockPane({
   payload,
+  openPane,
   updateTab,
 }: RightDockPaneRenderContext<MemberProfilePanePayload>) {
   const { projectId, memberId } = payload;
-  const [tab, setTab] = useState<ProfileTab>(payload.initialTab ?? "memory");
+  const [tab, setTab] = useState<ProfileTab>(payload.initialTab ?? "profile");
   const [member, setMember] = useState<Member | null>(null);
   const [projectMember, setProjectMember] = useState<ProjectOrgMember | null>(null);
   const [profile, setProfile] = useState<BotProfile | null>(null);
   const [isDirector, setIsDirector] = useState(false);
   const [revisions, setRevisions] = useState<BotProfileRevision[]>([]);
-  const [journal, setJournal] = useState<MemberMemoryJournalEntry[]>([]);
+  const [turns, setTurns] = useState<BotTurn[]>([]);
   const [audit, setAudit] = useState<MemberMemoryAuditEntry[]>([]);
   const [charterDraft, setCharterDraft] = useState("");
   const [neverRulesDraft, setNeverRulesDraft] = useState("");
@@ -40,11 +41,11 @@ export function MemberProfileRightDockPane({
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [profRes, memListRes, revRes, jrRes, audRes] = await Promise.all([
+      const [profRes, memListRes, revRes, turnsRes, audRes] = await Promise.all([
         api.getMemberProfile(projectId, memberId),
         api.listProjectOrgMembers(projectId),
         api.listMemberProfileRevisions(projectId, memberId).catch(() => ({ revisions: [] })),
-        api.listMemberMemoryJournal(projectId, memberId).catch(() => ({ entries: [] })),
+        api.listMemberBotTurns(projectId, memberId, 30).catch(() => ({ turns: [] })),
         api.listMemberMemoryAudit(projectId, memberId).catch(() => ({ entries: [] })),
       ]);
       setMember(profRes.member);
@@ -52,7 +53,7 @@ export function MemberProfileRightDockPane({
       setProfile(profRes.profile);
       setIsDirector(profRes.isDirector);
       setRevisions(revRes.revisions ?? []);
-      setJournal(jrRes.entries ?? []);
+      setTurns(turnsRes.turns ?? []);
       setAudit(audRes.entries ?? []);
       if (profRes.profile) {
         setCharterDraft(profRes.profile.charterMd);
@@ -63,7 +64,7 @@ export function MemberProfileRightDockPane({
       setCanMemoryReview(Boolean(eff?.memory_review));
       setCanMemoryAdmin(Boolean(eff?.memory_admin));
       if (profRes.member?.displayName) {
-        updateTab({ title: `${profRes.member.displayName} · 档案` });
+        updateTab({ title: `${profRes.member.displayName} · 档案与人设` });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载成员档案失败");
@@ -142,10 +143,17 @@ export function MemberProfileRightDockPane({
                     总管
                   </span>
                 )}
+                {profile?.isPaused && (
+                  <span className="shrink-0 rounded bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-warning)]">
+                    已暂停
+                  </span>
+                )}
               </div>
               <div className="truncate text-[10px] text-[var(--gs-text-muted)]">
                 {projectMember?.title || projectMember?.orgRole || member?.kind}
-                {profile ? ` · 只读 + 协调 · v${profile.profileVersion}` : ""}
+                {profile
+                  ? ` · ${profile.readScope.tier} · 只读协调 · v${profile.profileVersion}`
+                  : ""}
               </div>
             </div>
           </div>
@@ -154,10 +162,10 @@ export function MemberProfileRightDockPane({
         <div className="flex items-center gap-1 overflow-x-auto">
           {(
             [
-              ["profile", "档案与章程"],
-              ["memory", "记忆与保鲜"],
-              ["journal", "日志"],
-              ["revisions", "修订与审计"],
+              ["profile", "人设与章程"],
+              ["memory", "交互偏好"],
+              ["turns", "回合与成本"],
+              ["revisions", "版本与审计"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -197,10 +205,14 @@ export function MemberProfileRightDockPane({
                 <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[11px] text-[var(--gs-text-secondary)] space-y-1">
                   <div>
                     行为档位：<strong className="text-[var(--gs-text)]">{profile.behaviorProfile}</strong> · 自治级别：
-                    <strong className="text-[var(--gs-text)]">{profile.autonomy}</strong>
+                    <strong className="text-[var(--gs-text)]">{profile.autonomy}</strong> · 读取权限：
+                    <strong className="font-mono text-[var(--gs-text)]">{profile.readScope.tier}</strong>
                   </div>
                   <div>
                     沙箱约束：禁写文件 / 禁 Shell / 禁直接生图（仅只读上下文 + 调度 CLI 工单）
+                  </div>
+                  <div>
+                    记忆边界：持久记忆仅保留人设章程与人类维护的交互偏好；Wiki、任务报告、Work Items 与产物均按需实时读取。
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -255,7 +267,7 @@ export function MemberProfileRightDockPane({
               </>
             ) : (
               <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-4 text-[11px] text-[var(--gs-text-muted)]">
-                人类成员无需 Bot 章程；可在「记忆与保鲜」与「日志」标签中查看关联记录。
+                人类成员无需 Bot 人设章程；可在「交互偏好」标签中查看关联记录。
               </div>
             )}
           </div>
@@ -271,24 +283,41 @@ export function MemberProfileRightDockPane({
           />
         )}
 
-        {tab === "journal" && (
-          <div className="space-y-1.5" data-testid="member-journal-list">
-            {journal.length === 0 ? (
+        {tab === "turns" && (
+          <div className="space-y-1.5" data-testid="member-turns-list">
+            {turns.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] text-[var(--gs-text-muted)]">
-                暂无月度工作日志（Work Item 关闭时由服务端自动追加）
+                暂无 Bot 回合记录（仅在被 @、任务、回流或手动触发时按需执行）
               </div>
             ) : (
-              journal.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-2 text-[11px] space-y-0.5"
+              turns.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-testid={`member-turn-row-${t.id}`}
+                  onClick={() =>
+                    openPane({
+                      kind: "bot_turn_replay",
+                      payload: { projectId, turnId: t.id, memberId },
+                    })
+                  }
+                  className="w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-left text-[11px] space-y-1 hover:bg-[var(--gs-surface-hover)]"
                 >
-                  <div className="font-mono text-[10px] text-[var(--gs-text-muted)]">
-                    {entry.monthKey} · {entry.entryKind}
-                    {entry.sourceRef ? ` · ${entry.sourceRef}` : ""}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] text-[var(--gs-text)]">
+                      {t.triggerKind} · {t.status} · {t.outcome}
+                      {t.heldReason ? ` (${t.heldReason})` : ""}
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                      {t.totalTokens} tok · ${t.estimatedCostUsd.toFixed(4)} · {t.durationMs}ms
+                    </span>
                   </div>
-                  <div className="text-[var(--gs-text)]">{entry.lineText}</div>
-                </div>
+                  {t.outputText && (
+                    <div className="truncate text-[var(--gs-text-secondary)]">
+                      {t.outputText}
+                    </div>
+                  )}
+                </button>
               ))
             )}
           </div>
@@ -333,7 +362,7 @@ export function MemberProfileRightDockPane({
             )}
 
             <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-[var(--gs-text)]">不可变记忆审计</div>
+              <div className="text-[11px] font-semibold text-[var(--gs-text)]">不可变偏好审计</div>
               {audit.length === 0 ? (
                 <div className="text-[11px] text-[var(--gs-text-muted)]">暂无审计日志</div>
               ) : (

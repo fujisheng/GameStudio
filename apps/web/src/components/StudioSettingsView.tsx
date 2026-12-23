@@ -2505,16 +2505,31 @@ export function StudioSettingsView() {
                         }}
                       />
                     </SettingsRow>
-                    <SettingsRow label="成员档案与记忆保鲜">
+                    <SettingsRow label="成员人设与偏好档案">
                       <SettingsSwitch
                         testId="settings-org-memory-freshness-toggle"
-                        ariaLabel="成员档案与记忆保鲜"
+                        ariaLabel="成员人设与偏好档案"
                         checked={orgFeatureFlags?.org_memory_freshness_v1 !== false}
                         disabled={!canManage}
                         onChange={(checked) => {
                           void commitServerSettingsPayload({
                             orgSettings: {
                               featureFlags: { org_memory_freshness_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="多 Bot 组织与汇报层级">
+                      <SettingsSwitch
+                        testId="settings-org-multi-bot-toggle"
+                        ariaLabel="多 Bot 组织与汇报层级"
+                        checked={orgFeatureFlags?.org_multi_bot_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_multi_bot_v1: checked },
                             },
                           }).then(() => refreshOrgFeatureFlags?.());
                         }}
@@ -2533,10 +2548,10 @@ export function StudioSettingsView() {
                         }}
                       />
                     </SettingsRow>
-                    <SettingsRow label="单向镜像导出 (.gamestudio/members/)">
+                    <SettingsRow label="导出人设档案镜像 (.gamestudio/members/)">
                       <SettingsSwitch
                         testId="settings-org-memory-mirror-toggle"
-                        ariaLabel="单向镜像导出"
+                        ariaLabel="导出人设档案镜像"
                         checked={Boolean(studioSettings?.orgSettings?.exportMemoryMirrorToWorkspace)}
                         disabled={!canManage}
                         onChange={(checked) => {
@@ -2625,6 +2640,175 @@ export function StudioSettingsView() {
                           { value: "starter-blank", label: "空白：仅 Owner" },
                         ]}
                         className="w-full sm:w-[220px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="组织汇报最大深度">
+                      <StudioSelect
+                        ariaLabel="组织汇报最大深度"
+                        testId="settings-org-max-depth"
+                        value={String(studioSettings?.orgSettings?.maxOrgDepth ?? 2)}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { maxOrgDepth: Number(val) },
+                          });
+                        }}
+                        options={[
+                          { value: "1", label: "1 层" },
+                          { value: "2", label: "2 层（默认）" },
+                          { value: "3", label: "3 层" },
+                          { value: "4", label: "4 层" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="单项目 Bot 数量上限">
+                      <StudioSelect
+                        ariaLabel="单项目 Bot 数量上限"
+                        testId="settings-org-max-bots"
+                        value={String(studioSettings?.orgSettings?.maxBots ?? 8)}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { maxBots: Number(val) },
+                          });
+                        }}
+                        options={[
+                          { value: "1", label: "1 个" },
+                          { value: "4", label: "4 个" },
+                          { value: "8", label: "8 个（默认）" },
+                          { value: "12", label: "12 个" },
+                          { value: "16", label: "16 个" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="消息跳数上限 (hop_limit)">
+                      <StudioSelect
+                        ariaLabel="消息跳数上限"
+                        testId="settings-org-max-hop"
+                        value={String(studioSettings?.orgSettings?.guardrails?.maxHopCount ?? 4)}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: { guardrails: { maxHopCount: Number(val) } },
+                          });
+                        }}
+                        options={[
+                          { value: "2", label: "2 跳" },
+                          { value: "4", label: "4 跳（默认）" },
+                          { value: "6", label: "6 跳" },
+                          { value: "8", label: "8 跳" },
+                          { value: "10", label: "10 跳" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="单线程连续 Bot 往返上限">
+                      <StudioSelect
+                        ariaLabel="单线程连续 Bot 往返上限"
+                        testId="settings-org-max-roundtrip"
+                        value={String(
+                          studioSettings?.orgSettings?.guardrails?.maxConsecutiveBotMessagesInThread ?? 6,
+                        )}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              guardrails: { maxConsecutiveBotMessagesInThread: Number(val) },
+                            },
+                          });
+                        }}
+                        options={[
+                          { value: "3", label: "3 条" },
+                          { value: "6", label: "6 条（默认）" },
+                          { value: "10", label: "10 条" },
+                          { value: "15", label: "15 条" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="每 Bot 每小时回合上限">
+                      <StudioSelect
+                        ariaLabel="每 Bot 每小时回合上限"
+                        testId="settings-org-turns-hour"
+                        value={String(
+                          studioSettings?.orgSettings?.guardrails?.maxTurnsPerBotPerHour ?? 30,
+                        )}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              guardrails: { maxTurnsPerBotPerHour: Number(val) },
+                            },
+                          });
+                        }}
+                        options={[
+                          { value: "10", label: "10 回合" },
+                          { value: "20", label: "20 回合" },
+                          { value: "30", label: "30 回合（默认）" },
+                          { value: "60", label: "60 回合" },
+                          { value: "120", label: "120 回合" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="每 Bot 每日回合上限">
+                      <StudioSelect
+                        ariaLabel="每 Bot 每日回合上限"
+                        testId="settings-org-turns-day"
+                        value={String(
+                          studioSettings?.orgSettings?.guardrails?.maxTurnsPerBotPerDay ?? 300,
+                        )}
+                        disabled={!canManage}
+                        onChange={(val) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              guardrails: { maxTurnsPerBotPerDay: Number(val) },
+                            },
+                          });
+                        }}
+                        options={[
+                          { value: "50", label: "50 回合" },
+                          { value: "100", label: "100 回合" },
+                          { value: "300", label: "300 回合（默认）" },
+                          { value: "500", label: "500 回合" },
+                        ]}
+                        className="w-full sm:w-[140px]"
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="抑制纯客套/ack 回复">
+                      <SettingsSwitch
+                        testId="settings-org-suppress-ack"
+                        ariaLabel="抑制纯客套回复"
+                        checked={
+                          studioSettings?.orgSettings?.guardrails?.suppressBotAckOnlyMessages !== false
+                        }
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              guardrails: { suppressBotAckOnlyMessages: checked },
+                            },
+                          });
+                        }}
+                      />
+                    </SettingsRow>
+                    <SettingsRow label="默认允许 R2 只读代码摘要">
+                      <SettingsSwitch
+                        testId="settings-org-default-r2"
+                        ariaLabel="默认允许 R2 只读代码摘要"
+                        checked={Boolean(
+                          studioSettings?.orgSettings?.guardrails?.defaultAllowR2CodeSummary,
+                        )}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              guardrails: { defaultAllowR2CodeSummary: checked },
+                            },
+                          });
+                        }}
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3377,6 +3561,88 @@ export function StudioSettingsView() {
                             }
                           }}
                           className="gs-input h-8 w-28 rounded-lg border px-2.5 text-right text-xs tabular-nums"
+                        />
+                      </SettingsRow>
+                    </SettingsSection>
+
+                    <SettingsSection
+                      id="settings-org-budget-section"
+                      testId="settings-org-budget-card"
+                      title="多 Bot 协调预算护栏"
+                    >
+                      <SettingsRow label="单 Bot 每日 Token 上限">
+                        <StudioSelect
+                          ariaLabel="单 Bot 每日 Token 上限"
+                          testId="settings-org-bot-daily-tokens"
+                          value={String(
+                            studioSettings?.orgSettings?.guardrails?.defaultBotDailyTokens ?? 200_000,
+                          )}
+                          disabled={!canManage}
+                          onChange={(val) => {
+                            void commitServerSettingsPayload({
+                              orgSettings: {
+                                guardrails: { defaultBotDailyTokens: Number(val) },
+                              },
+                            });
+                          }}
+                          options={[
+                            { value: "0", label: "不限制" },
+                            { value: "50000", label: "50,000" },
+                            { value: "200000", label: "200,000（默认）" },
+                            { value: "500000", label: "500,000" },
+                            { value: "1000000", label: "1,000,000" },
+                          ]}
+                          className="w-full sm:w-[160px]"
+                        />
+                      </SettingsRow>
+                      <SettingsRow label="单 Bot 每日协调预算 (USD)">
+                        <StudioSelect
+                          ariaLabel="单 Bot 每日协调预算 USD"
+                          testId="settings-org-bot-daily-usd"
+                          value={String(
+                            studioSettings?.orgSettings?.guardrails?.defaultBotDailyUsd ?? 5,
+                          )}
+                          disabled={!canManage}
+                          onChange={(val) => {
+                            void commitServerSettingsPayload({
+                              orgSettings: {
+                                guardrails: { defaultBotDailyUsd: Number(val) },
+                              },
+                            });
+                          }}
+                          options={[
+                            { value: "0", label: "不限制" },
+                            { value: "1", label: "$1" },
+                            { value: "5", label: "$5（默认）" },
+                            { value: "10", label: "$10" },
+                            { value: "25", label: "$25" },
+                          ]}
+                          className="w-full sm:w-[160px]"
+                        />
+                      </SettingsRow>
+                      <SettingsRow label="项目级每日协调预算 (USD)">
+                        <StudioSelect
+                          ariaLabel="项目级每日协调预算 USD"
+                          testId="settings-org-project-daily-usd"
+                          value={String(
+                            studioSettings?.orgSettings?.guardrails?.projectDailyBudgetUsd ?? 0,
+                          )}
+                          disabled={!canManage}
+                          onChange={(val) => {
+                            void commitServerSettingsPayload({
+                              orgSettings: {
+                                guardrails: { projectDailyBudgetUsd: Number(val) },
+                              },
+                            });
+                          }}
+                          options={[
+                            { value: "0", label: "不限制（默认）" },
+                            { value: "5", label: "$5" },
+                            { value: "15", label: "$15" },
+                            { value: "50", label: "$50" },
+                            { value: "100", label: "$100" },
+                          ]}
+                          className="w-full sm:w-[160px]"
                         />
                       </SettingsRow>
                     </SettingsSection>
