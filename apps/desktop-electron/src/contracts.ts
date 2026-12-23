@@ -51,6 +51,7 @@ export const DESKTOP_COMMAND_NAMES = [
   "browser_omnibox_suggest",
   "browser_import_detect",
   "browser_import_execute",
+  "browser_import_cancel",
   "browser_import_files",
 ] as const;
 
@@ -382,18 +383,77 @@ export interface ElectronDetectedChromiumBrowser {
   profiles: ElectronDetectedChromiumProfile[];
 }
 
-export interface ElectronImportExecuteArgs {
+export type ElectronImportPhase =
+  | "detecting"
+  | "preparing"
+  | "keychain"
+  | "reading"
+  | "bookmarks"
+  | "history"
+  | "cookies"
+  | "passwords"
+  | "reloading"
+  | "done"
+  | "cancelled"
+  | "error";
+
+export interface ElectronImportProgressPayload {
+  jobId: string;
+  phase: ElectronImportPhase;
+  browserId?: ElectronImportBrowserId;
+  browserName?: string;
+  profileDirName?: string;
+  targetIndex: number;
+  targetCount: number;
+  processed: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
+export interface ElectronImportTargetProfile {
   browserId: ElectronImportBrowserId;
   profileDirName: string;
+}
+
+export interface ElectronImportProfileResult {
+  ok: boolean;
+  browserId: ElectronImportBrowserId;
+  browserName: string;
+  profileDirName: string;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+  cookiesImported: number;
+  cookiesSkipped: number;
+  cookiesExpiredSkipped?: number;
+  cookiesPartitionedSkipped?: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  v20BlockedCount: number;
+  warnings: string[];
+  error?: string | null;
+}
+
+export interface ElectronImportExecuteArgs {
+  jobId?: string;
+  browserId?: ElectronImportBrowserId;
+  profileDirName?: string;
+  targets?: ElectronImportTargetProfile[];
   includeBookmarks?: boolean;
   includeHistory?: boolean;
   includeCookies?: boolean;
   includePasswords?: boolean;
   domainFilter?: string[];
+  reloadActiveTabAfterCookieImport?: boolean;
 }
 
 export interface ElectronImportExecuteResult {
   ok: boolean;
+  jobId?: string;
+  cancelled?: boolean;
   browserId: ElectronImportBrowserId;
   profileDirName: string;
   bookmarksImported: number;
@@ -402,10 +462,14 @@ export interface ElectronImportExecuteResult {
   historySkipped: number;
   cookiesImported: number;
   cookiesSkipped: number;
+  cookiesExpiredSkipped?: number;
+  cookiesPartitionedSkipped?: number;
   passwordsImported: number;
   passwordsUpdated: number;
   passwordsSkipped: number;
   v20BlockedCount: number;
+  reloadedTabs?: number;
+  profileResults?: ElectronImportProfileResult[];
   warnings: string[];
   needsFallback: boolean;
 }

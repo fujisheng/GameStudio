@@ -8,6 +8,7 @@ import {
   ChromiumBrowserImporter,
   decryptChromiumSecret,
   deriveMacV10Key,
+  parseChromiumCookiesDb,
   parseNetscapeBookmarksHtml,
   parsePasswordsCsv,
 } from "../src/browser-importer.js";
@@ -271,5 +272,164 @@ describe("ChromiumBrowserImporter (Chrome / Edge / Arc)", () => {
         source: "import:html",
       },
     ]);
+  });
+
+  it("sets hostOnly correctly, skips expired and CHIPS partitioned cookies, prefers newer rows, and strips lowercase host SHA256 prefix", () => {
+    const dir = createTempDir("gs-imp-cookie-audit-");
+    const dbPath = path.join(dir, "Cookies");
+    const kc = "audit-kc-pwd";
+    const db = new DatabaseSync(dbPath);
+    db.exec(
+      "CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER, top_frame_site_key TEXT, creation_utc INTEGER, last_update_utc INTEGER, has_expires INTEGER)",
+    );
+    const nowUs = BigInt(Date.now()) * 1000n + 11_644_473_600_000_000n;
+    const futureUs = Number(nowUs + 86_400_000_000n);
+    const pastUs = Number(nowUs - 86_400_000_000n);
+    const lowerHash = crypto.createHash("sha256").update("accounts.google.com", "utf8").digest();
+
+    const ins = db.prepare(
+      "INSERT INTO cookies VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    // 1. Host-only __Host-GAPS with lowercase host_key hash (Chrome 130+)
+    ins.run(
+      "Accounts.Google.com",
+      "__Host-GAPS",
+      "",
+      encryptMacV10(Buffer.concat([lowerHash, Buffer.from("gaps-token")]), kc),
+      "/",
+      futureUs,
+      1,
+      1,
+      1,
+      "",
+      100,
+      200,
+      1,
+    );
+    // 2. Domain cookie (.google.com)
+    ins.run(".google.com", "__Secure-1PSID", "psid-val", Buffer.alloc(0), "/", futureUs, 1, 1, 0, "", 100, 200, 1);
+    // 3. Session cookie (has_expires = 0, expires_utc = 0) MUST be kept
+    ins.run("127.0.0.1", "gs_sid", "sess-alive", Buffer.alloc(0), "/", 0, 0, 1, 1, "", 100, 200, 0);
+    // 4. Expired cookie MUST be skipped
+    ins.run("127.0.0.1", "old_tok", "expired", Buffer.alloc(0), "/", pastUs, 0, 1, 1, "", 100, 200, 1);
+    // 5. CHIPS partitioned cookie MUST be skipped so it never overwrites 1P gs_sid
+    ins.run("127.0.0.1", "gs_sid", "chips-shadow", Buffer.alloc(0), "/", futureUs, 1, 1, 0, "https://other.site", 300, 400, 1);
+    db.close();
+
+    const macKey = deriveMacV10Key(kc);
+    const parsed = parseChromiumCookiesDb(dbPath, {
+      platform: "darwin",
+      getMacKey: () => macKey,
+      getWindowsMasterKey: () => null,
+    });
+    expect(parsed.cookies.map((c) => c.name)).toEqual(["__Host-GAPS", "__Secure-1PSID", "gs_sid"]);
+    expect(parsed.cookies[0]).toMatchObject({ name: "__Host-GAPS", value: "gaps-token", hostOnly: true });
+    expect(parsed.cookies[1]).toMatchObject({ name: "__Secure-1PSID", value: "psid-val", hostOnly: false, domain: ".google.com" });
+    expect(parsed.cookies[2]).toMatchObject({ name: "gs_sid", value: "sess-alive", hostOnly: true });
+    expect(parsed.expiredSkipped).toBe(1);
+    expect(parsed.partitionedSkipped).toBe(1);
+  });
+
+  it("supports async detection, multi-browser/profile import with progress, keychain caching, per-browser error isolation, reload callback, and cancellation", async () => {
+    const userDataDir = createTempDir("gs-imp-multi-ud-");
+    const chromeRoot = createTempDir("gs-imp-multi-chrome-");
+    const edgeRoot = createTempDir("gs-imp-multi-edge-");
+    const brokenRoot = createTempDir("gs-imp-multi-arc-");
+    buildSyntheticChromiumProfile({
+      rootDir: chromeRoot,
+      profileDirName: "Default",
+      displayName: "Chrome Default",
+      safeStoragePassword: "chrome-kc-password",
+    });
+    buildSyntheticChromiumProfile({
+      rootDir: chromeRoot,
+      profileDirName: "Profile 1",
+      displayName: "Chrome Profile 1",
+      safeStoragePassword: "chrome-kc-password",
+    });
+    buildSyntheticChromiumProfile({
+      rootDir: edgeRoot,
+      profileDirName: "Default",
+      displayName: "Edge Default",
+      safeStoragePassword: "edge-kc-password",
+    });
+    // Broken Arc profile (corrupt Cookies SQLite)
+    const arcProfileDir = path.join(brokenRoot, "Default", "Network");
+    fs.mkdirSync(arcProfileDir, { recursive: true });
+    fs.writeFileSync(path.join(arcProfileDir, "Cookies"), "not a sqlite db", "utf8");
+
+    const vault = new PasswordVaultService({
+      userDataDir,
+      primitives: {
+        isEncryptionAvailable: () => true,
+        encryptString: (s) => Buffer.from(`W:${s}`, "utf8"),
+        decryptString: (b) => b.toString("utf8").slice(2),
+      },
+    });
+    const progressEvents: Array<{ jobId: string; phase: string; percent: number }> = [];
+    const keychainSpy = vi.fn((desc: { id: string }) =>
+      desc.id === "chrome" ? "chrome-kc-password" : "edge-kc-password",
+    );
+    const reloadSpy = vi.fn(() => 2);
+    const importer = new ChromiumBrowserImporter({
+      userDataDir,
+      vault,
+      platform: "darwin",
+      overrideRoots: { chrome: chromeRoot, edge: edgeRoot, arc: brokenRoot },
+      keychainProvider: keychainSpy,
+      setCookies: async (cookies) => ({ imported: cookies.length, skipped: 0, warnings: [] }),
+      onCookiesImported: reloadSpy,
+      onProgress: (ev) => progressEvents.push({ jobId: ev.jobId, phase: ev.phase, percent: ev.percent }),
+    });
+
+    try {
+      const detected = await importer.detectChromiumProfilesAsync({ jobId: "det-1" });
+      expect(detected.find((b) => b.browserId === "chrome")?.profiles).toHaveLength(2);
+      expect(keychainSpy).not.toHaveBeenCalled();
+      expect(progressEvents.some((e) => e.jobId === "det-1" && e.phase === "detecting")).toBe(true);
+
+      progressEvents.length = 0;
+      const res = await importer.importFromChromiumProfiles({
+        jobId: "job-multi-1",
+        targets: [
+          { browserId: "chrome", profileDirName: "Default" },
+          { browserId: "chrome", profileDirName: "Profile 1" },
+          { browserId: "arc", profileDirName: "Default" },
+          { browserId: "edge", profileDirName: "Default" },
+        ],
+        includeBookmarks: true,
+        includeHistory: true,
+        includeCookies: true,
+        includePasswords: true,
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.jobId).toBe("job-multi-1");
+      expect(res.cancelled).toBe(false);
+      expect(res.cookiesImported).toBe(3);
+      expect(res.reloadedTabs).toBe(2);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+      // Keychain cached once for Chrome even with 2 profiles, once for Edge
+      expect(keychainSpy.mock.calls.filter((c) => c[0].id === "chrome")).toHaveLength(1);
+      expect(keychainSpy.mock.calls.filter((c) => c[0].id === "edge")).toHaveLength(1);
+      // Arc failure isolated without aborting Edge
+      expect(res.profileResults).toHaveLength(4);
+      expect(res.profileResults?.find((p) => p.browserId === "arc")?.ok).toBe(false);
+      expect(res.profileResults?.find((p) => p.browserId === "edge")?.ok).toBe(true);
+      expect(progressEvents.some((e) => e.phase === "bookmarks")).toBe(true);
+      expect(progressEvents.some((e) => e.phase === "cookies")).toBe(true);
+      expect(progressEvents.some((e) => e.phase === "passwords")).toBe(true);
+      expect(progressEvents.some((e) => e.phase === "reloading")).toBe(true);
+      expect(progressEvents.at(-1)?.phase).toBe("done");
+
+      // Cancel check returns boolean cleanly
+      expect(importer.cancelJob("nonexistent-job")).toBe(false);
+
+      // Temp staging directory completely cleaned up
+      const tmpRoot = path.join(userDataDir, "plugins", "gs.browser", "tmp");
+      expect(fs.existsSync(tmpRoot) ? fs.readdirSync(tmpRoot) : []).toEqual([]);
+    } finally {
+      vault.close();
+    }
   });
 });

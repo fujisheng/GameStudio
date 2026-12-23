@@ -906,4 +906,124 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     expect(view.isVisible()).toBe(false);
     expect(elapsed).toBeLessThan(2000);
   });
+
+  it("handles hostOnly, __Host-/__Secure- prefixes, SameSite=None without secure, cookie cancellation/progress/warning cap, and reloads user tabs only", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const sess = h.sessions.get(h.manager.profileDir)!;
+    const setSpy = sess.cookies.set as ReturnType<typeof vi.fn>;
+    const progressCalls: Array<[number, number]> = [];
+
+    const res = await h.manager.setCookies(
+      [
+        {
+          name: "__Host-GAPS",
+          value: "host-val",
+          domain: "accounts.google.com",
+          path: "/sub",
+          hostOnly: true,
+          secure: false,
+          httpOnly: true,
+          sameSite: "Lax",
+        },
+        {
+          name: "__Secure-1PSID",
+          value: "sec-val",
+          domain: ".google.com",
+          path: "/",
+          hostOnly: false,
+          secure: false,
+          httpOnly: true,
+          sameSite: "None",
+        },
+        {
+          name: "local_sid",
+          value: "local-val",
+          domain: "127.0.0.1",
+          path: "/",
+          hostOnly: true,
+          secure: false,
+          httpOnly: true,
+          sameSite: "None",
+        },
+        {
+          name: "host_only_plain",
+          value: "plain-val",
+          domain: "portal.example.com",
+          path: "/app",
+          hostOnly: true,
+          secure: true,
+        },
+        {
+          name: "domain_cookie",
+          value: "dom-val",
+          domain: ".example.com",
+          path: "/",
+          hostOnly: false,
+          secure: true,
+        },
+      ],
+      {
+        onProgress: (processed, total) => progressCalls.push([processed, total]),
+      },
+    );
+
+    expect(res.imported).toBe(5);
+    expect(res.skipped).toBe(0);
+    expect(sess.cookies.flushStore).toHaveBeenCalled();
+    expect(progressCalls.at(-1)).toEqual([5, 5]);
+
+    const calls = setSpy.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    const hostGaps = calls.find((c) => c.name === "__Host-GAPS")!;
+    expect(hostGaps.url).toBe("https://accounts.google.com/");
+    expect(hostGaps.path).toBe("/");
+    expect(hostGaps.secure).toBe(true);
+    expect("domain" in hostGaps).toBe(false);
+
+    const secPsid = calls.find((c) => c.name === "__Secure-1PSID")!;
+    expect(secPsid.url).toBe("https://google.com/");
+    expect(secPsid.secure).toBe(true);
+    expect(secPsid.domain).toBe(".google.com");
+    expect(secPsid.sameSite).toBe("no_restriction");
+
+    const localSid = calls.find((c) => c.name === "local_sid")!;
+    expect(localSid.url).toBe("http://127.0.0.1/");
+    expect("domain" in localSid).toBe(false);
+    expect("sameSite" in localSid).toBe(false);
+
+    const hostOnlyPlain = calls.find((c) => c.name === "host_only_plain")!;
+    expect("domain" in hostOnlyPlain).toBe(false);
+    expect(hostOnlyPlain.url).toBe("https://portal.example.com/app");
+
+    const domCookie = calls.find((c) => c.name === "domain_cookie")!;
+    expect(domCookie.domain).toBe(".example.com");
+
+    // Warning cap on repeated failures
+    setSpy.mockRejectedValue(new Error("cookie boom"));
+    const manyFail = await h.manager.setCookies(
+      Array.from({ length: 12 }, (_, i) => ({ name: `f${i}`, value: "v", domain: ".fail.test", path: "/" })),
+    );
+    expect(manyFail.skipped).toBe(12);
+    expect(manyFail.warnings.length).toBeLessThanOrEqual(6);
+    setSpy.mockImplementation(async () => undefined);
+
+    // AbortSignal stops importing remaining cookies
+    const ac = new AbortController();
+    ac.abort();
+    const cancelled = await h.manager.setCookies(
+      [{ name: "skip_me", value: "1", domain: ".x.test", path: "/" }],
+      { signal: ac.signal },
+    );
+    expect(cancelled.imported).toBe(0);
+
+    // reloadUserTabsAfterCookieImport reloads http(s) user tabs only, skipping about:blank and agent tabs
+    await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", url: "https://logged-in.example.com", readOnly: false });
+    await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", url: "about:blank", readOnly: false });
+    await h.manager.createTab({ spaceId: "space-agent-1", spaceKind: "agent", url: "https://agent.example.com", readOnly: true });
+    const reloaded = h.manager.reloadUserTabsAfterCookieImport();
+    expect(reloaded).toBe(1);
+    expect(h.views[0]!.webContents.reload).toHaveBeenCalledTimes(1);
+    expect(h.views[1]!.webContents.reload).not.toHaveBeenCalled();
+    expect(h.views[2]!.webContents.reload).not.toHaveBeenCalled();
+  });
 });

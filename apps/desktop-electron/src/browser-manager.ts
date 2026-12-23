@@ -95,6 +95,7 @@ export interface BrowserCookieInput {
   value: string;
   url?: string;
   domain?: string;
+  hostOnly?: boolean;
   path?: string;
   expires?: number;
   httpOnly?: boolean;
@@ -387,16 +388,76 @@ function fromElectronSameSite(
   return undefined;
 }
 
-function buildCookieUrl(cookie: BrowserCookieInput): string | null {
-  if (cookie.url && /^https?:\/\//i.test(cookie.url)) {
-    return cookie.url;
-  }
+function isLocalOrIpHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!clean) return false;
+  if (clean === "localhost" || clean.endsWith(".localhost")) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(clean)) return true;
+  if (clean.includes(":")) return true; // IPv6
+  return false;
+}
+
+function buildNormalizedCookieDetails(
+  cookie: BrowserCookieInput,
+): Record<string, unknown> | null {
+  const name = (cookie.name ?? "").trim();
+  if (!name) return null;
+  const isHostPrefix = name.startsWith("__Host-");
+  const isSecurePrefix = name.startsWith("__Secure-");
+  const effectiveSecure = isHostPrefix || isSecurePrefix ? true : Boolean(cookie.secure);
+  const effectivePath = isHostPrefix
+    ? "/"
+    : cookie.path && cookie.path.startsWith("/")
+      ? cookie.path
+      : "/";
+
   const rawDomain = (cookie.domain ?? "").trim();
-  if (!rawDomain) return null;
-  const host = rawDomain.replace(/^\./, "");
-  const scheme = cookie.secure ? "https" : "http";
-  const cookiePath = cookie.path && cookie.path.startsWith("/") ? cookie.path : "/";
-  return `${scheme}://${host}${cookiePath}`;
+  let url = cookie.url && /^https?:\/\//i.test(cookie.url) ? cookie.url : "";
+  if (!url) {
+    if (!rawDomain) return null;
+    const host = rawDomain.replace(/^\./, "");
+    if (!host) return null;
+    const scheme = effectiveSecure ? "https" : "http";
+    url = `${scheme}://${host}${effectivePath}`;
+  } else if (effectiveSecure && /^http:\/\//i.test(url)) {
+    url = url.replace(/^http:\/\//i, "https://");
+  }
+
+  let effectiveHost = "";
+  try {
+    effectiveHost = new URL(url).hostname;
+  } catch {
+    return null;
+  }
+  const hasLeadingDot = rawDomain.startsWith(".");
+  const omitDomain =
+    isHostPrefix ||
+    cookie.hostOnly === true ||
+    !rawDomain ||
+    (!hasLeadingDot && isLocalOrIpHost(rawDomain)) ||
+    isLocalOrIpHost(effectiveHost);
+
+  let sameSite = toElectronSameSite(cookie.sameSite);
+  if (sameSite === "no_restriction" && !effectiveSecure) {
+    sameSite = undefined;
+  }
+
+  const details: Record<string, unknown> = {
+    url,
+    name,
+    value: cookie.value ?? "",
+    path: effectivePath,
+    ...(omitDomain ? {} : { domain: rawDomain }),
+    ...(typeof cookie.expires === "number" && Number.isFinite(cookie.expires) && cookie.expires > 0
+      ? { expirationDate: cookie.expires }
+      : {}),
+    ...(typeof cookie.httpOnly === "boolean" ? { httpOnly: cookie.httpOnly } : {}),
+    ...(cookie.secure !== undefined || isHostPrefix || isSecurePrefix
+      ? { secure: effectiveSecure }
+      : {}),
+    ...(sameSite ? { sameSite } : {}),
+  };
+  return details;
 }
 
 function createDefaultRuntimeFactory(): ElectronBrowserRuntimeFactory {
@@ -2431,43 +2492,76 @@ export class ElectronBrowserManager {
 
   async setCookies(
     cookies: ReadonlyArray<BrowserCookieInput>,
+    opts?: {
+      signal?: AbortSignal;
+      onProgress?: (processed: number, total: number) => void;
+    },
   ): Promise<{ imported: number; skipped: number; warnings: string[] }> {
     const sess = this.ensureBrowserSession();
     let imported = 0;
     let skipped = 0;
+    let failedCount = 0;
     const warnings: string[] = [];
+    const total = cookies.length;
+    const CHUNK_SIZE = 25;
+    const MAX_DETAIL_WARNINGS = 5;
 
-    for (const cookie of cookies) {
-      const url = buildCookieUrl(cookie);
-      if (!url || !cookie.name) {
-        skipped += 1;
-        continue;
+    for (let offset = 0; offset < total; offset += CHUNK_SIZE) {
+      if (opts?.signal?.aborted) {
+        break;
       }
-      const sameSite = toElectronSameSite(cookie.sameSite);
-      try {
-        await sess.cookies.set({
-          url,
-          name: cookie.name,
-          value: cookie.value ?? "",
-          ...(cookie.domain ? { domain: cookie.domain } : {}),
-          path: cookie.path || "/",
-          ...(typeof cookie.expires === "number" && cookie.expires > 0
-            ? { expirationDate: cookie.expires }
-            : {}),
-          ...(typeof cookie.httpOnly === "boolean" ? { httpOnly: cookie.httpOnly } : {}),
-          ...(typeof cookie.secure === "boolean" ? { secure: cookie.secure } : {}),
-          ...(sameSite ? { sameSite } : {}),
-        });
-        imported += 1;
-      } catch (err) {
-        skipped += 1;
-        warnings.push(
-          `Cookie '${cookie.name}' 导入失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      const chunk = cookies.slice(offset, offset + CHUNK_SIZE);
+      const settled = await Promise.allSettled(
+        chunk.map(async (cookie) => {
+          const details = buildNormalizedCookieDetails(cookie);
+          if (!details) {
+            return { status: "skipped" as const };
+          }
+          await sess.cookies.set(details);
+          return { status: "imported" as const };
+        }),
+      );
+      for (let i = 0; i < settled.length; i += 1) {
+        const result = settled[i]!;
+        if (result.status === "fulfilled") {
+          if (result.value.status === "imported") imported += 1;
+          else skipped += 1;
+        } else {
+          skipped += 1;
+          failedCount += 1;
+          if (warnings.length < MAX_DETAIL_WARNINGS) {
+            const cookie = chunk[i]!;
+            const msg = result.reason instanceof Error ? result.reason.message : String(result.reason);
+            warnings.push(`Cookie '${cookie.name}' 导入失败: ${msg}`);
+          }
+        }
       }
+      const processed = Math.min(total, offset + chunk.length);
+      opts?.onProgress?.(processed, total);
+    }
+    if (failedCount > MAX_DETAIL_WARNINGS) {
+      warnings.push(`另有 ${failedCount - MAX_DETAIL_WARNINGS} 条 Cookie 因校验或站点策略被跳过。`);
     }
     await sess.cookies.flushStore().catch(() => undefined);
     return { imported, skipped, warnings };
+  }
+
+  reloadUserTabsAfterCookieImport(): number {
+    let reloaded = 0;
+    for (const tab of this.tabs.values()) {
+      if (tab.spaceKind !== "user") continue;
+      const wc = tab.view.webContents;
+      if (wc.isDestroyed()) continue;
+      const currentUrl = wc.getURL() || tab.url;
+      if (!/^https?:\/\//i.test(currentUrl)) continue;
+      try {
+        wc.reload();
+        reloaded += 1;
+      } catch {
+        // ignore reload failure on individual tab
+      }
+    }
+    return reloaded;
   }
 
   async importOriginLocalStorage(input: {

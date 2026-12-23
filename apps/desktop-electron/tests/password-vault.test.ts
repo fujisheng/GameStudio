@@ -295,4 +295,48 @@ describe("PasswordVaultService (Item 33 Phase C)", () => {
       vault.close();
     }
   });
+
+  it("batches upsertBookmarks, upsertHistory, and upsertCredentialsBatch inside SQLite transactions with zero plaintext leak", () => {
+    const userDataDir = createTempDir("gs-vault-batch-");
+    const { primitives } = createMockPrimitives();
+    const vault = new PasswordVaultService({ userDataDir, primitives });
+    try {
+      const bmItems = Array.from({ length: 1000 }, (_, i) => ({
+        title: `Bookmark ${i}`,
+        url: `https://bm-${i}.example.com/`,
+        folder: "Bulk",
+      }));
+      const bmRes = vault.upsertBookmarks(bmItems);
+      expect(bmRes).toEqual({ imported: 1000, skipped: 0 });
+
+      const hisItems = Array.from({ length: 1000 }, (_, i) => ({
+        title: `History ${i}`,
+        url: `https://his-${i}.example.com/`,
+        visitCount: i + 1,
+        lastVisitedAt: 1_700_000_000_000 + i,
+      }));
+      const hisRes = vault.upsertHistory(hisItems);
+      expect(hisRes).toEqual({ imported: 1000, skipped: 0 });
+
+      const batchRes = vault.upsertCredentialsBatch([
+        { origin: "https://alpha.example.com/login", username: "u1", password: "SecretBatchPassword!1", source: "import:chrome" },
+        { origin: "https://alpha.example.com/auth", username: "u1", password: "SecretBatchPassword!2", source: "import:chrome" },
+        { origin: "https://alpha.example.com", username: "u1", password: "SecretBatchPassword!2", source: "import:chrome" },
+        { origin: "https://beta.example.com", username: "u2", password: "SecretBatchPassword!3", source: "import:edge" },
+        { origin: "javascript:alert(1)", username: "bad", password: "bad", source: "import:edge" },
+      ]);
+      expect(batchRes.imported).toBe(2);
+      expect(batchRes.updated).toBe(1);
+      expect(batchRes.skipped).toBe(2);
+      const dbRaw = fs.readFileSync(vault.dbPath);
+      expect(dbRaw.includes(Buffer.from("SecretBatchPassword!1"))).toBe(false);
+      expect(dbRaw.includes(Buffer.from("SecretBatchPassword!2"))).toBe(false);
+      expect(dbRaw.includes(Buffer.from("SecretBatchPassword!3"))).toBe(false);
+      expect(vault.getStatus().bookmarkCount).toBe(1000);
+      expect(vault.getStatus().historyCount).toBe(1000);
+      expect(vault.getStatus().credentialCount).toBe(2);
+    } finally {
+      vault.close();
+    }
+  });
 });

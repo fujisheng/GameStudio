@@ -245,7 +245,14 @@ async function bootstrap(): Promise<void> {
   const browserImporter = new ChromiumBrowserImporter({
     userDataDir: USER_DATA_DIR,
     vault: passwordVault,
-    setCookies: (cookies) => browserManager.setCookies(cookies),
+    setCookies: (cookies, opts) => browserManager.setCookies(cookies, opts),
+    onCookiesImported: () => browserManager.reloadUserTabsAfterCookieImport(),
+    onProgress: (ev) => {
+      windowController.emitEvent("browser-event", {
+        kind: "import_progress",
+        payload: ev as unknown as Record<string, unknown>,
+      });
+    },
   });
   const browserBridgeServer = new ElectronBrowserBridgeServer(browserManager);
   windowController.setLifecycleHooks({
@@ -508,10 +515,13 @@ async function bootstrap(): Promise<void> {
     browserOmniboxSuggest: (args) => ({
       suggestions: passwordVault.queryOmniboxSuggestions(args.query, args.limit),
     }),
-    browserImportDetect: () => ({
-      browsers: browserImporter.detectChromiumProfiles(),
+    browserImportDetect: async (args) => ({
+      browsers: await browserImporter.detectChromiumProfilesAsync({ jobId: args?.jobId }),
     }),
-    browserImportExecute: (args) => browserImporter.importFromChromiumProfile(args),
+    browserImportExecute: (args) => browserImporter.importFromChromiumProfiles(args),
+    browserImportCancel: (args) => ({
+      cancelled: browserImporter.cancelJob(args?.jobId),
+    }),
     browserImportFiles: (args) => browserImporter.importFallbackFiles(args),
   });
 

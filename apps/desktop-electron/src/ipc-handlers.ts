@@ -96,10 +96,13 @@ export interface DesktopCommandHandlers {
   browserOmniboxSuggest?: (args: { query: string; limit?: number }) => {
     suggestions: ElectronOmniboxSuggestionItem[];
   };
-  browserImportDetect?: () => { browsers: ElectronDetectedChromiumBrowser[] };
+  browserImportDetect?: (args?: { jobId?: string }) =>
+    | Promise<{ browsers: ElectronDetectedChromiumBrowser[] }>
+    | { browsers: ElectronDetectedChromiumBrowser[] };
   browserImportExecute?: (
     args: ElectronImportExecuteArgs,
   ) => Promise<ElectronImportExecuteResult>;
+  browserImportCancel?: (args?: { jobId?: string }) => { cancelled: boolean };
   browserImportFiles?: (args: ElectronImportFilesArgs) => ElectronImportFilesResult;
 }
 
@@ -421,24 +424,46 @@ export function createDesktopCommandDispatcher(
             })
           : { suggestions: [] };
 
-      case "browser_import_detect":
-        return handlers.browserImportDetect ? handlers.browserImportDetect() : { browsers: [] };
+      case "browser_import_detect": {
+        const jobId = typeof args.jobId === "string" && args.jobId.trim() ? args.jobId.trim() : undefined;
+        return handlers.browserImportDetect
+          ? await handlers.browserImportDetect(jobId ? { jobId } : undefined)
+          : { browsers: [] };
+      }
 
       case "browser_import_execute": {
-        const bid = String(args.browserId ?? "") as ElectronImportBrowserId;
-        if (bid !== "chrome" && bid !== "edge" && bid !== "arc") {
-          throw new Error(`Unsupported browserId: ${bid}`);
-        }
-        const profileDirName = String(args.profileDirName ?? "");
-        if (!profileDirName) {
-          throw new Error("browser_import_execute requires profileDirName");
-        }
         if (!handlers.browserImportExecute) {
           throw new Error("Browser importer unavailable");
         }
+        const jobId = typeof args.jobId === "string" && args.jobId.trim() ? args.jobId.trim() : undefined;
+        const targetsRaw = Array.isArray(args.targets) ? args.targets : [];
+        const targets: Array<{ browserId: ElectronImportBrowserId; profileDirName: string }> = [];
+        for (const entry of targetsRaw) {
+          if (!entry || typeof entry !== "object") continue;
+          const obj = entry as Record<string, unknown>;
+          const bid = String(obj.browserId ?? "") as ElectronImportBrowserId;
+          const profileDirName = String(obj.profileDirName ?? "").trim();
+          if ((bid === "chrome" || bid === "edge" || bid === "arc") && profileDirName) {
+            targets.push({ browserId: bid, profileDirName });
+          }
+        }
+        if (targets.length === 0) {
+          const bid = String(args.browserId ?? "") as ElectronImportBrowserId;
+          if (bid !== "chrome" && bid !== "edge" && bid !== "arc") {
+            throw new Error(`Unsupported browserId: ${bid}`);
+          }
+          const profileDirName = String(args.profileDirName ?? "").trim();
+          if (!profileDirName) {
+            throw new Error("browser_import_execute requires profileDirName");
+          }
+          targets.push({ browserId: bid, profileDirName });
+        }
+        const first = targets[0]!;
         return handlers.browserImportExecute({
-          browserId: bid,
-          profileDirName,
+          ...(jobId ? { jobId } : {}),
+          browserId: first.browserId,
+          profileDirName: first.profileDirName,
+          targets,
           includeBookmarks: Boolean(args.includeBookmarks),
           includeHistory: Boolean(args.includeHistory),
           includeCookies: Boolean(args.includeCookies),
@@ -446,7 +471,17 @@ export function createDesktopCommandDispatcher(
           ...(Array.isArray(args.domainFilter)
             ? { domainFilter: args.domainFilter.map((d) => String(d)) }
             : {}),
+          ...(typeof args.reloadActiveTabAfterCookieImport === "boolean"
+            ? { reloadActiveTabAfterCookieImport: args.reloadActiveTabAfterCookieImport }
+            : {}),
         });
+      }
+
+      case "browser_import_cancel": {
+        const jobId = typeof args.jobId === "string" && args.jobId.trim() ? args.jobId.trim() : undefined;
+        return handlers.browserImportCancel
+          ? handlers.browserImportCancel(jobId ? { jobId } : undefined)
+          : { cancelled: false };
       }
 
       case "browser_import_files": {

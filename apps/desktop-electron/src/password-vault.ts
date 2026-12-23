@@ -1068,7 +1068,176 @@ export class PasswordVaultService {
     };
   }
 
+  upsertCredentialsBatch(
+    entries: ReadonlyArray<{
+      origin: string;
+      username: string;
+      password: string;
+      note?: string;
+      source?: string;
+    }>,
+  ): {
+    imported: number;
+    updated: number;
+    skipped: number;
+    warnings: string[];
+  } {
+    if (entries.length === 0) {
+      return { imported: 0, updated: 0, skipped: 0, warnings: [] };
+    }
+    const db = this.ensureDb();
+    const dek = this.requireDek(false);
+    const now = this.now();
+    const selectByOrigin = db.prepare("SELECT * FROM credentials WHERE origin = ?");
+    const updateStmt = db.prepare(
+      `UPDATE credentials
+       SET origin = ?, host = ?, username_hint = ?, ciphertext = ?, iv = ?, auth_tag = ?, updated_at = ?, source = ?
+       WHERE id = ?`,
+    );
+    const insertStmt = db.prepare(
+      `INSERT INTO credentials (id, origin, host, username_hint, ciphertext, iv, auth_tag, created_at, updated_at, last_used_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+    );
+
+    const originCache = new Map<
+      string,
+      Array<{ id: string; username: string; password: string; note: string; createdAt: number; lastUsedAt: number | null; source: string }>
+    >();
+
+    const loadOriginRows = (origin: string) => {
+      const cached = originCache.get(origin);
+      if (cached) return cached;
+      const rows = selectByOrigin.all(origin) as unknown as CredentialRow[];
+      const decoded: Array<{
+        id: string;
+        username: string;
+        password: string;
+        note: string;
+        createdAt: number;
+        lastUsedAt: number | null;
+        source: string;
+      }> = [];
+      for (const row of rows) {
+        try {
+          const dec = this.decryptRow(dek, row);
+          decoded.push({
+            id: row.id,
+            username: dec.username,
+            password: dec.password,
+            note: dec.note,
+            createdAt: Number(row.created_at),
+            lastUsedAt: row.last_used_at !== null ? Number(row.last_used_at) : null,
+            source: row.source,
+          });
+        } catch {
+          // ignore unreadable unrelated row when checking duplicates
+        }
+      }
+      originCache.set(origin, decoded);
+      return decoded;
+    };
+
+    let imported = 0;
+    let updated = 0;
+    let skipped = 0;
+    const warnings: string[] = [];
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const entry of entries) {
+        const origin = normalizeExactOrigin(entry.origin);
+        if (!origin || !entry.password) {
+          skipped += 1;
+          continue;
+        }
+        const username = entry.username.trim();
+        const note = (entry.note ?? "").trim();
+        const source = (entry.source ?? "import").trim() || "import";
+        const host = extractHost(origin);
+        const hint = makeUsernameHint(username);
+        try {
+          const existingList = loadOriginRows(origin);
+          const match = existingList.find(
+            (r) => r.username.trim().toLowerCase() === username.toLowerCase(),
+          );
+          if (match) {
+            if (match.password === entry.password && match.note === note) {
+              skipped += 1;
+              continue;
+            }
+            const enc = this.encryptPayload(dek, origin, match.id, {
+              username,
+              password: entry.password,
+              note,
+            });
+            updateStmt.run(
+              origin,
+              host,
+              hint,
+              enc.ciphertextB64,
+              enc.ivB64,
+              enc.authTagB64,
+              now,
+              source,
+              match.id,
+            );
+            match.username = username;
+            match.password = entry.password;
+            match.note = note;
+            match.source = source;
+            updated += 1;
+          } else {
+            const id = `cred-${crypto.randomUUID().slice(0, 12)}`;
+            const enc = this.encryptPayload(dek, origin, id, {
+              username,
+              password: entry.password,
+              note,
+            });
+            insertStmt.run(
+              id,
+              origin,
+              host,
+              hint,
+              enc.ciphertextB64,
+              enc.ivB64,
+              enc.authTagB64,
+              now,
+              now,
+              source,
+            );
+            existingList.push({
+              id,
+              username,
+              password: entry.password,
+              note,
+              createdAt: now,
+              lastUsedAt: null,
+              source,
+            });
+            imported += 1;
+          }
+        } catch (err) {
+          skipped += 1;
+          if (warnings.length < 5) {
+            warnings.push(redactVaultError(err, [entry.password]));
+          }
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+    chmodSafe(this.dbPath, 0o600);
+    return { imported, updated, skipped, warnings };
+  }
+
   upsertBookmarks(items: ReadonlyArray<VaultBookmarkItem>): { imported: number; skipped: number } {
+    if (items.length === 0) return { imported: 0, skipped: 0 };
     const db = this.ensureDb();
     const stmt = db.prepare(
       `INSERT INTO bookmarks (id, title, url, folder, source, created_at)
@@ -1078,27 +1247,39 @@ export class PasswordVaultService {
     let imported = 0;
     let skipped = 0;
     const now = this.now();
-    for (const item of items) {
-      const url = (item.url ?? "").trim();
-      if (!normalizeExactOrigin(url)) {
-        skipped += 1;
-        continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const item of items) {
+        const url = (item.url ?? "").trim();
+        if (!normalizeExactOrigin(url)) {
+          skipped += 1;
+          continue;
+        }
+        const title = (item.title ?? "").trim() || url;
+        stmt.run(
+          item.id ?? `bm-${crypto.randomUUID().slice(0, 10)}`,
+          title.slice(0, 300),
+          url,
+          (item.folder ?? "").slice(0, 200),
+          item.source ?? "import",
+          item.createdAt ?? now,
+        );
+        imported += 1;
       }
-      const title = (item.title ?? "").trim() || url;
-      stmt.run(
-        item.id ?? `bm-${crypto.randomUUID().slice(0, 10)}`,
-        title.slice(0, 300),
-        url,
-        (item.folder ?? "").slice(0, 200),
-        item.source ?? "import",
-        item.createdAt ?? now,
-      );
-      imported += 1;
+      db.exec("COMMIT");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     }
     return { imported, skipped };
   }
 
   upsertHistory(items: ReadonlyArray<VaultHistoryItem>): { imported: number; skipped: number } {
+    if (items.length === 0) return { imported: 0, skipped: 0 };
     const db = this.ensureDb();
     const stmt = db.prepare(
       `INSERT INTO history_entries (id, url, title, visit_count, last_visited_at, source)
@@ -1111,21 +1292,32 @@ export class PasswordVaultService {
     let imported = 0;
     let skipped = 0;
     const now = this.now();
-    for (const item of items) {
-      const url = (item.url ?? "").trim();
-      if (!normalizeExactOrigin(url)) {
-        skipped += 1;
-        continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const item of items) {
+        const url = (item.url ?? "").trim();
+        if (!normalizeExactOrigin(url)) {
+          skipped += 1;
+          continue;
+        }
+        stmt.run(
+          item.id ?? `his-${crypto.randomUUID().slice(0, 10)}`,
+          url,
+          (item.title ?? "").trim().slice(0, 300) || url,
+          Math.max(1, Math.round(item.visitCount ?? 1)),
+          item.lastVisitedAt ?? now,
+          item.source ?? "import",
+        );
+        imported += 1;
       }
-      stmt.run(
-        item.id ?? `his-${crypto.randomUUID().slice(0, 10)}`,
-        url,
-        (item.title ?? "").trim().slice(0, 300) || url,
-        Math.max(1, Math.round(item.visitCount ?? 1)),
-        item.lastVisitedAt ?? now,
-        item.source ?? "import",
-      );
-      imported += 1;
+      db.exec("COMMIT");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     }
     return { imported, skipped };
   }
