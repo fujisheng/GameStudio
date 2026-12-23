@@ -30,6 +30,12 @@ Run against the repo server and `apps/web/dist` without touching live `:3900` or
 TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run dev -w @gamestudio/desktop-electron -- --isolated
 ```
 
+## Server Runtime Resolution Precedence
+
+- **Packaged builds (`app.isPackaged === true`)** always prefer the bundled `resources/server-runtime` and its paired `bin/node(.exe)` over `GAMESTUDIO_ROOT`, `GAMESTUDIO_NODE_BIN`, `cwd`, `exe_ancestor`, and `legacy` overrides—even if `GAMESTUDIO_ALLOW_ENV_SERVER=1` is set. Any ignored `GAMESTUDIO_ROOT` or out-of-runtime `GAMESTUDIO_NODE_BIN` is stripped from the spawned server environment and logged as a secret-free warning in `desktop-launch.log` and desktop diagnostics (`envOverrideWarnings`). Bundled `resources/web-dist` also takes precedence over `GAMESTUDIO_WEB_DIST_DIR`.
+- **Unpackaged dev mode (`app.isPackaged === false`)** honors `GAMESTUDIO_ROOT`, `cwd` checkout ancestors, and `GAMESTUDIO_NODE_BIN` so local development workflows remain unchanged.
+- **Shell-only packaged builds (no bundled `resources/server-runtime`)** require explicit `GAMESTUDIO_ALLOW_ENV_SERVER=1` to permit `GAMESTUDIO_ROOT` (and legacy root) overrides.
+
 ## Local macOS arm64 Packaging
 
 Packages `artifacts/desktop-electron/GameStudio.app` (never modifies `/Applications/GameStudio.app`):

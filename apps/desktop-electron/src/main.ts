@@ -146,9 +146,12 @@ async function bootstrap(): Promise<void> {
   await app.whenReady();
 
   const resourceDir = app.isPackaged ? process.resourcesPath : null;
+  const effectiveCwd = app.isPackaged ? path.dirname(process.execPath) : process.cwd();
   const resolvedRoot = resolveStudioRoot({
     resourceDir,
+    cwd: effectiveCwd,
     exePath: process.execPath,
+    isPackaged: app.isPackaged,
     env: process.env,
   });
   const webDevUrl = process.env.GAMESTUDIO_WEB_DEV_URL?.trim() || "";
@@ -158,6 +161,7 @@ async function bootstrap(): Promise<void> {
     studioRoot: resolvedRoot?.root ?? null,
     appDir: APP_DIR,
     exePath: process.execPath,
+    isPackaged: app.isPackaged,
   });
 
   if (!webDevUrl && webDistDir) {
@@ -173,7 +177,8 @@ async function bootstrap(): Promise<void> {
     webDistDir,
     env: process.env,
     execPath: process.execPath,
-    cwd: app.isPackaged ? path.dirname(process.execPath) : process.cwd(),
+    cwd: effectiveCwd,
+    isPackaged: app.isPackaged,
   });
   if (STORAGE.fallbackNotice) {
     appendDesktopLaunchLog(DATA_DIR, `storage fallback active: ${STORAGE.fallbackNotice.replace(/\n/g, " | ")}`);

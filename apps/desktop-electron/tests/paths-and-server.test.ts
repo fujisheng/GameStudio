@@ -195,9 +195,29 @@ describe("paths & environment helpers", () => {
         explicitEnv: "/repo",
         cwd: "/other",
         resourceDir: "/app/Resources",
+        isPackaged: false,
         isFile,
       }),
     ).toEqual({ root: "/repo", source: "env" });
+
+    expect(
+      resolveStudioRootWith({
+        explicitEnv: "/repo",
+        cwd: "/other",
+        resourceDir: "/app/Resources",
+        isPackaged: true,
+        isFile,
+      }),
+    ).toEqual({ root: path.join("/app/Resources", "server-runtime"), source: "bundled" });
+
+    expect(
+      resolveStudioRootWith({
+        explicitEnv: "/repo",
+        cwd: "/repo",
+        resourceDir: "/app/Resources",
+        isFile,
+      }),
+    ).toEqual({ root: path.join("/app/Resources", "server-runtime"), source: "bundled" });
 
     expect(
       resolveStudioRootWith({

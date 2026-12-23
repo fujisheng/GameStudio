@@ -533,6 +533,7 @@ export interface DesktopDiagnosticsInfo {
   resolvedStudioRoot: string | null;
   resolvedStudioSource: string | null;
   nodeBin: string | null;
+  envOverrideWarnings?: string[];
   webDistDir: string | null;
   dataDir: string;
   serverUrl: string;
@@ -976,6 +977,9 @@ export function formatDesktopDiagnosticsReport(
     `ResourceDir: ${diag.resourceDir ?? "null"}`,
     `StudioRoot: ${diag.resolvedStudioRoot ?? "null"} (source=${diag.resolvedStudioSource ?? "none"})`,
     `NodeBin: ${diag.nodeBin ?? "null"}`,
+    ...(diag.envOverrideWarnings && diag.envOverrideWarnings.length > 0
+      ? [`EnvWarnings: ${diag.envOverrideWarnings.join("; ")}`]
+      : []),
     `WebDist: ${diag.webDistDir ?? "null"}`,
     `DataDir: ${diag.dataDir}`,
     `SpawnMode: ${diag.spawnMode ?? "none"} | NativeSpawner: ${String(diag.nativeSpawnerAvailable)}${diag.nativeSpawnerError ? ` (${diag.nativeSpawnerError})` : ""}`,

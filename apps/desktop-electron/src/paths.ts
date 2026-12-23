@@ -14,6 +14,12 @@ export interface ResolvedServerRoot {
   source: "env" | "cwd" | "bundled" | "exe_ancestor" | "legacy";
 }
 
+export interface IgnoredEnvOverridesInfo {
+  ignoredRootEnv: boolean;
+  ignoredNodeBinEnv: boolean;
+  warnings: string[];
+}
+
 export interface BundledRuntimeFingerprint {
   serverVersion: string | null;
   webBuildId: string | null;
@@ -665,6 +671,8 @@ function findSemverNodeInDir(
 export function findNodeBinaryForRootWith(opts: {
   studioRoot: string;
   explicitNodeEnv?: string | null;
+  rootSource?: ResolvedServerRoot["source"] | null;
+  isPackaged?: boolean;
   pathEnv?: string | null;
   homeDir?: string | null;
   staticCandidates?: readonly string[];
@@ -675,16 +683,19 @@ export function findNodeBinaryForRootWith(opts: {
   const isWindows = opts.isWindows ?? process.platform === "win32";
   const isFile = opts.isFile ?? isFileDefault;
   const binName = isWindows ? "node.exe" : "node";
+  const cleanRoot = normalizeWindowsVerbatimPath(opts.studioRoot);
+  const bundledMode = opts.rootSource === "bundled" || opts.isPackaged === true;
 
   const explicit = opts.explicitNodeEnv?.trim();
   if (explicit) {
     const p = normalizeWindowsVerbatimPath(explicit);
-    if (isFile(p)) return p;
+    const allowed =
+      !bundledMode || (Boolean(cleanRoot) && isPathInsideDir(p, cleanRoot, isWindows));
+    if (allowed && isFile(p)) return p;
   }
 
-  const cleanRoot = normalizeWindowsVerbatimPath(opts.studioRoot);
   if (cleanRoot) {
-    const bundled = path.join(cleanRoot, "bin", binName);
+    const bundled = joinForPath(cleanRoot, "bin", binName);
     if (isFile(bundled)) return bundled;
   }
 
@@ -751,6 +762,10 @@ export function findNodeBinaryForRootWith(opts: {
 export function findNodeBinaryForRoot(
   studioRoot: string,
   env: NodeJS.ProcessEnv = process.env,
+  opts: {
+    rootSource?: ResolvedServerRoot["source"] | null;
+    isPackaged?: boolean;
+  } = {},
 ): string | null {
   const staticCandidates =
     process.platform === "win32"
@@ -759,6 +774,8 @@ export function findNodeBinaryForRoot(
   return findNodeBinaryForRootWith({
     studioRoot,
     explicitNodeEnv: getEnvCaseInsensitive(env, "GAMESTUDIO_NODE_BIN") ?? null,
+    rootSource: opts.rootSource ?? null,
+    isPackaged: opts.isPackaged,
     pathEnv: getEnvCaseInsensitive(env, "PATH") ?? null,
     homeDir: resolveHomeDir(env),
     staticCandidates,
@@ -766,12 +783,17 @@ export function findNodeBinaryForRoot(
   });
 }
 
+function isWindowsStylePath(rawPath: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
+}
+
 function collectAncestors(startPath: string, limit: number): string[] {
   const result: string[] = [];
-  let cur = path.resolve(startPath);
+  const pathMod = isWindowsStylePath(startPath) ? path.win32 : path;
+  let cur = pathMod.resolve(startPath);
   for (let i = 0; i < limit; i += 1) {
     result.push(cur);
-    const parent = path.dirname(cur);
+    const parent = pathMod.dirname(cur);
     if (parent === cur) break;
     cur = parent;
   }
@@ -779,18 +801,78 @@ function collectAncestors(startPath: string, limit: number): string[] {
 }
 
 function dirnameForPath(rawPath: string): string {
-  const isWinPath = /^[A-Za-z]:[\\/]/.test(rawPath) || rawPath.startsWith("\\\\");
-  return isWinPath ? path.win32.dirname(rawPath) : path.dirname(rawPath);
+  return isWindowsStylePath(rawPath) ? path.win32.dirname(rawPath) : path.dirname(rawPath);
 }
 
 function joinForPath(base: string, ...segments: string[]): string {
-  const isWinPath = /^[A-Za-z]:[\\/]/.test(base) || base.startsWith("\\\\");
-  return isWinPath ? path.win32.join(base, ...segments) : path.join(base, ...segments);
+  return isWindowsStylePath(base)
+    ? path.win32.join(base, ...segments)
+    : path.join(base, ...segments);
+}
+
+export function isPathInsideDir(
+  candidatePath: string,
+  rootDir: string,
+  isWindows?: boolean,
+): boolean {
+  const cleanCand = normalizeWindowsVerbatimPath(candidatePath.trim());
+  const cleanRoot = normalizeWindowsVerbatimPath(rootDir.trim());
+  if (!cleanCand || !cleanRoot) return false;
+  const winMode = isWindows ?? (isWindowsStylePath(cleanCand) || isWindowsStylePath(cleanRoot));
+  const pathMod = winMode ? path.win32 : path.posix;
+  let normCand = pathMod.resolve(cleanCand);
+  let normRoot = pathMod.resolve(cleanRoot);
+  if (winMode) {
+    normCand = normCand.toLowerCase();
+    normRoot = normRoot.toLowerCase();
+  }
+  const rel = pathMod.relative(normRoot, normCand);
+  return rel !== "" && !rel.startsWith("..") && !pathMod.isAbsolute(rel);
 }
 
 function hasServerEntry(dir: string, isFile: (p: string) => boolean): boolean {
   const clean = normalizeWindowsVerbatimPath(dir);
   return isFile(joinForPath(clean, "apps", "server", "dist", "index.js"));
+}
+
+export function findBundledStudioRoot(opts: {
+  resourceDir?: string | null;
+  exePath?: string | null;
+  isFile?: (p: string) => boolean;
+}): string | null {
+  const isFile = opts.isFile ?? isFileDefault;
+
+  if (opts.resourceDir) {
+    const cleanRes = normalizeWindowsVerbatimPath(opts.resourceDir);
+    for (const candidate of [
+      joinForPath(cleanRes, "server-runtime"),
+      joinForPath(cleanRes, "resources", "server-runtime"),
+    ]) {
+      if (hasServerEntry(candidate, isFile)) {
+        return candidate;
+      }
+    }
+  }
+
+  if (opts.exePath) {
+    const cleanExe = normalizeWindowsVerbatimPath(opts.exePath);
+    const exeParent = dirnameForPath(cleanExe);
+    const contentsDir = dirnameForPath(exeParent);
+    const macBundled = joinForPath(contentsDir, "Resources", "server-runtime");
+    if (hasServerEntry(macBundled, isFile)) {
+      return macBundled;
+    }
+    const winResourcesBundled = joinForPath(exeParent, "resources", "server-runtime");
+    if (hasServerEntry(winResourcesBundled, isFile)) {
+      return winResourcesBundled;
+    }
+    const siblingBundled = joinForPath(exeParent, "server-runtime");
+    if (hasServerEntry(siblingBundled, isFile)) {
+      return siblingBundled;
+    }
+  }
+
+  return null;
 }
 
 export function resolveStudioRootWith(opts: {
@@ -799,9 +881,48 @@ export function resolveStudioRootWith(opts: {
   exePath?: string | null;
   resourceDir?: string | null;
   legacyRoot?: string | null;
+  isPackaged?: boolean;
+  allowEnvOverride?: boolean;
   isFile?: (p: string) => boolean;
 }): ResolvedServerRoot | null {
   const isFile = opts.isFile ?? isFileDefault;
+  const bundledRoot = findBundledStudioRoot({
+    resourceDir: opts.resourceDir,
+    exePath: opts.exePath,
+    isFile,
+  });
+  const effectivePackaged = opts.isPackaged ?? bundledRoot !== null;
+
+  if (effectivePackaged) {
+    if (bundledRoot) {
+      return { root: bundledRoot, source: "bundled" };
+    }
+    if (opts.allowEnvOverride === true) {
+      const explicit = opts.explicitEnv?.trim();
+      if (explicit) {
+        const cleanExplicit = normalizeWindowsVerbatimPath(explicit);
+        if (hasServerEntry(cleanExplicit, isFile)) {
+          return { root: cleanExplicit, source: "env" };
+        }
+      }
+    }
+    if (opts.exePath) {
+      const cleanExe = normalizeWindowsVerbatimPath(opts.exePath);
+      const exeParent = dirnameForPath(cleanExe);
+      for (const ancestor of collectAncestors(exeParent, 9)) {
+        if (hasServerEntry(ancestor, isFile)) {
+          return { root: ancestor, source: "exe_ancestor" };
+        }
+      }
+    }
+    if (opts.allowEnvOverride === true && opts.legacyRoot) {
+      const cleanLegacy = normalizeWindowsVerbatimPath(opts.legacyRoot);
+      if (hasServerEntry(cleanLegacy, isFile)) {
+        return { root: cleanLegacy, source: "legacy" };
+      }
+    }
+    return null;
+  }
 
   const explicit = opts.explicitEnv?.trim();
   if (explicit) {
@@ -820,34 +941,13 @@ export function resolveStudioRootWith(opts: {
     }
   }
 
-  if (opts.resourceDir) {
-    const cleanRes = normalizeWindowsVerbatimPath(opts.resourceDir);
-    for (const candidate of [
-      path.join(cleanRes, "server-runtime"),
-      path.join(cleanRes, "resources", "server-runtime"),
-    ]) {
-      if (hasServerEntry(candidate, isFile)) {
-        return { root: candidate, source: "bundled" };
-      }
-    }
+  if (bundledRoot) {
+    return { root: bundledRoot, source: "bundled" };
   }
 
   if (opts.exePath) {
     const cleanExe = normalizeWindowsVerbatimPath(opts.exePath);
     const exeParent = dirnameForPath(cleanExe);
-    const contentsDir = dirnameForPath(exeParent);
-    const macBundled = joinForPath(contentsDir, "Resources", "server-runtime");
-    if (hasServerEntry(macBundled, isFile)) {
-      return { root: macBundled, source: "bundled" };
-    }
-    const winResourcesBundled = joinForPath(exeParent, "resources", "server-runtime");
-    if (hasServerEntry(winResourcesBundled, isFile)) {
-      return { root: winResourcesBundled, source: "bundled" };
-    }
-    const siblingBundled = joinForPath(exeParent, "server-runtime");
-    if (hasServerEntry(siblingBundled, isFile)) {
-      return { root: siblingBundled, source: "bundled" };
-    }
     for (const ancestor of collectAncestors(exeParent, 9)) {
       if (hasServerEntry(ancestor, isFile)) {
         return { root: ancestor, source: "exe_ancestor" };
@@ -869,17 +969,58 @@ export function resolveStudioRoot(opts: {
   resourceDir?: string | null;
   cwd?: string | null;
   exePath?: string | null;
+  isPackaged?: boolean;
+  allowEnvOverride?: boolean;
   env?: NodeJS.ProcessEnv;
 } = {}): ResolvedServerRoot | null {
   const env = opts.env ?? process.env;
-  const disableLegacy = env.GAMESTUDIO_DISABLE_LEGACY_ROOT === "1";
+  const disableLegacy = getEnvCaseInsensitive(env, "GAMESTUDIO_DISABLE_LEGACY_ROOT") === "1";
+  const allowEnvOverride =
+    opts.allowEnvOverride ??
+    getEnvCaseInsensitive(env, "GAMESTUDIO_ALLOW_ENV_SERVER") === "1";
   return resolveStudioRootWith({
-    explicitEnv: env.GAMESTUDIO_ROOT ?? null,
+    explicitEnv: getEnvCaseInsensitive(env, "GAMESTUDIO_ROOT") ?? null,
     cwd: opts.cwd ?? process.cwd(),
     exePath: opts.exePath ?? process.execPath,
     resourceDir: opts.resourceDir ?? null,
     legacyRoot: disableLegacy ? null : LEGACY_LOCAL_STUDIO_ROOT,
+    isPackaged: opts.isPackaged,
+    allowEnvOverride,
   });
+}
+
+export function detectIgnoredPackagedEnvOverrides(opts: {
+  env: NodeJS.ProcessEnv;
+  resolvedRoot: ResolvedServerRoot | null;
+  isPackaged?: boolean;
+  isWindows?: boolean;
+}): IgnoredEnvOverridesInfo {
+  const active = opts.isPackaged === true || opts.resolvedRoot?.source === "bundled";
+  if (!active) {
+    return { ignoredRootEnv: false, ignoredNodeBinEnv: false, warnings: [] };
+  }
+  const rawRoot = getEnvCaseInsensitive(opts.env, "GAMESTUDIO_ROOT")?.trim() ?? "";
+  const rawNode = getEnvCaseInsensitive(opts.env, "GAMESTUDIO_NODE_BIN")?.trim() ?? "";
+  const ignoredRootEnv = Boolean(rawRoot) && opts.resolvedRoot?.source !== "env";
+  const nodeInsideBundled =
+    Boolean(opts.resolvedRoot) &&
+    isPathInsideDir(rawNode, opts.resolvedRoot!.root, opts.isWindows);
+  const ignoredNodeBinEnv = Boolean(rawNode) && !nodeInsideBundled;
+  const warnings: string[] = [];
+  if (ignoredRootEnv && ignoredNodeBinEnv) {
+    warnings.push(
+      "ignored GAMESTUDIO_ROOT and GAMESTUDIO_NODE_BIN env overrides in packaged mode (using bundled server-runtime)",
+    );
+  } else if (ignoredRootEnv) {
+    warnings.push(
+      "ignored GAMESTUDIO_ROOT env override in packaged mode (using bundled server-runtime)",
+    );
+  } else if (ignoredNodeBinEnv) {
+    warnings.push(
+      "ignored GAMESTUDIO_NODE_BIN env override outside bundled runtime in packaged mode",
+    );
+  }
+  return { ignoredRootEnv, ignoredNodeBinEnv, warnings };
 }
 
 export function prepareServerLaunchPaths(opts: {
@@ -976,20 +1117,28 @@ export function resolveWebDistDir(opts: {
   studioRoot?: string | null;
   appDir?: string | null;
   exePath?: string | null;
+  isPackaged?: boolean;
   isFile?: (p: string) => boolean;
 }): string | null {
   const isFile = opts.isFile ?? isFileDefault;
   const candidates: string[] = [];
-  if (opts.explicitEnv?.trim()) candidates.push(opts.explicitEnv.trim());
+  const bundledCandidates: string[] = [];
   if (opts.resourceDir) {
     const cleanRes = normalizeWindowsVerbatimPath(opts.resourceDir);
-    candidates.push(path.join(cleanRes, "web-dist"));
-    candidates.push(path.join(cleanRes, "server-runtime", "apps", "web", "dist"));
+    bundledCandidates.push(joinForPath(cleanRes, "web-dist"));
+    bundledCandidates.push(joinForPath(cleanRes, "server-runtime", "apps", "web", "dist"));
   }
   if (opts.exePath) {
     const exeParent = dirnameForPath(normalizeWindowsVerbatimPath(opts.exePath));
-    candidates.push(joinForPath(exeParent, "resources", "web-dist"));
-    candidates.push(joinForPath(exeParent, "resources", "server-runtime", "apps", "web", "dist"));
+    bundledCandidates.push(joinForPath(exeParent, "resources", "web-dist"));
+    bundledCandidates.push(joinForPath(exeParent, "resources", "server-runtime", "apps", "web", "dist"));
+  }
+  if (opts.isPackaged === true) {
+    candidates.push(...bundledCandidates);
+    if (opts.explicitEnv?.trim()) candidates.push(opts.explicitEnv.trim());
+  } else {
+    if (opts.explicitEnv?.trim()) candidates.push(opts.explicitEnv.trim());
+    candidates.push(...bundledCandidates);
   }
   if (opts.studioRoot) {
     candidates.push(joinForPath(normalizeWindowsVerbatimPath(opts.studioRoot), "apps", "web", "dist"));

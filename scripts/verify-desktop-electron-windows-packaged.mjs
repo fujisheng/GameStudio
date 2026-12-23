@@ -1262,6 +1262,7 @@ async function main() {
       "utf8",
     );
 
+    const legacyRoot = path.join(workDir, "legacy-gamestudio-0412", "server-runtime");
     const appC1 = spawnTrackedExe(
       exePath,
       [`--remote-debugging-port=${cdpPortC1}`],
@@ -1270,13 +1271,15 @@ async function main() {
         STUDIO_DATA_DIR: dataDirC1,
         GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDirC1,
         GAMESTUDIO_PORT: String(portC1),
+        GAMESTUDIO_ROOT: legacyRoot,
+        GAMESTUDIO_NODE_BIN: legacyNode,
         STUDIO_ADMIN_PASSWORD: adminPassword,
         STUDIO_DISCOVERY_ENABLED: "false",
         GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
         GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
         GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
       },
-      workDir,
+      legacyRoot,
     );
     lastElectronHandle = appC1;
     if (appC1.proc.pid) trackedPids.add(appC1.proc.pid);
@@ -1320,6 +1323,24 @@ async function main() {
     ) {
       throw new Error(`Phase C1 diagnostics failed after upgrade: ${JSON.stringify(diagC1)}`);
     }
+    const installDirLower = installDir.toLowerCase();
+    if (
+      diagC1?.resolvedStudioSource !== "bundled" ||
+      !String(diagC1?.resolvedStudioRoot || "").toLowerCase().startsWith(installDirLower) ||
+      !String(diagC1?.nodeBin || "").toLowerCase().startsWith(installDirLower) ||
+      !Array.isArray(diagC1?.envOverrideWarnings) ||
+      diagC1.envOverrideWarnings.length === 0
+    ) {
+      throw new Error(
+        `Phase C1 bundled runtime precedence check failed: ${JSON.stringify({
+          installDir,
+          resolvedStudioSource: diagC1?.resolvedStudioSource,
+          resolvedStudioRoot: diagC1?.resolvedStudioRoot,
+          nodeBin: diagC1?.nodeBin,
+          envOverrideWarnings: diagC1?.envOverrideWarnings,
+        })}`,
+      );
+    }
 
     let loginStateC1 = null;
     const loginDeadlineC1 = Date.now() + 20_000;
@@ -1329,14 +1350,24 @@ async function main() {
           hasPassword: Boolean(document.querySelector('#login-password')),
           hasSubmit: Boolean(document.querySelector('form button[type="submit"]')),
           hasServerErrBox: Boolean(document.querySelector('[data-testid="desktop-local-server-error"]')),
+          hasStopStaleBtn: Boolean(document.querySelector('[data-testid="desktop-stop-stale-server-retry"]')),
         })`)
         .catch(() => null);
-      if (loginStateC1?.hasPassword && loginStateC1?.hasSubmit && !loginStateC1?.hasServerErrBox) {
+      if (
+        loginStateC1?.hasPassword &&
+        loginStateC1?.hasSubmit &&
+        !loginStateC1?.hasServerErrBox &&
+        !loginStateC1?.hasStopStaleBtn
+      ) {
         break;
       }
       await sleep(200);
     }
-    if (!loginStateC1?.hasPassword || loginStateC1?.hasServerErrBox) {
+    if (
+      !loginStateC1?.hasPassword ||
+      loginStateC1?.hasServerErrBox ||
+      loginStateC1?.hasStopStaleBtn
+    ) {
       throw new Error(
         `Phase C1 LoginView unexpectedly failed or showed error: ${JSON.stringify(loginStateC1)}`,
       );

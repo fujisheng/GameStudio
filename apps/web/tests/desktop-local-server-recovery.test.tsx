@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, User } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import {
+  formatDesktopDiagnosticsReport,
   isLocalLoopbackServerUrl,
   setAppSessionToken,
   setServerBaseUrl,
@@ -1229,6 +1230,8 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
       await screen.findByText("检测到旧版服务端，正在自动停止并切换至新版服务..."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("desktop-stop-stale-server-retry")).not.toBeInTheDocument();
+    expect(screen.queryByText(/结束旧服务并重试/)).not.toBeInTheDocument();
 
     act(() => {
       resolveEnsure({
@@ -1251,6 +1254,54 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
       expect(screen.getByLabelText("登录口令")).toBeInTheDocument();
       expect(screen.queryByTestId("desktop-local-server-status")).not.toBeInTheDocument();
       expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("desktop-stop-stale-server-retry")).not.toBeInTheDocument();
+      expect(screen.queryByText(/结束旧服务并重试/)).not.toBeInTheDocument();
     });
+  });
+
+  it("formatDesktopDiagnosticsReport prints StudioRoot source=bundled and EnvWarnings when present", () => {
+    const report = formatDesktopDiagnosticsReport({
+      appVersion: "0.6.4",
+      platform: "win32",
+      arch: "x64",
+      electronVersion: "45.8.2",
+      chromeVersion: "156.0.0.0",
+      nodeVersion: "22.24.0",
+      isPackaged: true,
+      execPath: "C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\GameStudio.exe",
+      resourceDir: "C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\resources",
+      resolvedStudioRoot: "C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime",
+      resolvedStudioSource: "bundled",
+      nodeBin: "C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\bin\\node.exe",
+      envOverrideWarnings: [
+        "ignored GAMESTUDIO_ROOT and GAMESTUDIO_NODE_BIN env overrides in packaged mode (using bundled server-runtime)",
+      ],
+      webDistDir: "C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\resources\\web-dist",
+      dataDir: "C:\\Users\\jishengfu\\.gamestudio",
+      serverUrl: "http://127.0.0.1:3900",
+      activePort: 3900,
+      managedServer: true,
+      localServerRunning: true,
+      canLaunchLocalServer: true,
+      serverSource: "bundled",
+      spawnMode: "win32_native_create_no_window",
+      nativeSpawnerAvailable: true,
+      nativeSpawnerError: null,
+      proxyForLocalServer: "DIRECT",
+      probe: {
+        probe: "healthy",
+        serverVersion: "0.6.4",
+        serverPid: 1234,
+        corsAllowsElectron: true,
+        error: null,
+      },
+      lastServerError: null,
+      serverLogPath: "C:\\Users\\jishengfu\\.gamestudio\\server-daemon.log",
+      launchLogPath: "C:\\Users\\jishengfu\\.gamestudio\\desktop-launch.log",
+      launchLogTail: "",
+      serverLogTail: "",
+    });
+    expect(report).toContain("StudioRoot: C:\\Users\\jishengfu\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime (source=bundled)");
+    expect(report).toContain("EnvWarnings: ignored GAMESTUDIO_ROOT and GAMESTUDIO_NODE_BIN env overrides in packaged mode (using bundled server-runtime)");
   });
 });

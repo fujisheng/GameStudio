@@ -126,6 +126,7 @@ export interface DesktopDiagnosticsInfo {
   resolvedStudioRoot: string | null;
   resolvedStudioSource: string | null;
   nodeBin: string | null;
+  envOverrideWarnings?: string[];
   webDistDir: string | null;
   dataDir: string;
   serverUrl: string;

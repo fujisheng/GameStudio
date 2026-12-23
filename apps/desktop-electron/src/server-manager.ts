@@ -14,9 +14,11 @@ import {
   compareSemverTuples,
   daemonLogPath,
   desktopLaunchLogPath,
+  detectIgnoredPackagedEnvOverrides,
   findNodeBinaryForRoot,
   getEnvCaseInsensitive,
   isInstallDirWritable,
+  isPathInsideDir,
   mergeEnvCaseInsensitive,
   normalizeWindowsVerbatimPath,
   parseIso8601UtcMs,
@@ -110,6 +112,7 @@ export function resolveLocalServerSpawnOptions(opts: {
   port: number;
   isWindows?: boolean;
   tmpDir?: string | null;
+  stripBundledEnvOverrides?: boolean;
 }): LocalServerSpawnOptions {
   const isWindows = opts.isWindows ?? process.platform === "win32";
   const enrichedPath = buildEnrichedPathWith({
@@ -128,6 +131,12 @@ export function resolveLocalServerSpawnOptions(opts: {
     PATH: enrichedPath,
     ELECTRON_RUN_AS_NODE: undefined,
     NODE_OPTIONS: undefined,
+    ...(opts.stripBundledEnvOverrides
+      ? {
+          GAMESTUDIO_ROOT: undefined,
+          GAMESTUDIO_NODE_BIN: undefined,
+        }
+      : {}),
   };
   if (fs.existsSync(path.join(opts.launch.webDist, "index.html"))) {
     overrides.STUDIO_WEB_DIST_DIR = opts.launch.webDist;
@@ -1138,6 +1147,7 @@ export interface ServerManagerOptions {
   env?: NodeJS.ProcessEnv;
   execPath?: string;
   cwd?: string;
+  isPackaged?: boolean;
   startupTimeoutMs?: number;
   probeFn?: (port: number) => Promise<LocalServerProbeInfo>;
   nativeProcessSpawner?: WindowsHiddenProcessSpawner | null;
@@ -1153,6 +1163,7 @@ export class ServerManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly execPath: string;
   private readonly cwd: string;
+  private readonly isPackaged: boolean | undefined;
   private readonly startupTimeoutMs: number;
   private readonly probeFn: (port: number) => Promise<LocalServerProbeInfo>;
   private readonly nativeProcessSpawner: WindowsHiddenProcessSpawner | null | undefined;
@@ -1186,6 +1197,7 @@ export class ServerManager {
     this.env = opts.env ?? process.env;
     this.execPath = opts.execPath ?? process.execPath;
     this.cwd = opts.cwd ?? process.cwd();
+    this.isPackaged = opts.isPackaged;
     this.startupTimeoutMs =
       opts.startupTimeoutMs ?? (process.platform === "win32" ? 30_000 : 15_000);
     this.probeFn = opts.probeFn ?? probeLocalServerInfo;
@@ -1457,12 +1469,35 @@ export class ServerManager {
     return this.daemonPid;
   }
 
-  private resolveRoot(): ResolvedServerRoot | null {
+  private resolveRoot(isPackagedOverride?: boolean): ResolvedServerRoot | null {
     return resolveStudioRoot({
       resourceDir: this.resourceDir,
       cwd: this.cwd,
       exePath: this.execPath,
+      isPackaged: isPackagedOverride ?? this.isPackaged,
       env: this.env,
+    });
+  }
+
+  private resolveNodeBin(
+    resolved: ResolvedServerRoot,
+    isPackagedOverride?: boolean,
+  ): string | null {
+    return findNodeBinaryForRoot(resolved.root, this.env, {
+      rootSource: resolved.source,
+      isPackaged: isPackagedOverride ?? this.isPackaged,
+    });
+  }
+
+  private getIgnoredEnvOverrides(
+    resolved: ResolvedServerRoot | null,
+    isPackagedOverride?: boolean,
+  ) {
+    return detectIgnoredPackagedEnvOverrides({
+      env: this.env,
+      resolvedRoot: resolved,
+      isPackaged: isPackagedOverride ?? this.isPackaged,
+      isWindows: process.platform === "win32",
     });
   }
 
@@ -1840,7 +1875,7 @@ export class ServerManager {
       );
     }
     const dataDirRaw = this.getDataDir();
-    const nodeBinRaw = findNodeBinaryForRoot(resolved.root, this.env);
+    const nodeBinRaw = this.resolveNodeBin(resolved);
     if (!nodeBinRaw) {
       throw new Error("未找到本机或内置 Node.js 运行环境");
     }
@@ -1855,6 +1890,19 @@ export class ServerManager {
     }
 
     fs.mkdirSync(launch.dataDir, { recursive: true });
+    const ignoredEnv = this.getIgnoredEnvOverrides(resolved);
+    for (const warning of ignoredEnv.warnings) {
+      appendDesktopLaunchLog(launch.dataDir, `startup warning: ${warning}`);
+    }
+    if (
+      resolved.source === "bundled" &&
+      !isPathInsideDir(nodeBinRaw, resolved.root, process.platform === "win32")
+    ) {
+      appendDesktopLaunchLog(
+        launch.dataDir,
+        `startup warning: bundled bin/node missing inside ${resolved.root}; falling back to system node ${nodeBinRaw}`,
+      );
+    }
     const logPath = daemonLogPath(launch.dataDir);
     const launchLog = desktopLaunchLogPath(launch.dataDir);
     let logStartOffset = 0;
@@ -1869,6 +1917,7 @@ export class ServerManager {
       launch,
       port,
       isWindows: process.platform === "win32",
+      stripBundledEnvOverrides: resolved.source === "bundled" || this.isPackaged === true,
     });
 
     let nativeSpawner: WindowsHiddenProcessSpawner | null = null;
@@ -2172,6 +2221,7 @@ export class ServerManager {
           this.serverSource = "already_running";
         }
         this.lastServerError = null;
+        this.lastStaleServer = null;
         this.consecutiveReviveFailures = 0;
         return { started: false, runtimeInfo: await this.buildRuntimeInfo() };
       }
@@ -2288,6 +2338,7 @@ export class ServerManager {
             this.managedServer = false;
             this.serverSource = "already_running";
             this.lastServerError = null;
+            this.lastStaleServer = null;
             this.consecutiveReviveFailures = 0;
             appendDesktopLaunchLog(
               dataDir,
@@ -2305,6 +2356,7 @@ export class ServerManager {
             this.activePort = candidate;
             clearPendingServerUpgradeMarker(dataDir);
             this.lastServerError = null;
+            this.lastStaleServer = null;
             this.consecutiveReviveFailures = 0;
             appendDesktopLaunchLog(
               dataDir,
@@ -2394,6 +2446,7 @@ export class ServerManager {
             this.managedServer = false;
             this.serverSource = "launch_agent";
             this.lastServerError = null;
+            this.lastStaleServer = null;
             this.consecutiveReviveFailures = 0;
             return await this.buildRuntimeInfo();
           }
@@ -2485,8 +2538,9 @@ export class ServerManager {
     proxyForLocalServer?: string | null;
   }): void {
     const dataDir = this.getDataDir();
-    const resolved = this.resolveRoot();
-    const nodeBin = resolved ? findNodeBinaryForRoot(resolved.root, this.env) : null;
+    const resolved = this.resolveRoot(extra.isPackaged);
+    const nodeBin = resolved ? this.resolveNodeBin(resolved, extra.isPackaged) : null;
+    const ignoredEnv = this.getIgnoredEnvOverrides(resolved, extra.isPackaged);
     let nativeStatus = "not_applicable";
     if (typeof this.nativeProcessSpawner === "function") {
       nativeStatus = "injected";
@@ -2507,6 +2561,9 @@ export class ServerManager {
       dataDir,
       `startup env: version=${this.appVersion}, platform=${process.platform}/${process.arch}, packaged=${extra.isPackaged}, port=${this.getPort()}, exe=${this.execPath}, resourceDir=${this.resourceDir ?? "null"}, resolvedRoot=${resolved?.root ?? "null"} (${resolved?.source ?? "none"}), nodeBin=${nodeBin ?? "null"}, webDistDir=${this.webDistDir ?? "null"}, dataDir=${dataDir}, nativeSpawner=${nativeStatus}, proxy=${extra.proxyForLocalServer ?? "unknown"}`,
     );
+    for (const warning of ignoredEnv.warnings) {
+      appendDesktopLaunchLog(dataDir, `startup warning: ${warning}`);
+    }
   }
 
   async collectDiagnostics(extra: {
@@ -2517,8 +2574,9 @@ export class ServerManager {
   }): Promise<DesktopDiagnosticsInfo> {
     const port = this.getPort();
     const dataDir = this.getDataDir();
-    const resolved = this.resolveRoot();
-    const nodeBin = resolved ? findNodeBinaryForRoot(resolved.root, this.env) : null;
+    const resolved = this.resolveRoot(extra.isPackaged);
+    const nodeBin = resolved ? this.resolveNodeBin(resolved, extra.isPackaged) : null;
+    const ignoredEnv = this.getIgnoredEnvOverrides(resolved, extra.isPackaged);
     const probe = await this.probeFn(port);
     if (this.lastNativeSpawnerAvailable === null && process.platform === "win32" && this.nativeProcessSpawner !== null) {
       const loaded = tryLoadWindowsProcessSpawner({
@@ -2573,6 +2631,7 @@ export class ServerManager {
       resolvedStudioRoot: resolved?.root ?? null,
       resolvedStudioSource: resolved?.source ?? null,
       nodeBin,
+      ...(ignoredEnv.warnings.length > 0 ? { envOverrideWarnings: ignoredEnv.warnings } : {}),
       webDistDir: this.webDistDir,
       dataDir,
       serverUrl: `http://127.0.0.1:${port}`,
