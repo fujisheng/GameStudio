@@ -792,6 +792,39 @@ describe("Phase 3: Cross-project members, automations (24h sim), external channe
     });
     expect(denyScope.statusCode).toBe(403);
 
+    // Token with org:read + org:items can list/create work items on scoped project, denied on org:templates
+    const itemsTokRes = await server.app.inject({
+      method: "POST",
+      url: "/api/org/bridge/tokens",
+      headers: { cookie: adminCookie },
+      payload: {
+        name: "CLI Items Token",
+        projectId: projectA.id,
+        scopes: ["org:read", "org:items"],
+      },
+    });
+    expect(itemsTokRes.statusCode).toBe(201);
+    const itemsToken = itemsTokRes.json().token as string;
+    const listItemsViaBridge = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${projectA.id}/work-items`,
+      headers: { authorization: `Bearer ${itemsToken}` },
+    });
+    expect(listItemsViaBridge.statusCode).toBe(200);
+    const createItemViaBridge = await server.app.inject({
+      method: "POST",
+      url: `/api/projects/${projectA.id}/work-items`,
+      headers: { authorization: `Bearer ${itemsToken}` },
+      payload: { title: "Bridge Item", doneMeans: "done" },
+    });
+    expect(createItemViaBridge.statusCode).toBe(201);
+    const denyTemplatesViaBridge = await server.app.inject({
+      method: "GET",
+      url: "/api/member-templates",
+      headers: { authorization: `Bearer ${itemsToken}` },
+    });
+    expect(denyTemplatesViaBridge.statusCode).toBe(403);
+
     // Valid send -> poll -> ack roundtrip (from admin/bridge peer to director, and reply back to admin)
     const adminMember = server.ctx.memberIdentityService.getMemberByUserId(who.json().user.id)!;
     const director = server.ctx.memberTemplateService

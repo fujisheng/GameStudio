@@ -85,6 +85,13 @@ function makeOrgOrBridgeGuard(ctx: AppContext, requiredScope?: OrgBridgeScope) {
 
 export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const userGuard = requireUserSession(ctx);
+  const bridgeReadGuard = makeOrgOrBridgeGuard(ctx, "org:read");
+  const bridgeItemsGuard = makeOrgOrBridgeGuard(ctx, "org:items");
+  const bridgePersonaGuard = makeOrgOrBridgeGuard(ctx, "org:persona");
+  const bridgeTemplatesGuard = makeOrgOrBridgeGuard(ctx, "org:templates");
+  const bridgeSendGuard = makeOrgOrBridgeGuard(ctx, "org:bridge");
+  const bridgeAutoGuard = makeOrgOrBridgeGuard(ctx, "org:automations");
+  const bridgeChanGuard = makeOrgOrBridgeGuard(ctx, "org:channels");
 
   // ==================== Feature Flags & Personal Inbox ====================
 
@@ -105,7 +112,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     };
   });
 
-  app.get("/api/org/inbox", { preHandler: userGuard }, async (req) => {
+  app.get("/api/org/inbox", { preHandler: bridgeReadGuard }, async (req) => {
     const user = req.authUser!;
     const q = (req.query ?? {}) as { includeRead?: string };
     const memberId = ctx.memberIdentityService.resolveMemberIdForUser(user, ctx.producerMemberId);
@@ -154,7 +161,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ==================== Member Templates ====================
 
-  app.get("/api/member-templates", { preHandler: userGuard }, async (req) => {
+  app.get("/api/member-templates", { preHandler: bridgeTemplatesGuard }, async (req) => {
     const q = (req.query ?? {}) as {
       scope?: string;
       projectId?: string;
@@ -173,7 +180,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     };
   });
 
-  app.get("/api/member-templates/:id", { preHandler: userGuard }, async (req, reply) => {
+  app.get("/api/member-templates/:id", { preHandler: bridgeTemplatesGuard }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const template = ctx.memberTemplateService.getTemplate(id);
     if (!template) {
@@ -248,7 +255,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     return { versions: ctx.memberTemplateService.listTemplateVersions(id) };
   });
 
-  app.get("/api/member-templates/:id/export", { preHandler: userGuard }, async (req) => {
+  app.get("/api/member-templates/:id/export", { preHandler: bridgeTemplatesGuard }, async (req) => {
     const { id } = req.params as { id: string };
     return ctx.memberTemplateService.exportTemplate(id);
   });
@@ -401,7 +408,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     return { orgSettings: ctx.orgSettingsService.updateProjectOrgConfig(projectId, body) };
   });
 
-  app.get("/api/projects/:projectId/org/members", { preHandler: userGuard }, async (req) => {
+  app.get("/api/projects/:projectId/org/members", { preHandler: bridgeReadGuard }, async (req) => {
     const { projectId } = req.params as { projectId: string };
     assertProjectVisible(ctx, req.authUser!, projectId);
     assertUserPermission(ctx, req.authUser!, "view", projectId);
@@ -600,7 +607,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   // ==================== Work Items ====================
 
-  app.get("/api/projects/:projectId/work-items", { preHandler: userGuard }, async (req) => {
+  app.get("/api/projects/:projectId/work-items", { preHandler: bridgeReadGuard }, async (req) => {
     const { projectId } = req.params as { projectId: string };
     assertProjectVisible(ctx, req.authUser!, projectId);
     assertUserPermission(ctx, req.authUser!, "view", projectId);
@@ -631,7 +638,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     };
   });
 
-  app.post("/api/projects/:projectId/work-items", { preHandler: userGuard }, async (req, reply) => {
+  app.post("/api/projects/:projectId/work-items", { preHandler: bridgeItemsGuard }, async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
     assertProjectVisible(ctx, req.authUser!, projectId);
     ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
@@ -642,7 +649,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.get(
     "/api/projects/:projectId/work-items/:itemId",
-    { preHandler: userGuard },
+    { preHandler: bridgeReadGuard },
     async (req) => {
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -653,7 +660,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.patch(
     "/api/projects/:projectId/work-items/:itemId",
-    { preHandler: userGuard },
+    { preHandler: bridgeItemsGuard },
     async (req) => {
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -667,7 +674,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.post(
     "/api/projects/:projectId/work-items/:itemId/claim",
-    { preHandler: userGuard },
+    { preHandler: bridgeItemsGuard },
     async (req) => {
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -723,7 +730,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.post(
     "/api/projects/:projectId/work-items/:itemId/transition",
-    { preHandler: userGuard },
+    { preHandler: bridgeItemsGuard },
     async (req) => {
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -964,7 +971,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.post(
     "/api/projects/:projectId/work-items/:itemId/events",
-    { preHandler: userGuard },
+    { preHandler: bridgeItemsGuard },
     async (req, reply) => {
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -1141,7 +1148,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.get(
     "/api/projects/:projectId/members/:memberId/profile",
-    { preHandler: userGuard },
+    { preHandler: bridgePersonaGuard },
     async (req) => {
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -1152,7 +1159,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.patch(
     "/api/projects/:projectId/members/:memberId/profile",
-    { preHandler: userGuard },
+    { preHandler: bridgePersonaGuard },
     async (req) => {
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -1204,7 +1211,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.get(
     "/api/projects/:projectId/members/:memberId/memory/facts",
-    { preHandler: userGuard },
+    { preHandler: bridgePersonaGuard },
     async (req) => {
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
@@ -1885,11 +1892,6 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   // ==================== Phase 3: Cross-Project Studio Members ====================
-
-  const bridgeReadGuard = makeOrgOrBridgeGuard(ctx, "org:read");
-  const bridgeSendGuard = makeOrgOrBridgeGuard(ctx, "org:bridge");
-  const bridgeAutoGuard = makeOrgOrBridgeGuard(ctx, "org:automations");
-  const bridgeChanGuard = makeOrgOrBridgeGuard(ctx, "org:channels");
 
   app.get("/api/org/studio-members", { preHandler: bridgeReadGuard }, async (req) => {
     const user = req.authUser!;

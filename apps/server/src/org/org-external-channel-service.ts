@@ -282,6 +282,17 @@ function createStandardAdapter(kind: ExternalChannelKind): ExternalChannelAdapte
       return { url: binding.endpoint_url, headers, body };
     },
     verifyInboundSignature(rawBody, headers, secret, nowMs) {
+      if (kind === "telegram") {
+        const tgSecret = getHeader(headers, "x-telegram-bot-api-secret-token");
+        if (tgSecret && secret) {
+          const expectedBuf = Buffer.from(secret, "utf8");
+          const actualBuf = Buffer.from(tgSecret.trim(), "utf8");
+          return expectedBuf.length === actualBuf.length &&
+            crypto.timingSafeEqual(expectedBuf, actualBuf)
+            ? { ok: true }
+            : { ok: false, reason: "SIGNATURE_MISMATCH" };
+        }
+      }
       if (kind === "slack") {
         const slackTs = getHeader(headers, "x-slack-request-timestamp");
         const slackSig = getHeader(headers, "x-slack-signature");
