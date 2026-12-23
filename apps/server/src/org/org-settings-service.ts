@@ -33,6 +33,11 @@ export class OrgSettingsService {
       autoCreateItemForL1Tickets: boolean;
       maxOrgDepth: number;
       maxBots: number;
+      directorDailyDigestEnabled: boolean;
+      directorDailyDigestHour: number;
+      memorySweepIntervalHours: number;
+      memoryCompactionIntervalDays: number;
+      exportMemoryMirrorToWorkspace: boolean;
     }>,
   ): OrgSettings {
     const current = this.getOrgSettings();

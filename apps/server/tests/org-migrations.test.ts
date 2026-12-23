@@ -90,6 +90,17 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
       "work_item_watchers",
       "work_item_events",
       "work_item_links",
+      "bot_profiles",
+      "bot_profile_revisions",
+      "member_memory_facts",
+      "member_memory_topics",
+      "member_memory_journal",
+      "member_memory_audit",
+      "memory_compaction_proposals",
+      "org_threads",
+      "org_messages",
+      "org_deliveries",
+      "org_mentions",
     ]) {
       expect(tables).toContain(name);
     }
@@ -202,5 +213,59 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
       .prepare("SELECT member_id FROM project_members WHERE id = 'pm-1'")
       .get() as { member_id: string };
     expect(pm.member_id).toBe("m-owner");
+
+    // Existing non-blank project p-1 received explicit director bot, bot_profile, revision v1, and home thread
+    const directorPm = db
+      .prepare("SELECT member_id, org_role FROM project_members WHERE project_id = 'p-1' AND org_role = 'director'")
+      .get() as { member_id: string; org_role: string } | undefined;
+    expect(directorPm).toEqual({ member_id: "bot-director-p-1", org_role: "director" });
+
+    const bp = db
+      .prepare("SELECT behavior_profile, profile_version FROM bot_profiles WHERE member_id = 'bot-director-p-1'")
+      .get() as { behavior_profile: string; profile_version: number } | undefined;
+    expect(bp).toEqual({ behavior_profile: "coordinator", profile_version: 1 });
+
+    const homeThread = db
+      .prepare("SELECT kind, owner_member_id FROM org_threads WHERE project_id = 'p-1' AND kind = 'home'")
+      .get() as { kind: string; owner_member_id: string } | undefined;
+    expect(homeThread).toEqual({ kind: "home", owner_member_id: "bot-director-p-1" });
+
+    // Running migrations again stays idempotent
+    runMigrations(db, { migrationDirs: [srcMigDir] });
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("does NOT backfill a director bot onto starter-blank projects during upgrade", () => {
+    const tmp = makeTmp("gs-org-mig-blank-");
+    const srcMigDir = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      "../src/db/migrations",
+    );
+    const preDir = path.join(tmp, "pre041");
+    fs.mkdirSync(preDir, { recursive: true });
+    for (const file of fs.readdirSync(srcMigDir).sort()) {
+      if (!file.endsWith(".sql")) continue;
+      if (Number(file.slice(0, 3)) < 41) {
+        fs.copyFileSync(path.join(srcMigDir, file), path.join(preDir, file));
+      }
+    }
+
+    const db = openDatabase(path.join(tmp, "data"));
+    cleanups.push(() => db.close());
+    runMigrations(db, { migrationDirs: [preDir] });
+
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO projects (id, slug, name, engine_type, settings_json, created_at, updated_at)
+       VALUES ('p-blank', 'proj-blank', '空白项目', 'web', '{"org":{"appliedOrgTemplateSlug":"starter-blank","orgMode":"solo"}}', ?, ?)`,
+    ).run(now, now);
+
+    runMigrations(db, { migrationDirs: [srcMigDir] });
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+
+    const directors = db
+      .prepare("SELECT * FROM project_members WHERE project_id = 'p-blank' AND org_role = 'director'")
+      .all();
+    expect(directors).toHaveLength(0);
   });
 });

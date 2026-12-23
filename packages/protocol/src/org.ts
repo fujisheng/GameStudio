@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { MemberKindSchema, type MemberKind, type UserPermission, type UserRole } from "./enums.js";
 
-/** Multi-member org Phase 1A feature flags (persisted in studio_settings.org_settings_json). */
+/** Multi-member org feature flags (persisted in studio_settings.org_settings_json). */
 export const OrgFeatureFlagsSchema = z.object({
   org_member_templates_v1: z.boolean().default(true),
   org_work_items_board_v1: z.boolean().default(true),
   org_gantt_view_v1: z.boolean().default(true),
+  org_memory_freshness_v1: z.boolean().default(true),
 });
 export type OrgFeatureFlags = z.infer<typeof OrgFeatureFlagsSchema>;
 
@@ -13,15 +14,21 @@ export const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
   org_member_templates_v1: true,
   org_work_items_board_v1: true,
   org_gantt_view_v1: true,
+  org_memory_freshness_v1: true,
 };
 
-/** Studio-wide org configuration & safe defaults (OD-2, OD-10). */
+/** Studio-wide org configuration & safe defaults (OD-2, OD-10, D13). */
 export const OrgSettingsSchema = z.object({
   featureFlags: OrgFeatureFlagsSchema.default(DEFAULT_ORG_FEATURE_FLAGS),
   defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).default("starter-solo"),
   autoCreateItemForL1Tickets: z.boolean().default(false),
   maxOrgDepth: z.number().int().min(1).max(4).default(2),
   maxBots: z.number().int().min(1).max(32).default(6),
+  directorDailyDigestEnabled: z.boolean().default(true),
+  directorDailyDigestHour: z.number().int().min(0).max(23).default(9),
+  memorySweepIntervalHours: z.number().int().min(1).max(168).default(24),
+  memoryCompactionIntervalDays: z.number().int().min(1).max(90).default(14),
+  exportMemoryMirrorToWorkspace: z.boolean().default(false),
 });
 export type OrgSettings = z.infer<typeof OrgSettingsSchema>;
 
@@ -48,7 +55,7 @@ export function normalizeOrgSettings(raw: unknown): OrgSettings {
     : { ...DEFAULT_ORG_SETTINGS, featureFlags: { ...DEFAULT_ORG_FEATURE_FLAGS } };
 }
 
-/** Fine-grained project-level org permissions (14 keys covering templates, claim, schedule & org). */
+/** Fine-grained project-level org permissions (16 keys covering templates, claim, schedule, memory & org). */
 export const OrgProjectPermissionSchema = z.enum([
   "message",
   "edit_items",
@@ -61,6 +68,8 @@ export const OrgProjectPermissionSchema = z.enum([
   "approve_gate",
   "manage_org",
   "edit_charter",
+  "memory_review",
+  "memory_admin",
   "budget",
   "template_manage",
   "template_use",
@@ -82,6 +91,8 @@ export const OrgProjectPermissionsMapSchema = z.object({
   approve_gate: z.boolean().default(false),
   manage_org: z.boolean().default(false),
   edit_charter: z.boolean().default(false),
+  memory_review: z.boolean().default(false),
+  memory_admin: z.boolean().default(false),
   budget: z.boolean().default(false),
   template_manage: z.boolean().default(false),
   template_use: z.boolean().default(false),
@@ -103,6 +114,8 @@ export function makeOrgPermissionsMap(
     approve_gate: false,
     manage_org: false,
     edit_charter: false,
+    memory_review: false,
+    memory_admin: false,
     budget: false,
     template_manage: false,
     template_use: false,
@@ -122,6 +135,8 @@ export const ALL_TRUE_ORG_PERMISSIONS: OrgProjectPermissionsMap = makeOrgPermiss
   approve_gate: true,
   manage_org: true,
   edit_charter: true,
+  memory_review: true,
+  memory_admin: true,
   budget: true,
   template_manage: true,
   template_use: true,
@@ -216,6 +231,8 @@ export function mapUserPermissionsToOrgPermissions(
     approve_gate: canReview,
     manage_org: canProject || canGov,
     edit_charter: canProject || canGov,
+    memory_review: canProject || canGov || canReview,
+    memory_admin: canGov,
     budget: canGov,
     template_manage: canGov || canProject,
     template_use: canTask || canProject || canGov,

@@ -13,12 +13,35 @@ describe("org permissions & settings defaults", () => {
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_member_templates_v1).toBe(true);
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_work_items_board_v1).toBe(true);
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_gantt_view_v1).toBe(true);
+    expect(DEFAULT_ORG_SETTINGS.featureFlags.org_memory_freshness_v1).toBe(true);
+    expect(DEFAULT_ORG_SETTINGS.directorDailyDigestEnabled).toBe(true);
+    expect(DEFAULT_ORG_SETTINGS.directorDailyDigestHour).toBe(9);
+    expect(DEFAULT_ORG_SETTINGS.memorySweepIntervalHours).toBe(24);
+    expect(DEFAULT_ORG_SETTINGS.memoryCompactionIntervalDays).toBe(14);
+    expect(DEFAULT_ORG_SETTINGS.exportMemoryMirrorToWorkspace).toBe(false);
 
     const partial = normalizeOrgSettings({
       featureFlags: { org_gantt_view_v1: false },
     });
     expect(partial.featureFlags.org_gantt_view_v1).toBe(false);
     expect(partial.featureFlags.org_work_items_board_v1).toBe(true);
+    expect(partial.featureFlags.org_memory_freshness_v1).toBe(true);
+  });
+
+  it("defaults memory_review and memory_admin properly across roles", () => {
+    expect(DEFAULT_ORG_PERMISSIONS_BY_ROLE.owner.memory_review).toBe(true);
+    expect(DEFAULT_ORG_PERMISSIONS_BY_ROLE.owner.memory_admin).toBe(true);
+    expect(DEFAULT_ORG_PERMISSIONS_BY_ROLE.contributor.memory_review).toBe(false);
+    expect(DEFAULT_ORG_PERMISSIONS_BY_ROLE.contributor.memory_admin).toBe(false);
+    expect(DEFAULT_ORG_PERMISSIONS_BY_ROLE.coordinator.memory_admin).toBe(false);
+
+    const reviewer = resolveEffectiveOrgPermissions({
+      userRole: "member",
+      userPermissions: ["view", "review_approve"],
+      memberAcl: { memory_review: true, memory_admin: true },
+    });
+    expect(reviewer.memory_review).toBe(true);
+    expect(reviewer.memory_admin).toBe(false);
   });
 
   it("defaults human collaborator dispatch to false (OD-8) and enforces confused-deputy intersection", () => {

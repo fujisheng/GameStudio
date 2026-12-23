@@ -293,6 +293,11 @@ export interface InstantiateMemberFromTemplateInput {
 
 export interface MemberTemplateServiceOptions {
   onMemberUpdated?: (projectId: string, memberId: string) => void;
+  onBotMemberCreated?: (
+    projectId: string,
+    memberId: string,
+    template: MemberTemplate | null,
+  ) => void;
 }
 
 /**
@@ -1492,6 +1497,9 @@ export class MemberTemplateService {
     if (updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
     }
+    if (resolvedKind === "bot") {
+      this.options.onBotMemberCreated?.(projectId, memberId, tpl);
+    }
     this.options.onMemberUpdated?.(projectId, memberId);
     return this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
   }
@@ -1602,6 +1610,9 @@ export class MemberTemplateService {
     const updatedCount = this.listProjectOrgMembers(projectId).filter((m) => m.enabled).length;
     if (updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
+    }
+    if (input.kind === "bot") {
+      this.options.onBotMemberCreated?.(projectId, memberId, null);
     }
     this.options.onMemberUpdated?.(projectId, memberId);
     return { member, savedTemplate };

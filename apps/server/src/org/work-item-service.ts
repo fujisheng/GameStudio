@@ -181,6 +181,7 @@ export interface WorkItemListFilter {
 
 export interface WorkItemServiceOptions {
   onWorkItemUpdated?: (item: WorkItem) => void;
+  onWorkItemClosed?: (item: WorkItem) => void;
   onInboxUpdated?: (userId: string) => void;
   dispatchTicketForWorkItem?: (input: {
     projectId: string;
@@ -1182,7 +1183,11 @@ export class WorkItemService {
       to: data.toStatus,
       force: data.force === true,
     });
-    return this.emitUpdated(projectId, itemId);
+    const updated = this.emitUpdated(projectId, itemId);
+    if (data.toStatus === "done" || data.toStatus === "canceled") {
+      this.options.onWorkItemClosed?.(updated);
+    }
+    return updated;
   }
 
   askHumanOnWorkItem(
