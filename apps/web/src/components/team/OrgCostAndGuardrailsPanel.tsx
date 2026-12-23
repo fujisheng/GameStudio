@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
   BotTurn,
+  OrgGuardrailConfig,
   OrgGuardrailEvent,
   OrgProjectCostSummary,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  formatBotTurnPoolText,
+  formatDailyBudgetText,
+  type BotTurnPoolSnapshot,
+} from "../../lib/org-cost-format";
 import {
   buildMemberDisplayMap,
   looksLikeRawMemberId,
@@ -42,12 +48,8 @@ export function OrgCostAndGuardrailsPanel({
   const [windowDays, setWindowDays] = useState("7");
   const [costs, setCosts] = useState<OrgProjectCostSummary | null>(null);
   const [turns, setTurns] = useState<BotTurn[]>([]);
-  const [pool, setPool] = useState<{
-    studioActive: number;
-    studioMax: number;
-    projectActive: number;
-    projectMax: number;
-  } | null>(null);
+  const [pool, setPool] = useState<BotTurnPoolSnapshot | null>(null);
+  const [guardrailConfig, setGuardrailConfig] = useState<OrgGuardrailConfig | null>(null);
   const [events, setEvents] = useState<OrgGuardrailEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,6 +64,7 @@ export function OrgCostAndGuardrailsPanel({
       setCosts(cRes);
       setTurns(tRes.turns ?? []);
       setPool(tRes.pool ?? null);
+      setGuardrailConfig(gRes.config ?? null);
       setEvents(gRes.events ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载回合成本与护栏数据失败");
@@ -128,7 +131,7 @@ export function OrgCostAndGuardrailsPanel({
             {(costs?.overheadRatioPct ?? 0).toFixed(1)}%
           </div>
           <div className="text-[10px] text-[var(--gs-text-muted)] tabular-nums">
-            {costs?.dailyBudgetUsd != null ? `日预算 $${costs.dailyBudgetUsd}` : "未设日预算"}
+            {formatDailyBudgetText(costs?.dailyBudgetUsd, guardrailConfig?.projectDailyBudgetUsd)}
           </div>
         </div>
         <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-1">
@@ -137,8 +140,8 @@ export function OrgCostAndGuardrailsPanel({
             {costs?.heldTurns ?? 0}
           </div>
           <div className="text-[10px] text-[var(--gs-text-muted)] tabular-nums">
-            {pool
-              ? `池：项目 ${pool.projectActive}/${pool.projectMax} · 全局 ${pool.studioActive}/${pool.studioMax}`
+            {pool || guardrailConfig
+              ? formatBotTurnPoolText(pool, guardrailConfig)
               : "独立于 WorkerSlots"}
           </div>
         </div>

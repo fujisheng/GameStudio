@@ -5862,9 +5862,9 @@ export const api = {
       turns: BotTurn[];
       pool: {
         studioActive: number;
-        studioMax: number;
+        studioMax?: number | null;
         projectActive: number;
-        projectMax: number;
+        projectMax?: number | null;
       };
     }>(`/api/projects/${encodeURIComponent(projectId)}/org/turns?limit=${encodeURIComponent(String(limit))}`);
   },

@@ -437,6 +437,87 @@ describe("Phase 2 Org & Bot Turn UI components", () => {
     });
   });
 
+  it("formats missing pool limits from guardrails or falls back to 不限 without undefined/NaN", async () => {
+    vi.spyOn(api, "getProjectOrgCosts").mockResolvedValueOnce({
+      ...SAMPLE_COSTS,
+      dailyBudgetUsd: 12.5,
+    });
+    vi.spyOn(api, "listProjectBotTurns").mockResolvedValueOnce({
+      turns: [],
+      pool: { studioActive: 0, projectActive: 0 } as unknown as {
+        studioActive: number;
+        studioMax: number;
+        projectActive: number;
+        projectMax: number;
+      },
+    });
+    vi.spyOn(api, "getProjectOrgGuardrails").mockResolvedValueOnce({
+      config: {
+        maxHopCount: 4,
+        maxConsecutiveBotMessagesInThread: 6,
+        maxTurnsPerBotPerHour: 30,
+        maxTurnsPerBotPerDay: 300,
+        defaultBotDailyTokens: 200000,
+        defaultBotDailyUsd: 5,
+        projectDailyBudgetUsd: 0,
+        maxConsecutiveEmptyTurns: 3,
+        ticketFailureCircuitBreakerThreshold: 3,
+        suppressBotAckOnlyMessages: true,
+        botPoolProjectConcurrency: 2,
+        botPoolStudioConcurrency: 4,
+        defaultAllowR2CodeSummary: false,
+      },
+      events: [],
+    });
+
+    const { unmount } = render(<OrgCostAndGuardrailsPanel projectId="p-1" />);
+    await waitFor(() => {
+      expect(screen.getByText("池：项目 0/2 · 全局 0/4")).toBeTruthy();
+      expect(screen.getByText("日预算 $12.5")).toBeTruthy();
+    });
+    expect(screen.getByTestId("org-cost-guardrails-panel").textContent).not.toMatch(/undefined|NaN/);
+    unmount();
+
+    vi.spyOn(api, "getProjectOrgCosts").mockResolvedValueOnce({
+      ...SAMPLE_COSTS,
+      dailyBudgetUsd: null,
+    });
+    vi.spyOn(api, "listProjectBotTurns").mockResolvedValueOnce({
+      turns: [],
+      pool: { studioActive: 0, projectActive: 0 } as unknown as {
+        studioActive: number;
+        studioMax: number;
+        projectActive: number;
+        projectMax: number;
+      },
+    });
+    vi.spyOn(api, "getProjectOrgGuardrails").mockResolvedValueOnce({
+      config: undefined as unknown as {
+        maxHopCount: number;
+        maxConsecutiveBotMessagesInThread: number;
+        maxTurnsPerBotPerHour: number;
+        maxTurnsPerBotPerDay: number;
+        defaultBotDailyTokens: number;
+        defaultBotDailyUsd: number;
+        projectDailyBudgetUsd: number;
+        maxConsecutiveEmptyTurns: number;
+        ticketFailureCircuitBreakerThreshold: number;
+        suppressBotAckOnlyMessages: boolean;
+        botPoolProjectConcurrency: number;
+        botPoolStudioConcurrency: number;
+        defaultAllowR2CodeSummary: boolean;
+      },
+      events: [],
+    });
+
+    render(<OrgCostAndGuardrailsPanel projectId="p-1" />);
+    await waitFor(() => {
+      expect(screen.getByText("池：项目 0/不限 · 全局 0/不限")).toBeTruthy();
+      expect(screen.getByText("未配置（不限）")).toBeTruthy();
+    });
+    expect(screen.getByTestId("org-cost-guardrails-panel").textContent).not.toMatch(/undefined|NaN/);
+  });
+
   it("supports inline @ autocomplete and replay button in OrgThreadsPanel", async () => {
     vi.spyOn(api, "listOrgThreads").mockResolvedValue({
       threads: [

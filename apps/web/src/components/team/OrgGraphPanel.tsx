@@ -253,11 +253,17 @@ export function OrgGraphPanel({
               {isBot && (
                 <span>
                   今日回合 {node.todayTurns}
-                  {node.dailyTurnsLimit !== null ? `/${node.dailyTurnsLimit}` : ""} · Tokens{" "}
-                  {node.todayTokens}
-                  {node.dailyTokensLimit !== null ? `/${node.dailyTokensLimit}` : ""} · $
-                  {node.todayCostUsd.toFixed(4)}
-                  {node.dailyUsdLimit !== null ? `/$${node.dailyUsdLimit}` : ""}
+                  {node.dailyTurnsLimit != null && Number.isFinite(node.dailyTurnsLimit)
+                    ? `/${node.dailyTurnsLimit}`
+                    : ""}{" "}
+                  · Tokens {node.todayTokens}
+                  {node.dailyTokensLimit != null && Number.isFinite(node.dailyTokensLimit)
+                    ? `/${node.dailyTokensLimit}`
+                    : ""}{" "}
+                  · ${node.todayCostUsd.toFixed(4)}
+                  {node.dailyUsdLimit != null && Number.isFinite(node.dailyUsdLimit)
+                    ? `/$${node.dailyUsdLimit}`
+                    : ""}
                 </span>
               )}
             </div>
@@ -299,7 +305,10 @@ export function OrgGraphPanel({
         {graph && (
           <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
             <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
-              层级 {graph.limits.currentDepth}/{graph.limits.maxOrgDepth}
+              层级 {graph.limits.currentDepth}/
+              {graph.limits.maxOrgDepth != null && Number.isFinite(graph.limits.maxOrgDepth)
+                ? graph.limits.maxOrgDepth
+                : "不限"}
             </span>
             {canManageOrg && (
               <div className="w-[92px] shrink-0">
@@ -319,7 +328,10 @@ export function OrgGraphPanel({
               </div>
             )}
             <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
-              Bot {graph.limits.currentBots}/{graph.limits.maxBots}
+              Bot {graph.limits.currentBots}/
+              {graph.limits.maxBots != null && Number.isFinite(graph.limits.maxBots)
+                ? graph.limits.maxBots
+                : "不限"}
             </span>
             <span
               className={`rounded border px-2 py-0.5 font-medium ${

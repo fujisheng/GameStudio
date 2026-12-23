@@ -5,6 +5,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   BotTurnSchema,
+  DEFAULT_ORG_GUARDRAIL_CONFIG,
   OrgProjectCostSummarySchema,
   isBotMemberKind,
   isNoReplyResponse,
@@ -158,12 +159,23 @@ export class BotTurnPool {
 
   getStatus(projectId?: string): {
     studioActive: number;
+    studioMax: number;
     projectActive: number;
+    projectMax: number;
     activeMemberIds: string[];
   } {
+    const limits = this.getLimits(projectId ?? "");
     return {
       studioActive: this.studioActive,
+      studioMax:
+        Number.isFinite(limits?.studioConcurrency) && limits.studioConcurrency > 0
+          ? limits.studioConcurrency
+          : DEFAULT_ORG_GUARDRAIL_CONFIG.botPoolStudioConcurrency,
       projectActive: projectId ? this.activeByProject.get(projectId) ?? 0 : 0,
+      projectMax:
+        Number.isFinite(limits?.projectConcurrency) && limits.projectConcurrency > 0
+          ? limits.projectConcurrency
+          : DEFAULT_ORG_GUARDRAIL_CONFIG.botPoolProjectConcurrency,
       activeMemberIds: Array.from(this.activeMembers),
     };
   }

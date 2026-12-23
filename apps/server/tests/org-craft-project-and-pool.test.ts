@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
+import { BotTurnPool } from "../src/org/bot-turn-runner.js";
 import { FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
 const tmpRoots: string[] = [];
@@ -184,6 +185,88 @@ describe("Craft project org bootstrap, watcher hydration & global member cost na
         costsRes.json().byMember as Array<{ memberId: string; displayName: string }>
       ).find((m) => m.memberId === extMemberId);
       expect(extCostEntry?.displayName).toBe("外部制作人");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("returns BotTurnPool projectMax/studioMax matching org guardrails defaults and updates", async () => {
+    const directPool = new BotTurnPool(() => ({
+      projectConcurrency: 3,
+      studioConcurrency: 5,
+    }));
+    expect(directPool.getStatus("p-1")).toMatchObject({
+      studioActive: 0,
+      studioMax: 5,
+      projectActive: 0,
+      projectMax: 3,
+      activeMemberIds: [],
+    });
+
+    const { server, cookie, dataDir } = await bootServer();
+    try {
+      const projRes = await server.app.inject({
+        method: "POST",
+        url: "/api/dispatch/projects",
+        headers: { cookie },
+        payload: {
+          name: "Pool Limits Proj",
+          idea: "测试池上限",
+          engineType: "web",
+          parentDir: path.join(dataDir, "games"),
+          autoStart: false,
+        },
+      });
+      const projectId = projRes.json().project.id as string;
+
+      const defaultTurns = await server.app.inject({
+        method: "GET",
+        url: `/api/projects/${projectId}/org/turns`,
+        headers: { cookie },
+      });
+      expect(defaultTurns.statusCode).toBe(200);
+      expect(defaultTurns.json().pool).toMatchObject({
+        studioActive: 0,
+        studioMax: 4,
+        projectActive: 0,
+        projectMax: 2,
+      });
+
+      const patchRes = await server.app.inject({
+        method: "PATCH",
+        url: "/api/studio/settings",
+        headers: { cookie },
+        payload: {
+          orgSettings: {
+            guardrails: {
+              botPoolProjectConcurrency: 3,
+              botPoolStudioConcurrency: 6,
+            },
+          },
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+
+      const [updatedTurns, guardrailsRes] = await Promise.all([
+        server.app.inject({
+          method: "GET",
+          url: `/api/projects/${projectId}/org/turns`,
+          headers: { cookie },
+        }),
+        server.app.inject({
+          method: "GET",
+          url: `/api/projects/${projectId}/org/guardrails`,
+          headers: { cookie },
+        }),
+      ]);
+      expect(updatedTurns.statusCode).toBe(200);
+      expect(guardrailsRes.statusCode).toBe(200);
+      expect(updatedTurns.json().pool).toMatchObject({
+        studioMax: guardrailsRes.json().config.botPoolStudioConcurrency,
+        projectMax: guardrailsRes.json().config.botPoolProjectConcurrency,
+      });
+      expect(updatedTurns.json().pool.projectMax).toBe(3);
+      expect(updatedTurns.json().pool.studioMax).toBe(6);
     } finally {
       await server.close();
     }
