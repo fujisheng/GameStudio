@@ -974,6 +974,29 @@ export class BotTurnRunner {
         .listProjectOrgMembers(projectId)
         .map((m) => [m.memberId, { displayName: m.displayName, kind: m.kind }]),
     );
+    const missingMemberIds = new Set<string>();
+    for (const j of jobRows) {
+      if (j.owner_member_id && !memberMeta.has(j.owner_member_id)) {
+        missingMemberIds.add(j.owner_member_id);
+      }
+    }
+    for (const t of turnRows) {
+      if (t.member_id && !memberMeta.has(t.member_id) && !t.display_name) {
+        missingMemberIds.add(t.member_id);
+      }
+    }
+    if (missingMemberIds.size > 0) {
+      const ids = Array.from(missingMemberIds);
+      const placeholders = ids.map(() => "?").join(", ");
+      const extraRows = this.db
+        .prepare(`SELECT id, display_name, kind FROM members WHERE id IN (${placeholders})`)
+        .all(...ids) as Array<{ id: string; display_name: string; kind: string }>;
+      for (const row of extraRows) {
+        if (row.display_name?.trim()) {
+          memberMeta.set(row.id, { displayName: row.display_name.trim(), kind: row.kind });
+        }
+      }
+    }
     const byMemberMap = new Map<string, OrgMemberCostAttribution>();
     const ensureMember = (id: string, name?: string, kind?: string): OrgMemberCostAttribution => {
       let entry = byMemberMap.get(id);

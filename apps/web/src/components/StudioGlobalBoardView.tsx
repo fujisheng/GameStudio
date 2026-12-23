@@ -16,6 +16,7 @@ import {
   resolveWorkerJobSignal,
 } from "../lib/status-signals";
 import { getTaskReportTypeSpec } from "../lib/task-report-presentation";
+import { buildMemberSelectOptions } from "../lib/member-display";
 import { useStudio } from "../lib/store";
 import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
@@ -48,6 +49,8 @@ const KANBAN_LANES: ReadonlyArray<{
 export function StudioGlobalBoardView() {
   const {
     projects,
+    user,
+    currentMemberId,
     globalBoardVersion,
     openProjectChat,
     openExecutionDrawer,
@@ -70,7 +73,29 @@ export function StudioGlobalBoardView() {
     "all" | "mine" | "unclaimed" | "human" | "bot"
   >("all");
   const [selectedMemberId, setSelectedMemberId] = useState<string>("all");
-  const [studioMembers, setStudioMembers] = useState<Array<{ memberId: string; displayName: string; studioShared?: boolean }>>([]);
+  const [studioMembers, setStudioMembers] = useState<
+    Array<{
+      memberId: string;
+      displayName: string;
+      kind?: string;
+      userId?: string | null;
+      avatar?: Record<string, unknown>;
+      studioShared?: boolean;
+    }>
+  >([]);
+  const studioMemberOptions = useMemo(
+    () =>
+      buildMemberSelectOptions({
+        members: studioMembers,
+        selectedMemberId: selectedMemberId !== "all" ? selectedMemberId : null,
+        emptyOption: { value: "all", label: "指定成员：全部" },
+        includeSharedSuffix: true,
+        currentMemberId,
+        currentUserId: user?.id ?? null,
+        currentUser: user,
+      }),
+    [studioMembers, selectedMemberId, currentMemberId, user],
+  );
   const [mobileKanbanLane, setMobileKanbanLane] =
     useState<MobileKanbanLaneFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -411,13 +436,8 @@ export function StudioGlobalBoardView() {
                 size="sm"
                 value={selectedMemberId}
                 onChange={setSelectedMemberId}
-                options={[
-                  { value: "all", label: "指定成员：全部" },
-                  ...studioMembers.map((m) => ({
-                    value: m.memberId,
-                    label: `${m.displayName}${m.studioShared ? " (共享)" : ""}`,
-                  })),
-                ]}
+                options={studioMemberOptions}
+                preserveUnknownValue={false}
               />
             </div>
           )}

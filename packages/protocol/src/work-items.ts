@@ -235,6 +235,7 @@ export const WorkItemDetailSchema = z.object({
   dependencies: z.array(WorkItemDependencySchema).default([]),
   dependents: z.array(WorkItemDependencySchema).default([]),
   watcherMemberIds: z.array(z.string()).default([]),
+  watchers: z.array(OrgMemberSummarySchema).optional(),
   events: z.array(WorkItemEventSchema).default([]),
   links: z.array(WorkItemLinkSchema).default([]),
   linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).default([]),

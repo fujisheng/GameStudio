@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
+  OrgMemberSummary,
   ProjectOrgMember,
   WorkItemDetail,
   WorkItemStatus,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  buildMemberSelectOptions,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
 import type { RightDockPaneRenderContext, WorkItemPanePayload } from "../../lib/right-dock";
 import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
@@ -90,10 +96,59 @@ export function WorkItemRightDockPane({
   }
 
   const item = detail.item;
-  const memberOptions = [
-    { value: "", label: "未指派（待认领）" },
-    ...members.map((m) => ({ value: m.memberId, label: m.displayName })),
+  const watchers = (detail as WorkItemDetail & { watchers?: OrgMemberSummary[] }).watchers ?? [];
+  const memberCandidates = [
+    ...members,
+    ...(studio?.members ?? []),
+    item.owner,
+    item.assignee,
+    item.requester,
+    item.reviewer,
+    ...watchers,
   ];
+  const currentCtx = {
+    currentMemberId: studio?.currentMemberId ?? null,
+    currentUserId: studio?.user?.id ?? null,
+    currentUser: studio?.user ?? null,
+  };
+  const memberMap = buildMemberDisplayMap(memberCandidates, currentCtx);
+  const memberOptions = buildMemberSelectOptions({
+    members,
+    extraMembers: [item.owner, item.assignee, item.requester, item.reviewer, ...watchers],
+    studioMembers: studio?.members ?? [],
+    selectedMemberId: item.assigneeMemberId,
+    emptyOption: { value: "", label: "未指派（待认领）" },
+    ...currentCtx,
+  });
+  const ownerSummary = item.owner
+    ? item.owner
+    : item.ownerMemberId && memberMap.has(item.ownerMemberId)
+      ? (() => {
+          const resolved = resolveMemberDisplay(item.ownerMemberId, memberMap);
+          return resolved.isUnknown
+            ? null
+            : {
+                id: resolved.id,
+                kind: resolved.kind as OrgMemberSummary["kind"],
+                displayName: resolved.displayName,
+                slug: null,
+                userId: null,
+                avatar: {
+                  ...(resolved.avatarId ? { avatarId: resolved.avatarId } : {}),
+                  ...(resolved.avatarUrl ? { avatarUrl: resolved.avatarUrl } : {}),
+                },
+              };
+        })()
+      : null;
+  const watcherBadges = (detail.watcherMemberIds ?? []).map((wid) => {
+    const hydrated = watchers.find((w) => w.id === wid) ?? null;
+    const resolved = resolveMemberDisplay(wid, memberMap, {
+      preferredName: hydrated?.displayName,
+      kind: hydrated?.kind,
+      currentMemberId: studio?.currentMemberId ?? null,
+    });
+    return { id: wid, hydrated, resolved };
+  });
 
   const handleTransition = async (toStatus: WorkItemStatus, reason?: string) => {
     if ((toStatus === "waiting" || toStatus === "blocked" || toStatus === "canceled") && !reason?.trim()) {
@@ -288,15 +343,26 @@ export function WorkItemRightDockPane({
         <div>
           <label className="mb-1 block text-[11px] text-[var(--gs-text-muted)]">执行人</label>
           <StudioSelect
+            testId="work-item-assignee-select"
+            ariaLabel="执行人"
             value={item.assigneeMemberId ?? ""}
-            onChange={(v) =>
+            preserveUnknownValue={false}
+            onChange={(v) => {
+              setBusy(true);
+              setError(null);
               void api
                 .assignWorkItem(payload.projectId, item.id, item.version, v || null)
                 .then(() => {
                   notifyChanged();
                   return load();
                 })
-            }
+                .catch((err) => {
+                  setError(err instanceof Error ? err.message : "指派执行人失败");
+                })
+                .finally(() => {
+                  setBusy(false);
+                });
+            }}
             options={memberOptions}
             size="sm"
             disabled={busy}
@@ -339,7 +405,13 @@ export function WorkItemRightDockPane({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-[var(--gs-text-muted)]">负责:</span>
-          <MemberMicroBadge member={item.owner} />
+          <MemberMicroBadge
+            member={ownerSummary}
+            memberId={item.ownerMemberId}
+            isCurrentUser={Boolean(
+              studio?.currentMemberId && item.ownerMemberId === studio.currentMemberId,
+            )}
+          />
         </div>
         <button
           type="button"
@@ -354,6 +426,63 @@ export function WorkItemRightDockPane({
               : "认领任务"}
         </button>
       </div>
+
+      {(item.requester || item.requesterMemberId || item.reviewer || item.reviewerMemberId || watcherBadges.length > 0) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
+          {(item.requester || item.requesterMemberId) && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--gs-text-muted)]">提出:</span>
+              <MemberMicroBadge
+                member={item.requester}
+                memberId={item.requesterMemberId}
+                isCurrentUser={Boolean(
+                  studio?.currentMemberId && item.requesterMemberId === studio.currentMemberId,
+                )}
+              />
+            </div>
+          )}
+          {(item.reviewer || item.reviewerMemberId) && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--gs-text-muted)]">评审:</span>
+              <MemberMicroBadge
+                member={item.reviewer}
+                memberId={item.reviewerMemberId}
+                isCurrentUser={Boolean(
+                  studio?.currentMemberId && item.reviewerMemberId === studio.currentMemberId,
+                )}
+              />
+            </div>
+          )}
+          {watcherBadges.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[var(--gs-text-muted)]">关注:</span>
+              {watcherBadges.map(({ id, hydrated, resolved }) => (
+                <MemberMicroBadge
+                  key={id}
+                  member={
+                    hydrated ??
+                    (resolved.isUnknown
+                      ? null
+                      : {
+                          id: resolved.id,
+                          kind: resolved.kind as OrgMemberSummary["kind"],
+                          displayName: resolved.displayName,
+                          slug: null,
+                          userId: null,
+                          avatar: {
+                            ...(resolved.avatarId ? { avatarId: resolved.avatarId } : {}),
+                            ...(resolved.avatarUrl ? { avatarUrl: resolved.avatarUrl } : {}),
+                          },
+                        })
+                  }
+                  memberId={id}
+                  isCurrentUser={resolved.isCurrentUser}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Schedule & progress */}
       <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--gs-border)] pt-3">
@@ -559,7 +688,12 @@ export function WorkItemRightDockPane({
             >
               <div className="flex items-center justify-between text-[10px] text-[var(--gs-text-muted)]">
                 <span>
-                  {ev.actorDisplayName || "系统"} · {ev.kind}
+                  {resolveMemberDisplay(ev.actorMemberId, memberMap, {
+                    preferredName: ev.actorDisplayName,
+                    fallbackLabel: "系统",
+                    currentMemberId: studio?.currentMemberId ?? null,
+                  }).displayName}{" "}
+                  · {ev.kind}
                 </span>
                 <span>{new Date(ev.createdAt).toLocaleTimeString()}</span>
               </div>

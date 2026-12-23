@@ -498,12 +498,15 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       {section === "proposals" && (
         <OrgMemberProposalsCard
           projectId={projectId}
+          members={members}
           canManageOrg={canManageOrg}
           onDecided={() => void load()}
         />
       )}
 
-      {section === "costs" && <OrgCostAndGuardrailsPanel projectId={projectId} />}
+      {section === "costs" && (
+        <OrgCostAndGuardrailsPanel projectId={projectId} members={members} />
+      )}
 
       {section === "threads" && <OrgThreadsPanel projectId={projectId} members={members} />}
 

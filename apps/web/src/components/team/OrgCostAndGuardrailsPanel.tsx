@@ -5,12 +5,18 @@ import type {
   OrgProjectCostSummary,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  looksLikeRawMemberId,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
 
 interface OrgCostAndGuardrailsPanelProps {
   projectId: string;
+  members?: import("@gamestudio/protocol").ProjectOrgMember[];
 }
 
 const SEVERITY_STYLE: Record<string, string> = {
@@ -19,10 +25,19 @@ const SEVERITY_STYLE: Record<string, string> = {
   critical: "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]",
 };
 
-export function OrgCostAndGuardrailsPanel({ projectId }: OrgCostAndGuardrailsPanelProps) {
+export function OrgCostAndGuardrailsPanel({
+  projectId,
+  members = [],
+}: OrgCostAndGuardrailsPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
-  const { orgTurnsVersionByProject } = useStudio();
+  const studio = useStudio();
+  const { orgTurnsVersionByProject } = studio;
   const turnsVer = orgTurnsVersionByProject?.[projectId] ?? 0;
+  const memberMap = buildMemberDisplayMap([...members, ...(studio.members ?? [])], {
+    currentMemberId: studio.currentMemberId ?? null,
+    currentUserId: studio.user?.id ?? null,
+    currentUser: studio.user ?? null,
+  });
 
   const [windowDays, setWindowDays] = useState("7");
   const [costs, setCosts] = useState<OrgProjectCostSummary | null>(null);
@@ -157,7 +172,13 @@ export function OrgCostAndGuardrailsPanel({ projectId }: OrgCostAndGuardrailsPan
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
                 >
                   <div className="min-w-0">
-                    <span className="font-medium text-[var(--gs-text)]">{m.displayName}</span>
+                    <span className="font-medium text-[var(--gs-text)]">
+                      {resolveMemberDisplay(m.memberId, memberMap, {
+                        preferredName: looksLikeRawMemberId(m.displayName) ? null : m.displayName,
+                        kind: m.kind,
+                        currentMemberId: studio.currentMemberId ?? null,
+                      }).displayName}
+                    </span>
                     <span className="ml-1.5 text-[10px] text-[var(--gs-text-muted)]">
                       {m.turnCount} 回合{m.heldCount > 0 ? ` · ${m.heldCount} 拦截` : ""}
                     </span>
@@ -229,7 +250,11 @@ export function OrgCostAndGuardrailsPanel({ projectId }: OrgCostAndGuardrailsPan
               >
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="font-medium text-[var(--gs-text)]">
-                    {t.memberDisplayName || t.memberId}
+                    {resolveMemberDisplay(t.memberId, memberMap, {
+                      preferredName: t.memberDisplayName,
+                      kind: "bot",
+                      currentMemberId: studio.currentMemberId ?? null,
+                    }).displayName}
                   </span>
                   <span className="rounded bg-[var(--gs-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--gs-text-muted)]">
                     {t.triggerKind}

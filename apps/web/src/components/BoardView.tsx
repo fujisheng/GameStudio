@@ -15,6 +15,7 @@ import {
   taskStatusBadgeClass,
 } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { buildMemberSelectOptions } from "../lib/member-display";
 import { DagGraph } from "./DagGraph";
 import { StudioSelect } from "./ui/StudioSelect";
 
@@ -79,6 +80,8 @@ export function BoardView() {
     roles,
     skills,
     runners,
+    user,
+    currentMemberId,
     producerMemberId,
     activeInspectorTaskId,
     refreshProjectDag,
@@ -106,6 +109,19 @@ export function BoardView() {
   const [selectedCapabilityIds, setSelectedCapabilityIds] = useState<string[]>([]);
   const [preferredAgentId, setPreferredAgentId] = useState("");
   const [showAdvancedAssign, setShowAdvancedAssign] = useState(false);
+  const assigneeOptions = useMemo(
+    () =>
+      buildMemberSelectOptions({
+        members,
+        selectedMemberId: assigneeMemberId || null,
+        emptyOption: { value: "", label: "自动（推荐：工作室能力引擎）" },
+        includeKindSuffix: true,
+        currentMemberId: currentMemberId ?? producerMemberId ?? null,
+        currentUserId: user?.id ?? null,
+        currentUser: user,
+      }),
+    [members, assigneeMemberId, currentMemberId, producerMemberId, user],
+  );
   const [requireFinalGate, setRequireFinalGate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -745,13 +761,8 @@ export function BoardView() {
                       value={assigneeMemberId}
                       onChange={(next) => setAssigneeMemberId(next)}
                       className="w-full"
-                      options={[
-                        { value: "", label: "自动（推荐：工作室能力引擎）" },
-                        ...members.map((m) => ({
-                          value: m.id,
-                          label: `${m.displayName} (${m.kind})`,
-                        })),
-                      ]}
+                      options={assigneeOptions}
+                      preserveUnknownValue={false}
                     />
                   </div>
                 )}

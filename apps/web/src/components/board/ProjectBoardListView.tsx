@@ -1,9 +1,18 @@
-import type { WorkItem, WorkItemStatus } from "@gamestudio/protocol";
+import type {
+  OrgMemberSummary,
+  ProjectOrgMember,
+  WorkItem,
+  WorkItemStatus,
+} from "@gamestudio/protocol";
+import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
+import { useOptionalStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "./WorkItemCard";
 
 interface ProjectBoardListViewProps {
   items: WorkItem[];
+  projectMembers?: ProjectOrgMember[];
+  currentMemberId?: string | null;
   onOpen: (itemId: string) => void;
   onClaim: (item: WorkItem) => void;
   onStatusChange: (item: WorkItem, nextStatus: WorkItemStatus) => void;
@@ -27,10 +36,26 @@ function fmtDate(ts: number | null): string {
 
 export function ProjectBoardListView({
   items,
+  projectMembers = [],
+  currentMemberId,
   onOpen,
   onClaim,
   onStatusChange,
 }: ProjectBoardListViewProps) {
+  const studio = useOptionalStudio();
+  const effectiveCurrentMemberId = currentMemberId ?? studio?.currentMemberId ?? null;
+  const memberMap = buildMemberDisplayMap(
+    [
+      ...projectMembers,
+      ...(studio?.members ?? []),
+      ...items.flatMap((it) => [it.owner, it.assignee]),
+    ],
+    {
+      currentMemberId: effectiveCurrentMemberId,
+      currentUserId: studio?.user?.id ?? null,
+      currentUser: studio?.user ?? null,
+    },
+  );
   if (items.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-10 text-center text-xs text-[var(--gs-text-muted)]">
@@ -93,8 +118,41 @@ export function ProjectBoardListView({
                   {item.priority}
                 </td>
                 <td className="px-3 py-2">
-                  {item.assignee ? (
-                    <MemberMicroBadge member={item.assignee} />
+                  {item.assignee || item.assigneeMemberId ? (
+                    (() => {
+                      const resolved = item.assigneeMemberId
+                        ? resolveMemberDisplay(item.assigneeMemberId, memberMap, {
+                            preferredName: item.assignee?.displayName,
+                            kind: item.assignee?.kind,
+                            currentMemberId: effectiveCurrentMemberId,
+                          })
+                        : null;
+                      const summary: OrgMemberSummary | null =
+                        item.assignee ??
+                        (resolved && !resolved.isUnknown
+                          ? {
+                              id: resolved.id,
+                              kind: resolved.kind as OrgMemberSummary["kind"],
+                              displayName: resolved.displayName,
+                              slug: null,
+                              userId: null,
+                              avatar: {
+                                ...(resolved.avatarId ? { avatarId: resolved.avatarId } : {}),
+                                ...(resolved.avatarUrl ? { avatarUrl: resolved.avatarUrl } : {}),
+                              },
+                            }
+                          : null);
+                      return (
+                        <MemberMicroBadge
+                          member={summary}
+                          memberId={item.assigneeMemberId}
+                          isCurrentUser={Boolean(
+                            effectiveCurrentMemberId &&
+                              item.assigneeMemberId === effectiveCurrentMemberId,
+                          )}
+                        />
+                      );
+                    })()
                   ) : (
                     <button
                       type="button"

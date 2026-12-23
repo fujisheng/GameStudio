@@ -375,6 +375,7 @@ export function CreateProjectModal() {
           engineType: ideaEngineType,
           ...(ideaEngineType === "web" ? { genre, artStyle } : {}),
           ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
+          orgTemplateSlug,
           autoStart: true,
         });
         await refreshAll();

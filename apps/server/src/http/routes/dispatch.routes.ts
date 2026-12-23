@@ -264,6 +264,7 @@ const CreateCraftProjectSchema = z.object({
   artStyle: z.string().trim().max(60).optional(),
   localPath: z.string().trim().optional(),
   parentDir: z.string().trim().min(1).optional(),
+  orgTemplateSlug: z.string().trim().min(1).max(80).nullable().optional(),
   autoStart: z.boolean().optional(),
 });
 

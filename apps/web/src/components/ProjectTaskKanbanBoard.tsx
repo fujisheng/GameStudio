@@ -18,6 +18,8 @@ import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
+import { buildMemberSelectOptions } from "../lib/member-display";
+import { useOptionalStudio } from "../lib/store";
 import {
   computeBatchCleanupCandidates,
   evaluateDagTaskStaleness,
@@ -375,6 +377,8 @@ export function ProjectTaskKanbanBoard({
   isJobCompletionUnread,
   onMarkJobCompletionSeen,
 }: ProjectTaskKanbanBoardProps) {
+  const studio = useOptionalStudio();
+  const effectiveCurrentMemberId = currentMemberId ?? studio?.currentMemberId ?? null;
   const hasActiveJob = useMemo(
     () =>
       jobs.some((j) => j.status === "starting" || j.status === "running"),
@@ -390,6 +394,31 @@ export function ProjectTaskKanbanBoard({
   const [viewMode, setViewMode] = useState<"kanban" | "list" | "gantt" | "dep_graph">("kanban");
   const [expandLinkedTickets, setExpandLinkedTickets] = useState(false);
   const [memberFilter, setMemberFilter] = useState<string>("all");
+  const memberFilterOptions = useMemo(
+    () => [
+      { value: "all", label: "全部成员" },
+      { value: "mine", label: "我的任务" },
+      { value: "unclaimed", label: "未认领" },
+      ...buildMemberSelectOptions({
+        members: projectMembers,
+        extraMembers: workItems.flatMap((wi) => [wi.owner, wi.assignee]),
+        selectedMemberId:
+          memberFilter !== "all" && memberFilter !== "mine" && memberFilter !== "unclaimed"
+            ? memberFilter
+            : null,
+        currentMemberId: effectiveCurrentMemberId,
+        currentUserId: studio?.user?.id ?? null,
+        currentUser: studio?.user ?? null,
+      }),
+    ],
+    [
+      projectMembers,
+      workItems,
+      memberFilter,
+      effectiveCurrentMemberId,
+      studio?.user,
+    ],
+  );
   const [priorityFilter, setPriorityFilter] = useState<"all" | WorkItemPriority>("all");
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [timeline, setTimeline] = useState<BoardTimelineResponse | null>(null);
@@ -1667,19 +1696,12 @@ export function ProjectTaskKanbanBoard({
                   ))}
                 </div>
 
-                <div className="w-28">
+                <div className="w-36">
                   <StudioSelect
                     value={memberFilter}
                     onChange={setMemberFilter}
-                    options={[
-                      { value: "all", label: "全部成员" },
-                      { value: "mine", label: "我的任务" },
-                      { value: "unclaimed", label: "未认领" },
-                      ...projectMembers.map((m) => ({
-                        value: m.memberId,
-                        label: m.displayName,
-                      })),
-                    ]}
+                    options={memberFilterOptions}
+                    preserveUnknownValue={false}
                     size="sm"
                     testId="board-member-filter"
                   />
@@ -2022,6 +2044,8 @@ export function ProjectTaskKanbanBoard({
       {orgBoardEnabled && viewMode === "list" ? (
         <ProjectBoardListView
           items={filteredWorkItems}
+          projectMembers={projectMembers}
+          currentMemberId={effectiveCurrentMemberId}
           onOpen={(id) => onOpenWorkItem?.(id)}
           onClaim={(item) => void handleClaimWorkItem(item)}
           onStatusChange={(item, next) => void handleWorkItemStatusChange(item, next)}

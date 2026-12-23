@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { StudioIcon, type StudioIconName } from "../icons";
+import { UserAvatar } from "../UserAvatar";
 import {
   computeSelectPopoverPosition,
   filterNormalizedSelectOptions,
@@ -21,9 +22,43 @@ import {
   shouldAutoFocusSearchInput,
   type SelectPopoverPosition,
   type StudioSelectOption,
+  type StudioSelectOptionAvatar,
   type StudioSelectOptionOrGroup,
 } from "../../lib/select-controls";
 import { getFlatControlSizeClass } from "../../lib/theme-tokens";
+
+function SelectOptionAvatarBadge({
+  avatar,
+  label,
+}: {
+  avatar: StudioSelectOptionAvatar;
+  label: string;
+}) {
+  if (avatar.isBot) {
+    return (
+      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+        <StudioIcon name="bot" className="h-2.5 w-2.5" />
+      </span>
+    );
+  }
+  if (avatar.avatarId || avatar.avatarUrl) {
+    return (
+      <UserAvatar
+        avatarId={avatar.avatarId}
+        avatarUrl={avatar.avatarUrl}
+        displayName={label}
+        size="xs"
+        className="!h-4 !w-4 shrink-0"
+      />
+    );
+  }
+  const initial = (avatar.initial || label || "?").slice(0, 1).toUpperCase();
+  return (
+    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
+      {initial}
+    </span>
+  );
+}
 
 export interface StudioSelectProps {
   value: string;
@@ -445,6 +480,9 @@ export function StudioSelect({
         }}
         className={`gs-select-option gs-no-press ${tabularNums ? "tabular-nums" : ""}`}
       >
+        {opt.avatar && (
+          <SelectOptionAvatarBadge avatar={opt.avatar} label={opt.label} />
+        )}
         <span
           title={opt.hint ? `${opt.label} ${opt.hint}` : opt.label}
           className="min-w-0 flex-1 truncate text-left"
@@ -586,6 +624,12 @@ export function StudioSelect({
             size="xs"
             tone="muted"
             className="shrink-0"
+          />
+        )}
+        {selectedOption?.avatar && (
+          <SelectOptionAvatarBadge
+            avatar={selectedOption.avatar}
+            label={selectedLabel}
           />
         )}
         <span

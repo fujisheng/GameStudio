@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OrgMessage, OrgThread, ProjectOrgMember } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
@@ -19,7 +23,17 @@ interface MentionSuggestion {
 
 export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
-  const { orgMessagesVersionByProject } = useStudio();
+  const studio = useStudio();
+  const { orgMessagesVersionByProject } = studio;
+  const memberMap = useMemo(
+    () =>
+      buildMemberDisplayMap([...members, ...(studio.members ?? [])], {
+        currentMemberId: studio.currentMemberId ?? null,
+        currentUserId: studio.user?.id ?? null,
+        currentUser: studio.user ?? null,
+      }),
+    [members, studio.members, studio.currentMemberId, studio.user],
+  );
   const [threads, setThreads] = useState<OrgThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string>("");
   const [messages, setMessages] = useState<OrgMessage[]>([]);
@@ -276,7 +290,12 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--gs-text-muted)]">
                   <div className="flex items-center gap-1.5">
                     <span className="font-medium text-[var(--gs-text)]">
-                      {m.authorDisplayName || m.authorMemberId || "系统"}
+                      {resolveMemberDisplay(m.authorMemberId, memberMap, {
+                        preferredName: m.authorDisplayName,
+                        kind: m.authorKind,
+                        fallbackLabel: "系统",
+                        currentMemberId: studio.currentMemberId ?? null,
+                      }).displayName}
                     </span>
                     {m.hopCount > 0 && (
                       <span className="rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 font-mono text-[10px] text-[var(--gs-text-muted)]">

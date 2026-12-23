@@ -1,5 +1,12 @@
 import { isCapacitorRuntime } from "./runtime";
 
+export interface StudioSelectOptionAvatar {
+  isBot?: boolean;
+  initial?: string;
+  avatarId?: string | null;
+  avatarUrl?: string | null;
+}
+
 export interface StudioSelectOption {
   value: string;
   label: string;
@@ -8,6 +15,7 @@ export interface StudioSelectOption {
   badge?: string;
   keywords?: string;
   fontFamily?: string;
+  avatar?: StudioSelectOptionAvatar;
 }
 
 export interface StudioSelectGroup {

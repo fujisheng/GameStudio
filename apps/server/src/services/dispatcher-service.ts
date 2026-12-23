@@ -597,6 +597,11 @@ export interface DispatcherServiceDeps {
   workflowService?: WorkflowService;
   evolutionService?: EvolutionService;
   onBroadcastDispatchUpdated?: (projectId: string) => void;
+  onProjectCreated?: (
+    projectId: string,
+    userId: string,
+    orgTemplateSlug?: string | null,
+  ) => void;
 }
 
 function mapSettingsRow(row: SettingsRow): StudioSettings {
@@ -850,6 +855,11 @@ export class DispatcherService {
   private readonly globalBoardService: GlobalBoardService;
   private readonly schedulingOrchestrator: SchedulingOrchestrator;
   private readonly onBroadcastDispatchUpdated?: (projectId: string) => void;
+  private readonly onProjectCreated?: (
+    projectId: string,
+    userId: string,
+    orgTemplateSlug?: string | null,
+  ) => void;
 
   constructor(deps: DispatcherServiceDeps) {
     this.config = deps.config;
@@ -879,6 +889,7 @@ export class DispatcherService {
       });
     this.schedulingOrchestrator.setEvolutionService(this.evolutionService);
     this.onBroadcastDispatchUpdated = deps.onBroadcastDispatchUpdated;
+    this.onProjectCreated = deps.onProjectCreated;
   }
 
   getEvolutionService(): EvolutionService {
@@ -1396,6 +1407,7 @@ export class DispatcherService {
       artStyle?: string;
       localPath?: string;
       parentDir?: string;
+      orgTemplateSlug?: string | null;
       autoStart?: boolean;
     },
     userId: string,
@@ -1475,6 +1487,7 @@ export class DispatcherService {
       settings: projectSettings,
     });
     this.authService.grantProjectAccessIfScoped(userId, project.id);
+    this.onProjectCreated?.(project.id, userId, input.orgTemplateSlug);
 
     this.ensureThread(project.id);
     this.db

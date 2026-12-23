@@ -3751,6 +3751,7 @@ export const api = {
     artStyle?: string;
     localPath?: string;
     parentDir?: string;
+    orgTemplateSlug?: string | null;
     autoStart?: boolean;
   }) {
     return requestJson<{

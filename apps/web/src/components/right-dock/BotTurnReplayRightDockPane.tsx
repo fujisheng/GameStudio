@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BotTurn } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
 import { useStudio } from "../../lib/store";
 import type {
   BotTurnReplayPanePayload,
@@ -33,11 +37,18 @@ export function BotTurnReplayRightDockPane({
   updateTab,
 }: RightDockPaneRenderContext<BotTurnReplayPanePayload>) {
   const { projectId, turnId } = payload;
-  const { orgTurnsVersionByProject } = useStudio();
+  const studio = useStudio();
+  const { orgTurnsVersionByProject } = studio;
   const turnsVersion = orgTurnsVersionByProject?.[projectId] ?? 0;
   const [turn, setTurn] = useState<BotTurn | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const memberMap = buildMemberDisplayMap(studio.members ?? [], {
+    currentMemberId: studio.currentMemberId ?? null,
+    currentUserId: studio.user?.id ?? null,
+    currentUser: studio.user ?? null,
+  });
 
   const loadTurn = useCallback(async () => {
     setError(null);
@@ -45,8 +56,13 @@ export function BotTurnReplayRightDockPane({
       const res = await api.getBotTurnDetail(projectId, turnId);
       setTurn(res.turn);
       if (res.turn) {
+        const displayName = resolveMemberDisplay(res.turn.memberId, memberMap, {
+          preferredName: res.turn.memberDisplayName,
+          kind: "bot",
+          currentMemberId: studio.currentMemberId ?? null,
+        }).displayName;
         updateTab({
-          title: `回合回放 · ${res.turn.memberDisplayName || res.turn.memberId}`,
+          title: `回合回放 · ${displayName}`,
         });
       }
     } catch (err) {
@@ -101,7 +117,13 @@ export function BotTurnReplayRightDockPane({
           <div className="flex items-center gap-2 min-w-0">
             <StudioIcon name="activity" size="sm" />
             <span className="truncate font-semibold text-[var(--gs-text)]">
-              {turn ? turn.memberDisplayName || turn.memberId : "Bot 回合回放"}
+              {turn
+                ? resolveMemberDisplay(turn.memberId, memberMap, {
+                    preferredName: turn.memberDisplayName,
+                    kind: "bot",
+                    currentMemberId: studio.currentMemberId ?? null,
+                  }).displayName
+                : "Bot 回合回放"}
             </span>
             {turn && (
               <span

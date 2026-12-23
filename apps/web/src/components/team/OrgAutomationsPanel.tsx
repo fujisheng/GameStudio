@@ -8,6 +8,12 @@ import type {
   ProjectOrgMember,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  buildMemberSelectOptions,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
+import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 
@@ -42,6 +48,13 @@ const EVENT_OPTIONS: ReadonlyArray<{ value: OrgAutomationEventName; label: strin
 ];
 
 export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelProps) {
+  const studio = useOptionalStudio();
+  const currentCtx = {
+    currentMemberId: studio?.currentMemberId ?? null,
+    currentUserId: studio?.user?.id ?? null,
+    currentUser: studio?.user ?? null,
+  };
+  const memberMap = buildMemberDisplayMap([...members, ...(studio?.members ?? [])], currentCtx);
   const [automations, setAutomations] = useState<OrgMemberAutomation[]>([]);
   const [name, setName] = useState("");
   const [memberId, setMemberId] = useState(members[0]?.memberId ?? "");
@@ -170,9 +183,15 @@ export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelP
             ariaLabel="归属成员"
             testId="automation-member-select"
             size="sm"
+            preserveUnknownValue={false}
             value={memberId}
             onChange={setMemberId}
-            options={members.map((m) => ({ value: m.memberId, label: m.displayName }))}
+            options={buildMemberSelectOptions({
+              members,
+              studioMembers: studio?.members ?? [],
+              selectedMemberId: memberId,
+              ...currentCtx,
+            })}
           />
           <StudioSelect
             ariaLabel="触发类型"
@@ -287,7 +306,7 @@ export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelP
                     </span>
                   </div>
                   <div className="mt-1 text-[10px] text-[var(--gs-text-muted)] tabular-nums">
-                    尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
+                    成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName} · 尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
                     {auto.maxRunsPerHour}/h · {auto.maxRunsPerDay}/d
                     {auto.lastStatus ? ` · 上次: ${auto.lastStatus}` : ""}
                   </div>

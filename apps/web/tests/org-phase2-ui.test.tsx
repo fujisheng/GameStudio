@@ -10,12 +10,15 @@ import type {
 
 const openRightDockPaneMock = vi.fn();
 
+const mockStudioState = {
+  orgMembersVersionByProject: { "p-1": 0 },
+  orgMessagesVersionByProject: { "p-1": 0 },
+  orgTurnsVersionByProject: { "p-1": 0 },
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    orgMembersVersionByProject: { "p-1": 0 },
-    orgMessagesVersionByProject: { "p-1": 0 },
-    orgTurnsVersionByProject: { "p-1": 0 },
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 vi.mock("../src/lib/right-dock", async (importOriginal) => {

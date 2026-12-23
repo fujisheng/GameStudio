@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   DirectorDailyDigest,
   OrgInboxMessageItem,
@@ -8,6 +8,7 @@ import type {
 import { StudioIcon } from "./icons";
 import { api, type ProjectDispatchThread } from "../lib/api";
 import { useStudio } from "../lib/store";
+import { buildMemberDisplayMap, resolveMemberDisplay } from "../lib/member-display";
 import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
   DecisionCardReplyControls,
@@ -43,6 +44,9 @@ const MSG_TYPE_LABELS: Record<string, string> = {
 export function QuickTriageView() {
   const {
     dispatchOverview,
+    members,
+    user,
+    currentMemberId,
     inbox,
     orgInboxVersion,
     bumpWorkItemsVersion,
@@ -52,6 +56,15 @@ export function QuickTriageView() {
     refreshRuntimeAndDispatch,
   } = useStudio();
   const rightDockActions = useOptionalRightDockActions();
+  const memberMap = useMemo(
+    () =>
+      buildMemberDisplayMap(members ?? [], {
+        currentMemberId,
+        currentUserId: user?.id ?? null,
+        currentUser: user,
+      }),
+    [members, currentMemberId, user],
+  );
   const [orgTab, setOrgTab] = useState<
     "all" | "needs_you" | "mentions" | "assigned" | "unclaimed" | "proposals"
   >("all");
@@ -306,7 +319,14 @@ export function QuickTriageView() {
                     </span>
                     <span className="font-semibold text-[var(--gs-text)]">{p.displayName}</span>
                     <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
-                      · {p.projectName || p.projectId} · 提议人：{p.proposedByDisplayName || p.proposedByMemberId || "成员"}
+                      · {p.projectName || p.projectId} · 提议人：
+                      {
+                        resolveMemberDisplay(p.proposedByMemberId, memberMap, {
+                          preferredName: p.proposedByDisplayName,
+                          fallbackLabel: "成员",
+                          currentMemberId,
+                        }).displayName
+                      }
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -401,7 +421,13 @@ export function QuickTriageView() {
                       {MSG_TYPE_LABELS[item.message.msgType] ?? item.message.msgType}
                     </span>
                     <span className="truncate font-medium text-[var(--gs-text)]">
-                      {item.message.authorDisplayName || item.message.authorMemberId || "系统"}
+                      {
+                        resolveMemberDisplay(item.message.authorMemberId, memberMap, {
+                          preferredName: item.message.authorDisplayName,
+                          fallbackLabel: "系统",
+                          currentMemberId,
+                        }).displayName
+                      }
                     </span>
                     <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
                       · {item.projectName || item.delivery.projectId}

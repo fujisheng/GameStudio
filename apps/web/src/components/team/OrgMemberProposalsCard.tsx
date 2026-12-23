@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import type { OrgMemberProposal } from "@gamestudio/protocol";
+import type { OrgMemberProposal, ProjectOrgMember } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
+import { useOptionalStudio } from "../../lib/store";
 
 interface OrgMemberProposalsCardProps {
   projectId: string;
+  members?: ProjectOrgMember[];
   canManageOrg?: boolean;
   onDecided?: () => void;
 }
@@ -29,9 +35,16 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 
 export function OrgMemberProposalsCard({
   projectId,
+  members = [],
   canManageOrg = false,
   onDecided,
 }: OrgMemberProposalsCardProps) {
+  const studio = useOptionalStudio();
+  const memberMap = buildMemberDisplayMap([...members, ...(studio?.members ?? [])], {
+    currentMemberId: studio?.currentMemberId ?? null,
+    currentUserId: studio?.user?.id ?? null,
+    currentUser: studio?.user ?? null,
+  });
   const [proposals, setProposals] = useState<OrgMemberProposal[]>([]);
   const [showDecided, setShowDecided] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -112,7 +125,14 @@ export function OrgMemberProposalsCard({
           <div className="text-[11px] text-[var(--gs-text-secondary)] break-words">{p.purposeMd}</div>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-[var(--gs-text-muted)]">
-          <span>提议人：{p.proposedByDisplayName || p.proposedByMemberId || "成员"}</span>
+          <span>
+            提议人：
+            {resolveMemberDisplay(p.proposedByMemberId, memberMap, {
+              preferredName: p.proposedByDisplayName,
+              fallbackLabel: "成员",
+              currentMemberId: studio?.currentMemberId ?? null,
+            }).displayName}
+          </span>
           {p.templateIdOrSlug && <span className="font-mono">模板：{p.templateIdOrSlug}</span>}
           {p.archetypeId && <span className="font-mono">原型：{p.archetypeId}</span>}
           {p.decisionNote && <span>批注：{p.decisionNote}</span>}

@@ -831,6 +831,7 @@ export async function buildServer(
       ...options?.schedulingOptions,
     });
     let subscriptionUsageServiceRef: SubscriptionUsageService | null = null;
+    let memberTemplateServiceRef: MemberTemplateService | null = null;
     let memberProfileServiceRef: MemberProfileService | null = null;
     let memoryFreshnessServiceRef: MemoryFreshnessService | null = null;
     let orgMessageBusRef: OrgMessageBus | null = null;
@@ -886,6 +887,27 @@ export async function buildServer(
       schedulingOrchestrator,
       workflowService,
       onBroadcastDispatchUpdated: broadcastDispatchUpdate,
+      onProjectCreated: (projectId, userId, orgTemplateSlug) => {
+        const targetSlug =
+          orgTemplateSlug === null
+            ? "starter-blank"
+            : orgTemplateSlug?.trim() ||
+              orgSettingsService.getOrgSettings().defaultNewProjectOrgTemplateSlug ||
+              "starter-solo";
+        if (orgTemplateSlug !== undefined) {
+          memberTemplateServiceRef?.applyOrgTemplate(projectId, targetSlug, {
+            ownerUserId: userId,
+          });
+        } else {
+          try {
+            memberTemplateServiceRef?.applyOrgTemplate(projectId, targetSlug, {
+              ownerUserId: userId,
+            });
+          } catch {
+            // Fallback safely if studio default template was archived/removed
+          }
+        }
+      },
     });
     schedulingOrchestrator.setProjectCreator((input, userId) =>
       dispatcherService.createCraftProject(input, userId),
@@ -928,6 +950,7 @@ export async function buildServer(
         },
       },
     );
+    memberTemplateServiceRef = memberTemplateService;
     const memberProfileService = new MemberProfileService(
       db,
       memberIdentityService,

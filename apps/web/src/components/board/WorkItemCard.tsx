@@ -6,7 +6,12 @@ import {
   type WorkItemStatus,
 } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../lib/api";
+import {
+  formatMemberDisplayLabel,
+  looksLikeRawMemberId,
+} from "../../lib/member-display";
 import { StudioIcon } from "../icons";
+import { UserAvatar } from "../UserAvatar";
 
 export interface WorkItemCardProps {
   item: WorkItem;
@@ -38,29 +43,78 @@ const STATUS_LABELS: Record<WorkItemStatus, string> = {
   canceled: "已取消",
 };
 
+function readAvatarString(
+  avatar: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string | null {
+  if (!avatar || typeof avatar !== "object") return null;
+  for (const key of keys) {
+    const v = avatar[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+
 export function MemberMicroBadge({
   member,
+  memberId,
   roleHint,
+  isCurrentUser = false,
+  fallbackLabel = "未知成员",
 }: {
   member: OrgMemberSummary | null | undefined;
+  memberId?: string | null;
   roleHint?: string;
+  isCurrentUser?: boolean;
+  fallbackLabel?: string;
 }) {
-  if (!member) return null;
+  if (!member) {
+    if (!memberId?.trim()) return null;
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-muted)] max-w-[120px] min-w-0"
+        title={roleHint ? `${roleHint}：${fallbackLabel}` : fallbackLabel}
+      >
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text-muted)]">
+          ?
+        </span>
+        <span className="truncate">{fallbackLabel}</span>
+      </span>
+    );
+  }
   const isBot = isBotMemberKind(member.kind);
-  const initial = (member.displayName || "?").slice(0, 1).toUpperCase();
+  const rawName = member.displayName?.trim() ?? "";
+  const safeBaseName =
+    rawName && !looksLikeRawMemberId(rawName) ? rawName : fallbackLabel;
+  const label = isBot
+    ? safeBaseName
+    : formatMemberDisplayLabel(safeBaseName, isCurrentUser);
+  const avatarId = readAvatarString(member.avatar, ["avatarId", "presetId"]);
+  const avatarUrl = readAvatarString(member.avatar, ["avatarUrl", "url"]);
+  const initial = (label || "?").slice(0, 1).toUpperCase();
   return (
     <span
-      className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[120px] min-w-0"
-      title={roleHint ? `${roleHint}：${member.displayName}` : member.displayName}
+      className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[140px] min-w-0"
+      title={roleHint ? `${roleHint}：${label}` : label}
     >
-      <span
-        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center text-[9px] font-medium border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)] ${
-          isBot ? "rounded" : "rounded-full"
-        }`}
-      >
-        {isBot ? <StudioIcon name="bot" className="h-2.5 w-2.5" /> : initial}
-      </span>
-      <span className="truncate">{member.displayName}</span>
+      {isBot ? (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
+          <StudioIcon name="bot" className="h-2.5 w-2.5" />
+        </span>
+      ) : avatarId || avatarUrl ? (
+        <UserAvatar
+          avatarId={avatarId}
+          avatarUrl={avatarUrl}
+          displayName={label}
+          size="xs"
+          className="!h-4 !w-4 shrink-0"
+        />
+      ) : (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
+          {initial}
+        </span>
+      )}
+      <span className="truncate">{label}</span>
     </span>
   );
 }
@@ -74,6 +128,7 @@ function formatDueShort(dueAt: number | null): string | null {
 export function WorkItemCard({
   item,
   linkedJobs = [],
+  currentMemberId,
   onOpen,
   onClaim,
   onComplete,
@@ -205,8 +260,15 @@ export function WorkItemCard({
       {/* Meta row: assignee/claim, due date, checklist, progress */}
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
-          {item.assignee ? (
-            <MemberMicroBadge member={item.assignee} roleHint="执行" />
+          {item.assignee || item.assigneeMemberId ? (
+            <MemberMicroBadge
+              member={item.assignee}
+              memberId={item.assigneeMemberId}
+              isCurrentUser={Boolean(
+                currentMemberId && item.assigneeMemberId === currentMemberId,
+              )}
+              roleHint="执行"
+            />
           ) : onClaim && !isClosed ? (
             <button
               type="button"
@@ -220,7 +282,14 @@ export function WorkItemCard({
               认领
             </button>
           ) : (
-            <MemberMicroBadge member={item.owner} roleHint="负责" />
+            <MemberMicroBadge
+              member={item.owner}
+              memberId={item.ownerMemberId}
+              isCurrentUser={Boolean(
+                currentMemberId && item.ownerMemberId === currentMemberId,
+              )}
+              roleHint="负责"
+            />
           )}
           {item.status === "needs_you" && (
             <span className="rounded bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-warning)]">

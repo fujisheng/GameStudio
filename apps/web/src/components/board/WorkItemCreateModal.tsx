@@ -5,6 +5,8 @@ import type {
   WorkItemType,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { buildMemberSelectOptions } from "../../lib/member-display";
+import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 
@@ -47,6 +49,7 @@ export function WorkItemCreateModal({
   onClose,
   onCreated,
 }: WorkItemCreateModalProps) {
+  const studio = useOptionalStudio();
   const [title, setTitle] = useState("");
   const [descriptionMd, setDescriptionMd] = useState("");
   const [doneMeans, setDoneMeans] = useState("");
@@ -64,10 +67,26 @@ export function WorkItemCreateModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const memberOptions = members.map((m) => ({
-    value: m.memberId,
-    label: `${m.displayName} (${m.kind === "human" ? "人" : "Bot"})`,
-  }));
+  const effectiveCurrentMemberId = currentMemberId ?? studio?.currentMemberId ?? null;
+  const memberOptions = buildMemberSelectOptions({
+    members,
+    studioMembers: studio?.members ?? [],
+    selectedMemberId: ownerMemberId || assigneeMemberId || effectiveCurrentMemberId,
+    includeKindSuffix: true,
+    currentMemberId: effectiveCurrentMemberId,
+    currentUserId: studio?.user?.id ?? null,
+    currentUser: studio?.user ?? null,
+  });
+  const assigneeOptions = buildMemberSelectOptions({
+    members,
+    studioMembers: studio?.members ?? [],
+    selectedMemberId: assigneeMemberId,
+    emptyOption: { value: "", label: "未指派（待认领）" },
+    includeKindSuffix: true,
+    currentMemberId: effectiveCurrentMemberId,
+    currentUserId: studio?.user?.id ?? null,
+    currentUser: studio?.user ?? null,
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,6 +180,7 @@ export function WorkItemCreateModal({
                 <label className="mb-1 block text-xs text-[var(--gs-text-secondary)]">负责人</label>
                 <StudioSelect
                   value={ownerMemberId}
+                  preserveUnknownValue={false}
                   onChange={setOwnerMemberId}
                   options={memberOptions}
                   size="sm"
@@ -170,8 +190,9 @@ export function WorkItemCreateModal({
                 <label className="mb-1 block text-xs text-[var(--gs-text-secondary)]">执行人</label>
                 <StudioSelect
                   value={assigneeMemberId}
+                  preserveUnknownValue={false}
                   onChange={setAssigneeMemberId}
-                  options={[{ value: "", label: "未指派（待认领）" }, ...memberOptions]}
+                  options={assigneeOptions}
                   size="sm"
                 />
               </div>

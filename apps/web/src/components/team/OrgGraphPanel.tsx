@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { OrgGraphNode, OrgGraphResponse } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  buildMemberDisplayMap,
+  resolveMemberDisplay,
+} from "../../lib/member-display";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
@@ -37,7 +41,8 @@ export function OrgGraphPanel({
   onChanged,
 }: OrgGraphPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
-  const { orgMembersVersionByProject, orgTurnsVersionByProject } = useStudio();
+  const studio = useStudio();
+  const { orgMembersVersionByProject, orgTurnsVersionByProject } = studio;
   const membersVer = orgMembersVersionByProject?.[projectId] ?? 0;
   const turnsVer = orgTurnsVersionByProject?.[projectId] ?? 0;
 
@@ -109,6 +114,14 @@ export function OrgGraphPanel({
   for (const node of graph?.nodes ?? []) {
     nodeMap.set(node.memberId, node);
   }
+  const graphMemberMap = buildMemberDisplayMap(
+    [...(graph?.nodes ?? []), ...(studio.members ?? [])],
+    {
+      currentMemberId: studio.currentMemberId ?? null,
+      currentUserId: studio.user?.id ?? null,
+      currentUser: studio.user ?? null,
+    },
+  );
 
   const visited = new Set<string>();
   const renderBranch = (nodeId: string, level: number) => {
@@ -121,11 +134,44 @@ export function OrgGraphPanel({
       { value: "__none__", label: "无（顶层 / Owner）" },
       ...(graph?.nodes ?? [])
         .filter((other) => other.memberId !== node.memberId)
-        .map((other) => ({
-          value: other.memberId,
-          label: `${other.displayName} (${other.orgRole})`,
-        })),
+        .map((other) => {
+          const resolved = resolveMemberDisplay(other.memberId, graphMemberMap, {
+            preferredName: other.displayName,
+            kind: other.kind,
+            currentMemberId: studio.currentMemberId ?? null,
+          });
+          return {
+            value: other.memberId,
+            label: `${resolved.displayName} (${other.orgRole})`,
+            avatar: {
+              isBot: resolved.isBot,
+              initial: resolved.initial,
+              avatarId: resolved.avatarId,
+              avatarUrl: resolved.avatarUrl,
+            },
+          };
+        }),
     ];
+    if (
+      node.reportsToMemberId &&
+      node.reportsToMemberId !== node.memberId &&
+      !parentOptions.some((o) => o.value === node.reportsToMemberId)
+    ) {
+      const missingParent = resolveMemberDisplay(node.reportsToMemberId, graphMemberMap, {
+        fallbackLabel: "未知上级",
+        currentMemberId: studio.currentMemberId ?? null,
+      });
+      parentOptions.push({
+        value: node.reportsToMemberId,
+        label: missingParent.displayName,
+        avatar: {
+          isBot: missingParent.isBot,
+          initial: missingParent.initial,
+          avatarId: missingParent.avatarId,
+          avatarUrl: missingParent.avatarUrl,
+        },
+      });
+    }
 
     return (
       <div key={node.memberId} className="space-y-2">
@@ -222,6 +268,7 @@ export function OrgGraphPanel({
                   ariaLabel={`${node.displayName} 汇报上级`}
                   testId={`org-graph-reporting-${node.memberId}`}
                   size="sm"
+                  preserveUnknownValue={false}
                   disabled={!canManageOrg || node.orgRole === "owner" || busyId === node.memberId}
                   value={node.reportsToMemberId ?? "__none__"}
                   onChange={(val) => void handleReportingChange(node.memberId, val)}

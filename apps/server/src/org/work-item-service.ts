@@ -701,6 +701,8 @@ export class WorkItemService {
     const actorUserIds = eventRows
       .map((e) => e.actor_user_id)
       .filter((id): id is string => Boolean(id));
+    const watcherIds = watcherRows.map((w) => w.member_id);
+    const watcherSummariesMap = this.buildMemberSummaryMap(watcherIds);
     const actorMembers = this.memberIdentityService.getMemberSummariesByIds(actorMemberIds);
     const actorUsers = this.memberIdentityService.getUserDisplayNamesByIds(actorUserIds);
 
@@ -737,7 +739,10 @@ export class WorkItemService {
           createdAt: d.created_at,
         }),
       ),
-      watcherMemberIds: watcherRows.map((w) => w.member_id),
+      watcherMemberIds: watcherIds,
+      watchers: watcherIds
+        .map((id) => watcherSummariesMap.get(id))
+        .filter((m): m is OrgMemberSummary => Boolean(m)),
       events: eventRows.map((e) =>
         WorkItemEventSchema.parse({
           id: e.id,
