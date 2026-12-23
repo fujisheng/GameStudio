@@ -843,6 +843,40 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     await expect(stalePromise).resolves.toBeDefined();
     expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
 
+    // 2b. Genuine main-frame load failure in navigate() must NOT be swallowed by did-start-navigation on the same URL, and chrome-error:// must not clear lastLoadError
+    const prevGetUrl = view.webContents.getURL;
+    let fakeWcUrl = "https://fresh.example.com";
+    view.webContents.getURL = () => fakeWcUrl;
+    let clearedAtFailLoad = -1;
+    loadUrlMock.mockImplementationOnce(async () => {
+      view.emitWcEvent("did-start-navigation", { url: "https://missing-nav.invalid/", isInPlace: false, isMainFrame: true }, "https://missing-nav.invalid/", false, true);
+      view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://missing-nav.invalid/", true);
+      clearedAtFailLoad = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+      // Electron 45 commits the error page while getURL() stays on the failed URL and emits did-navigate(-1) + did-finish-load
+      fakeWcUrl = "https://missing-nav.invalid/";
+      view.emitWcEvent("did-navigate", {}, "https://missing-nav.invalid/", -1, "");
+      view.emitWcEvent("did-finish-load");
+      // Also guard chrome-error:// commits
+      fakeWcUrl = "chrome-error://chromewebdata/";
+      view.emitWcEvent("did-start-navigation", {}, "chrome-error://chromewebdata/", false, true);
+      view.emitWcEvent("did-finish-load");
+      throw Object.assign(
+        new Error("ERR_NAME_NOT_RESOLVED (-105) loading 'https://missing-nav.invalid/'"),
+        { errno: -105, code: "ERR_NAME_NOT_RESOLVED" },
+      );
+    });
+    await expect(
+      h.manager.navigate({ tabId: userTab.id, url: "https://missing-nav.invalid/" }),
+    ).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(1);
+    expect(clearedAtFailLoad).toBeGreaterThanOrEqual(0);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBe(
+      clearedAtFailLoad,
+    );
+    view.webContents.getURL = prevGetUrl;
+    // Clear that error before step 3 assertions
+    h.uiEvents.length = 0;
+
     // 3. Subframe, ERR_ABORTED & stale URL did-fail-load are ignored; real main-frame failure emits navigation_error and clears on navigation/finish
     view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://ads.example.com", false);
     view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://stale-old.invalid/", true);

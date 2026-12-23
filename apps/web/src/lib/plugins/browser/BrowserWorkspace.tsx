@@ -290,6 +290,7 @@ function BrowserWorkspaceDesktop({
     url: "",
     loading: false,
   });
+  const lastNavErrorRef = useRef<{ tabId: string | null; url: string } | null>(null);
   const autoLaunchAttemptedRef = useRef(false);
   const stoppedByUserRef = useRef(false);
 
@@ -380,18 +381,24 @@ function BrowserWorkspaceDesktop({
       if (ev.kind === "navigation_error_cleared") {
         const eventTabId = typeof ev.payload?.tabId === "string" ? ev.payload.tabId : null;
         if (!eventTabId || !activeTab?.id || eventTabId === activeTab.id) {
+          lastNavErrorRef.current = null;
           setErrorMsg(null);
         }
         return;
       }
       if (ev.kind === "navigation_error" && ev.payload) {
         const eventTabId = typeof ev.payload.tabId === "string" ? ev.payload.tabId : null;
+        const eventUrl = typeof ev.payload.url === "string" ? ev.payload.url : "";
         const msg = typeof ev.payload.message === "string" ? ev.payload.message : "";
         if (
           msg &&
           !isIgnorableNavigationError(msg) &&
           (!eventTabId || !activeTab?.id || eventTabId === activeTab.id)
         ) {
+          lastNavErrorRef.current = {
+            tabId: eventTabId ?? activeTab?.id ?? null,
+            url: eventUrl,
+          };
           setErrorMsg(msg);
         }
         return;
@@ -636,7 +643,14 @@ function BrowserWorkspaceDesktop({
             url: curTab.url,
             loading: Boolean(curTab.loading),
           };
-          if (!parsed.status.error && (urlChanged || finishedLoading)) {
+          const navErr = lastNavErrorRef.current;
+          const sameErroredPage =
+            Boolean(navErr) &&
+            (!navErr!.tabId || navErr!.tabId === curTab.id) &&
+            Boolean(navErr!.url) &&
+            curTab.url === navErr!.url;
+          if (!parsed.status.error && !sameErroredPage && (urlChanged || finishedLoading)) {
+            lastNavErrorRef.current = null;
             setErrorMsg(null);
           }
           if (curTab.url && !urlInputFocusedRef.current) {

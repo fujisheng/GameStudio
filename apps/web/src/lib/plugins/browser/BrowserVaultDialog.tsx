@@ -185,6 +185,7 @@ export function BrowserVaultDialog({
         aria-modal="true"
         aria-label="已保存密码管理"
         data-gs-overlay="true"
+        data-motion-state="entered"
         data-testid="browser-vault-dialog"
         className="gs-popover w-full max-w-[500px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs space-y-3"
       >

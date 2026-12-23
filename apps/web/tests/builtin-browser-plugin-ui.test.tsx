@@ -1262,7 +1262,8 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
         expect(container.querySelector(".gs-callout-danger")).toBeNull();
       });
 
-      // Also clears automatically on WS state transition when active tab URL changes / finishes loading
+      // Also keeps navigation_error banner when WS state finishes loading for the SAME errored URL,
+      // and clears automatically when active tab URL changes to a different page
       emitBrowserEvent({
         kind: "navigation_error",
         payload: {
@@ -1277,6 +1278,36 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
         expect(container.querySelector(".gs-callout-danger")).toBeInTheDocument();
       });
       expect(lastWs).not.toBeNull();
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://missing.invalid/", loading: true }],
+          }),
+        }),
+      });
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://missing.invalid/", loading: false }],
+          }),
+        }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(container.querySelector(".gs-callout-danger")).toHaveTextContent("ERR_NAME_NOT_RESOLVED");
       lastWs!.onmessage?.({
         data: JSON.stringify({
           type: "state",
@@ -1374,8 +1405,10 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
         <BrowserImportDialog open={true} onClose={onClose} onImported={onImported} />,
       );
 
-      // 1. Opens immediately showing non-blocking detect spinner while IPC is pending
-      expect(screen.getByTestId("browser-import-dialog")).toBeInTheDocument();
+      // 1. Opens immediately showing non-blocking detect spinner while IPC is pending (and must have data-motion-state="entered" so .gs-popover is visible)
+      const dialog = screen.getByTestId("browser-import-dialog");
+      expect(dialog).toBeInTheDocument();
+      expect(dialog).toHaveAttribute("data-motion-state", "entered");
       expect(screen.getByTestId("browser-import-detect-loading")).toBeInTheDocument();
 
       // Closing while detecting triggers cancel with detect jobId

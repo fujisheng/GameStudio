@@ -272,11 +272,16 @@ interface ManagedTab {
   debuggerListenersBound: boolean;
   prewarmed: boolean;
   navigationSeq: number;
-  lastLoadError: { code: number; description: string; url: string } | null;
+  explicitNavSeq: number;
+  lastLoadError: { code: number; description: string; url: string; navSeq: number } | null;
 }
 
 export const CHROMIUM_ERR_ABORTED = -3;
 const FREEZE_CAPTURE_TIMEOUT_MS = 600;
+
+function isChromiumErrorPageUrl(rawUrl: string): boolean {
+  return /^chrome-error:\/\//i.test(rawUrl.trim());
+}
 
 export function isAbortedNavigationError(err: unknown): boolean {
   if (!err || typeof err !== "object") {
@@ -888,7 +893,7 @@ export class ElectronBrowserManager {
     try {
       if (!opts?.preferTabUrl) {
         const u = wc.getURL();
-        if (u) tab.url = u;
+        if (u && !isChromiumErrorPageUrl(u)) tab.url = u;
       }
       const t = wc.getTitle();
       if (t) tab.title = t;
@@ -1393,32 +1398,68 @@ export class ElectronBrowserManager {
         this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
       }
     });
-    wc.on("did-start-navigation", (_ev, urlRaw, isInPlaceRaw, isMainFrameRaw) => {
-      if (isMainFrameRaw === false) return;
+    wc.on("did-start-navigation", (ev, urlRaw, isInPlaceRaw, isMainFrameRaw) => {
+      const details =
+        ev && typeof ev === "object"
+          ? (ev as { url?: unknown; isInPlace?: unknown; isMainFrame?: unknown })
+          : null;
+      const isMainFrame =
+        typeof details?.isMainFrame === "boolean"
+          ? details.isMainFrame
+          : isMainFrameRaw !== false;
+      if (!isMainFrame) return;
+      const navUrl =
+        typeof details?.url === "string"
+          ? details.url
+          : typeof urlRaw === "string"
+            ? urlRaw
+            : "";
+      if (isChromiumErrorPageUrl(navUrl)) return;
       tab.navigationSeq += 1;
-      const isInPlace = Boolean(isInPlaceRaw);
+      const isInPlace =
+        typeof details?.isInPlace === "boolean" ? details.isInPlace : Boolean(isInPlaceRaw);
       if (!isInPlace) {
         tab.loading = true;
       }
-      if (typeof urlRaw === "string" && urlRaw.trim()) {
-        tab.url = urlRaw.trim();
+      if (navUrl.trim()) {
+        tab.url = navUrl.trim();
       }
       this.clearTabLoadError(tab);
-      this.syncTabMeta(tab, { preferTabUrl: typeof urlRaw === "string" && Boolean(urlRaw.trim()) });
+      this.syncTabMeta(tab, { preferTabUrl: Boolean(navUrl.trim()) });
     });
-    wc.on("did-redirect-navigation", (_ev, urlRaw, _isInPlaceRaw, isMainFrameRaw) => {
-      if (isMainFrameRaw === false) return;
+    wc.on("did-redirect-navigation", (ev, urlRaw, _isInPlaceRaw, isMainFrameRaw) => {
+      const details =
+        ev && typeof ev === "object"
+          ? (ev as { url?: unknown; isMainFrame?: unknown })
+          : null;
+      const isMainFrame =
+        typeof details?.isMainFrame === "boolean"
+          ? details.isMainFrame
+          : isMainFrameRaw !== false;
+      if (!isMainFrame) return;
+      const navUrl =
+        typeof details?.url === "string"
+          ? details.url
+          : typeof urlRaw === "string"
+            ? urlRaw
+            : "";
+      if (isChromiumErrorPageUrl(navUrl)) return;
       tab.navigationSeq += 1;
-      if (typeof urlRaw === "string" && urlRaw.trim()) {
-        tab.url = urlRaw.trim();
+      if (navUrl.trim()) {
+        tab.url = navUrl.trim();
       }
       this.clearTabLoadError(tab);
-      this.syncTabMeta(tab, { preferTabUrl: typeof urlRaw === "string" && Boolean(urlRaw.trim()) });
+      this.syncTabMeta(tab, { preferTabUrl: Boolean(navUrl.trim()) });
     });
     wc.on("did-finish-load", () => {
       tab.loading = false;
-      this.clearTabLoadError(tab);
-      this.syncTabMeta(tab);
+      const finishedUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const sameFailedNav =
+        tab.lastLoadError !== null && tab.lastLoadError.navSeq === tab.navigationSeq;
+      if (!isChromiumErrorPageUrl(finishedUrl) && !sameFailedNav) {
+        this.clearTabLoadError(tab);
+      }
+      this.syncTabMeta(tab, { preferTabUrl: isChromiumErrorPageUrl(finishedUrl) || sameFailedNav });
       if (
         tab.id === this.attachedTabId &&
         this.shouldShowAttachedView() &&
@@ -1455,9 +1496,13 @@ export class ElectronBrowserManager {
         code: errorCode,
         description: errorDescription,
         url: validatedURL,
+        navSeq: tab.navigationSeq,
       };
       tab.loading = false;
-      this.syncTabMeta(tab);
+      if (validatedURL) {
+        tab.url = validatedURL;
+      }
+      this.syncTabMeta(tab, { preferTabUrl: true });
       const label = errorDescription || `Error ${errorCode}`;
       this.emitUiEvent({
         kind: "navigation_error",
@@ -1472,8 +1517,16 @@ export class ElectronBrowserManager {
     };
     wc.on("did-fail-load", onFailLoad);
     wc.on("did-fail-provisional-load", onFailLoad);
-    wc.on("did-navigate", () => {
-      this.clearTabLoadError(tab);
+    wc.on("did-navigate", (_ev, _urlRaw, httpResponseCodeRaw) => {
+      const navUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const httpCode = typeof httpResponseCodeRaw === "number" ? httpResponseCodeRaw : undefined;
+      const sameFailedErrorCommit =
+        tab.lastLoadError !== null &&
+        tab.lastLoadError.navSeq === tab.navigationSeq &&
+        !(httpCode !== undefined && httpCode >= 100);
+      if (!isChromiumErrorPageUrl(navUrl) && !sameFailedErrorCommit) {
+        this.clearTabLoadError(tab);
+      }
       onMetaEvent();
     });
     wc.on("did-navigate-in-page", () => {
@@ -1793,6 +1846,7 @@ export class ElectronBrowserManager {
       debuggerListenersBound: false,
       prewarmed: false,
       navigationSeq: 0,
+      explicitNavSeq: 0,
       lastLoadError: null,
     };
     this.tabs.set(tabId, tab);
@@ -2261,6 +2315,7 @@ export class ElectronBrowserManager {
     const wc = tab.view.webContents;
     const normalized = normalizeNavigateUrl(input.url);
     const prevCommittedUrl = wc.isDestroyed() ? "" : wc.getURL();
+    const explicitNavSeq = ++tab.explicitNavSeq;
     const navSeq = ++tab.navigationSeq;
     tab.loading = true;
     tab.url = normalized;
@@ -2272,10 +2327,18 @@ export class ElectronBrowserManager {
       tab.loading = wc.isDestroyed() ? false : wc.isLoading();
       const postUrl = wc.isDestroyed() ? "" : wc.getURL();
       const hasNewerTabUrl = tab.navigationSeq !== navSeq && tab.url !== normalized;
-      if (postUrl && (!hasNewerTabUrl || postUrl !== prevCommittedUrl)) {
+      if (
+        postUrl &&
+        !isChromiumErrorPageUrl(postUrl) &&
+        (!hasNewerTabUrl || postUrl !== prevCommittedUrl)
+      ) {
         tab.url = postUrl;
       }
-      this.syncTabMeta(tab, { preferTabUrl: hasNewerTabUrl && postUrl === prevCommittedUrl });
+      this.syncTabMeta(tab, {
+        preferTabUrl:
+          isChromiumErrorPageUrl(postUrl) ||
+          (hasNewerTabUrl && postUrl === prevCommittedUrl),
+      });
       if (
         tab.id === this.attachedTabId &&
         this.shouldShowAttachedView() &&
@@ -2285,10 +2348,15 @@ export class ElectronBrowserManager {
       }
       return this.serializeTab(tab);
     } catch (err) {
-      if (isAbortedNavigationError(err) || tab.navigationSeq !== navSeq) {
+      const superseded =
+        tab.explicitNavSeq !== explicitNavSeq ||
+        (tab.url !== normalized && !isChromiumErrorPageUrl(tab.url));
+      if (isAbortedNavigationError(err) || superseded) {
         tab.prewarmed = true;
         const postUrl = wc.isDestroyed() ? "" : wc.getURL();
-        const urlAdvancedInWc = Boolean(postUrl && postUrl !== prevCommittedUrl);
+        const urlAdvancedInWc = Boolean(
+          postUrl && postUrl !== prevCommittedUrl && !isChromiumErrorPageUrl(postUrl),
+        );
         if (urlAdvancedInWc) {
           tab.url = postUrl;
         }
@@ -2304,15 +2372,32 @@ export class ElectronBrowserManager {
         return this.serializeTab(tab);
       }
       const message = err instanceof Error ? err.message : String(err);
+      const code =
+        typeof (err as { errno?: unknown })?.errno === "number"
+          ? Number((err as { errno?: unknown }).errno)
+          : -2;
+      const alreadyReportedForNav =
+        tab.lastLoadError !== null && tab.lastLoadError.navSeq === tab.navigationSeq;
       tab.loading = false;
       tab.lastLoadError = {
-        code: typeof (err as { errno?: unknown })?.errno === "number"
-          ? Number((err as { errno?: unknown }).errno)
-          : -2,
+        code,
         description: message,
         url: normalized,
+        navSeq: tab.navigationSeq,
       };
-      this.syncTabMeta(tab);
+      this.syncTabMeta(tab, { preferTabUrl: true });
+      if (!alreadyReportedForNav) {
+        this.emitUiEvent({
+          kind: "navigation_error",
+          payload: {
+            tabId: tab.id,
+            code,
+            description: message,
+            url: normalized,
+            message: message || `Error ${code} loading '${normalized}'`,
+          },
+        });
+      }
       throw err;
     }
   }

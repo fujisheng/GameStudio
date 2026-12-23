@@ -64,6 +64,7 @@ export function BrowserHttpAuthDialog({
         aria-modal="true"
         aria-label="需要身份验证"
         data-gs-overlay="true"
+        data-motion-state="entered"
         data-testid="browser-http-auth-dialog"
         className="gs-popover w-full max-w-[360px] rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs space-y-3"
       >

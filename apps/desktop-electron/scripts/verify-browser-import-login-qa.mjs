@@ -803,6 +803,8 @@ async function main() {
         !redirectUiErr &&
         String(redirectUrlVal).includes("signin-final") &&
         !googleCheck.hasErrAborted &&
+        Boolean(badBanner) &&
+        /ERR_NAME_NOT_RESOLVED|ERR_|-105/i.test(badBanner) &&
         !clearedBannerAfterNav,
       redirectUiErr,
       redirectUrlVal,
@@ -855,6 +857,14 @@ async function main() {
       return true;
     })()`);
     await sleep(150);
+    await waitForEval(
+      uiConn,
+      `(() => {
+        const d = document.querySelector('[data-testid="browser-import-dialog"]');
+        return d && d.getAttribute('data-motion-state') === 'entered' && getComputedStyle(d).opacity === '1';
+      })()`,
+      3000,
+    );
     report.screenshots.importSelect = await saveShot(uiConn, "02-import-dialog-select.png");
 
     // First run: start and cancel mid-flight
@@ -871,9 +881,13 @@ async function main() {
       `document.querySelector('[data-testid="browser-import-result"]')?.textContent || ""`,
     );
 
-    // Second run: full multi-browser import (Chrome + Edge + corrupt Arc)
+    // Second run: full multi-browser import (Chrome + Edge + corrupt Arc); capture live progress bar before completion
     const impStart = Date.now();
     await uiConn.evalJson(`document.querySelector('[data-testid="browser-import-submit"]').click()`);
+    try {
+      await waitForEval(uiConn, `Boolean(document.querySelector('[data-testid="browser-import-progress"]'))`, 2500);
+      report.screenshots.importProgress = await saveShot(uiConn, "03-import-dialog-progress.png");
+    } catch {}
     await waitForEval(
       uiConn,
       `(() => {
