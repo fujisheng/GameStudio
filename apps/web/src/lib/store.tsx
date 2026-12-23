@@ -3435,7 +3435,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             (nextProjects.length > 0 && !prevStillValid)
           ) {
             nextSelectedProjectId = defaultProjectId;
-            selectedProjectIdRef.current = defaultProjectId;
             setSelectedProjectId(defaultProjectId);
           }
         }
@@ -4820,7 +4819,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         selectedProjectIdRef.current === "all" &&
         snapshot.selectedProjectId !== "all"
       ) {
-        selectedProjectIdRef.current = snapshot.selectedProjectId;
         setSelectedProjectId(snapshot.selectedProjectId);
       }
     };

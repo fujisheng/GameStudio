@@ -3580,7 +3580,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByTestId("project-view-tab-preview"));
+    await user.click(screen.getByTestId("project-view-tab-chat"));
+    await user.click(screen.getByTestId("right-dock-rail-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
     const previewView = await within(previewDrawer).findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();

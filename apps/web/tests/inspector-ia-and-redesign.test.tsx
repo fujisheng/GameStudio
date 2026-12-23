@@ -817,11 +817,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       within(tree).getByTestId("project-view-tab-board"),
       within(tree).getByTestId("project-view-tab-kb"),
       within(tree).getByTestId("project-view-tab-skills"),
-      within(tree).getByTestId("project-view-tab-preview"),
     ];
     for (const btn of peerButtons) {
       expect(btn).toBeInTheDocument();
     }
+    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
 
     // Open right inspector: adaptive browser-like tab bar replaces fixed 3-tab chrome, NO skills/preview tabs
     await user.click(screen.getByTestId("open-execution-drawer-button"));
@@ -867,12 +867,14 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     ).toHaveTextContent("工作室 UI 精修规范");
     expect(within(globalCapView).queryByTestId("capability-card-star-runner-combat")).toBeNull();
 
-    // Clicking left tree「预览」opens right-dock game_preview pane with click-to-start sandbox iframe + QA screenshots
-    const refreshedTree = await screen.findByTestId("sidebar-project-tree-star-runner");
-    await user.click(within(refreshedTree).getByTestId("project-view-tab-preview"));
+    // Clicking RightDockUtilityRail「预览」in global scope shows project picker, selecting StarRunner opens click-to-start sandbox iframe + QA screenshots
+    await user.click(screen.getByTestId("right-dock-rail-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    await within(previewDrawer).findByTestId("game-preview-select-project-empty");
+    await user.click(
+      await within(previewDrawer).findByTestId("game-preview-pick-project-star-runner"),
+    );
     const previewView = await within(previewDrawer).findByTestId("project-preview-view");
-    expect(screen.getByTestId("project-capabilities-view")).toBeInTheDocument();
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
     await user.click(within(previewView).getByTestId("preview-start-btn"));
     const iframe = await within(previewView).findByTestId("project-preview-iframe");
@@ -880,9 +882,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     const shots = within(previewView).getByTestId("preview-qa-screenshots");
     expect(within(shots).getByText("02-combat-hud.png")).toBeInTheDocument();
 
-    // Switching to another project's preview node updates active keepAlive pane cleanly
+    // Switching to another project in the left tree automatically switches the open preview pane
     await user.click(screen.getByTestId("sidebar-project-toggle-godot-quest"));
-    await user.click(await screen.findByTestId("project-tree-godot-quest-preview"));
+    await user.click(await screen.findByTestId("project-tree-godot-quest-chat"));
     await waitFor(() => {
       const panes = screen.getAllByTestId("right-dock-game-preview-pane");
       const activePane = panes.find((el) => el.closest('[aria-hidden="false"]'));

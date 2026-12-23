@@ -189,7 +189,7 @@ export function TaskReportRightDockPane({
             ? () => {
                 openPane({
                   kind: "game_preview",
-                  singletonKey: `preview:${projectId}`,
+                  singletonKey: "game_preview",
                   payload: { projectId },
                 });
               }
@@ -264,7 +264,7 @@ export function TaskReportRightDockPane({
               ? () => {
                   openPane({
                     kind: "game_preview",
-                    singletonKey: `preview:${projectId}`,
+                    singletonKey: "game_preview",
                     payload: { projectId },
                   });
                 }

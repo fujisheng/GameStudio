@@ -58,6 +58,9 @@ export interface MobileAppHeaderProps {
   workerTaskTitle?: string | null;
   mobileSubPane?: "list" | "reader";
   activeDocumentTitle?: string | null;
+  showPreviewButton?: boolean;
+  previewActive?: boolean;
+  onOpenPreview?: () => void;
 }
 
 export function MobileAppHeader({
@@ -103,6 +106,9 @@ export function MobileAppHeader({
   workerTaskTitle = null,
   mobileSubPane = "list",
   activeDocumentTitle = null,
+  showPreviewButton = false,
+  previewActive = false,
+  onOpenPreview,
 }: MobileAppHeaderProps) {
   const ctx = getMobileHeaderContext({
     activeTab,
@@ -277,6 +283,31 @@ export function MobileAppHeader({
               onOpenSettings("quotas", "subscription-quota-config")
             }
           />
+
+          {showPreviewButton && onOpenPreview && (
+            <button
+              type="button"
+              data-testid="mobile-open-preview-button"
+              aria-label="预览"
+              aria-pressed={previewActive}
+              title="预览"
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                onOpenPreview();
+              }}
+              className={`gs-icon-btn relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] transition active:scale-95 ${
+                previewActive
+                  ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                  : "text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+              }`}
+            >
+              <StudioIcon
+                name="gamepad"
+                size="lg"
+                weight={previewActive ? "bold" : "regular"}
+              />
+            </button>
+          )}
 
           {showInspectorButton ? (
             <button

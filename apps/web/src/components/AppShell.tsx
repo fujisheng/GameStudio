@@ -1554,21 +1554,12 @@ export function AppShell() {
                   activeTab === "chat" && isCurrentProject && projectViewMode === "knowledge";
                 const isSkillsActive =
                   activeTab === "chat" && isCurrentProject && projectViewMode === "skills";
-                const activePreviewProjectId =
-                  rightDockOpen && activeRightDockTab?.kind === "game_preview"
-                    ? ((activeRightDockTab.payload as { projectId?: string | null } | undefined)
-                        ?.projectId ?? selectedProjectId)
-                    : null;
-                const isPreviewActive =
-                  activePreviewProjectId === p.id ||
-                  (activeTab === "chat" && isCurrentProject && projectViewMode === "preview");
 
                 const isChatUnread = isProjectSubviewUnread(p.id, "chat");
                 const isBoardUnread = isProjectSubviewUnread(p.id, "board");
                 const isReportsUnread = isProjectSubviewUnread(p.id, "reports");
                 const isKnowledgeUnread = isProjectSubviewUnread(p.id, "knowledge");
                 const isSkillsUnread = isProjectSubviewUnread(p.id, "skills");
-                const isPreviewUnread = isProjectSubviewUnread(p.id, "preview");
 
                 const projectSignal = resolveProjectDispatchSignal({
                   threadStatus: overview?.status,
@@ -1910,68 +1901,6 @@ export function AppShell() {
                               />
                             )}
                           </button>
-
-                          <a
-                            href={buildGamePreviewHref(p.id)}
-                            tabIndex={isExpanded ? 0 : -1}
-                            data-testid={
-                              isExpanded
-                                ? isCurrentProject
-                                  ? "project-view-tab-preview"
-                                  : `project-tree-${p.slug}-preview`
-                                : undefined
-                            }
-                            data-active={isPreviewActive ? "true" : "false"}
-                            data-unread={isPreviewUnread ? "true" : "false"}
-                            data-right-dock-preview-link="true"
-                            title="在右侧栏打开游戏预览"
-                            onClick={(e) => {
-                              if (
-                                e.metaKey ||
-                                e.ctrlKey ||
-                                e.shiftKey ||
-                                e.altKey ||
-                                e.button !== 0
-                              ) {
-                                return;
-                              }
-                              e.preventDefault();
-                              markProjectSubviewSeen(p.id, "preview");
-                              const href = buildGamePreviewHref(p.id);
-                              if (!openExternalLink?.(href, "chat")) {
-                                openRightDockPane?.({
-                                  kind: "game_preview",
-                                  singletonKey: `preview:${p.id}`,
-                                  title: `预览 · ${p.name}`,
-                                  payload: { projectId: p.id },
-                                });
-                              }
-                              setMobileDrawerOpen(false);
-                            }}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
-                          >
-                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-                              <StudioIcon
-                                name="gamepad"
-                                size="md"
-                                weight={isPreviewActive ? "bold" : "regular"}
-                                tone={isPreviewActive ? "primary" : "muted"}
-                              />
-                              <span className="truncate">预览</span>
-                            </span>
-                            {isPreviewUnread && (
-                              <span
-                                data-testid={
-                                  isCurrentProject
-                                    ? "project-view-unread-preview"
-                                    : `project-tree-${p.slug}-unread-preview`
-                                }
-                                aria-label="有新动态"
-                                title="有新动态"
-                                className="gs-sidebar-unread-dot shrink-0"
-                              />
-                            )}
-                          </a>
 
                           {orgFeatureFlags?.org_member_templates_v1 !== false &&
                             Boolean(teamVisibleByProject[p.id]) && (
@@ -3009,6 +2938,27 @@ export function AppShell() {
               inStudioGlobalScope ? "global_queue" : "project",
             )
           }
+          showPreviewButton={
+            activeTab === "chat" &&
+            !inStudioGlobalScope &&
+            Boolean(effectiveProject) &&
+            selectedProjectId !== "all"
+          }
+          previewActive={
+            rightDockOpen && activeRightDockTab?.kind === "game_preview"
+          }
+          onOpenPreview={
+            effectiveProject
+              ? () => {
+                  openRightDockPane?.({
+                    kind: "game_preview",
+                    singletonKey: "game_preview",
+                    title: `预览 · ${effectiveProject.name}`,
+                    payload: { projectId: effectiveProject.id, mode: null },
+                  });
+                }
+              : undefined
+          }
           subscriptionUsage={subscriptionUsage}
           subscriptionUsageLoading={subscriptionUsageLoading}
           subscriptionUsageError={subscriptionUsageError}
@@ -3228,7 +3178,7 @@ export function AppShell() {
             if (!openExternalLink?.(href, "chat")) {
               openRightDockPane?.({
                 kind: "game_preview",
-                singletonKey: `preview:${projectId}`,
+                singletonKey: "game_preview",
                 title: targetProject?.name ? `预览 · ${targetProject.name}` : undefined,
                 payload: { projectId },
               });

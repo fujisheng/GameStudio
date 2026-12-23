@@ -47,6 +47,7 @@ function UnityGamePreviewStage({
   onBackToChat,
   onOpenPluginStore,
   onCanPreviewChange,
+  onLiveActiveChange,
   onSuggestDefaultViewport,
   isFullscreen = false,
   onToggleFullscreen,
@@ -464,6 +465,7 @@ function UnityGamePreviewStage({
             if (active) {
               onCanPreviewChange?.(true, null);
             }
+            onLiveActiveChange?.(active);
           }}
           isFullscreen={isFullscreen}
           onToggleFullscreen={onToggleFullscreen}
