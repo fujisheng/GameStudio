@@ -23,6 +23,7 @@ import {
 const mockStudioState: Record<string, unknown> = {};
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => mockStudioState,
   useStudio: () => mockStudioState,
 }));
 

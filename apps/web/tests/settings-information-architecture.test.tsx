@@ -20,7 +20,7 @@ function createJsonRes(body: unknown, status = 200) {
 }
 
 describe("1. Settings Catalog Metadata & Search Unit Tests (TDD)", () => {
-  it("defines 3 coherent groups covering all 9 settings sections with valid StudioIcons", () => {
+  it("defines 3 coherent groups covering all 10 settings sections with valid StudioIcons", () => {
     expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual([
       "workspace",
       "ai",
@@ -30,6 +30,7 @@ describe("1. Settings Catalog Metadata & Search Unit Tests (TDD)", () => {
       "general",
       "appearance",
       "models",
+      "members",
       "dispatch",
       "quotas",
       "plugins",
@@ -40,7 +41,7 @@ describe("1. Settings Catalog Metadata & Search Unit Tests (TDD)", () => {
 
     const groupedIds = SETTINGS_GROUPS.flatMap((g) => g.sectionIds);
     expect(groupedIds).toEqual(SETTINGS_SECTIONS.map((s) => s.id));
-    expect(new Set(groupedIds).size).toBe(9);
+    expect(new Set(groupedIds).size).toBe(10);
 
     for (const group of SETTINGS_GROUPS) {
       expect(group.label.trim().length).toBeGreaterThan(0);
@@ -385,16 +386,18 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // Footer keeps strict收口: only account-menu-trigger + subscription-quota-trigger
+    // Sidebar footer keeps strict收口: only account-menu-trigger (quota unified in bottom-status-bar)
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
+    const statusBar = await screen.findByTestId("bottom-status-bar");
+    expect(within(statusBar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
 
     const settingsView = await openSettings(user);
 
-    // 3 groups + 9 single-line nav buttons
+    // 3 groups + 10 single-line nav buttons (including members)
     expect(within(settingsView).getByTestId("settings-nav-group-workspace")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-group-ai")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-group-system")).toBeInTheDocument();
@@ -404,6 +407,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
       "settings-nav-general",
       "settings-nav-appearance",
       "settings-nav-models",
+      "settings-nav-members",
       "settings-nav-dispatch",
       "settings-nav-quotas",
       "settings-nav-plugins",

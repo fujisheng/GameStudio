@@ -160,7 +160,7 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
     expect(appShellSrc).toContain("gs-brand-mark");
     expect(appShellSrc).toContain("lg:w-[var(--gs-left-sidebar-w)]");
     expect(appShellSrc).toContain('data-testid="account-menu-trigger"');
-    expect(appShellSrc).toContain("SubscriptionQuotaEntry");
+    expect(appShellSrc).toContain("BottomStatusBar");
 
     const settingsSrc = fs.readFileSync(
       path.join(COMPONENTS_DIR, "StudioSettingsView.tsx"),

@@ -611,10 +611,12 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
       name: "桌面端侧边栏",
     });
 
-    // Permanent usage-range indicator sits in sidebar bottom-left next to avatar (NOT in secondary menu)
-    const quotaTrigger = await within(sidebar).findByTestId(
+    // Permanent usage-range indicator now lives in unified BottomStatusBar (NOT duplicated in sidebar footer)
+    const statusBar = await screen.findByTestId("bottom-status-bar");
+    const quotaTrigger = await within(statusBar).findByTestId(
       "subscription-quota-trigger",
     );
+    expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
     expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
@@ -625,7 +627,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
         within(quotaTrigger).getByTestId("subscription-quota-dial"),
       ).toHaveAttribute("data-remaining-ratio", "0.28");
     });
-    expect(quotaTrigger.textContent?.trim()).toBe("");
+    expect(quotaTrigger.textContent?.trim()).toBe("剩 28%");
     expect(quotaTrigger.getAttribute("aria-label")).toContain("偏高");
 
     // 1-click opens quota popover; clicking avatar closes quota popover & opens account menu
@@ -647,6 +649,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-members")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();

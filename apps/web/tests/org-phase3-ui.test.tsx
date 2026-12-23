@@ -405,7 +405,10 @@ describe("Phase 3 Org UI components", () => {
     vi.spyOn(api, "listOrgBridgeTokens").mockResolvedValue({ tokens: [SAMPLE_TOKEN] });
 
     render(<ProjectTeamPanel projectId="p-1" />);
+    fireEvent.click(await screen.findByTestId("team-open-add-member-btn"));
+    fireEvent.click(await screen.findByTestId("add-member-tab-reuse"));
     expect(await screen.findByTestId("team-attach-studio-member-btn")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("add-member-modal-close"));
 
     fireEvent.click(screen.getByTestId("team-tab-automations"));
     expect(await screen.findByTestId("org-automations-panel")).toBeTruthy();

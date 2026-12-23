@@ -376,6 +376,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       "settings-nav-general",
       "settings-nav-appearance",
       "settings-nav-models",
+      "settings-nav-members",
       "settings-nav-dispatch",
       "settings-nav-quotas",
       "settings-nav-plugins",

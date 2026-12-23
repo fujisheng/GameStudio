@@ -99,7 +99,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
     ).toBe("chat");
   });
 
-  it("exposes 6 desktop-parity project subviews in drawer with reports divider", () => {
+  it("exposes 7 desktop-parity project subviews in drawer including team with reports divider", () => {
     expect(MOBILE_PROJECT_SUBVIEWS.map((s) => s.id)).toEqual([
       "chat",
       "board",
@@ -107,6 +107,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       "knowledge",
       "skills",
       "preview",
+      "team",
     ]);
     expect(MOBILE_PROJECT_SUBVIEWS.find((s) => s.id === "reports")?.dividerAfter).toBe(true);
   });
@@ -297,12 +298,12 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
     expect(onOpenProjectView).toHaveBeenCalledWith("p2", "knowledge");
     expect(onClose).toHaveBeenCalled();
 
-    // Codex minimalist footer: only account trigger + subscription quota dial (no flat theme/settings/logout buttons)
+    // Codex minimalist footer: only account trigger (quota unified in bottom-status-bar)
     const footer = within(drawer).getByTestId("mobile-drawer-footer");
     expect(within(footer).getByTestId("mobile-drawer-account-trigger")).toBeInTheDocument();
     expect(
-      within(footer).getByTestId("mobile-drawer-subscription-quota-trigger"),
-    ).toBeInTheDocument();
+      within(footer).queryByTestId("mobile-drawer-subscription-quota-trigger"),
+    ).toBeNull();
     expect(within(footer).queryByTestId("mobile-drawer-nav-settings")).toBeNull();
     expect(within(footer).queryByTestId("mobile-drawer-logout")).toBeNull();
 
@@ -838,7 +839,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
 
-    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局中心 + quota dial + top avatar
+    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局中心 + top avatar (quota unified in bottom-status-bar)
     const mobileHeader = screen.getByTestId("mobile-app-header");
     expect(within(mobileHeader).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
     expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
@@ -848,7 +849,12 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
       "全局中心",
     );
     expect(
-      within(mobileHeader).getByTestId("mobile-subscription-quota-trigger"),
+      within(mobileHeader).queryByTestId("mobile-subscription-quota-trigger"),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId("bottom-status-bar")).getByTestId(
+        "subscription-quota-trigger",
+      ),
     ).toBeInTheDocument();
     expect(within(mobileHeader).getByTestId("mobile-top-account-trigger")).toBeInTheDocument();
 

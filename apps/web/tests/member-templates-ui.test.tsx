@@ -124,6 +124,7 @@ vi.mock("../src/lib/api", async () => {
 });
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     createProjectModalOpen: true,
     setCreateProjectModalOpen: vi.fn(),
