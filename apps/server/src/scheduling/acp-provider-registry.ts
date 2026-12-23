@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import {
   BUILTIN_MODEL_CAPABILITIES,
   EXT_CAPABILITY_RE,
+  isModelFreeTier,
   normalizeCanonicalModelId,
   parseModelDisplayMeta,
   type DiscoveredModelEffortOption,
@@ -390,9 +392,325 @@ export function writeOpenCodeCoordinatorConfig(
 const PREFERRED_SUBSCRIPTION_MODELS = [
   "opencode-go/glm-5.3-flash",
   "opencode-go/qwen3.8-flash",
+  "opencode-go/deepseek-v4.1-flash",
+  "opencode-go/deepseek-v4.1-flash-fast",
   "opencode-go/qwen3.8-max",
   "opencode-go/minimax-m3.1-flash",
+  "opencode-go/kimi-k3.2-flash",
+  "opencode-go/claude-haiku-5-5",
 ] as const;
+
+const MAX_OPENCODE_AUTH_JSON_BYTES = 1024 * 1024;
+const FREE_NAME_HINT_RE = /(?:^|[\s([{-])free(?:$|[\s)\]}:-])|免费/i;
+const PREVIEW_OR_EXPERIMENTAL_MODEL_RE = /(?:^|[-_/:])(?:preview|experimental|exp|contributor|nightly|alpha|beta)(?:$|[-_/:])/i;
+const STABLE_WORKHORSE_MODEL_RE = /(?:flash|fast|sonnet|pro|max|gpt|deepseek|qwen|glm|kimi|minimax)/i;
+
+const ENV_KEY_TO_OPENCODE_PROVIDERS: ReadonlyArray<{
+  envKeys: ReadonlyArray<string>;
+  providers: ReadonlyArray<string>;
+}> = [
+  { envKeys: ["OPENCODE_API_KEY"], providers: ["opencode"] },
+  { envKeys: ["ANTHROPIC_API_KEY"], providers: ["anthropic"] },
+  { envKeys: ["OPENAI_API_KEY"], providers: ["openai"] },
+  {
+    envKeys: ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY"],
+    providers: ["google"],
+  },
+  { envKeys: ["DEEPSEEK_API_KEY"], providers: ["deepseek"] },
+  { envKeys: ["OPENROUTER_API_KEY"], providers: ["openrouter"] },
+  {
+    envKeys: ["ZHIPU_API_KEY", "ZHIPUAI_API_KEY"],
+    providers: ["zhipuai", "zhipuai-coding-plan"],
+  },
+  { envKeys: ["MINIMAX_API_KEY"], providers: ["minimax"] },
+  { envKeys: ["DASHSCOPE_API_KEY"], providers: ["dashscope"] },
+  { envKeys: ["XAI_API_KEY"], providers: ["xai"] },
+  { envKeys: ["GROQ_API_KEY"], providers: ["groq"] },
+  { envKeys: ["MISTRAL_API_KEY"], providers: ["mistral"] },
+];
+
+export interface OpenCodeLocalAuthConfig {
+  authenticatedProviders: Set<string>;
+  userConfiguredModel: string | null;
+}
+
+export interface PreferredModelSelectionContext {
+  providerId?: string;
+  authenticatedProviders?: ReadonlySet<string> | ReadonlyArray<string>;
+  userConfiguredModel?: string | null;
+  cooledPools?: ReadonlySet<string>;
+}
+
+export interface DefaultModelSelectionResult {
+  modelId: string | null;
+  switched: boolean;
+  isFreeFallback: boolean;
+  reason:
+    | "kept_current"
+    | "user_config"
+    | "preferred_authenticated"
+    | "authenticated_provider"
+    | "non_free_fallback"
+    | "free_only_fallback";
+}
+
+function hasNonEmptyCredentialValue(entry: unknown): boolean {
+  if (typeof entry === "string") {
+    return entry.trim().length > 0;
+  }
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return false;
+  }
+  const rec = entry as Record<string, unknown>;
+  const fields = [
+    "key",
+    "apiKey",
+    "api_key",
+    "access",
+    "token",
+    "refresh",
+    "accessToken",
+    "access_token",
+  ];
+  for (const field of fields) {
+    const val = rec[field];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function dedupePathsCaseAware(paths: Array<string | null | undefined>, platform: NodeJS.Platform): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of paths) {
+    const cleaned = raw?.trim();
+    if (!cleaned) continue;
+    const key = platform === "win32" ? cleaned.toLowerCase() : cleaned;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+/** Resolves the effective home directory for OpenCode configs/auth/logs across POSIX & Windows. */
+export function resolveOpenCodeHomeDir(options: BuiltinCandidatePathOptions = {}): string {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const explicit = options.homeDir?.trim();
+  if (explicit) return explicit;
+  if (platform === "win32") {
+    return (
+      getEnvValueCaseInsensitive(env, "USERPROFILE")?.trim() ||
+      getEnvValueCaseInsensitive(env, "HOME")?.trim() ||
+      os.homedir()
+    );
+  }
+  return getEnvValueCaseInsensitive(env, "HOME")?.trim() || os.homedir();
+}
+
+/** Returns candidate OpenCode data directories (auth.json / opencode.db / log/). Zero subprocess spawns. */
+export function getOpenCodeDataDirs(options: BuiltinCandidatePathOptions = {}): string[] {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const home = resolveOpenCodeHomeDir({ platform, env, homeDir: options.homeDir });
+  const xdgDataHome = getEnvValueCaseInsensitive(env, "XDG_DATA_HOME")?.trim();
+  const candidates: Array<string | null> = [
+    xdgDataHome ? path.join(xdgDataHome, "opencode") : null,
+    path.join(home, ".local", "share", "opencode"),
+  ];
+  if (platform === "win32") {
+    const localAppData = getEnvValueCaseInsensitive(env, "LOCALAPPDATA")?.trim();
+    const appData = getEnvValueCaseInsensitive(env, "APPDATA")?.trim();
+    candidates.push(
+      localAppData ? path.join(localAppData, "opencode") : null,
+      appData ? path.join(appData, "opencode") : null,
+    );
+  }
+  return dedupePathsCaseAware(candidates, platform);
+}
+
+/** Returns candidate OpenCode log directories aligned with data directory resolution. */
+export function getOpenCodeLogDirs(options: BuiltinCandidatePathOptions = {}): string[] {
+  return getOpenCodeDataDirs(options).map((dir) => path.join(dir, "log"));
+}
+
+/** Returns user-level OpenCode config file paths, excluding GameStudio's isolated coordinator XDG dir. */
+export function getOpenCodeUserConfigPaths(options: BuiltinCandidatePathOptions = {}): string[] {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const home = resolveOpenCodeHomeDir({ platform, env, homeDir: options.homeDir });
+  const xdgConfigHome = getEnvValueCaseInsensitive(env, "XDG_CONFIG_HOME")?.trim();
+  const candidates: Array<string | null> = [];
+  if (xdgConfigHome && !xdgConfigHome.toLowerCase().includes(".gamestudio")) {
+    candidates.push(
+      path.join(xdgConfigHome, "opencode", "opencode.json"),
+      path.join(xdgConfigHome, "opencode", "config.json"),
+    );
+  }
+  candidates.push(
+    path.join(home, ".config", "opencode", "opencode.json"),
+    path.join(home, ".config", "opencode", "config.json"),
+    path.join(home, ".opencode", "opencode.json"),
+  );
+  if (platform === "win32") {
+    const appData = getEnvValueCaseInsensitive(env, "APPDATA")?.trim();
+    const localAppData = getEnvValueCaseInsensitive(env, "LOCALAPPDATA")?.trim();
+    if (appData) candidates.push(path.join(appData, "opencode", "opencode.json"));
+    if (localAppData) candidates.push(path.join(localAppData, "opencode", "opencode.json"));
+  }
+  return dedupePathsCaseAware(candidates, platform);
+}
+
+/**
+ * Pure read-only detection of locally authenticated OpenCode providers and user-configured default model.
+ * Never spawns subprocesses and never logs or returns secret credential values.
+ */
+export function detectOpenCodeLocalAuthAndConfig(
+  options: BuiltinCandidatePathOptions & {
+    authJsonPaths?: string[];
+    dbPaths?: string[];
+    configPaths?: string[];
+  } = {},
+): OpenCodeLocalAuthConfig {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const authenticatedProviders = new Set<string>();
+  let userConfiguredModel: string | null = null;
+
+  const dataDirs = getOpenCodeDataDirs({ platform, env, homeDir: options.homeDir });
+  const authJsonPaths =
+    options.authJsonPaths ?? dataDirs.map((dir) => path.join(dir, "auth.json"));
+  for (const authPath of authJsonPaths) {
+    try {
+      if (!fs.existsSync(authPath)) continue;
+      const stat = fs.statSync(authPath);
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_OPENCODE_AUTH_JSON_BYTES) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(authPath, "utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      for (const [providerKey, entry] of Object.entries(parsed as Record<string, unknown>)) {
+        const normalizedKey = providerKey.trim().toLowerCase();
+        if (!normalizedKey) continue;
+        if (hasNonEmptyCredentialValue(entry)) {
+          authenticatedProviders.add(normalizedKey);
+        }
+      }
+    } catch {
+      // Best-effort read-only inspection
+    }
+  }
+
+  const dbPaths =
+    options.dbPaths ??
+    dedupePathsCaseAware(
+      [
+        getEnvValueCaseInsensitive(env, "OPENCODE_DB"),
+        ...dataDirs.map((dir) => path.join(dir, "opencode.db")),
+      ],
+      platform,
+    );
+  for (const dbPath of dbPaths) {
+    let db: Database.Database | null = null;
+    try {
+      if (!fs.existsSync(dbPath)) continue;
+      db = new Database(dbPath, {
+        readonly: true,
+        fileMustExist: true,
+        timeout: 500,
+      });
+      const tableExists = db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential' LIMIT 1",
+        )
+        .get();
+      if (!tableExists) continue;
+      const rows = db
+        .prepare("SELECT integration_id, value FROM credential LIMIT 64")
+        .all() as Array<{ integration_id?: unknown; value?: unknown }>;
+      for (const row of rows) {
+        const integrationId =
+          typeof row.integration_id === "string"
+            ? row.integration_id.trim().toLowerCase()
+            : "";
+        if (!integrationId || typeof row.value !== "string") continue;
+        try {
+          const parsed = JSON.parse(row.value) as unknown;
+          if (hasNonEmptyCredentialValue(parsed)) {
+            authenticatedProviders.add(integrationId);
+          }
+        } catch {
+          // Ignore malformed row values
+        }
+      }
+    } catch {
+      // Ignore locked/incompatible DB files gracefully
+    } finally {
+      try {
+        if (db?.open) db.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+
+  const configPaths =
+    options.configPaths ??
+    getOpenCodeUserConfigPaths({ platform, env, homeDir: options.homeDir });
+  for (const cfgPath of configPaths) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const stat = fs.statSync(cfgPath);
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_OPENCODE_AUTH_JSON_BYTES) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const rec = parsed as Record<string, unknown>;
+      if (
+        !userConfiguredModel &&
+        typeof rec.model === "string" &&
+        rec.model.trim().length > 0
+      ) {
+        userConfiguredModel = rec.model.trim();
+      }
+      if (rec.provider && typeof rec.provider === "object" && !Array.isArray(rec.provider)) {
+        for (const [provKey, provCfg] of Object.entries(rec.provider as Record<string, unknown>)) {
+          const normalized = provKey.trim().toLowerCase();
+          if (!normalized || !provCfg || typeof provCfg !== "object" || Array.isArray(provCfg)) {
+            continue;
+          }
+          const provRec = provCfg as Record<string, unknown>;
+          const optsRec =
+            provRec.options && typeof provRec.options === "object" && !Array.isArray(provRec.options)
+              ? (provRec.options as Record<string, unknown>)
+              : null;
+          if (
+            (typeof optsRec?.apiKey === "string" && optsRec.apiKey.trim().length > 0) ||
+            (typeof provRec.apiKey === "string" && provRec.apiKey.trim().length > 0)
+          ) {
+            authenticatedProviders.add(normalized);
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable user config files
+    }
+  }
+
+  for (const mapping of ENV_KEY_TO_OPENCODE_PROVIDERS) {
+    if (mapping.envKeys.some((k) => Boolean(getEnvValueCaseInsensitive(env, k)?.trim()))) {
+      for (const p of mapping.providers) {
+        authenticatedProviders.add(p);
+      }
+    }
+  }
+
+  return { authenticatedProviders, userConfiguredModel };
+}
 
 export interface ExtractedThoughtLevelConfig {
   configOptionId: string;
@@ -611,6 +929,200 @@ export function extractSessionModels(
   };
 }
 
+function extractModelPrefix(modelId: string): string {
+  const trimmed = modelId.trim().toLowerCase();
+  const slashIdx = trimmed.indexOf("/");
+  return slashIdx > 0 ? trimmed.slice(0, slashIdx) : "";
+}
+
+/**
+ * Selects a reliable non-free / authenticated default model when an ACP provider defaults
+ * to empty or a rate-limited free-tier model (e.g. `opencode/big-pickle`, `*-free`, `*:free`).
+ * Returns `modelId: null` when the current default should be kept as-is.
+ */
+export function selectPreferredDefaultModel(
+  currentValue: string | undefined,
+  options: ReadonlyArray<{ value?: string; name?: string }>,
+  context?: PreferredModelSelectionContext,
+): DefaultModelSelectionResult {
+  const cur = (currentValue ?? "").trim();
+  const providerId = (context?.providerId ?? "opencode2").trim();
+  const authSet = new Set<string>();
+  if (context?.authenticatedProviders) {
+    for (const raw of context.authenticatedProviders) {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized) authSet.add(normalized);
+    }
+  }
+  const cooledSet = new Set<string>();
+  if (context?.cooledPools) {
+    for (const raw of context.cooledPools) {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized) cooledSet.add(normalized);
+    }
+  }
+
+  const deduped = new Map<string, { value: string; name?: string }>();
+  for (const opt of options) {
+    const val = opt.value?.trim();
+    if (!val || deduped.has(val)) continue;
+    deduped.set(val, { value: val, name: opt.name });
+  }
+  const allOptions = Array.from(deduped.values());
+
+  const isOptionFree = (id: string, name?: string): boolean => {
+    if (isModelFreeTier(id)) return true;
+    if (name && FREE_NAME_HINT_RE.test(name)) return true;
+    const prefix = extractModelPrefix(id);
+    if (prefix === "opencode" && authSet.size > 0 && !authSet.has("opencode")) {
+      return true;
+    }
+    return false;
+  };
+
+  const isOptionAuthenticated = (id: string): boolean => {
+    if (authSet.size === 0) return false;
+    const prefix = extractModelPrefix(id);
+    return prefix !== "" && authSet.has(prefix);
+  };
+
+  const isOptionCooled = (id: string): boolean => {
+    if (cooledSet.size === 0) return false;
+    const prefix = extractModelPrefix(id) || "default";
+    return (
+      cooledSet.has(`${providerId}:${prefix}`.toLowerCase()) ||
+      cooledSet.has(prefix.toLowerCase())
+    );
+  };
+
+  const candidates = allOptions.filter((c) => !isOptionCooled(c.value));
+  const curOpt = deduped.get(cur);
+  const userConfiguredModel = context?.userConfiguredModel?.trim() || null;
+
+  const hasAuthenticatedNonFree = candidates.some(
+    (c) => isOptionAuthenticated(c.value) && !isOptionFree(c.value, c.name),
+  );
+
+  const shouldKeepCurrent =
+    Boolean(cur) &&
+    !isOptionFree(cur, curOpt?.name) &&
+    !isOptionCooled(cur) &&
+    (authSet.size === 0 ||
+      isOptionAuthenticated(cur) ||
+      !hasAuthenticatedNonFree ||
+      cur === userConfiguredModel);
+
+  if (shouldKeepCurrent) {
+    return {
+      modelId: null,
+      switched: false,
+      isFreeFallback: false,
+      reason: "kept_current",
+    };
+  }
+
+  if (candidates.length === 0) {
+    return {
+      modelId: null,
+      switched: false,
+      isFreeFallback: Boolean(cur && isOptionFree(cur, curOpt?.name)),
+      reason: Boolean(cur && isOptionFree(cur, curOpt?.name))
+        ? "free_only_fallback"
+        : "kept_current",
+    };
+  }
+
+  // 1. User's explicit OpenCode config model (when non-free & authenticated if auth info exists)
+  if (userConfiguredModel) {
+    const matchedUser = candidates.find(
+      (c) => c.value === userConfiguredModel || c.value.toLowerCase() === userConfiguredModel.toLowerCase(),
+    );
+    if (
+      matchedUser &&
+      !isOptionFree(matchedUser.value, matchedUser.name) &&
+      (authSet.size === 0 || isOptionAuthenticated(matchedUser.value))
+    ) {
+      return {
+        modelId: matchedUser.value,
+        switched: matchedUser.value !== cur,
+        isFreeFallback: false,
+        reason: "user_config",
+      };
+    }
+  }
+
+  const pickBestFromPool = (pool: ReadonlyArray<{ value: string; name?: string }>): string | null => {
+    if (pool.length === 0) return null;
+    const poolValues = new Set(pool.map((c) => c.value));
+    for (const preferred of PREFERRED_SUBSCRIPTION_MODELS) {
+      if (poolValues.has(preferred)) {
+        return preferred;
+      }
+    }
+    const opencodeGoModels = pool.filter((c) =>
+      c.value.toLowerCase().startsWith("opencode-go/"),
+    );
+    const stableGo = opencodeGoModels.find(
+      (c) => !PREVIEW_OR_EXPERIMENTAL_MODEL_RE.test(c.value),
+    );
+    if (stableGo) return stableGo.value;
+    if (opencodeGoModels.length > 0) return opencodeGoModels[0]!.value;
+
+    const nonGatewayModels = pool.filter(
+      (c) => extractModelPrefix(c.value) !== "opencode",
+    );
+    const stableNonGateway = nonGatewayModels.filter(
+      (c) => !PREVIEW_OR_EXPERIMENTAL_MODEL_RE.test(c.value),
+    );
+    const workhorseNonGateway = stableNonGateway.find((c) =>
+      STABLE_WORKHORSE_MODEL_RE.test(c.value),
+    );
+    if (workhorseNonGateway) return workhorseNonGateway.value;
+    if (stableNonGateway.length > 0) return stableNonGateway[0]!.value;
+    if (nonGatewayModels.length > 0) return nonGatewayModels[0]!.value;
+
+    return pool[0]!.value;
+  };
+
+  const nonFreeCandidates = candidates.filter((c) => !isOptionFree(c.value, c.name));
+  if (hasAuthenticatedNonFree) {
+    const authNonFreePool = nonFreeCandidates.filter((c) =>
+      isOptionAuthenticated(c.value),
+    );
+    const picked = pickBestFromPool(authNonFreePool);
+    if (picked) {
+      const isPreferred = (PREFERRED_SUBSCRIPTION_MODELS as ReadonlyArray<string>).includes(picked);
+      return {
+        modelId: picked,
+        switched: picked !== cur,
+        isFreeFallback: false,
+        reason: isPreferred ? "preferred_authenticated" : "authenticated_provider",
+      };
+    }
+  }
+
+  if (nonFreeCandidates.length > 0) {
+    const picked = pickBestFromPool(nonFreeCandidates);
+    if (picked) {
+      return {
+        modelId: picked,
+        switched: picked !== cur,
+        isFreeFallback: false,
+        reason: "non_free_fallback",
+      };
+    }
+  }
+
+  // Only free models remain
+  const fallback = cur ? null : (candidates[0]?.value ?? null);
+  return {
+    modelId: fallback,
+    switched: Boolean(fallback),
+    isFreeFallback: true,
+    reason: "free_only_fallback",
+  };
+}
+
 /**
  * Picks a paid/subscription model when an ACP provider defaults to a rate-limited free-tier model.
  * Returns null if the current default is already a non-free model.
@@ -618,34 +1130,9 @@ export function extractSessionModels(
 export function pickPreferredSubscriptionModel(
   currentValue: string | undefined,
   options: ReadonlyArray<{ value?: string; name?: string }>,
+  context?: PreferredModelSelectionContext,
 ): string | null {
-  const cur = (currentValue ?? "").trim();
-  const isFreeOrEmpty = !cur || /(?:^|[-_/])free$/i.test(cur) || /\bfree\b/i.test(cur);
-  if (!isFreeOrEmpty) {
-    return null;
-  }
-
-  const values = options
-    .map((o) => o.value?.trim())
-    .filter((v): v is string => Boolean(v));
-  if (values.length === 0) {
-    return null;
-  }
-
-  for (const preferred of PREFERRED_SUBSCRIPTION_MODELS) {
-    if (values.includes(preferred)) {
-      return preferred;
-    }
-  }
-
-  const nonFreeSub = values.find(
-    (v) => v.startsWith("opencode-go/") && !/free/i.test(v),
-  );
-  if (nonFreeSub) {
-    return nonFreeSub;
-  }
-
-  return values.find((v) => !/free/i.test(v)) ?? null;
+  return selectPreferredDefaultModel(currentValue, options, context).modelId;
 }
 
 export interface BuiltinCandidatePathOptions {
@@ -1332,6 +1819,7 @@ export class AcpProviderRegistry {
   private readonly nowFn: () => number;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly homeDir?: string;
   private readonly degradedModelProbeIds = new Set<string>();
   private readonly lastLiveDiscoveryById = new Map<string, DiscoveredProviderInfo>();
   private consecutiveFailureCount = 0;
@@ -1349,6 +1837,7 @@ export class AcpProviderRegistry {
     this.maxFailureBackoffMs = options.maxFailureBackoffMs ?? 15 * 60_000;
     this.nowFn = options.now ?? (() => Date.now());
     this.env = options.env ?? process.env;
+    this.homeDir = options.homeDir;
     if (!options.skipDefaultBuiltins) {
       for (const desc of defaultBuiltinProviders({
         platform: this.platform,
@@ -1545,6 +2034,19 @@ export class AcpProviderRegistry {
       }
     }
     return Array.from(extra);
+  }
+
+  getOpenCodeAuthContext(): PreferredModelSelectionContext {
+    const detected = detectOpenCodeLocalAuthAndConfig({
+      platform: this.platform,
+      env: this.env,
+      homeDir: this.homeDir,
+    });
+    return {
+      providerId: "opencode2",
+      authenticatedProviders: detected.authenticatedProviders,
+      userConfiguredModel: detected.userConfiguredModel,
+    };
   }
 
   resolveProviderBinary(desc: AcpProviderDescriptor): string | null {
@@ -1901,6 +2403,9 @@ export class AcpProviderRegistry {
           const preferredDefault = pickPreferredSubscriptionModel(
             extracted.currentModelId ?? undefined,
             extracted.models.map((m) => ({ value: m.id, name: m.name })),
+            desc.id === "opencode2"
+              ? this.getOpenCodeAuthContext()
+              : { providerId: desc.id },
           );
           defaultModelId = preferredDefault ?? extracted.currentModelId ?? null;
           const modeOpt = sess.configOptions.find(

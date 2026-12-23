@@ -439,7 +439,7 @@ export function isModelFreeTier(modelId: string | null | undefined): boolean {
   const full = (modelId ?? "").trim().toLowerCase();
   if (!slug && !full) return false;
   return (
-    /(?:^|[-_/])free(?:$|[-_:])/i.test(full) ||
+    /(?:^|[-_/:])free(?:$|[-_/:])/i.test(full) ||
     /\bfree\b/i.test(slug) ||
     full === "opencode/big-pickle" ||
     slug === "big-pickle"

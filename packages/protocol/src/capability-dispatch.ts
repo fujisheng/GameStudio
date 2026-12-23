@@ -438,7 +438,7 @@ interface BuiltinModelFamilyRule {
 const BUILTIN_MODEL_FAMILY_RULES: ReadonlyArray<BuiltinModelFamilyRule> = [
   // 1. Free / rate-limited tiers always match first
   {
-    match: /(?:^|[-_/])free(?:$|[-_:])|\bbig-pickle\b/i,
+    match: /(?:^|[-_/:])free(?:$|[-_/:])|\bbig-pickle\b/i,
     defaultTier: "free",
     capabilities: ["text", "coding", "tool_calling", "fast_low_cost"],
     contextWindowK: 128,

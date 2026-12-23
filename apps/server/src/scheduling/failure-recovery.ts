@@ -1,10 +1,12 @@
 import dns from "node:dns";
+import { isModelFreeTier } from "@gamestudio/protocol";
 import type { TicketRecoveryInfo } from "./types.js";
 
 export type { TicketRecoveryInfo } from "./types.js";
 
 export type FailureKind =
   | "quota_exhausted"
+  | "fatal_auth"
   | "transient_network"
   | "auth_or_network_ambiguous"
   | "terminal_failure"
@@ -121,13 +123,26 @@ const AMBIGUOUS_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
   /\bunauthenticated\b|\bunauthorized\b/i,
 ];
 
+const FATAL_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:invalid_api_key|authentication_error)\b/i,
+  /invalid\s+(?:x-)?api[- ]?key|incorrect\s+api[- ]?key|api\s+key\s+not\s+valid|expired\s+(?:api[- ]?key|token)/i,
+  /(?:AI_APICallError|APICallError|ACP provider error)[\s\S]*(?:\b401\b|\bunauthorized\b)/i,
+];
+
 const QUOTA_EXHAUSTED_PATTERNS: ReadonlyArray<RegExp> = [
+  /free\s+(?:usage\s+)?limit\s+(?:reached|exceeded)|utm_campaign=free-limit|subscribe\s+to\s+opencode\s+go/i,
+  /\b(?:http\s*)?402\b|status(?:code)?\s*[:=]\s*402|payment\s+required/i,
+  /insufficient\s+(?:balance|credits?|funds)/i,
   /reached\s+your\s+(?:monthly|weekly|daily|hourly)?\s*[\w\s-]*allowance/i,
   /\b(?:quota|usage\s+limit|monthly\s+limit|weekly\s+limit|daily\s+limit|spending\s+limit|billing\s+hard\s+limit|credit\s+balance)\b.*(?:exceeded|reached|exhausted|depleted|too\s+low|limit)/i,
   /\b(?:insufficient_quota|quota_exceeded|resource_exhausted)\b/i,
   /switch\s+to\s+a\s+gemini\s+api\s+key|wait\s+for\s+it\s+to\s+reset/i,
   /plan\s+limit\s+reached|subscription\s+(?:quota|limit)\s+(?:reached|exceeded)/i,
   /out\s+of\s+(?:credits|quota|usage)/i,
+];
+
+const FREE_QUOTA_ERROR_PATTERNS: ReadonlyArray<RegExp> = [
+  /free\s+(?:usage\s+)?limit|free-limit|free\s+models?\s+work\s+in\s+opencode|subscribe\s+to\s+opencode\s+go/i,
 ];
 
 const TRANSIENT_NETWORK_PATTERNS: ReadonlyArray<RegExp> = [
@@ -191,10 +206,51 @@ export function parseQuotaResetHint(errorMessage: string): {
  * Classifies an ACP / runtime error message into deterministic recovery buckets
  * shared across Worker, Coordinator, and Integrator lifecycles.
  */
+export function isFreeModelQuotaError(
+  errorMessage: string,
+  modelId?: string | null,
+): boolean {
+  const msg = String(errorMessage ?? "").trim();
+  if (FREE_QUOTA_ERROR_PATTERNS.some((re) => re.test(msg))) {
+    return true;
+  }
+  return Boolean(modelId && isModelFreeTier(modelId) && classifyFailure(msg) === "quota_exhausted");
+}
+
+export function formatActionableProviderError(input: {
+  kind: "free_quota_exhausted" | "quota_exhausted" | "fatal_auth" | "rate_limited";
+  errorMessage: string;
+  providerId?: string | null;
+  modelId?: string | null;
+  failoverDetail?: string | null;
+}): string {
+  const targetName =
+    input.modelId?.trim() || input.providerId?.trim() || "";
+  const modelLabel = targetName ? `（${targetName}）` : "";
+  const compactRaw = String(input.errorMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 180);
+  const compactDetail = compactRaw ? `\n原始信息：${compactRaw}` : "";
+  const failoverDetail = input.failoverDetail?.trim();
+
+  if (input.kind === "free_quota_exhausted") {
+    return `当前免费模型${modelLabel}额度已用完，无法继续调度。请在「设置 → CLI 与模型」或输入框左下角模型选择器中切换至已认证模型/订阅（如 opencode-go 等）后重试。${compactDetail}`;
+  }
+  if (input.kind === "quota_exhausted") {
+    const tail = failoverDetail ? `\n${failoverDetail}` : compactDetail;
+    return `当前模型${modelLabel}订阅额度已达到上限。请检查对应 CLI 订阅余量，或在「设置 → CLI 与模型」/ 模型选择器中切换其他已认证模型后重试。${tail}`;
+  }
+  if (input.kind === "fatal_auth") {
+    return `当前模型${modelLabel}认证失败（API Key 无效或登录已过期）。请在终端重新登录对应 CLI（如 \`opencode auth\`）或在「设置 → CLI 与模型」中切换已认证模型后重试。${compactDetail}`;
+  }
+  return `当前模型${modelLabel}触发服务端限流（429），请求未获得响应。请稍后重试，或在「设置 → CLI 与模型」中切换其他已认证模型。${compactDetail}`;
+}
+
 export function classifyFailure(errorMessage: string): FailureKind {
   const msg = errorMessage.trim();
   if (QUOTA_EXHAUSTED_PATTERNS.some((re) => re.test(msg))) {
     return "quota_exhausted";
+  }
+  if (FATAL_AUTH_PATTERNS.some((re) => re.test(msg))) {
+    return "fatal_auth";
   }
   if (TERMINAL_PATTERNS.some((re) => re.test(msg))) {
     return "terminal_failure";
@@ -345,6 +401,19 @@ export async function evaluateRecoveryDecision(
       resetHint: hint.resetHint,
       suggestedCooldownMs: hint.suggestedCooldownMs,
       userMessage: `当前订阅/模型达到使用上限（${params.errorMessage.slice(0, 180)}）`,
+    };
+  }
+
+  if (kind === "fatal_auth") {
+    params.tracker.clear(params.key);
+    return {
+      action: "fail_terminal",
+      category: "fatal_auth",
+      reason: params.errorMessage,
+      userMessage: formatActionableProviderError({
+        kind: "fatal_auth",
+        errorMessage: params.errorMessage,
+      }),
     };
   }
 

@@ -107,6 +107,7 @@ import { runDeterministicPostGateAsync } from "../services/durable-execution-ser
 import type { SkillService } from "../services/skill-service.js";
 import { SuperAgentHarnessService } from "../services/super-agent-harness-service.js";
 import { resolveProviderFailoverProfile } from "./acp-provider-registry.js";
+import { AcpProviderStreamError } from "./acp-client.js";
 import { AcpRuntimeDriver } from "./acp-runtime-driver.js";
 import {
   isParallelResearchTicket,
@@ -135,6 +136,8 @@ import {
   classifyFailure,
   createDefaultConnectivityProbe,
   evaluateRecoveryDecision,
+  formatActionableProviderError,
+  isFreeModelQuotaError,
   parseQuotaResetHint,
   type ConnectivityProbe,
 } from "./failure-recovery.js";
@@ -7007,6 +7010,10 @@ export class SchedulingOrchestrator {
               if (runState) {
                 runState.resolvedModelId = m;
               }
+              this.syncGlobalThreadState();
+              this.deps.onBroadcastStudioDispatchUpdated?.(
+                payload.targetProjectIds ?? [],
+              );
             },
             onUpdate: (ev) => {
               if (isCoordinatorToolErrorUpdate(ev)) {
@@ -7096,6 +7103,7 @@ export class SchedulingOrchestrator {
               : new EffectShutdownAbortError("Server shutting down");
           }
           const msg = err instanceof Error ? err.message : String(err);
+          const streamErr = err instanceof AcpProviderStreamError ? err : null;
           if (isCoordinatorStartupFailure(msg)) {
             coordFailedProviders.add(effectiveDispatcherAgent);
             this.globalWarmInjectedProjectIds.clear();
@@ -7158,7 +7166,15 @@ export class SchedulingOrchestrator {
             maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
             authReprobeDelaysMs: this.deps.authReprobeDelaysMs,
           });
-          if (decision.action === "wait_network") {
+          const globalFailedModelId =
+            effectiveDispatcherModel ||
+            runtimeResolvedModel ||
+            streamErr?.modelId ||
+            (await this.resolveEffectiveModelId(effectiveDispatcherAgent, null));
+          const isStreamQuotaError =
+            streamErr?.category === "free_quota_exhausted" ||
+            streamErr?.category === "quota_exhausted";
+          if (decision.action === "wait_network" && streamErr?.category !== "rate_limited") {
             this.deps.db
               .prepare(
                 "UPDATE studio_dispatch_threads SET status = 'working', latest_digest = ?, last_error = ?, updated_at = ? WHERE id = 'global'",
@@ -7170,22 +7186,26 @@ export class SchedulingOrchestrator {
               );
             throw new EffectLaterError(decision.delayMs, decision.reason);
           }
-          if (decision.action === "failover_quota") {
-            const failedModelId =
-              effectiveDispatcherModel ||
-              runtimeResolvedModel ||
-              (await this.resolveEffectiveModelId(effectiveDispatcherAgent, null));
+          if (decision.action === "failover_quota" || isStreamQuotaError || streamErr?.category === "rate_limited") {
+            const isFreeQuota =
+              streamErr?.category === "free_quota_exhausted" ||
+              isFreeModelQuotaError(msg, globalFailedModelId);
             const poolId = this.extractPoolIdForTarget(
               effectiveDispatcherAgent,
-              failedModelId,
+              globalFailedModelId,
               msg,
             );
             this.quotaCooldowns.markPoolExhausted({
               providerId: effectiveDispatcherAgent,
               poolId,
               lastError: msg,
-              resetHint: decision.resetHint,
-              cooldownMs: decision.suggestedCooldownMs,
+              resetHint: decision.action === "failover_quota" ? decision.resetHint : streamErr?.category ?? null,
+              cooldownMs:
+                decision.action === "failover_quota"
+                  ? decision.suggestedCooldownMs
+                  : streamErr?.category === "rate_limited"
+                    ? 5 * 60_000
+                    : 30 * 60_000,
               source: "runtime_error",
             });
             coordVisitedPools.add(
@@ -7193,18 +7213,21 @@ export class SchedulingOrchestrator {
             );
             this.globalWarmInjectedProjectIds.clear();
             await this.driver.invalidateCoordinator?.(STUDIO_GLOBAL_COORD_KEY).catch(() => undefined);
-            const fo = await this.resolveFailoverForTarget({
-              currentProviderId: effectiveDispatcherAgent,
-              currentModelId: failedModelId,
-              activity: "dispatch_coordinate",
-              hasImages: promptImages.length > 0,
-              taskType: "design",
-              ticketModelTier: "t2",
-              settings,
-              visitedPools: coordVisitedPools,
-              handoffCount: coordHop,
-            });
-            if (fo.switched) {
+            const fo =
+              !this.globalCoordTurnActed && coordHop < DEFAULT_MAX_HANDOFF_HOPS
+                ? await this.resolveFailoverForTarget({
+                    currentProviderId: effectiveDispatcherAgent,
+                    currentModelId: globalFailedModelId,
+                    activity: "dispatch_coordinate",
+                    hasImages: promptImages.length > 0,
+                    taskType: "design",
+                    ticketModelTier: "t2",
+                    settings,
+                    visitedPools: coordVisitedPools,
+                    handoffCount: coordHop,
+                  })
+                : null;
+            if (fo?.switched) {
               const foMode = this.resolveModeForCoordinator(
                 effectiveDispatcherAgent,
                 fo.providerId,
@@ -7212,7 +7235,7 @@ export class SchedulingOrchestrator {
               );
               this.pendingCoordinatorHandoffContext.set(STUDIO_GLOBAL_COORD_KEY, {
                 fromProviderId: effectiveDispatcherAgent,
-                fromModelId: failedModelId,
+                fromModelId: globalFailedModelId,
                 toProviderId: fo.providerId,
                 toModelId: fo.modelId,
                 mode: foMode,
@@ -7228,6 +7251,64 @@ export class SchedulingOrchestrator {
               });
               continue;
             }
+            const errKind = isFreeQuota
+              ? "free_quota_exhausted"
+              : streamErr?.category === "rate_limited"
+                ? "rate_limited"
+                : "quota_exhausted";
+            const actionableMsg = formatActionableProviderError({
+              kind: errKind,
+              errorMessage: msg,
+              providerId: effectiveDispatcherAgent,
+              modelId: globalFailedModelId,
+              failoverDetail: fo?.userMessage ?? null,
+            });
+            const errCategory = isFreeQuota ? "free_quota_exhausted" : "quota_exhausted";
+            this.deps.db
+              .prepare(
+                "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+              )
+              .run(actionableMsg.slice(0, 500), Date.now());
+            insertGlobalDispatchMessage(this.deps.db, {
+              role: "system",
+              kind: "error",
+              contentMd: `通用总控调度异常：${actionableMsg}`,
+              status: "sent",
+              payload: {
+                category: errCategory,
+                actionHint: "switch_model",
+                providerId: effectiveDispatcherAgent,
+                failedModelId: globalFailedModelId ?? null,
+              },
+            });
+            return;
+          }
+
+          if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+            const actionableMsg = formatActionableProviderError({
+              kind: "fatal_auth",
+              errorMessage: msg,
+              providerId: effectiveDispatcherAgent,
+              modelId: globalFailedModelId,
+            });
+            this.deps.db
+              .prepare(
+                "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+              )
+              .run(actionableMsg.slice(0, 500), Date.now());
+            insertGlobalDispatchMessage(this.deps.db, {
+              role: "system",
+              kind: "error",
+              contentMd: `通用总控调度异常：${actionableMsg}`,
+              status: "sent",
+              payload: {
+                category: "fatal_auth",
+                actionHint: "switch_model",
+                providerId: effectiveDispatcherAgent,
+                failedModelId: globalFailedModelId ?? null,
+              },
+            });
+            return;
           }
 
           this.deps.db
@@ -7763,6 +7844,17 @@ export class SchedulingOrchestrator {
               if (runState) {
                 runState.resolvedModelId = m;
               }
+              if (!effectiveDispatcherModel && m) {
+                try {
+                  this.deps.db
+                    .prepare(
+                      "UPDATE dispatch_execution_events SET model_id = ?, effective_model_label = ? WHERE id = ?",
+                    )
+                    .run(m, m, planStartEventId);
+                } catch {}
+              }
+              this.syncProjectThreadState(payload.projectId);
+              this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
             },
             onUpdate: (ev) => {
               if (isCoordinatorToolErrorUpdate(ev)) {
@@ -7818,8 +7910,9 @@ export class SchedulingOrchestrator {
             toNodeId: "coordinator",
             actorRole: "总控",
             agentId: effectiveDispatcherAgent,
-            modelId: effectiveDispatcherModel || null,
-            effectiveModelLabel: effectiveDispatcherModel || "默认模型",
+            modelId: effectiveDispatcherModel || runtimeResolvedCoordModel || null,
+            effectiveModelLabel:
+              effectiveDispatcherModel || runtimeResolvedCoordModel || "默认模型",
             title: "总控完成本轮调度",
             detailMd: `工单数：${ticketsBefore.length} -> ${ticketsAfter.length}`,
             status: "done",
@@ -7890,6 +7983,7 @@ export class SchedulingOrchestrator {
               : new EffectShutdownAbortError("Server shutting down");
           }
           const msg = err instanceof Error ? err.message : String(err);
+          const streamErr = err instanceof AcpProviderStreamError ? err : null;
           if (isCoordinatorStartupFailure(msg)) {
             coordFailedProviders.add(effectiveDispatcherAgent);
             await this.driver
@@ -7975,7 +8069,15 @@ export class SchedulingOrchestrator {
             maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
             authReprobeDelaysMs: this.deps.authReprobeDelaysMs,
           });
-          if (decision.action === "wait_network") {
+          const coordFailedModelId =
+            effectiveDispatcherModel ||
+            runtimeResolvedCoordModel ||
+            streamErr?.modelId ||
+            (await this.resolveEffectiveModelId(effectiveDispatcherAgent, null));
+          const isCoordStreamQuota =
+            streamErr?.category === "free_quota_exhausted" ||
+            streamErr?.category === "quota_exhausted";
+          if (decision.action === "wait_network" && streamErr?.category !== "rate_limited") {
             this.deps.db
               .prepare(
                 "UPDATE dispatch_execution_events SET status = 'queued', detail_md = ? WHERE id = ?",
@@ -7994,22 +8096,26 @@ export class SchedulingOrchestrator {
             throw new EffectLaterError(decision.delayMs, decision.reason);
           }
 
-          if (decision.action === "failover_quota") {
-            const failedModelId =
-              effectiveDispatcherModel ||
-              runtimeResolvedCoordModel ||
-              (await this.resolveEffectiveModelId(effectiveDispatcherAgent, null));
+          if (decision.action === "failover_quota" || isCoordStreamQuota || streamErr?.category === "rate_limited") {
+            const isFreeQuota =
+              streamErr?.category === "free_quota_exhausted" ||
+              isFreeModelQuotaError(msg, coordFailedModelId);
             const poolId = this.extractPoolIdForTarget(
               effectiveDispatcherAgent,
-              failedModelId,
+              coordFailedModelId,
               msg,
             );
             this.quotaCooldowns.markPoolExhausted({
               providerId: effectiveDispatcherAgent,
               poolId,
               lastError: msg,
-              resetHint: decision.resetHint,
-              cooldownMs: decision.suggestedCooldownMs,
+              resetHint: decision.action === "failover_quota" ? decision.resetHint : streamErr?.category ?? null,
+              cooldownMs:
+                decision.action === "failover_quota"
+                  ? decision.suggestedCooldownMs
+                  : streamErr?.category === "rate_limited"
+                    ? 5 * 60_000
+                    : 30 * 60_000,
               source: "runtime_error",
             });
             coordVisitedPools.add(
@@ -8019,24 +8125,28 @@ export class SchedulingOrchestrator {
               .invalidateCoordinator?.(payload.projectId)
               .catch(() => undefined);
 
-            const fo = await this.resolveFailoverForTarget({
-              currentProviderId: effectiveDispatcherAgent,
-              currentModelId: failedModelId,
-              activity: "dispatch_coordinate",
-              hasImages: promptImages.length > 0,
-              taskType: "design",
-              ticketModelTier: "t2",
-              settings,
-              visitedPools: coordVisitedPools,
-              handoffCount: coordHop,
-            });
+            const hasActed = this.coordTurnActedProjects.has(payload.projectId);
+            const fo =
+              !hasActed && coordHop < DEFAULT_MAX_HANDOFF_HOPS
+                ? await this.resolveFailoverForTarget({
+                    currentProviderId: effectiveDispatcherAgent,
+                    currentModelId: coordFailedModelId,
+                    activity: "dispatch_coordinate",
+                    hasImages: promptImages.length > 0,
+                    taskType: "design",
+                    ticketModelTier: "t2",
+                    settings,
+                    visitedPools: coordVisitedPools,
+                    handoffCount: coordHop,
+                  })
+                : null;
             this.deps.db
               .prepare(
                 "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
               )
               .run(decision.userMessage.slice(0, 240), planStartEventId);
 
-            if (fo.switched) {
+            if (fo?.switched) {
               const foMode = this.resolveModeForCoordinator(
                 effectiveDispatcherAgent,
                 fo.providerId,
@@ -8044,7 +8154,7 @@ export class SchedulingOrchestrator {
               );
               this.pendingCoordinatorHandoffContext.set(payload.projectId, {
                 fromProviderId: effectiveDispatcherAgent,
-                fromModelId: failedModelId,
+                fromModelId: coordFailedModelId,
                 toProviderId: fo.providerId,
                 toModelId: fo.modelId,
                 mode: foMode,
@@ -8061,7 +8171,7 @@ export class SchedulingOrchestrator {
                 effectiveModelLabel: fo.modelId,
                 modelTier: fo.modelTier,
                 title: "总控额度上限自动切换",
-                detailMd: `${effectiveDispatcherAgent}${failedModelId ? ` / ${failedModelId}` : ""} -> ${fo.providerId} / ${fo.modelId}`,
+                detailMd: `${effectiveDispatcherAgent}${coordFailedModelId ? ` / ${coordFailedModelId}` : ""} -> ${fo.providerId} / ${fo.modelId}`,
                 status: "done",
               });
               effectiveDispatcherAgent = fo.providerId;
@@ -8075,17 +8185,67 @@ export class SchedulingOrchestrator {
               continue;
             }
 
+            const errKind = isFreeQuota
+              ? "free_quota_exhausted"
+              : streamErr?.category === "rate_limited"
+                ? "rate_limited"
+                : "quota_exhausted";
+            const actionableMsg = formatActionableProviderError({
+              kind: errKind,
+              errorMessage: msg,
+              providerId: effectiveDispatcherAgent,
+              modelId: coordFailedModelId,
+              failoverDetail: fo?.userMessage ?? null,
+            });
+            const errCategory = isFreeQuota ? "free_quota_exhausted" : "quota_exhausted";
             this.deps.db
               .prepare(
                 "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
               )
-              .run(fo.userMessage.slice(0, 500), Date.now(), payload.projectId);
+              .run(actionableMsg.slice(0, 500), Date.now(), payload.projectId);
             this.insertDispatchMessage(payload.projectId, {
               role: "system",
               kind: "error",
-              contentMd: `总控调度异常：${fo.userMessage}`,
+              contentMd: `总控调度异常：${actionableMsg}`,
               status: "sent",
-              payload: { category: "quota_exhausted" },
+              payload: {
+                category: errCategory,
+                actionHint: "switch_model",
+                providerId: effectiveDispatcherAgent,
+                failedModelId: coordFailedModelId ?? null,
+              },
+            });
+            return;
+          }
+
+          if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+            const actionableMsg = formatActionableProviderError({
+              kind: "fatal_auth",
+              errorMessage: msg,
+              providerId: effectiveDispatcherAgent,
+              modelId: coordFailedModelId,
+            });
+            this.deps.db
+              .prepare(
+                "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
+              )
+              .run(actionableMsg.slice(0, 240), planStartEventId);
+            this.deps.db
+              .prepare(
+                "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
+              )
+              .run(actionableMsg.slice(0, 500), Date.now(), payload.projectId);
+            this.insertDispatchMessage(payload.projectId, {
+              role: "system",
+              kind: "error",
+              contentMd: `总控调度异常：${actionableMsg}`,
+              status: "sent",
+              payload: {
+                category: "fatal_auth",
+                actionHint: "switch_model",
+                providerId: effectiveDispatcherAgent,
+                failedModelId: coordFailedModelId ?? null,
+              },
             });
             return;
           }

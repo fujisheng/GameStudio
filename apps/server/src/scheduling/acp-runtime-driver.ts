@@ -13,12 +13,15 @@ import {
 } from "./acp-client.js";
 import {
   AcpProviderRegistry,
+  detectOpenCodeLocalAuthAndConfig,
   extractSessionModels,
   extractThoughtLevelConfig,
-  pickPreferredSubscriptionModel,
+  getOpenCodeLogDirs,
   resolveProviderFailoverProfile,
+  selectPreferredDefaultModel,
   shouldDeferLiveAcpProbeOnPassiveDiscovery,
   type AcpProviderDescriptor,
+  type PreferredModelSelectionContext,
 } from "./acp-provider-registry.js";
 import { resolveModelSwitchMode } from "./model-failover.js";
 import {
@@ -58,6 +61,10 @@ export interface AcpRuntimeDriverOptions {
   deferLiveProbeOnPassive?: boolean;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  openCodeLogDirs?: string[] | false;
+  promptFailFastGraceMs?: number;
+  promptLogPollIntervalMs?: number;
   initializeTimeoutMs?: number;
   sessionTimeoutMs?: number;
   initializeMaxAttempts?: number;
@@ -72,6 +79,7 @@ interface WarmCoordinatorEntry {
   modelId: string | null;
   modelEffort: string | null;
   resolvedModelId: string | null;
+  isFreeFallback?: boolean;
   modelConfigOptionId: string | null;
   thoughtConfigOptionId: string | null;
   latestConfigOptions: AcpNewSessionResult["configOptions"];
@@ -1010,6 +1018,44 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     });
   }
 
+  private buildDefaultModelSelectionContext(
+    providerId: string,
+  ): PreferredModelSelectionContext {
+    if (providerId === "opencode2") {
+      const detected = detectOpenCodeLocalAuthAndConfig({
+        platform: this.options.platform,
+        env: this.options.env,
+        homeDir: this.options.homeDir,
+      });
+      return {
+        providerId,
+        authenticatedProviders: detected.authenticatedProviders,
+        userConfiguredModel: detected.userConfiguredModel,
+      };
+    }
+    return { providerId };
+  }
+
+  private resolveSessionLogWatch(desc: AcpProviderDescriptor) {
+    if (desc.id !== "opencode2" || this.options.openCodeLogDirs === false) {
+      return undefined;
+    }
+    const logDirs = Array.isArray(this.options.openCodeLogDirs)
+      ? this.options.openCodeLogDirs
+      : getOpenCodeLogDirs({
+          platform: this.options.platform,
+          env: this.options.env,
+          homeDir: this.options.homeDir,
+        });
+    if (logDirs.length === 0) return undefined;
+    return {
+      logDirs,
+      ...(this.options.promptLogPollIntervalMs !== undefined
+        ? { pollIntervalMs: this.options.promptLogPollIntervalMs }
+        : {}),
+    };
+  }
+
   private async spawnAndInitializeWithRetry(params: {
     desc: AcpProviderDescriptor;
     binPath: string;
@@ -1038,12 +1084,17 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
               Math.max(baseInitTimeoutMs, 45_000),
               Math.round(baseInitTimeoutMs * 1.4),
             );
+      const sessionLogWatch = this.resolveSessionLogWatch(params.desc);
       const client = new AcpClient({
         command: params.binPath,
         args: params.desc.args,
         cwd: params.cwd,
         sandboxPolicy: params.sandboxPolicy,
         extraEnv: params.extraEnv,
+        ...(sessionLogWatch ? { sessionLogWatch } : {}),
+        ...(this.options.promptFailFastGraceMs !== undefined
+          ? { failFastGraceMs: this.options.promptFailFastGraceMs }
+          : {}),
       });
       if (params.trackWarm) {
         this.inflightWarmClients.add(client);
@@ -1166,6 +1217,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         this.resolveSessionTimeoutMs(),
       );
 
+      let latestConfigOptions = sess.configOptions;
       if (desc.coordinatorModeId) {
         const modeOpt = sess.configOptions.find(
           (c) => c.id === "mode" || c.category === "mode",
@@ -1173,11 +1225,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         if (
           modeOpt?.options?.some((o) => o.value === desc.coordinatorModeId)
         ) {
-          await client.setConfigOption(
+          const updatedModeOpts = await client.setConfigOption(
             sess.sessionId,
             modeOpt.id,
             desc.coordinatorModeId,
           );
+          if (updatedModeOpts.length > 0) {
+            latestConfigOptions = updatedModeOpts;
+          }
         }
       }
 
@@ -1192,25 +1247,33 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       );
       const targetModelRaw = legacyNormalized.modelId || null;
       const targetEffort = legacyNormalized.effort || null;
-      const effectiveModel =
-        targetModelRaw ??
-        pickPreferredSubscriptionModel(
-          extractedModels.currentModelId ?? undefined,
-          extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
-        );
-      let latestConfigOptions = sess.configOptions;
-      if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
-        if (extractedModels.configOptionId) {
-          const updated = await client.setConfigOption(
-            sess.sessionId,
-            extractedModels.configOptionId,
-            effectiveModel,
+      const usesSetModelApi =
+        !extractedModels.configOptionId &&
+        Array.isArray(sess.models?.availableModels) &&
+        sess.models.availableModels.length > 0;
+      const autoSelection = targetModelRaw
+        ? null
+        : selectPreferredDefaultModel(
+            extractedModels.currentModelId ?? undefined,
+            extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+            this.buildDefaultModelSelectionContext(providerId),
           );
-          if (updated.length > 0) {
-            latestConfigOptions = updated;
-          }
-        } else {
-          await client.setModel(sess.sessionId, effectiveModel);
+      const effectiveModel = targetModelRaw ?? autoSelection?.modelId ?? null;
+      if (autoSelection?.isFreeFallback) {
+        console.warn(
+          `[acp] provider=${providerId} project=${projectId} only free-tier models available; falling back to ${effectiveModel ?? extractedModels.currentModelId ?? "CLI default"}`,
+        );
+      }
+      if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
+        const updated = await applyAcpSessionModelSwitch(
+          client,
+          sess.sessionId,
+          extractedModels.configOptionId,
+          usesSetModelApi,
+          effectiveModel,
+        );
+        if (updated.length > 0) {
+          latestConfigOptions = updated;
         }
       }
       const effortApplied = await applyAcpSessionEffortSwitch(
@@ -1245,10 +1308,6 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
             : undefined,
         models: extractedModels.models.length > 0 ? extractedModels.models : undefined,
       });
-      const usesSetModelApi =
-        !extractedModels.configOptionId &&
-        Array.isArray(sess.models?.availableModels) &&
-        sess.models.availableModels.length > 0;
 
       if (init.supportsHttpMcp && desc.preferredMcpTransport !== "stdio") {
         await this.options.mcpGateway.waitForToolsListed(mcpToken, 1500);
@@ -1262,6 +1321,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         modelId,
         modelEffort: targetEffort ?? effortApplied.appliedEffort,
         resolvedModelId,
+        ...(autoSelection?.isFreeFallback ? { isFreeFallback: true } : {}),
         modelConfigOptionId: extractedModels.configOptionId,
         thoughtConfigOptionId: effortApplied.thoughtConfigOptionId,
         latestConfigOptions: effortApplied.configOptions,
@@ -1421,25 +1481,34 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       );
       const workerModelRaw = workerLegacy.modelId || null;
       const workerEffort = workerLegacy.effort || null;
-      const effectiveModel =
-        workerModelRaw ||
-        pickPreferredSubscriptionModel(
-          extractedModels.currentModelId ?? undefined,
-          extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+      const workerUsesSetModelApi =
+        !extractedModels.configOptionId &&
+        Array.isArray(sess.models?.availableModels) &&
+        sess.models.availableModels.length > 0;
+      const workerAutoSelection = workerModelRaw
+        ? null
+        : selectPreferredDefaultModel(
+            extractedModels.currentModelId ?? undefined,
+            extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+            this.buildDefaultModelSelectionContext(spec.providerId),
+          );
+      const effectiveModel = workerModelRaw || workerAutoSelection?.modelId || null;
+      if (workerAutoSelection?.isFreeFallback) {
+        console.warn(
+          `[acp] worker provider=${spec.providerId} project=${spec.projectId} only free-tier models available; falling back to ${effectiveModel ?? extractedModels.currentModelId ?? "CLI default"}`,
         );
+      }
       let workerConfigOptions = sess.configOptions;
       if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
-        if (extractedModels.configOptionId) {
-          const updated = await client.setConfigOption(
-            sess.sessionId,
-            extractedModels.configOptionId,
-            effectiveModel,
-          );
-          if (updated.length > 0) {
-            workerConfigOptions = updated;
-          }
-        } else {
-          await client.setModel(sess.sessionId, effectiveModel);
+        const updated = await applyAcpSessionModelSwitch(
+          client,
+          sess.sessionId,
+          extractedModels.configOptionId,
+          workerUsesSetModelApi,
+          effectiveModel,
+        );
+        if (updated.length > 0) {
+          workerConfigOptions = updated;
         }
       }
       const workerEffortApplied = await applyAcpSessionEffortSwitch(

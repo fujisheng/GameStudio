@@ -433,9 +433,179 @@ export interface AcpNewSessionResult {
   raw: Record<string, unknown>;
 }
 
+export type AcpProviderErrorCategory =
+  | "free_quota_exhausted"
+  | "quota_exhausted"
+  | "fatal_auth"
+  | "rate_limited";
+
+export type AcpProviderErrorSource = "stderr" | "session_update" | "provider_log";
+
+export interface ParsedAcpProviderError {
+  category: AcpProviderErrorCategory;
+  rawMessage: string;
+  providerId: string | null;
+  modelId: string | null;
+  source: AcpProviderErrorSource;
+}
+
+export class AcpProviderStreamError extends Error {
+  readonly category: AcpProviderErrorCategory;
+  readonly rawMessage: string;
+  readonly providerId: string | null;
+  readonly modelId: string | null;
+  readonly source: AcpProviderErrorSource;
+
+  constructor(info: ParsedAcpProviderError) {
+    const label = info.modelId ? ` [${info.modelId}]` : "";
+    super(`ACP provider error (${info.category})${label}: ${info.rawMessage}`);
+    this.name = "AcpProviderStreamError";
+    this.category = info.category;
+    this.rawMessage = info.rawMessage;
+    this.providerId = info.providerId;
+    this.modelId = info.modelId;
+    this.source = info.source;
+  }
+}
+
+export interface AcpSessionLogWatchOptions {
+  logDirs?: string[];
+  logFiles?: string[];
+  pollIntervalMs?: number;
+}
+
+const MAX_LOG_POLL_READ_BYTES = 65_536;
+const DEFAULT_FAIL_FAST_GRACE_MS = 1_500;
+const DEFAULT_RATE_LIMIT_FAIL_FAST_GRACE_MS = 3_000;
+const API_ERROR_CONTEXT_RE =
+  /(?:AI_APICallError|APICallError|AI_RetryError|level=ERROR|level=FATAL|stream\s+error|ACP\s+error)/i;
+
+function unescapeLogQuotedValue(val: string): string {
+  return val.replace(/\\(["\\])/g, "$1").trim();
+}
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Detects fatal provider quota/auth/rate-limit errors from stderr, explicit session/update error
+ * payloads, or session-scoped OpenCode log lines without matching normal assistant/tool text.
+ */
+export function detectAcpFatalProviderError(
+  rawText: string,
+  options?: {
+    requireSessionId?: string;
+    source?: AcpProviderErrorSource;
+  },
+): ParsedAcpProviderError | null {
+  const line = String(rawText ?? "").trim();
+  if (!line) return null;
+  const source: AcpProviderErrorSource = options?.source ?? "stderr";
+
+  if (options?.requireSessionId) {
+    const sid = options.requireSessionId.trim();
+    if (!sid) return null;
+    const escapedSid = escapeRegExp(sid);
+    const hasSessionMatch = new RegExp(
+      `(?:session\\.id=${escapedSid}|sessionId=${escapedSid}|"sessionId"\\s*:\\s*"${escapedSid}")(?![A-Za-z0-9_-])`,
+    ).test(line);
+    if (!hasSessionMatch) return null;
+    if (/\bsmall=true\b/i.test(line) || /\bagent=title\b/i.test(line)) {
+      return null;
+    }
+  }
+
+  if (
+    source === "provider_log" &&
+    !/level=(?:ERROR|FATAL)\b|AI_APICallError|APICallError|message="stream error"/i.test(
+      line,
+    )
+  ) {
+    return null;
+  }
+
+  const providerMatch = /\bproviderID=([^\s"]+)/.exec(line);
+  const modelMatch = /\bmodelID=([^\s"]+)/.exec(line);
+  const providerId = providerMatch?.[1]?.trim() || null;
+  const rawModelSlug = modelMatch?.[1]?.trim() || null;
+  const modelId =
+    providerId && rawModelSlug
+      ? rawModelSlug.includes("/")
+        ? rawModelSlug
+        : `${providerId}/${rawModelSlug}`
+      : rawModelSlug;
+
+  const errorFieldMatch = /error\.error="((?:[^"\\]|\\.)*)"/.exec(line);
+  const extractedMessage = (
+    errorFieldMatch?.[1] ? unescapeLogQuotedValue(errorFieldMatch[1]) : line
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
+
+  const matchTarget = extractedMessage || line;
+  const hasApiErrorContext =
+    API_ERROR_CONTEXT_RE.test(line) || API_ERROR_CONTEXT_RE.test(matchTarget);
+
+  let category: AcpProviderErrorCategory | null = null;
+  if (
+    /free\s+(?:usage\s+)?limit\s+(?:reached|exceeded)/i.test(matchTarget) ||
+    /utm_campaign=free-limit|subscribe\s+to\s+opencode\s+go/i.test(matchTarget) ||
+    (hasApiErrorContext && /free\s+models?\s+work\s+in\s+opencode/i.test(matchTarget))
+  ) {
+    category = "free_quota_exhausted";
+  } else if (
+    /\b(?:insufficient_quota|quota_exceeded|resource_exhausted|billing_hard_limit)\b/i.test(
+      matchTarget,
+    ) ||
+    /\b(?:usage\s+limit|monthly\s+limit|weekly\s+limit|daily\s+limit|plan\s+limit|spending\s+limit|credit\s+balance)\b.*(?:reached|exceeded|exhausted|depleted|too\s+low)/i.test(
+      matchTarget,
+    ) ||
+    /out\s+of\s+(?:credits|quota|usage)|insufficient\s+(?:balance|credits?|funds)/i.test(
+      matchTarget,
+    ) ||
+    (hasApiErrorContext &&
+      /\b(?:http\s*)?402\b|status(?:code)?\s*[:=]\s*402|payment\s+required/i.test(
+        matchTarget,
+      ))
+  ) {
+    category = "quota_exhausted";
+  } else if (
+    /\b(?:invalid_api_key|invalid_grant|authentication_error)\b/i.test(matchTarget) ||
+    /invalid\s+(?:x-)?api[- ]?key|incorrect\s+api[- ]?key|api\s+key\s+not\s+valid|expired\s+(?:api[- ]?key|token)/i.test(
+      matchTarget,
+    ) ||
+    (hasApiErrorContext &&
+      /\b(?:http\s*)?401\b|status(?:code)?\s*[:=]\s*401|\bunauthorized\b|authentication\s+required|\bauth_required\b/i.test(
+        matchTarget,
+      ))
+  ) {
+    category = "fatal_auth";
+  } else if (
+    hasApiErrorContext &&
+    /\b(?:http\s*)?429\b|status(?:code)?\s*[:=]\s*429|too\s+many\s+requests|rate[_ ]?limit(?:ed|\s+exceeded|\s+reached)?/i.test(
+      matchTarget,
+    )
+  ) {
+    category = "rate_limited";
+  }
+
+  if (!category) return null;
+  return {
+    category,
+    rawMessage: extractedMessage || line.slice(0, 400),
+    providerId,
+    modelId,
+    source,
+  };
+}
+
 export interface AcpPromptOptions {
   timeoutMs?: number;
   idleTimeoutMs?: number;
+  sessionLogWatch?: AcpSessionLogWatchOptions;
+  failFastGraceMs?: number;
 }
 
 export interface AcpClientOptions {
@@ -445,6 +615,8 @@ export interface AcpClientOptions {
   sandboxPolicy: SandboxPolicy;
   extraEnv?: Record<string, string | undefined>;
   defaultRequestTimeoutMs?: number;
+  sessionLogWatch?: AcpSessionLogWatchOptions;
+  failFastGraceMs?: number;
 }
 
 interface PendingRpc {
@@ -492,6 +664,7 @@ export class AcpClient {
   private readonly updateListeners = new Set<(event: Record<string, unknown>) => void>();
   private readonly closeListeners = new Set<(code: number | null) => void>();
   private readonly activityListeners = new Set<() => void>();
+  private readonly providerErrorListeners = new Set<(err: AcpProviderStreamError) => void>();
   private readonly defaultTimeoutMs: number;
   private readonly usesCmdWrapper: boolean;
   private readonly stdoutDecoder = new StringDecoder("utf8");
@@ -499,6 +672,8 @@ export class AcpClient {
   private stdoutBuf = "";
   private stdoutSearchOffset = 0;
   private stderrTail = "";
+  private stderrLineBuf = "";
+  private stderrNoNewlineTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = 1;
   private exited = false;
   private supportsImagePrompt = false;
@@ -536,7 +711,12 @@ export class AcpClient {
       if (tail) this.handleStdoutChunk(tail);
     });
     this.child.stderr.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + this.stderrDecoder.write(chunk)).slice(-2000);
+      this.handleStderrChunk(this.stderrDecoder.write(chunk));
+    });
+    this.child.stderr.on("end", () => {
+      const tail = this.stderrDecoder.end();
+      if (tail) this.handleStderrChunk(tail);
+      this.flushStderrLineBuffer();
     });
     this.child.stdin.on("error", () => {
       // Ignore EPIPE when child exits concurrently with a write
@@ -554,6 +734,7 @@ export class AcpClient {
     });
     this.child.on("close", (code) => {
       this.exited = true;
+      this.flushStderrLineBuffer();
       this.rejectAllPending(
         new Error(
           `ACP subprocess exited (code ${code ?? "null"}) while awaiting response. ${this.stderrTail}`.trim(),
@@ -563,6 +744,182 @@ export class AcpClient {
         listener(code);
       }
     });
+  }
+
+  private emitProviderError(parsed: ParsedAcpProviderError): void {
+    const err = new AcpProviderStreamError(parsed);
+    for (const listener of this.providerErrorListeners) {
+      listener(err);
+    }
+  }
+
+  private handleStderrChunk(text: string): void {
+    if (!text) return;
+    this.stderrTail = (this.stderrTail + text).slice(-2000);
+    if (this.stderrNoNewlineTimer) {
+      clearTimeout(this.stderrNoNewlineTimer);
+      this.stderrNoNewlineTimer = null;
+    }
+    this.stderrLineBuf += text;
+    if (this.stderrLineBuf.length > 16_384) {
+      this.stderrLineBuf = this.stderrLineBuf.slice(-16_384);
+    }
+    const parts = this.stderrLineBuf.split(/\r?\n/);
+    this.stderrLineBuf = parts.pop() ?? "";
+    for (const line of parts) {
+      const parsed = detectAcpFatalProviderError(line, { source: "stderr" });
+      if (parsed) {
+        this.emitProviderError(parsed);
+      }
+    }
+    if (this.stderrLineBuf.trim()) {
+      this.stderrNoNewlineTimer = setTimeout(() => {
+        this.stderrNoNewlineTimer = null;
+        this.flushStderrLineBuffer();
+      }, 150);
+      this.stderrNoNewlineTimer.unref?.();
+    }
+  }
+
+  private flushStderrLineBuffer(): void {
+    if (this.stderrNoNewlineTimer) {
+      clearTimeout(this.stderrNoNewlineTimer);
+      this.stderrNoNewlineTimer = null;
+    }
+    const remainder = this.stderrLineBuf.trim();
+    this.stderrLineBuf = "";
+    if (!remainder) return;
+    const parsed = detectAcpFatalProviderError(remainder, { source: "stderr" });
+    if (parsed) {
+      this.emitProviderError(parsed);
+    }
+  }
+
+  private startSessionLogTailer(
+    sessionId: string,
+    watch: AcpSessionLogWatchOptions,
+    onError: (parsed: ParsedAcpProviderError) => void,
+  ): () => void {
+    const logDirs = (watch.logDirs ?? []).filter((d) => Boolean(d?.trim()));
+    const explicitFiles = (watch.logFiles ?? []).filter((f) => Boolean(f?.trim()));
+    if (logDirs.length === 0 && explicitFiles.length === 0) {
+      return () => undefined;
+    }
+    const pollMs = Math.max(20, watch.pollIntervalMs ?? 500);
+    const offsets = new Map<string, number>();
+    const remainders = new Map<string, string>();
+    const knownDirFiles = new Set<string>();
+
+    const discoverLogFiles = (): string[] => {
+      const out = new Set<string>(explicitFiles);
+      for (const dir of logDirs) {
+        try {
+          if (!fs.existsSync(dir)) continue;
+          const entries = fs.readdirSync(dir);
+          const logEntries: Array<{ filePath: string; mtimeMs: number; isPrimary: boolean }> = [];
+          for (const entry of entries) {
+            if (!entry.endsWith(".log")) continue;
+            const filePath = path.join(dir, entry);
+            try {
+              const st = fs.statSync(filePath);
+              if (!st.isFile()) continue;
+              logEntries.push({
+                filePath,
+                mtimeMs: st.mtimeMs,
+                isPrimary: entry.toLowerCase() === "opencode.log",
+              });
+            } catch {
+              continue;
+            }
+          }
+          logEntries.sort((a, b) => {
+            if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+            return b.mtimeMs - a.mtimeMs;
+          });
+          for (const item of logEntries.slice(0, 3)) {
+            out.add(item.filePath);
+          }
+        } catch {
+          continue;
+        }
+      }
+      return Array.from(out);
+    };
+
+    // Snapshot initial EOF positions so historical errors never trigger false aborts
+    for (const filePath of discoverLogFiles()) {
+      knownDirFiles.add(filePath);
+      try {
+        offsets.set(filePath, fs.statSync(filePath).size);
+      } catch {
+        offsets.set(filePath, 0);
+      }
+    }
+
+    let stopped = false;
+    const pollOnce = () => {
+      if (stopped || this.exited) return;
+      for (const filePath of discoverLogFiles()) {
+        if (!knownDirFiles.has(filePath)) {
+          // Newly created log file after prompt started: read from byte 0
+          knownDirFiles.add(filePath);
+          offsets.set(filePath, 0);
+        }
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(filePath);
+        } catch {
+          continue;
+        }
+        let prevOffset = offsets.get(filePath) ?? 0;
+        if (stat.size < prevOffset) {
+          prevOffset = 0;
+          remainders.set(filePath, "");
+        }
+        if (stat.size <= prevOffset) continue;
+        const startOffset =
+          stat.size - prevOffset > MAX_LOG_POLL_READ_BYTES
+            ? stat.size - MAX_LOG_POLL_READ_BYTES
+            : prevOffset;
+        const bytesToRead = stat.size - startOffset;
+        let fd: number | null = null;
+        try {
+          fd = fs.openSync(filePath, "r");
+          const buf = Buffer.alloc(bytesToRead);
+          const read = fs.readSync(fd, buf, 0, bytesToRead, startOffset);
+          offsets.set(filePath, startOffset + read);
+          if (read <= 0) continue;
+          const chunk = (remainders.get(filePath) ?? "") + buf.subarray(0, read).toString("utf8");
+          const parts = chunk.split(/\r?\n/);
+          remainders.set(filePath, parts.pop() ?? "");
+          for (const line of parts) {
+            const parsed = detectAcpFatalProviderError(line, {
+              requireSessionId: sessionId,
+              source: "provider_log",
+            });
+            if (parsed) {
+              onError(parsed);
+              return;
+            }
+          }
+        } catch {
+          continue;
+        } finally {
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {}
+          }
+        }
+      }
+    };
+
+    const timer = setInterval(pollOnce, pollMs);
+    timer.unref?.();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   }
 
   private rejectAllPending(err: Error): void {
@@ -773,13 +1130,86 @@ export class AcpClient {
     });
 
     try {
-      const raw = (await this.request(
+      const logWatch = promptOpts.sessionLogWatch ?? this.options.sessionLogWatch;
+      const explicitGraceMs = promptOpts.failFastGraceMs ?? this.options.failFastGraceMs;
+      let detachFailFast: (() => void) | null = null;
+      const raw = (await this.requestInternal(
         "session/prompt",
         {
           sessionId,
           prompt: promptBlocks,
         },
         promptOpts,
+        (abortRpc) => {
+          let graceTimer: ReturnType<typeof setTimeout> | null = null;
+          let pendingFatal: AcpProviderStreamError | null = null;
+          let disposed = false;
+
+          const clearGrace = () => {
+            if (graceTimer) {
+              clearTimeout(graceTimer);
+              graceTimer = null;
+            }
+            pendingFatal = null;
+          };
+
+          const scheduleAbort = (err: AcpProviderStreamError) => {
+            if (disposed) return;
+            if (pendingFatal && pendingFatal.category !== "rate_limited") {
+              return;
+            }
+            clearGrace();
+            pendingFatal = err;
+            const graceMs =
+              explicitGraceMs !== undefined
+                ? Math.max(0, explicitGraceMs)
+                : err.category === "rate_limited"
+                  ? DEFAULT_RATE_LIMIT_FAIL_FAST_GRACE_MS
+                  : DEFAULT_FAIL_FAST_GRACE_MS;
+            if (graceMs === 0) {
+              const target = pendingFatal;
+              clearGrace();
+              void this.cancel(sessionId);
+              abortRpc(target);
+              return;
+            }
+            graceTimer = setTimeout(() => {
+              graceTimer = null;
+              if (disposed || !pendingFatal) return;
+              const target = pendingFatal;
+              pendingFatal = null;
+              void this.cancel(sessionId);
+              abortRpc(target);
+            }, graceMs);
+            graceTimer.unref?.();
+          };
+
+          const onProviderErr = (err: AcpProviderStreamError) => {
+            scheduleAbort(err);
+          };
+          const onHealthyActivity = () => {
+            if (pendingFatal) {
+              clearGrace();
+            }
+          };
+
+          this.providerErrorListeners.add(onProviderErr);
+          this.activityListeners.add(onHealthyActivity);
+          const stopLogTailer = logWatch
+            ? this.startSessionLogTailer(sessionId, logWatch, (parsed) => {
+                scheduleAbort(new AcpProviderStreamError(parsed));
+              })
+            : () => undefined;
+
+          detachFailFast = () => {
+            disposed = true;
+            clearGrace();
+            this.providerErrorListeners.delete(onProviderErr);
+            this.activityListeners.delete(onHealthyActivity);
+            stopLogTailer();
+          };
+          return detachFailFast;
+        },
       )) as Record<string, unknown>;
       return {
         text: chunks.join(""),
@@ -805,6 +1235,10 @@ export class AcpClient {
   }
 
   async close(): Promise<void> {
+    if (this.stderrNoNewlineTimer) {
+      clearTimeout(this.stderrNoNewlineTimer);
+      this.stderrNoNewlineTimer = null;
+    }
     if (this.exited) {
       return;
     }
@@ -874,6 +1308,15 @@ export class AcpClient {
     params: Record<string, unknown>,
     timeoutOrOptions: number | AcpPromptOptions = this.defaultTimeoutMs,
   ): Promise<unknown> {
+    return this.requestInternal(method, params, timeoutOrOptions);
+  }
+
+  private requestInternal(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutOrOptions: number | AcpPromptOptions = this.defaultTimeoutMs,
+    attachAbort?: (abort: (err: Error) => void) => () => void,
+  ): Promise<unknown> {
     if (!this.isAlive()) {
       return Promise.reject(new Error(`ACP process is not running (${method})`));
     }
@@ -910,22 +1353,44 @@ export class AcpClient {
           this.pending.delete(id);
           cur.cleanup?.();
           if (cur.timer) clearTimeout(cur.timer);
+          const stderrHint = this.stderrTail.replace(/\s+/g, " ").trim().slice(-300);
           cur.reject(
             new Error(
-              `ACP request '${method}' idle for ${idleTimeoutMs}ms without any activity`,
+              stderrHint
+                ? `ACP request '${method}' idle for ${idleTimeoutMs}ms without any activity (stderr: ${stderrHint})`
+                : `ACP request '${method}' idle for ${idleTimeoutMs}ms without any activity`,
             ),
           );
         }, delayMs);
         idleTimer.unref?.();
       };
 
+      let detachAbort: (() => void) | null = null;
       const cleanup = () => {
         this.activityListeners.delete(onActivity);
         if (idleTimer) {
           clearTimeout(idleTimer);
           idleTimer = null;
         }
+        if (detachAbort) {
+          const fn = detachAbort;
+          detachAbort = null;
+          fn();
+        }
       };
+
+      const abortPending = (err: Error) => {
+        const cur = this.pending.get(id);
+        if (!cur) return;
+        this.pending.delete(id);
+        cur.cleanup?.();
+        if (cur.timer) clearTimeout(cur.timer);
+        cur.reject(err);
+      };
+
+      if (attachAbort) {
+        detachAbort = attachAbort(abortPending);
+      }
 
       timer =
         timeoutMs > 0
@@ -1017,8 +1482,35 @@ export class AcpClient {
     // Notification from Agent
     if (typeof msg.method === "string") {
       if (msg.method === "session/update") {
-        this.emitActivity();
         const params = (msg.params ?? {}) as Record<string, unknown>;
+        const update = (params.update ?? {}) as Record<string, unknown>;
+        const sessionUpdate = String(update.sessionUpdate ?? "");
+        const isExplicitErrorUpdate =
+          sessionUpdate === "error" ||
+          sessionUpdate === "session_error" ||
+          sessionUpdate === "turn_error" ||
+          (update.error !== undefined && update.error !== null);
+        if (isExplicitErrorUpdate) {
+          const rawErr = update.error;
+          const errText =
+            typeof rawErr === "string"
+              ? rawErr
+              : rawErr &&
+                  typeof rawErr === "object" &&
+                  typeof (rawErr as { message?: unknown }).message === "string"
+                ? String((rawErr as { message: string }).message)
+                : typeof update.message === "string"
+                  ? update.message
+                  : JSON.stringify(rawErr ?? "");
+          const parsedErr = detectAcpFatalProviderError(errText, {
+            source: "session_update",
+          });
+          if (parsedErr) {
+            this.emitProviderError(parsedErr);
+            return;
+          }
+        }
+        this.emitActivity();
         for (const listener of this.updateListeners) {
           listener(params);
         }
