@@ -466,12 +466,121 @@ img {
   }
 }
 
-.gs-scroll-pane,
-[class*="overflow-y-auto"],
-[class*="overflow-auto"],
-[class*="overflow-x-auto"] {
+.gs-scroll-pane:not([data-gs-embedded-scroll-viewport]),
+[class*="overflow-y-auto"]:not([data-gs-embedded-scroll-viewport]),
+[class*="overflow-auto"]:not([data-gs-embedded-scroll-viewport]),
+[class*="overflow-x-auto"]:not([data-gs-embedded-scroll-viewport]) {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+[data-gs-embedded-scroll-viewport] {
+  overscroll-behavior: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-gs-embedded-scroll-viewport]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.gs-embedded-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.gs-embedded-rail:focus-visible {
+  outline: 2px solid var(--gs-ring);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+
+.gs-embedded-rail-y {
+  width: 18px;
+  padding: 2px 0;
+  margin-left: 2px;
+}
+
+.gs-embedded-rail-x {
+  height: 18px;
+  padding: 0 2px;
+  margin-top: 2px;
+  width: 100%;
+}
+
+.gs-embedded-rail-track {
+  position: relative;
+  border-radius: 9999px;
+  background-color: var(--gs-surface-subtle);
+  border: 1px solid var(--gs-hairline);
+}
+
+.gs-embedded-rail-y .gs-embedded-rail-track {
+  width: 8px;
+  height: 100%;
+}
+
+.gs-embedded-rail-x .gs-embedded-rail-track {
+  height: 8px;
+  width: 100%;
+}
+
+.gs-embedded-rail-thumb {
+  position: absolute;
+  border-radius: 9999px;
+  background-color: var(--gs-text-muted);
+  opacity: 0.62;
+  cursor: grab;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.gs-embedded-rail-y .gs-embedded-rail-thumb {
+  left: 0;
+  right: 0;
+}
+
+.gs-embedded-rail-x .gs-embedded-rail-thumb {
+  top: 0;
+  bottom: 0;
+}
+
+.gs-embedded-rail:hover .gs-embedded-rail-thumb,
+.gs-embedded-rail:focus-visible .gs-embedded-rail-thumb {
+  opacity: 0.88;
+}
+
+.gs-embedded-rail-thumb[data-dragging="true"],
+.gs-embedded-rail[data-dragging="true"] .gs-embedded-rail-thumb {
+  background-color: var(--gs-accent);
+  opacity: 1;
+  cursor: grabbing;
+}
+
+@media (max-width: 639px) {
+  .gs-embedded-rail-y {
+    width: 24px;
+  }
+
+  .gs-embedded-rail-x {
+    height: 24px;
+  }
+
+  .gs-embedded-rail-y .gs-embedded-rail-track {
+    width: 9px;
+  }
+
+  .gs-embedded-rail-x .gs-embedded-rail-track {
+    height: 9px;
+  }
 }
 
 .pt-safe {

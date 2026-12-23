@@ -25,6 +25,7 @@ import {
 } from "../lib/markdown-plugins";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { StudioIcon } from "./icons";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { MediaGalleryScope } from "./media";
 
 export interface MarkdownContentProps {
@@ -96,9 +97,16 @@ function PlainCodeFallback({
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3.5 text-[var(--gs-terminal-text)] gs-code-block-pre font-mono">
-        <code>{code}</code>
-      </pre>
+      <EmbeddedScrollRegion
+        axes="both"
+        maxHeightClassName="max-h-[420px]"
+        ariaLabel="代码块"
+        viewportClassName="p-3.5"
+      >
+        <pre className="text-[var(--gs-terminal-text)] gs-code-block-pre font-mono whitespace-pre">
+          <code>{code}</code>
+        </pre>
+      </EmbeddedScrollRegion>
     </div>
   );
 }
@@ -606,11 +614,15 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     ),
   blockquote: MarkdownBlockquote,
   table: ({ children }) => (
-    <div className="my-3 overflow-x-auto border-y border-[var(--gs-hairline)]">
+    <EmbeddedScrollRegion
+      axes="horizontal"
+      ariaLabel="数据表格"
+      className="my-3 border-y border-[var(--gs-hairline)]"
+    >
       <table className="min-w-full border-collapse text-left text-xs">
         {children}
       </table>
-    </div>
+    </EmbeddedScrollRegion>
   ),
   thead: ({ children }) => (
     <thead className="border-b border-[var(--gs-border)] text-[var(--gs-text-secondary)] font-semibold">

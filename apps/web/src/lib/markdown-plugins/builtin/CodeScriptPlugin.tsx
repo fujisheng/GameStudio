@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { StudioIcon } from "../../../components/icons";
+import { EmbeddedScrollRegion } from "../../../components/ui/EmbeddedScrollRegion";
 import type { MarkdownRendererPlugin } from "../types";
 import {
   inferScriptDownloadExtension,
@@ -167,12 +168,19 @@ function CodeScriptBlock({
         </div>
       </div>
 
-      <pre
-        className={`overflow-x-auto p-3.5 text-[var(--gs-terminal-text)] gs-code-block-pre font-mono ${
-          wrapLines ? "whitespace-pre-wrap break-all" : "whitespace-pre"
-        }`}
+      <EmbeddedScrollRegion
+        axes="both"
+        maxHeightClassName={expanded ? "max-h-[460px]" : undefined}
+        measureKey={`${expanded}-${wrapLines}`}
+        ariaLabel="代码块"
+        viewportClassName="p-3.5"
       >
-        <code className="block">
+        <pre
+          className={`text-[var(--gs-terminal-text)] gs-code-block-pre font-mono ${
+            wrapLines ? "whitespace-pre-wrap break-all" : "whitespace-pre"
+          }`}
+        >
+          <code className="block">
           {visibleLines.map((line, idx) => {
             const diffKind = isDiff ? classifyDiffLine(line) : undefined;
             const tokens = isDiff
@@ -222,6 +230,7 @@ function CodeScriptBlock({
           })}
         </code>
       </pre>
+      </EmbeddedScrollRegion>
 
       {isLong && (
         <div className="flex items-center justify-center border-t border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-header)] px-3 py-1.5">

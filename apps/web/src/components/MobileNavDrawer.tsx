@@ -40,6 +40,9 @@ export interface MobileNavDrawerProps {
   onOpenGlobalHome: () => void;
   onOpenMemberTemplates?: () => void;
   orgSummaryByProject?: Record<string, { count: number; director: ProjectOrgMember | null }>;
+  onSelectGlobalTab?: (tab: StudioTab) => void;
+  showMemberTemplates?: boolean;
+  teamVisibleByProject?: Record<string, boolean>;
   onSelectProjectChat: (projectId: string) => void;
   onOpenProjectView: (projectId: string, mode: ProjectViewMode) => void;
   onRefreshRuntime: () => void;
@@ -92,6 +95,9 @@ export function MobileNavDrawer({
   onOpenGlobalHome,
   onOpenMemberTemplates,
   orgSummaryByProject,
+  onSelectGlobalTab,
+  showMemberTemplates = false,
+  teamVisibleByProject,
   onSelectProjectChat,
   onOpenProjectView,
   onRefreshRuntime,
@@ -294,7 +300,7 @@ export function MobileNavDrawer({
           aria-label="项目与全局导航树"
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-2.5 space-y-2.5 text-[13px]"
         >
-          <div data-testid="drawer-global-section">
+          <div data-testid="drawer-global-section" className="space-y-0.5">
             <button
               type="button"
               data-testid="drawer-global-home"
@@ -330,7 +336,66 @@ export function MobileNavDrawer({
                 )}
               </span>
             </button>
-            {onOpenMemberTemplates && (
+            {onSelectGlobalTab ? (
+              <div className="pt-0.5 space-y-0.5">
+                {(
+                  [
+                    { tab: "global_board", label: "项目总览", icon: "layers" },
+                    { tab: "global_chat", label: "通用调度", icon: "sparkles" },
+                    { tab: "triage", label: "待我拍板", icon: "zap" },
+                    { tab: "capabilities", label: "通用能力库", icon: "blocks" },
+                    ...(showMemberTemplates || Boolean(onOpenMemberTemplates)
+                      ? ([{ tab: "member_templates", label: "机器人模板", icon: "users" }] as const)
+                      : []),
+                  ] as const
+                ).map((item) => {
+                  const isItemActive =
+                    item.tab === "triage"
+                      ? activeTab === "triage" || activeTab === "inbox"
+                      : activeTab === item.tab;
+                  return (
+                    <button
+                      key={item.tab}
+                      type="button"
+                      data-testid={`mobile-drawer-nav-${item.tab}`}
+                      data-active={isItemActive ? "true" : "false"}
+                      onClick={() => {
+                        void triggerHapticFeedback("selection");
+                        if (item.tab === "member_templates" && onOpenMemberTemplates) {
+                          onOpenMemberTemplates();
+                        } else {
+                          onSelectGlobalTab(item.tab);
+                        }
+                        onAccountMenuOpenChange(false);
+                        onClose();
+                      }}
+                      className="gs-sidebar-leaf flex min-h-[34px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] transition"
+                    >
+                      <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                        <StudioIcon
+                          name={item.icon}
+                          size="md"
+                          weight={isItemActive ? "duotone" : "regular"}
+                          tone={
+                            item.tab === "triage" && triageCount > 0
+                              ? "warning"
+                              : isItemActive
+                                ? "primary"
+                                : "muted"
+                          }
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.tab === "triage" && triageCount > 0 && (
+                        <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px] font-semibold shrink-0 tabular-nums">
+                          {triageCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : onOpenMemberTemplates ? (
               <button
                 type="button"
                 data-testid="drawer-global-member-templates"
@@ -353,7 +418,7 @@ export function MobileNavDrawer({
                   <span className="truncate">机器人模板</span>
                 </span>
               </button>
-            )}
+            ) : null}
           </div>
 
           <div className="gs-sidebar-divider mx-1" aria-hidden="true" />
@@ -553,7 +618,12 @@ export function MobileNavDrawer({
                           data-testid={`drawer-project-tree-${p.slug}`}
                           className="ml-3.5 border-l border-[var(--gs-hairline)] pl-2.5 py-0.5 space-y-0.5"
                         >
-                          {MOBILE_PROJECT_SUBVIEWS.map((sub) => {
+                          {MOBILE_PROJECT_SUBVIEWS.filter(
+                            (sub) =>
+                              sub.id !== "team" ||
+                              teamVisibleByProject === undefined ||
+                              Boolean(teamVisibleByProject[p.id]),
+                          ).map((sub) => {
                             const leafActive =
                               isCurrentProject && projectViewMode === sub.id;
                             const isUnread = isProjectSubviewUnread(

@@ -40,6 +40,84 @@ function assertRawSandboxPathSafe(rawUrl: string | undefined): void {
   }
 }
 
+function buildSandboxEmbedScrollSnippet(safeChannel: string): string {
+  return `<style data-gs-embed-scroll-style>
+html,body{scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior:auto;}
+html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0;}
+</style>
+<script data-gs-embed-scroll-bridge>
+(function(){
+  var CHANNEL=${JSON.stringify(safeChannel)};
+  var rafId=0;
+  function sendMetrics(){
+    rafId=0;
+    try{
+      var doc=document.documentElement||{};
+      var body=document.body||{};
+      var scrollTop=window.scrollY||doc.scrollTop||body.scrollTop||0;
+      var scrollLeft=window.scrollX||doc.scrollLeft||body.scrollLeft||0;
+      var scrollHeight=Math.max(doc.scrollHeight||0,body.scrollHeight||0);
+      var scrollWidth=Math.max(doc.scrollWidth||0,body.scrollWidth||0);
+      var clientHeight=doc.clientHeight||window.innerHeight||0;
+      var clientWidth=doc.clientWidth||window.innerWidth||0;
+      window.parent.postMessage({
+        type:"gs-embed-metrics",
+        channel:CHANNEL,
+        scrollTop:scrollTop,
+        scrollHeight:scrollHeight,
+        clientHeight:clientHeight,
+        scrollLeft:scrollLeft,
+        scrollWidth:scrollWidth,
+        clientWidth:clientWidth
+      },"*");
+    }catch(_){}
+  }
+  function schedule(){
+    if(!rafId){rafId=window.requestAnimationFrame(sendMetrics);}
+  }
+  window.addEventListener("load",schedule,{passive:true});
+  window.addEventListener("resize",schedule,{passive:true});
+  window.addEventListener("scroll",schedule,{passive:true});
+  window.addEventListener("wheel",function(e){
+    if(e.ctrlKey||e.metaKey)return;
+    e.preventDefault();
+    try{
+      window.parent.postMessage({
+        type:"gs-embed-wheel",
+        channel:CHANNEL,
+        deltaX:e.deltaX||0,
+        deltaY:e.deltaY||0,
+        deltaMode:e.deltaMode||0
+      },"*");
+    }catch(_){}
+  },{passive:false});
+  window.addEventListener("message",function(e){
+    var d=e&&e.data;
+    if(!d||d.channel!==CHANNEL||d.type!=="gs-embed-scroll-to")return;
+    var left=typeof d.left==="number"&&isFinite(d.left)?d.left:window.scrollX||0;
+    var top=typeof d.top==="number"&&isFinite(d.top)?d.top:window.scrollY||0;
+    window.scrollTo({left:left,top:top,behavior:"instant"});
+    schedule();
+  });
+  if(typeof ResizeObserver!=="undefined"){
+    var ro=new ResizeObserver(schedule);
+    if(document.documentElement)ro.observe(document.documentElement);
+    document.addEventListener("DOMContentLoaded",function(){
+      if(document.body)ro.observe(document.body);
+      schedule();
+    },{once:true});
+  }
+  if(typeof MutationObserver!=="undefined"){
+    var mo=new MutationObserver(schedule);
+    mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true});
+  }
+  schedule();
+  setTimeout(sendMetrics,180);
+  setTimeout(sendMetrics,600);
+})();
+</script>`;
+}
+
 const PREVIEW_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -432,6 +510,26 @@ export async function registerArtifactRoutes(
       const resolved = ctx.artifactService.getArtifactFile(params.id, subPath);
       applySandboxSecurityHeaders(reply, req);
       reply.header("Content-Type", resolved.mimeType);
+
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const wantsEmbedScroll = query.gsEmbedScroll === "1";
+      const isHtml = resolved.mimeType.toLowerCase().startsWith("text/html");
+      if (wantsEmbedScroll && isHtml) {
+        const stat = fs.statSync(resolved.absPath);
+        if (stat.size <= 10 * 1024 * 1024) {
+          const rawChannel =
+            typeof query.gsEmbedChannel === "string" ? query.gsEmbedChannel : "gs_embed";
+          const safeChannel =
+            rawChannel.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "gs_embed";
+          const snippet = buildSandboxEmbedScrollSnippet(safeChannel);
+          const html = fs.readFileSync(resolved.absPath, "utf8");
+          const injected = /<\/body>/i.test(html)
+            ? html.replace(/<\/body>/i, `${snippet}</body>`)
+            : `${html}${snippet}`;
+          return reply.send(injected);
+        }
+      }
+
       return reply.send(fs.createReadStream(resolved.absPath));
     };
 

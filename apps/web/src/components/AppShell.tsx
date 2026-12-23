@@ -3396,6 +3396,11 @@ export function AppShell() {
           setActiveTab("global_home", { navigationMode: "peer" });
           clearNavigationBackTarget();
         }}
+        onSelectGlobalTab={(tab) => {
+          setActiveTab(tab, { navigationMode: "peer" });
+          clearNavigationBackTarget();
+        }}
+        showMemberTemplates={orgFeatureFlags?.org_member_templates_v1 !== false}
         onOpenMemberTemplates={
           orgFeatureFlags?.org_member_templates_v1 !== false
             ? () => {

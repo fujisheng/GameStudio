@@ -8,6 +8,7 @@ import {
 } from "react";
 import { parseFidelityMandate, type ChatQuote } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { StudioIcon } from "./icons";
 import {
   api,
@@ -1555,9 +1556,12 @@ export function InspectorTaskReportBody({
                       {reportDocKind ?? effectiveReportDoc.kind}
                     </span>
                   </div>
-                  <div
-                    ref={inlineDocScrollRef}
-                    className="pt-2 max-h-80 overflow-y-auto gs-scroll-pane gs-scroll-feather"
+                  <EmbeddedScrollRegion
+                    axes="vertical"
+                    maxHeightClassName="max-h-80"
+                    viewportRef={inlineDocScrollRef}
+                    ariaLabel="报告详情正文"
+                    viewportClassName="pt-2"
                   >
                     {loadingReportDoc ? (
                       <div className="flex items-center gap-2 text-xs gs-text-muted py-4 justify-center">
@@ -1579,7 +1583,7 @@ export function InspectorTaskReportBody({
                         {reportDocContent ?? ""}
                       </pre>
                     )}
-                  </div>
+                  </EmbeddedScrollRegion>
                 </div>
               )}
             </div>
@@ -1661,7 +1665,12 @@ export function InspectorTaskReportBody({
               >
                 <div className="gs-collapse-inner">
                   {specExpanded && (
-                    <div className="gs-doc-entry mt-2 max-h-72 overflow-y-auto gs-scroll-pane">
+                    <EmbeddedScrollRegion
+                      axes="vertical"
+                      maxHeightClassName="max-h-72"
+                      ariaLabel="派单任务书"
+                      className="gs-doc-entry mt-2"
+                    >
                       <FidelityMandateView
                         rawText={job.specMd}
                         producerVerbatim={job.producerVerbatim}
@@ -1670,7 +1679,7 @@ export function InspectorTaskReportBody({
                         variant="inspector"
                         projectId={projectId}
                       />
-                    </div>
+                    </EmbeddedScrollRegion>
                   )}
                 </div>
               </div>

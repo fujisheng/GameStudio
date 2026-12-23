@@ -2409,7 +2409,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // Strict HTML sandbox iframe check (CRITICAL: NO allow-same-origin!)
     const sandboxFrame = screen.getByTitle("沙箱预览: bbox-review.html");
-    expect(sandboxFrame).toHaveAttribute("src", "/sandbox/artifacts/art-html-1/");
+    const sandboxSrc = sandboxFrame.getAttribute("src") ?? "";
+    expect(sandboxSrc.startsWith("/sandbox/artifacts/art-html-1/?gsEmbedScroll=1&gsEmbedChannel=")).toBe(true);
     const sandboxAttr = sandboxFrame.getAttribute("sandbox") ?? "";
     expect(sandboxAttr).toContain("allow-scripts");
     expect(sandboxAttr).toContain("allow-forms");
