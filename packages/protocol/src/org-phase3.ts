@@ -56,6 +56,7 @@ export const CreateStudioMemberInputSchema = z.object({
   kind: z.enum(["human", "bot"]).default("bot"),
   displayName: z.string().trim().min(1).max(80),
   slug: z.string().trim().min(1).max(60).optional(),
+  avatar: z.record(z.unknown()).optional(),
   studioShared: z.boolean().default(true),
   studioMemberNote: z.string().max(500).default(""),
   behaviorProfile: z
@@ -73,6 +74,7 @@ export type CreateStudioMemberInput = z.infer<typeof CreateStudioMemberInputSche
 
 export const UpdateStudioMemberInputSchema = z.object({
   displayName: z.string().trim().min(1).max(80).optional(),
+  avatar: z.record(z.unknown()).optional(),
   studioShared: z.boolean().optional(),
   studioMemberNote: z.string().max(500).optional(),
   isActive: z.boolean().optional(),

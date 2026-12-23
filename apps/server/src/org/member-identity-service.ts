@@ -7,6 +7,7 @@ import {
   type MemberKind,
 } from "@gamestudio/protocol";
 import { parseJson } from "../services/json-helpers.js";
+import { sanitizeMemberAvatarForClient } from "./member-avatar-storage.js";
 
 export interface UserIdentityInput {
   id: string;
@@ -65,7 +66,9 @@ function mapRow(row: MemberIdentityRow): Member {
     agentOverride: AgentOverrideSchema.parse(
       parseJson<Record<string, unknown>>(row.agent_override_json, {}),
     ),
-    avatar: parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+    avatar: sanitizeMemberAvatarForClient(
+          parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+        ),
     sourceTemplateId: row.source_template_id ?? null,
     sourceTemplateVersion: row.source_template_version ?? null,
     isActive: row.is_active === 1,
@@ -238,7 +241,9 @@ export class MemberIdentityService {
         displayName: row.display_name,
         slug: row.slug ?? null,
         userId: row.user_id ?? null,
-        avatar: parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+        avatar: sanitizeMemberAvatarForClient(
+          parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+        ),
       });
     }
     return result;

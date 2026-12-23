@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  DEFAULT_BOT_AVATAR_PRESET_ID,
+  isValidBotAvatarPresetId,
   ArchetypeSchema,
   CreateArchetypeInputSchema,
   CreateMemberTemplateInputSchema,
@@ -53,6 +55,11 @@ import {
 } from "../services/json-helpers.js";
 import type { MemberIdentityService } from "./member-identity-service.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import {
+  ensureBotAvatarPreset,
+  sanitizeMemberAvatarForClient,
+  sanitizeMemberAvatarPatch,
+} from "./member-avatar-storage.js";
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
@@ -282,6 +289,19 @@ function mapOrgTemplateRow(row: OrgTemplateRow): OrgTemplate {
   });
 }
 
+export interface BotProfileCreationSpec {
+  behaviorProfile?: string;
+  charterMd?: string;
+  neverRules?: string[];
+  readScope?: Record<string, unknown>;
+  memoryPolicy?: Record<string, unknown>;
+  turnModelPrefs?: Record<string, unknown>;
+  dispatchPrefs?: Record<string, unknown>;
+  recommendedSkillIds?: string[];
+  autonomy?: string;
+  budget?: Record<string, unknown>;
+}
+
 export interface InstantiateMemberFromTemplateInput {
   templateIdOrSlug: string;
   displayName?: string;
@@ -290,8 +310,11 @@ export interface InstantiateMemberFromTemplateInput {
   userId?: string | null;
   reportsToMemberId?: string | null;
   orgRole?: string;
+  avatar?: Record<string, unknown>;
+  botProfileOverrides?: BotProfileCreationSpec;
   permissionsOverride?: Partial<OrgProjectPermissionsMap>;
   overrides?: Record<string, unknown>;
+  preserveOrgMode?: boolean;
 }
 
 export interface MemberTemplateServiceOptions {
@@ -299,7 +322,7 @@ export interface MemberTemplateServiceOptions {
   onBotMemberCreated?: (
     projectId: string,
     memberId: string,
-    template: MemberTemplate | null,
+    template: MemberTemplate | BotProfileCreationSpec | null,
   ) => void;
   validateBotAddition?: (projectId: string, additionalBots: number) => void;
   validateReportingChange?: (
@@ -1327,7 +1350,9 @@ export class MemberTemplateService {
           parseJson<Partial<OrgProjectPermissionsMap>>(row.permissions_json ?? "{}", {}),
         ),
         notifyPrefs: parseJson<Record<string, unknown>>(row.notify_prefs_json ?? "{}", {}),
-        avatar: parseJson<Record<string, unknown>>(row.m_avatar_json ?? "{}", {}),
+        avatar: sanitizeMemberAvatarForClient(
+          parseJson<Record<string, unknown>>(row.m_avatar_json ?? "{}", {}),
+        ),
         sourceTemplateId,
         sourceTemplateVersion,
         templateSnapshot: parseJson<Record<string, unknown>>(row.template_snapshot_json ?? "{}", {}),
@@ -1481,6 +1506,18 @@ export class MemberTemplateService {
         this.checkReportingGraphLimits(projectId, memberId, input.reportsToMemberId, orgSettings.maxOrgDepth);
       }
 
+      const mergedAvatar =
+        resolvedKind === "bot"
+          ? ensureBotAvatarPreset(
+              {
+                ...sanitizeMemberAvatarPatch(tpl.avatar),
+                ...sanitizeMemberAvatarPatch(input.avatar),
+              },
+              input.botProfileOverrides?.behaviorProfile ?? tpl.behaviorProfile,
+              `${tpl.slug} ${displayName}`,
+            )
+          : sanitizeMemberAvatarPatch({ ...tpl.avatar, ...input.avatar });
+
       this.db.transaction(() => {
         this.db
           .prepare(
@@ -1496,7 +1533,7 @@ export class MemberTemplateService {
             slugBase,
             displayName,
             roleProfileId,
-            stringifyJson(tpl.avatar),
+            stringifyJson(mergedAvatar),
             tpl.id,
             tpl.templateVersion,
             now,
@@ -1529,11 +1566,32 @@ export class MemberTemplateService {
     }
 
     const updatedCount = this.listProjectOrgMembers(projectId).filter((m) => m.enabled).length;
-    if (updatedCount > 2) {
+    if (!input.preserveOrgMode && updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
     }
     if (resolvedKind === "bot") {
-      this.options.onBotMemberCreated?.(projectId, memberId, tpl);
+      const effectiveSpec: MemberTemplate = input.botProfileOverrides
+        ? {
+            ...tpl,
+            behaviorProfile:
+              (input.botProfileOverrides.behaviorProfile as MemberTemplate["behaviorProfile"]) ??
+              tpl.behaviorProfile,
+            charterMd: input.botProfileOverrides.charterMd ?? tpl.charterMd,
+            neverRules: input.botProfileOverrides.neverRules ?? tpl.neverRules,
+            readScope:
+              (input.botProfileOverrides.readScope as MemberTemplate["readScope"]) ??
+              tpl.readScope,
+            memoryPolicy: input.botProfileOverrides.memoryPolicy ?? tpl.memoryPolicy,
+            turnModelPrefs: input.botProfileOverrides.turnModelPrefs ?? tpl.turnModelPrefs,
+            dispatchPrefs: input.botProfileOverrides.dispatchPrefs ?? tpl.dispatchPrefs,
+            recommendedSkillIds:
+              input.botProfileOverrides.recommendedSkillIds ?? tpl.recommendedSkillIds,
+            autonomy:
+              (input.botProfileOverrides.autonomy as MemberTemplate["autonomy"]) ?? tpl.autonomy,
+            budget: input.botProfileOverrides.budget ?? tpl.budget,
+          }
+        : tpl;
+      this.options.onBotMemberCreated?.(projectId, memberId, effectiveSpec);
     }
     this.options.onMemberUpdated?.(projectId, memberId);
     return this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
@@ -1548,10 +1606,20 @@ export class MemberTemplateService {
       userId?: string | null;
       reportsToMemberId?: string | null;
       orgRole?: string;
+      avatar?: Record<string, unknown>;
+      behaviorProfile?: string;
+      charterMd?: string;
+      neverRules?: string[];
+      readScope?: Record<string, unknown>;
+      turnModelPrefs?: Record<string, unknown>;
+      dispatchPrefs?: Record<string, unknown>;
+      autonomy?: string;
+      budget?: Record<string, unknown>;
       permissions?: Partial<OrgProjectPermissionsMap>;
       saveAsTemplate?: boolean;
       templateSlug?: string;
       userIdActor?: string | null;
+      preserveOrgMode?: boolean;
     },
   ): { member: ProjectOrgMember; savedTemplate?: MemberTemplate } {
     const orgSettings = this.orgSettingsService.getOrgSettings();
@@ -1597,6 +1665,17 @@ export class MemberTemplateService {
       if (input.reportsToMemberId) {
         this.checkReportingGraphLimits(projectId, memberId, input.reportsToMemberId, orgSettings.maxOrgDepth);
       }
+      const resolvedAvatar =
+        input.kind === "bot"
+          ? ensureBotAvatarPreset(
+              sanitizeMemberAvatarPatch(input.avatar),
+              input.behaviorProfile,
+              input.displayName,
+            )
+          : {
+              icon: "user",
+              ...sanitizeMemberAvatarPatch(input.avatar),
+            };
       this.db.transaction(() => {
         this.db
           .prepare(
@@ -1612,7 +1691,7 @@ export class MemberTemplateService {
             slug,
             input.displayName.trim(),
             this.resolveFallbackRoleProfileId(),
-            stringifyJson({ icon: input.kind === "bot" ? "bot" : "user" }),
+            stringifyJson(resolvedAvatar),
             now,
             now,
           );
@@ -1636,7 +1715,29 @@ export class MemberTemplateService {
       })();
     }
 
-    const member = this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
+    if (input.kind === "bot") {
+      const botSpec: BotProfileCreationSpec | null =
+        input.behaviorProfile ||
+        input.charterMd !== undefined ||
+        input.neverRules ||
+        input.readScope ||
+        input.turnModelPrefs ||
+        input.dispatchPrefs ||
+        input.autonomy ||
+        input.budget
+          ? {
+              behaviorProfile: input.behaviorProfile,
+              charterMd: input.charterMd,
+              neverRules: input.neverRules,
+              readScope: input.readScope,
+              turnModelPrefs: input.turnModelPrefs,
+              dispatchPrefs: input.dispatchPrefs,
+              autonomy: input.autonomy,
+              budget: input.budget,
+            }
+          : null;
+      this.options.onBotMemberCreated?.(projectId, memberId, botSpec);
+    }
     let savedTemplate: MemberTemplate | undefined;
     if (input.saveAsTemplate) {
       savedTemplate = this.saveMemberAsTemplate(projectId, memberId, {
@@ -1647,14 +1748,92 @@ export class MemberTemplateService {
       });
     }
     const updatedCount = this.listProjectOrgMembers(projectId).filter((m) => m.enabled).length;
-    if (updatedCount > 2) {
+    if (!input.preserveOrgMode && updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
     }
-    if (input.kind === "bot") {
-      this.options.onBotMemberCreated?.(projectId, memberId, null);
-    }
+    const member = this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
     this.options.onMemberUpdated?.(projectId, memberId);
     return { member, savedTemplate };
+  }
+
+  ensureDefaultDirectorForProject(projectId: string): ProjectOrgMember | null {
+    const projectExists = this.db
+      .prepare("SELECT 1 FROM projects WHERE id = ? LIMIT 1")
+      .get(projectId);
+    if (!projectExists) {
+      return null;
+    }
+    const existingDirector = this.db
+      .prepare(
+        `SELECT pm.member_id, m.avatar_json
+         FROM project_members pm
+         INNER JOIN members m ON m.id = pm.member_id
+         WHERE pm.project_id = ?
+           AND pm.enabled = 1
+           AND pm.org_role = 'director'
+           AND m.kind IN ('bot', 'agent')
+         LIMIT 1`,
+      )
+      .get(projectId) as { member_id: string; avatar_json: string | null } | undefined;
+
+    if (existingDirector) {
+      const avatar = parseJson<Record<string, unknown>>(existingDirector.avatar_json ?? "{}", {});
+      if (!isValidBotAvatarPresetId(avatar.avatarId)) {
+        const nextAvatar = {
+          ...avatar,
+          icon: typeof avatar.icon === "string" ? avatar.icon : "bot",
+          avatarId: DEFAULT_BOT_AVATAR_PRESET_ID,
+        };
+        this.db
+          .prepare("UPDATE members SET avatar_json = ?, updated_at = ? WHERE id = ?")
+          .run(stringifyJson(nextAvatar), Date.now(), existingDirector.member_id);
+      }
+      return null;
+    }
+
+    const orgConfig = this.orgSettingsService.getProjectOrgConfig(projectId);
+    if (orgConfig.appliedOrgTemplateSlug === "starter-blank") {
+      return null;
+    }
+
+    const ownerRow = this.db
+      .prepare(
+        `SELECT member_id FROM project_members
+         WHERE project_id = ? AND org_role = 'owner' AND enabled = 1
+         LIMIT 1`,
+      )
+      .get(projectId) as { member_id: string } | undefined;
+
+    try {
+      const starterTpl = this.getTemplate("starter-director", projectId);
+      if (starterTpl && !starterTpl.isArchived) {
+        return this.instantiateMemberFromTemplate(projectId, {
+          templateIdOrSlug: starterTpl.id,
+          displayName: "总控",
+          title: starterTpl.defaultTitle || "项目总控",
+          orgRole: "director",
+          avatar: { avatarId: DEFAULT_BOT_AVATAR_PRESET_ID, icon: "bot" },
+          reportsToMemberId: ownerRow?.member_id ?? null,
+          preserveOrgMode: true,
+        });
+      }
+      return this.createBlankProjectMember(projectId, {
+        kind: "bot",
+        displayName: "总控",
+        title: "项目总控",
+        orgRole: "director",
+        avatar: { avatarId: DEFAULT_BOT_AVATAR_PRESET_ID, icon: "bot" },
+        behaviorProfile: "coordinator",
+        charterMd: "你是项目的默认总控机器人，负责理解需求、拆解任务、协调团队成员并向制作人汇报关键进度。",
+        reportsToMemberId: ownerRow?.member_id ?? null,
+        preserveOrgMode: true,
+      }).member;
+    } catch (err) {
+      if (err instanceof ServiceError && err.code === "ORG_BOT_LIMIT") {
+        return null;
+      }
+      throw err;
+    }
   }
 
   updateProjectOrgMember(
@@ -1664,6 +1843,7 @@ export class MemberTemplateService {
       displayName?: string;
       title?: string;
       orgRole?: string;
+      avatar?: Record<string, unknown>;
       reportsToMemberId?: string | null;
       permissions?: Partial<OrgProjectPermissionsMap>;
       overrides?: Record<string, unknown>;
@@ -1695,10 +1875,33 @@ export class MemberTemplateService {
       : existing.overrides;
 
     this.db.transaction(() => {
-      if (patch.displayName?.trim()) {
+      const nextAvatarRaw = patch.avatar
+        ? (() => {
+            const rawRow = this.db
+              .prepare("SELECT avatar_json FROM members WHERE id = ? LIMIT 1")
+              .get(memberId) as { avatar_json: string | null } | undefined;
+            const currentRaw = parseJson<Record<string, unknown>>(rawRow?.avatar_json ?? "{}", {});
+            const sanitizedPatch = sanitizeMemberAvatarPatch(patch.avatar);
+            const merged = { ...currentRaw, ...sanitizedPatch };
+            if (sanitizedPatch.avatarId === null) {
+              delete merged.avatarId;
+            }
+            return merged;
+          })()
+        : null;
+
+      if (patch.displayName?.trim() && nextAvatarRaw) {
+        this.db
+          .prepare("UPDATE members SET display_name = ?, avatar_json = ?, updated_at = ? WHERE id = ?")
+          .run(patch.displayName.trim(), stringifyJson(nextAvatarRaw), Date.now(), memberId);
+      } else if (patch.displayName?.trim()) {
         this.db
           .prepare("UPDATE members SET display_name = ?, updated_at = ? WHERE id = ?")
           .run(patch.displayName.trim(), Date.now(), memberId);
+      } else if (nextAvatarRaw) {
+        this.db
+          .prepare("UPDATE members SET avatar_json = ?, updated_at = ? WHERE id = ?")
+          .run(stringifyJson(nextAvatarRaw), Date.now(), memberId);
       }
       this.db
         .prepare(
@@ -1724,21 +1927,78 @@ export class MemberTemplateService {
     return this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
   }
 
-  removeProjectOrgMember(projectId: string, memberId: string): void {
+  removeProjectOrgMember(
+    projectId: string,
+    memberId: string,
+    options?: { replacementDirectorMemberId?: string | null },
+  ): void {
+    const members = this.listProjectOrgMembers(projectId);
     const existing = assertFound(
-      this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId),
+      members.find((m) => m.memberId === memberId),
       `Project member '${memberId}' not found`,
       "PROJECT_MEMBER_NOT_FOUND",
     );
-    this.db
-      .prepare(
-        "UPDATE project_members SET reports_to_member_id = NULL WHERE project_id = ? AND reports_to_member_id = ?",
-      )
-      .run(projectId, existing.memberId);
-    this.db
-      .prepare("DELETE FROM project_members WHERE project_id = ? AND member_id = ?")
-      .run(projectId, existing.memberId);
+    if (existing.orgRole === "owner") {
+      throw new ServiceError("不能移除项目拥有者", 400, "CANNOT_REMOVE_OWNER");
+    }
+
+    let replacementDirectorId: string | null = null;
+    if (existing.orgRole === "director" && existing.enabled) {
+      const otherDirectors = members.filter(
+        (m) =>
+          m.memberId !== existing.memberId &&
+          m.enabled &&
+          m.orgRole === "director" &&
+          isBotMemberKind(m.kind),
+      );
+      if (otherDirectors.length === 0) {
+        const requestedReplacement = options?.replacementDirectorMemberId?.trim() || "";
+        if (!requestedReplacement) {
+          throw new ServiceError(
+            "不能移除最后一位总控机器人，请先指定继任总控",
+            409,
+            "LAST_DIRECTOR_PROTECTED",
+          );
+        }
+        const replacement = members.find(
+          (m) =>
+            m.memberId === requestedReplacement &&
+            m.memberId !== existing.memberId &&
+            m.enabled &&
+            isBotMemberKind(m.kind),
+        );
+        if (!replacement) {
+          throw new ServiceError(
+            "指定的继任总控必须是该项目内已启用的其他机器人成员",
+            400,
+            "INVALID_REPLACEMENT_DIRECTOR",
+          );
+        }
+        replacementDirectorId = replacement.memberId;
+      }
+    }
+
+    this.db.transaction(() => {
+      if (replacementDirectorId) {
+        this.db
+          .prepare(
+            "UPDATE project_members SET org_role = 'director', reports_to_member_id = NULL WHERE project_id = ? AND member_id = ?",
+          )
+          .run(projectId, replacementDirectorId);
+      }
+      this.db
+        .prepare(
+          "UPDATE project_members SET reports_to_member_id = ? WHERE project_id = ? AND reports_to_member_id = ?",
+        )
+        .run(replacementDirectorId, projectId, existing.memberId);
+      this.db
+        .prepare("DELETE FROM project_members WHERE project_id = ? AND member_id = ?")
+        .run(projectId, existing.memberId);
+    })();
     this.options.onMemberUpdated?.(projectId, memberId);
+    if (replacementDirectorId) {
+      this.options.onMemberUpdated?.(projectId, replacementDirectorId);
+    }
   }
 
   getMemberTemplateDiff(
@@ -1855,6 +2115,88 @@ export class MemberTemplateService {
       "PROJECT_MEMBER_NOT_FOUND",
     );
     const snap = member.templateSnapshot;
+    const liveProfileRow = isBotMemberKind(member.kind)
+      ? (this.db
+          .prepare(
+            `SELECT behavior_profile, charter_md, never_rules_json, read_scope_json,
+                    memory_policy_json, turn_model_prefs_json, dispatch_prefs_json,
+                    recommended_skill_ids_json, autonomy, budget_json
+             FROM bot_profiles WHERE member_id = ? LIMIT 1`,
+          )
+          .get(memberId) as
+          | {
+              behavior_profile: string | null;
+              charter_md: string | null;
+              never_rules_json: string | null;
+              read_scope_json: string | null;
+              memory_policy_json: string | null;
+              turn_model_prefs_json: string | null;
+              dispatch_prefs_json: string | null;
+              recommended_skill_ids_json: string | null;
+              autonomy: string | null;
+              budget_json: string | null;
+            }
+          | undefined)
+      : undefined;
+
+    const liveBehavior = liveProfileRow?.behavior_profile ?? snap.behaviorProfile;
+    const resolvedBehavior =
+      liveBehavior === "coordinator" ||
+      liveBehavior === "reviewer" ||
+      liveBehavior === "contributor" ||
+      liveBehavior === "observer"
+        ? liveBehavior
+        : member.kind === "human"
+          ? "contributor"
+          : "specialist";
+    const resolvedCharter =
+      liveProfileRow?.charter_md !== undefined && liveProfileRow?.charter_md !== null
+        ? liveProfileRow.charter_md
+        : typeof snap.charterMd === "string"
+          ? snap.charterMd
+          : "";
+    const resolvedNeverRules = liveProfileRow?.never_rules_json
+      ? parseJson<string[]>(liveProfileRow.never_rules_json, [])
+      : Array.isArray(snap.neverRules)
+        ? (snap.neverRules as string[])
+        : [];
+    const resolvedReadScope = liveProfileRow?.read_scope_json
+      ? ReadScopeConfigSchema.catch({ tier: "R0", allowedDocGlobs: [] }).parse(
+          parseJson<Record<string, unknown>>(liveProfileRow.read_scope_json, {}),
+        )
+      : undefined;
+    const resolvedMemoryPolicy = liveProfileRow?.memory_policy_json
+      ? parseJson<Record<string, unknown>>(liveProfileRow.memory_policy_json, {})
+      : undefined;
+    const resolvedTurnModelPrefs = liveProfileRow?.turn_model_prefs_json
+      ? parseJson<Record<string, unknown>>(liveProfileRow.turn_model_prefs_json, {})
+      : undefined;
+    const resolvedDispatchPrefs = liveProfileRow?.dispatch_prefs_json
+      ? parseJson<Record<string, unknown>>(liveProfileRow.dispatch_prefs_json, {})
+      : undefined;
+    const resolvedSkills = liveProfileRow?.recommended_skill_ids_json
+      ? parseJson<string[]>(liveProfileRow.recommended_skill_ids_json, [])
+      : undefined;
+    const liveAutonomy = liveProfileRow?.autonomy;
+    const resolvedAutonomy =
+      liveAutonomy === "read_only" ||
+      liveAutonomy === "confirm_every_step" ||
+      liveAutonomy === "key_decisions" ||
+      liveAutonomy === "full_auto"
+        ? liveAutonomy
+        : undefined;
+    const resolvedBudget = liveProfileRow?.budget_json
+      ? parseJson<Record<string, unknown>>(liveProfileRow.budget_json, {})
+      : undefined;
+
+    const avatarForTpl =
+      member.kind === "human"
+        ? sanitizeMemberAvatarPatch(member.avatar)
+        : ensureBotAvatarPreset(
+            sanitizeMemberAvatarPatch(member.avatar),
+            resolvedBehavior,
+            member.displayName,
+          );
     const slugBase = sanitizeSlug(input.slug || member.slug || member.displayName, "custom");
     const slug = this.getTemplate(slugBase, input.scope === "project" ? projectId : null)
       ? `${slugBase}-${crypto.randomBytes(2).toString("hex")}`
@@ -1868,18 +2210,17 @@ export class MemberTemplateService {
         kind: member.kind === "human" ? "human" : "bot",
         archetypeId: typeof snap.archetypeId === "string" ? snap.archetypeId : "specialist",
         defaultTitle: member.title,
-        avatar: member.avatar,
-        behaviorProfile:
-          snap.behaviorProfile === "coordinator" ||
-          snap.behaviorProfile === "reviewer" ||
-          snap.behaviorProfile === "contributor" ||
-          snap.behaviorProfile === "observer"
-            ? snap.behaviorProfile
-            : member.kind === "human"
-              ? "contributor"
-              : "specialist",
-        charterMd: typeof snap.charterMd === "string" ? snap.charterMd : "",
-        neverRules: Array.isArray(snap.neverRules) ? (snap.neverRules as string[]) : [],
+        avatar: avatarForTpl,
+        behaviorProfile: resolvedBehavior,
+        charterMd: resolvedCharter,
+        neverRules: resolvedNeverRules,
+        ...(resolvedReadScope ? { readScope: resolvedReadScope } : {}),
+        ...(resolvedMemoryPolicy ? { memoryPolicy: resolvedMemoryPolicy } : {}),
+        ...(resolvedTurnModelPrefs ? { turnModelPrefs: resolvedTurnModelPrefs } : {}),
+        ...(resolvedDispatchPrefs ? { dispatchPrefs: resolvedDispatchPrefs } : {}),
+        ...(resolvedSkills ? { recommendedSkillIds: resolvedSkills } : {}),
+        ...(resolvedAutonomy ? { autonomy: resolvedAutonomy } : {}),
+        ...(resolvedBudget ? { budget: resolvedBudget } : {}),
         defaultPermissions: member.permissions,
         scope: input.scope ?? "studio",
         projectId: input.scope === "project" ? projectId : null,

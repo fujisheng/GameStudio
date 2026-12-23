@@ -1,6 +1,8 @@
+import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  USER_AVATAR_MAX_BYTES,
   AddWorkItemDependencyInputSchema,
   AnswerWorkItemInputSchema,
   AskHumanWorkItemInputSchema,
@@ -55,6 +57,11 @@ import {
   type AppContext,
 } from "../middleware.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import {
+  getMemberAvatarFile,
+  resetMemberCustomAvatar,
+  saveMemberCustomAvatar,
+} from "../../org/member-avatar-storage.js";
 
 function actorFromRequest(ctx: AppContext, req: { authUser?: { id: string; username: string; displayName: string; role: string; isActive: boolean } }) {
   const user = req.authUser!;
@@ -412,6 +419,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     const { projectId } = req.params as { projectId: string };
     assertProjectVisible(ctx, req.authUser!, projectId);
     assertUserPermission(ctx, req.authUser!, "view", projectId);
+    ctx.memberTemplateService.ensureDefaultDirectorForProject(projectId);
     return {
       members: ctx.memberTemplateService.listProjectOrgMembers(projectId),
       orgSettings: ctx.orgSettingsService.getProjectOrgConfig(projectId),
@@ -434,6 +442,15 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
         orgRole: z.string().trim().min(1).max(40).optional(),
         userId: z.string().trim().min(1).nullable().optional(),
         reportsToMemberId: z.string().trim().min(1).nullable().optional(),
+        avatar: z.record(z.unknown()).optional(),
+        behaviorProfile: z.string().trim().min(1).max(40).optional(),
+        charterMd: z.string().max(12000).optional(),
+        neverRules: z.array(z.string().trim().min(1).max(240)).max(32).optional(),
+        readScope: z.record(z.unknown()).optional(),
+        turnModelPrefs: z.record(z.unknown()).optional(),
+        dispatchPrefs: z.record(z.unknown()).optional(),
+        autonomy: z.string().trim().min(1).max(40).optional(),
+        budget: z.record(z.unknown()).optional(),
         permissions: OrgProjectPermissionsMapSchema.partial().optional(),
         saveAsTemplate: z.boolean().optional(),
         templateSlug: z.string().trim().min(1).max(80).optional(),
@@ -463,6 +480,19 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
           userId: z.string().trim().min(1).nullable().optional(),
           reportsToMemberId: z.string().trim().min(1).nullable().optional(),
           orgRole: z.string().trim().min(1).max(40).optional(),
+          avatar: z.record(z.unknown()).optional(),
+          botProfileOverrides: z
+            .object({
+              behaviorProfile: z.string().trim().min(1).max(40).optional(),
+              charterMd: z.string().max(12000).optional(),
+              neverRules: z.array(z.string().trim().min(1).max(240)).max(32).optional(),
+              readScope: z.record(z.unknown()).optional(),
+              turnModelPrefs: z.record(z.unknown()).optional(),
+              dispatchPrefs: z.record(z.unknown()).optional(),
+              autonomy: z.string().trim().min(1).max(40).optional(),
+              budget: z.record(z.unknown()).optional(),
+            })
+            .optional(),
           permissionsOverride: OrgProjectPermissionsMapSchema.partial().optional(),
           overrides: z.record(z.unknown()).optional(),
         }),
@@ -485,6 +515,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
           displayName: z.string().trim().min(1).max(80).optional(),
           title: z.string().trim().max(80).optional(),
           orgRole: z.string().trim().min(1).max(40).optional(),
+          avatar: z.record(z.unknown()).optional(),
           reportsToMemberId: z.string().trim().min(1).nullable().optional(),
           permissions: OrgProjectPermissionsMapSchema.partial().optional(),
           overrides: z.record(z.unknown()).optional(),
@@ -505,10 +536,136 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
-      ctx.memberTemplateService.removeProjectOrgMember(projectId, memberId);
+      const q = (req.query ?? {}) as { replacementDirectorMemberId?: string };
+      const body = (req.body ?? {}) as { replacementDirectorMemberId?: string | null };
+      const replacementDirectorMemberId =
+        (typeof body?.replacementDirectorMemberId === "string"
+          ? body.replacementDirectorMemberId
+          : q.replacementDirectorMemberId) ?? null;
+      ctx.memberTemplateService.removeProjectOrgMember(projectId, memberId, {
+        replacementDirectorMemberId,
+      });
       return { ok: true };
     },
   );
+
+  app.post(
+    "/api/projects/:projectId/org/members/:memberId/avatar",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      if (
+        !ctx.memberOrgAclService.hasOrgPermission(req.authUser!, "manage_org", projectId) &&
+        !ctx.memberOrgAclService.hasOrgPermission(req.authUser!, "edit_charter", projectId)
+      ) {
+        ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      }
+      const pm = ctx.memberTemplateService
+        .listProjectOrgMembers(projectId)
+        .find((m) => m.memberId === memberId);
+      if (!pm) {
+        throw new ServiceError(`Project member '${memberId}' not found`, 404, "PROJECT_MEMBER_NOT_FOUND");
+      }
+
+      let filePart;
+      try {
+        filePart = await req.file({
+          limits: { files: 1, fileSize: USER_AVATAR_MAX_BYTES },
+        });
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "code" in err &&
+          (err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE"
+        ) {
+          throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+        }
+        throw err;
+      }
+      if (!filePart) {
+        throw new ServiceError("请先选择头像图片文件", 400, "MISSING_UPLOAD_FILE");
+      }
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      for await (const rawChunk of filePart.file) {
+        const chunk = Buffer.isBuffer(rawChunk)
+          ? rawChunk
+          : Buffer.from(rawChunk as Uint8Array);
+        totalBytes += chunk.length;
+        if (totalBytes > USER_AVATAR_MAX_BYTES) {
+          throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+        }
+        chunks.push(chunk);
+      }
+      if (filePart.file.truncated) {
+        throw new ServiceError("头像图片不能超过 2MB", 413, "AVATAR_TOO_LARGE");
+      }
+      const avatar = saveMemberCustomAvatar(
+        ctx.db,
+        ctx.config.dataDir,
+        memberId,
+        Buffer.concat(chunks, totalBytes),
+      );
+      ctx.wsHub.broadcastToWeb(projectId, {
+        type: "org.member.updated",
+        projectId,
+        memberId,
+        ts: Date.now(),
+      });
+      const updatedMember = ctx.memberTemplateService
+        .listProjectOrgMembers(projectId)
+        .find((m) => m.memberId === memberId)!;
+      return { member: updatedMember, avatar };
+    },
+  );
+
+  app.delete(
+    "/api/projects/:projectId/org/members/:memberId/avatar",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      if (
+        !ctx.memberOrgAclService.hasOrgPermission(req.authUser!, "manage_org", projectId) &&
+        !ctx.memberOrgAclService.hasOrgPermission(req.authUser!, "edit_charter", projectId)
+      ) {
+        ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      }
+      const pm = ctx.memberTemplateService
+        .listProjectOrgMembers(projectId)
+        .find((m) => m.memberId === memberId);
+      if (!pm) {
+        throw new ServiceError(`Project member '${memberId}' not found`, 404, "PROJECT_MEMBER_NOT_FOUND");
+      }
+      const avatar = resetMemberCustomAvatar(ctx.db, ctx.config.dataDir, memberId);
+      ctx.wsHub.broadcastToWeb(projectId, {
+        type: "org.member.updated",
+        projectId,
+        memberId,
+        ts: Date.now(),
+      });
+      const updatedMember = ctx.memberTemplateService
+        .listProjectOrgMembers(projectId)
+        .find((m) => m.memberId === memberId)!;
+      return { member: updatedMember, avatar };
+    },
+  );
+
+  app.get("/api/org/members/:memberId/avatar", { preHandler: userGuard }, async (req, reply) => {
+    const { memberId } = req.params as { memberId: string };
+    const avatarFile = getMemberAvatarFile(ctx.db, ctx.config.dataDir, memberId);
+    if (!avatarFile) {
+      throw new ServiceError("Avatar not found", 404, "AVATAR_NOT_FOUND");
+    }
+    reply.header("Content-Type", avatarFile.mimeType);
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+    reply.header("Cache-Control", "private, max-age=31536000, immutable");
+    reply.header("Content-Disposition", "inline");
+    return reply.send(fs.createReadStream(avatarFile.absPath));
+  });
 
   app.get(
     "/api/projects/:projectId/org/members/:memberId/template-diff",

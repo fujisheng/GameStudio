@@ -31,6 +31,11 @@ import type { MemberTemplateService } from "./member-template-service.js";
 import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgMessageBus } from "./org-message-bus.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import {
+  ensureBotAvatarPreset,
+  sanitizeMemberAvatarForClient,
+  sanitizeMemberAvatarPatch,
+} from "./member-avatar-storage.js";
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
@@ -239,7 +244,9 @@ export class StudioMemberService {
         slug: row.slug ?? null,
         displayName: row.display_name,
         userId: row.user_id ?? null,
-        avatar: parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+        avatar: sanitizeMemberAvatarForClient(
+          parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {}),
+        ),
         studioShared: row.studio_shared === 1,
         studioMemberNote: row.studio_member_note ?? "",
         isActive: row.is_active === 1,
@@ -287,6 +294,17 @@ export class StudioMemberService {
       }
     }
 
+    const resolvedAvatar =
+      input.kind === "bot"
+        ? ensureBotAvatarPreset(
+            sanitizeMemberAvatarPatch(input.avatar),
+            input.behaviorProfile,
+            input.displayName,
+          )
+        : {
+            icon: "user",
+            ...sanitizeMemberAvatarPatch(input.avatar),
+          };
     this.db.transaction(() => {
       this.db
         .prepare(
@@ -303,7 +321,7 @@ export class StudioMemberService {
           input.displayName,
           this.resolveFallbackRoleProfileId(),
           input.kind === "human" ? (input.userId ?? null) : null,
-          stringifyJson({ icon: input.kind === "bot" ? "bot" : "user" }),
+          stringifyJson(resolvedAvatar),
           input.studioShared ? 1 : 0,
           input.studioMemberNote ?? "",
           now,
@@ -343,8 +361,8 @@ export class StudioMemberService {
     const patch = parseWithSchema(UpdateStudioMemberInputSchema, rawPatch);
     const existing = assertFound(
       this.db
-        .prepare("SELECT id, studio_shared FROM members WHERE id = ? LIMIT 1")
-        .get(memberId) as { id: string; studio_shared: number } | undefined,
+        .prepare("SELECT id, studio_shared, avatar_json FROM members WHERE id = ? LIMIT 1")
+        .get(memberId) as { id: string; studio_shared: number; avatar_json: string | null } | undefined,
       `Member '${memberId}' not found`,
       "MEMBER_NOT_FOUND",
     );
@@ -358,6 +376,16 @@ export class StudioMemberService {
     if (patch.displayName !== undefined) {
       sets.push("display_name = ?");
       params.push(patch.displayName);
+    }
+    if (patch.avatar !== undefined) {
+      const currentAvatar = parseJson<Record<string, unknown>>(existing.avatar_json ?? "{}", {});
+      const sanitizedPatch = sanitizeMemberAvatarPatch(patch.avatar);
+      const merged = { ...currentAvatar, ...sanitizedPatch };
+      if (sanitizedPatch.avatarId === null) {
+        delete merged.avatarId;
+      }
+      sets.push("avatar_json = ?");
+      params.push(stringifyJson(merged));
     }
     if (patch.studioShared !== undefined) {
       sets.push("studio_shared = ?");

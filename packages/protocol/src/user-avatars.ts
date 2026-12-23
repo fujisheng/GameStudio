@@ -43,3 +43,36 @@ export function resolveEffectiveAvatarId(
     ? avatarId
     : DEFAULT_USER_AVATAR_PRESET_ID;
 }
+
+export const DEFAULT_BOT_AVATAR_PRESET_ID = "bot-1" as const;
+
+export const BOT_AVATAR_PRESET_IDS = [
+  "bot-1",
+  "bot-2",
+  "bot-3",
+  "bot-4",
+  "bot-5",
+  "bot-6",
+  "bot-7",
+  "bot-8",
+] as const;
+
+export type BotAvatarPresetId = (typeof BOT_AVATAR_PRESET_IDS)[number];
+
+export const BotAvatarPresetIdSchema = z.enum(BOT_AVATAR_PRESET_IDS);
+
+export function isValidBotAvatarPresetId(
+  value: unknown,
+): value is BotAvatarPresetId {
+  return (
+    typeof value === "string" &&
+    (BOT_AVATAR_PRESET_IDS as readonly string[]).includes(value)
+  );
+}
+
+export function resolveEffectiveBotAvatarId(
+  avatarId: string | null | undefined,
+  fallbackPresetId: BotAvatarPresetId = DEFAULT_BOT_AVATAR_PRESET_ID,
+): BotAvatarPresetId {
+  return isValidBotAvatarPresetId(avatarId) ? avatarId : fallbackPresetId;
+}
