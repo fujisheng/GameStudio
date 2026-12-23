@@ -165,17 +165,53 @@ export interface OrgMessageBusOptions {
     projectId: string;
     threadId: string;
     messageId: string;
+    deliveryId?: string | null;
     recipientMemberId: string;
     msgType: string;
+    hopCount?: number;
+    authorMemberId?: string | null;
+    authorUserId?: string | null;
+    workItemId?: string | null;
+    isPrivateThread?: boolean;
   }) => void;
+}
+
+export interface OrgMessageBusPhase2Hooks {
+  checkMessageGuardrails?: (input: {
+    projectId: string;
+    threadId: string;
+    senderKind: "human" | "bot" | "agent" | "pipeline";
+    msgType: OrgMessage["msgType"];
+    bodyMd: string;
+    hopCount: number;
+  }) => {
+    action: "allow" | "suppress_ack" | "hold_and_escalate";
+    heldReason: string | null;
+    detail?: Record<string, unknown>;
+  };
+  getLatestBotHopInThread?: (projectId: string, threadId: string) => number;
+  recordGuardrailEvent?: (input: {
+    projectId: string;
+    memberId?: string | null;
+    threadId?: string | null;
+    messageId?: string | null;
+    workItemId?: string | null;
+    guardrailCode: string;
+    severity?: "info" | "warning" | "critical";
+    summary: string;
+    detail?: Record<string, unknown>;
+  }) => void;
+  findNearestHumanEscalationTarget?: (projectId: string, fromMemberId: string) => string | null;
 }
 
 /**
  * Org message bus with server-enforced wake matrix, `@` mention resolution,
  * private DM ACL enforcement, coordinator boundary auditing, optimistic versioning,
- * and per-user realtime delivery notifications via `broadcastToUser`.
+ * Phase 2 anti-loop/hop guardrails, and per-user realtime delivery notifications via `broadcastToUser`.
  */
 export class OrgMessageBus {
+  private phase2Hooks: OrgMessageBusPhase2Hooks | null = null;
+
   constructor(
     private readonly db: Database.Database,
     private readonly authService: AuthService,
@@ -184,6 +220,10 @@ export class OrgMessageBus {
     private readonly memberProfileService: MemberProfileService,
     private readonly options: OrgMessageBusOptions = {},
   ) {}
+
+  setPhase2Hooks(hooks: OrgMessageBusPhase2Hooks | null): void {
+    this.phase2Hooks = hooks;
+  }
 
   private isProjectOwnerOrAdmin(projectId: string, actor: OrgMessageBusActor): boolean {
     if (actor.isSystem) return true;
@@ -490,12 +530,64 @@ export class OrgMessageBus {
           | { author_member_id: string | null; hop_count: number }
           | undefined)
       : undefined;
+    const triggerHopFromPayload =
+      typeof data.payload?.triggerHopCount === "number" && Number.isFinite(data.payload.triggerHopCount)
+        ? data.payload.triggerHopCount
+        : null;
     const hopCount =
-      senderKind === "human"
+      senderKind === "human" || actor.isSystem
         ? 0
         : replyParent
           ? replyParent.hop_count + 1
-          : 0;
+          : triggerHopFromPayload !== null
+            ? triggerHopFromPayload + 1
+            : (this.phase2Hooks?.getLatestBotHopInThread?.(projectId, threadId) ?? 0) + 1;
+
+    const guardrailDecision =
+      !actor.isSystem && this.phase2Hooks?.checkMessageGuardrails
+        ? this.phase2Hooks.checkMessageGuardrails({
+            projectId,
+            threadId,
+            senderKind,
+            msgType: data.msgType,
+            bodyMd: data.bodyMd,
+            hopCount,
+          })
+        : { action: "allow" as const, heldReason: null };
+
+    if (guardrailDecision.action === "suppress_ack") {
+      this.phase2Hooks?.recordGuardrailEvent?.({
+        projectId,
+        memberId: actor.memberId ?? null,
+        threadId,
+        workItemId: data.workItemId ?? thread.workItemId ?? null,
+        guardrailCode: "ack_suppressed",
+        severity: "info",
+        summary: "已拦截纯确认/客套 Bot 消息，防止无意义往返",
+        detail: guardrailDecision.detail ?? {},
+      });
+      const syntheticMsg: OrgMessage = {
+        id: newId("omsg-ack"),
+        projectId,
+        threadId,
+        msgType: data.msgType,
+        authorMemberId: actor.memberId ?? null,
+        authorUserId: actor.userId ?? null,
+        replyToMessageId: data.replyToMessageId ?? null,
+        workItemId: data.workItemId ?? thread.workItemId ?? null,
+        subject: data.subject,
+        bodyMd: data.bodyMd,
+        payload: { ...(data.payload ?? {}), suppressed: true, heldReason: "ack_suppressed" },
+        hopCount,
+        idempotencyKey: data.idempotencyKey ?? null,
+        version: 1,
+        createdAt: now,
+      };
+      return { message: syntheticMsg, deliveries: [], deduplicated: false };
+    }
+
+    const forceHoldReason =
+      guardrailDecision.action === "hold_and_escalate" ? guardrailDecision.heldReason : null;
 
     // Resolve project members for mention matching & permission verification
     const projectMembers = this.memberTemplateService
@@ -602,7 +694,7 @@ export class OrgMessageBus {
     const hasNeedsYou = Boolean(data.hasNeedsYou || data.payload?.hasNeedsYou);
     const createdDeliveries: OrgDelivery[] = [];
     const notifiedHumanUserIds = new Set<string>();
-    const wakeBotTargets: string[] = [];
+    const wakeBotTargets: Array<{ memberId: string; deliveryId: string }> = [];
 
     this.db.transaction(() => {
       this.db
@@ -733,6 +825,7 @@ export class OrgMessageBus {
         }
 
         const delId = newId("odel");
+        const isHeldByGuardrail = Boolean(forceHoldReason && isBotMemberKind(pm.kind));
         deliveryStmt.run(
           delId,
           projectId,
@@ -741,9 +834,9 @@ export class OrgMessageBus {
           recipientMemberId,
           pm.userId ?? null,
           reason,
-          wake.shouldWake ? 1 : 0,
-          "unread",
-          wake.heldReason,
+          wake.shouldWake && !isHeldByGuardrail ? 1 : 0,
+          isHeldByGuardrail ? "held" : "unread",
+          isHeldByGuardrail ? forceHoldReason : wake.heldReason,
           now,
           now,
         );
@@ -757,7 +850,8 @@ export class OrgMessageBus {
             notifiedHumanUserIds.add(pm.userId);
           }
         } else if (isBotMemberKind(pm.kind) && wake.shouldWake) {
-          wakeBotTargets.push(pm.memberId);
+          // Always pass through to onBotWakeRequested so held turns are persisted in bot_turns
+          wakeBotTargets.push({ memberId: pm.memberId, deliveryId: delId });
         }
       }
     })();
@@ -794,13 +888,55 @@ export class OrgMessageBus {
       this.options.onInboxUpdated?.(uid);
     }
 
-    for (const botId of wakeBotTargets) {
+    if (forceHoldReason && wakeBotTargets.length === 0) {
+      this.phase2Hooks?.recordGuardrailEvent?.({
+        projectId,
+        memberId: actor.memberId ?? null,
+        threadId,
+        messageId,
+        workItemId: workItemId ?? null,
+        guardrailCode: forceHoldReason,
+        severity: "critical",
+        summary: `消息触发防失控护栏 (${forceHoldReason})`,
+        detail: guardrailDecision.detail ?? {},
+      });
+      const humanId = actor.memberId
+        ? this.phase2Hooks?.findNearestHumanEscalationTarget?.(projectId, actor.memberId) ?? null
+        : null;
+      if (humanId) {
+        try {
+          this.postMessage(
+            projectId,
+            threadId,
+            {
+              msgType: "escalation",
+              subject: `护栏拦截升级 · ${forceHoldReason}`,
+              bodyMd: `线程检测到 \`${forceHoldReason}\`，已暂停自动 Bot 唤醒等待人工介入。`,
+              workItemId: workItemId ?? undefined,
+              recipientMemberIds: [humanId],
+              idempotencyKey: `msg-esc:${threadId}:${forceHoldReason}:${Math.floor(now / 60_000)}`,
+            },
+            { isSystem: true },
+          );
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+
+    for (const target of wakeBotTargets) {
       this.options.onBotWakeRequested?.({
         projectId,
         threadId,
         messageId,
-        recipientMemberId: botId,
+        deliveryId: target.deliveryId,
+        recipientMemberId: target.memberId,
         msgType: data.msgType,
+        hopCount,
+        authorMemberId: actor.memberId ?? null,
+        authorUserId: actor.userId ?? null,
+        workItemId,
+        isPrivateThread: thread.isPrivate || thread.kind === "dm",
       });
     }
 

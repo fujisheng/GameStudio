@@ -59,6 +59,15 @@ import { MemberProfileService } from "./org/member-profile-service.js";
 import { MemoryFreshnessService } from "./org/memory-freshness-service.js";
 import { OrgMessageBus } from "./org/org-message-bus.js";
 import { DirectorDigestService } from "./org/director-digest-service.js";
+import { OrgGraphService } from "./org/org-graph-service.js";
+import { OrgGuardrailService } from "./org/org-guardrail-service.js";
+import { MemberReadContextGateway } from "./org/member-read-context-gateway.js";
+import { GsorgToolExecutor } from "./org/gsorg-tool-executor.js";
+import {
+  AcpBotDriver,
+  BotTurnRunner,
+  type BotDriver,
+} from "./org/bot-turn-runner.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
@@ -506,6 +515,7 @@ function registerStaticSpaAndNotFound(
 
 export interface BuildServerOptions {
   runtimeDriver?: AgentRuntimeDriver;
+  botDriver?: BotDriver;
   schedulingOptions?: SchedulingResilienceOptions;
   subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
   enableStartupWarmup?: boolean;
@@ -818,6 +828,8 @@ export async function buildServer(
     let memberProfileServiceRef: MemberProfileService | null = null;
     let memoryFreshnessServiceRef: MemoryFreshnessService | null = null;
     let orgMessageBusRef: OrgMessageBus | null = null;
+    let orgGraphServiceRef: OrgGraphService | null = null;
+    let botTurnRunnerRef: BotTurnRunner | null = null;
     let memorySweepTimer: ReturnType<typeof setInterval> | null = null;
     let backgroundServicesStarted = false;
     const startBackgroundServices = async () => {
@@ -872,6 +884,12 @@ export async function buildServer(
             memberId,
             ts: Date.now(),
           });
+        },
+        validateBotAddition: (projectId, additionalBots) => {
+          orgGraphServiceRef?.validateBotAddition(projectId, additionalBots);
+        },
+        validateReportingChange: (projectId, memberId, reportsToMemberId) => {
+          orgGraphServiceRef?.validateReportingChange(projectId, memberId, reportsToMemberId);
         },
         onBotMemberCreated: (projectId, memberId, template) => {
           memberProfileServiceRef?.ensureBotProfileForMember(memberId, template ? {
@@ -959,6 +977,25 @@ export async function buildServer(
         onInboxUpdated: (userId) => {
           emitInboxUpdatedForUser(userId);
         },
+        onBotWakeRequested: (payload) => {
+          try {
+            botTurnRunnerRef?.scheduleBotTurn({
+              projectId: payload.projectId,
+              memberId: payload.recipientMemberId,
+              triggerKind: "message",
+              triggerMessageId: payload.messageId,
+              triggerDeliveryId: payload.deliveryId ?? null,
+              triggerItemId: payload.workItemId ?? null,
+              threadId: payload.threadId,
+              onBehalfOfMemberId: payload.authorMemberId ?? null,
+              onBehalfOfUserId: payload.authorUserId ?? null,
+              hopCount: payload.hopCount ?? 0,
+              idempotencyKey: `msg:${payload.messageId}:${payload.recipientMemberId}`,
+            });
+          } catch {
+            // Non-fatal: message delivery already committed
+          }
+        },
       },
     );
     orgMessageBusRef = orgMessageBus;
@@ -1029,6 +1066,129 @@ export async function buildServer(
       taskService,
       memberOrgAclService,
     );
+    const orgGraphService = new OrgGraphService(
+      db,
+      orgSettingsService,
+      memberTemplateService,
+      memberProfileService,
+      {
+        onMemberUpdated: (projectId, memberId) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.member.updated",
+            projectId,
+            memberId,
+            ts: Date.now(),
+          });
+        },
+        onInboxUpdatedForProjectManagers: (projectId) => {
+          const members = memberTemplateService.listProjectOrgMembers(projectId);
+          for (const m of members) {
+            if (m.enabled && m.kind === "human" && m.userId && (m.orgRole === "owner" || m.permissions.manage_org)) {
+              emitInboxUpdatedForUser(m.userId);
+            }
+          }
+        },
+      },
+    );
+    orgGraphServiceRef = orgGraphService;
+    const orgGuardrailService = new OrgGuardrailService(
+      db,
+      orgSettingsService,
+      memberProfileService,
+      orgGraphService,
+    );
+    orgMessageBus.setPhase2Hooks({
+      checkMessageGuardrails: (input) => orgGuardrailService.checkMessageGuardrails(input),
+      getLatestBotHopInThread: (projectId, threadId) =>
+        orgGuardrailService.getLatestBotHopInThread(projectId, threadId),
+      recordGuardrailEvent: (input) => orgGuardrailService.recordEvent(input),
+      findNearestHumanEscalationTarget: (projectId, fromMemberId) =>
+        orgGraphService.findNearestHumanEscalationTarget(projectId, fromMemberId)?.memberId ?? null,
+    });
+    const memberReadContextGateway = new MemberReadContextGateway(
+      db,
+      projectService,
+      memberTemplateService,
+      memberProfileService,
+      memoryFreshnessService,
+      workItemService,
+      orgMessageBus,
+      orgGraphService,
+      schedulingOrchestrator.taskReports,
+      orgSettingsService,
+    );
+    const gsorgToolExecutor = new GsorgToolExecutor(
+      memberReadContextGateway,
+      memberOrgAclService,
+      memberProfileService,
+      orgGraphService,
+      orgGuardrailService,
+      orgMessageBus,
+      workItemService,
+      memoryFreshnessService,
+      {
+        createDirectTicketForWorkItem: (input) =>
+          schedulingOrchestrator.createDirectTicketForWorkItem(input),
+      },
+    );
+    const effectiveBotDriver: BotDriver =
+      options?.botDriver ??
+      new AcpBotDriver(schedulingOrchestrator.driver, () => {
+        const s = dispatcherService.getSettings();
+        return {
+          providerId: s.dispatcherAgent || "opencode2",
+          modelId: s.dispatcherModel || null,
+          modelEffort: null,
+        };
+      });
+    const botTurnRunner = new BotTurnRunner(
+      db,
+      orgSettingsService,
+      memberTemplateService,
+      memberProfileService,
+      orgGraphService,
+      orgGuardrailService,
+      orgMessageBus,
+      memberReadContextGateway,
+      gsorgToolExecutor,
+      workItemService,
+      schedulingOrchestrator.mcpGateway,
+      effectiveBotDriver,
+      {
+        enqueueBotTurnEffect: (turnId, projectId, memberId) => {
+          schedulingOrchestrator.enqueueOrgEffect("bot_turn", `bot_turn:${turnId}`, {
+            turnId,
+            projectId,
+            memberId,
+          });
+        },
+        kickEffects: () => {
+          schedulingOrchestrator.effects.kick();
+        },
+        onTurnUpdated: (turn) => {
+          wsHub.broadcastToWeb(turn.projectId, {
+            type: "bot_turn.updated",
+            projectId: turn.projectId,
+            memberId: turn.memberId,
+            turnId: turn.id,
+            status: turn.status,
+            ts: Date.now(),
+          });
+        },
+        onMemberUpdated: (projectId, memberId) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.member.updated",
+            projectId,
+            memberId,
+            ts: Date.now(),
+          });
+        },
+      },
+    );
+    botTurnRunnerRef = botTurnRunner;
+    schedulingOrchestrator.mcpGateway.setBotToolHandler((session, toolName, args) =>
+      botTurnRunner.handleMcpToolCall(session, toolName, args),
+    );
     schedulingOrchestrator.setOrgLifecycleHooks({
       resolveDefaultOwnerMemberId: (projectId, onBehalfOfMemberId) =>
         memberTemplateService.resolveDefaultOwnerMemberId(
@@ -1075,11 +1235,23 @@ export async function buildServer(
       },
       onTicketChanged: (ticketId) => {
         workItemService.onTicketChanged(ticketId);
+        try {
+          botTurnRunner.onTicketResultForBot(ticketId);
+        } catch {
+          // Non-fatal: ticket mutation already committed
+        }
       },
       onDecisionResolved: (event) => {
         workItemService.onDecisionResolved(event);
       },
       handleOrgEffect: async (effect) => {
+        if (effect.kind === "bot_turn") {
+          const turnId = typeof effect.payload.turnId === "string" ? effect.payload.turnId : null;
+          if (turnId) {
+            await botTurnRunner.executeQueuedTurn(turnId);
+          }
+          return;
+        }
         if (effect.kind === "memory_freshness_sweep") {
           memoryFreshnessService.runFreshnessSweep({
             memberId: typeof effect.payload.memberId === "string" ? effect.payload.memberId : undefined,
@@ -1178,7 +1350,7 @@ export async function buildServer(
           .slice(0, 8);
         if (activeItems.length > 0) {
           sections.push(
-            `## 需关注的工作项摘要\n${activeItems.map((w) => `- item:${w.number} [${w.status}] ${w.title}`).join("\n")}`,
+            `## 需关注的实时工作项（按需实时读取，不写入人设记忆）\n${activeItems.map((w) => `- item:${w.number} [${w.status}] ${w.title}`).join("\n")}`,
           );
         }
         return sections.length > 0 ? sections.join("\n\n") : null;
@@ -1306,6 +1478,10 @@ export async function buildServer(
       memoryFreshnessService,
       orgMessageBus,
       directorDigestService,
+      orgGraphService,
+      orgGuardrailService,
+      memberReadContextGateway,
+      botTurnRunner,
       dagService,
       taskService,
       schedulerService,

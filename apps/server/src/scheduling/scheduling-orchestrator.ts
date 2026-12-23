@@ -2248,7 +2248,7 @@ export class SchedulingOrchestrator {
     const orgEffectHandler = async (item: import("./effects-queue.js").EffectRecord) => {
       await this.orgHooks?.handleOrgEffect?.(item);
     };
-    this.effects.registerHandler("bot_turn", orgEffectHandler, { concurrency: 2 });
+    this.effects.registerHandler("bot_turn", orgEffectHandler, { concurrency: 4 });
     this.effects.registerHandler("item_checkback", orgEffectHandler, { concurrency: 2 });
     this.effects.registerHandler("memory_freshness_sweep", orgEffectHandler, { concurrency: 1 });
     this.effects.registerHandler("memory_compaction", orgEffectHandler, { concurrency: 1 });

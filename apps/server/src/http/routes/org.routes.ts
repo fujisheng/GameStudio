@@ -10,10 +10,12 @@ import {
   CreateMemberTemplateInputSchema,
   CreateMemoryFactInputSchema,
   CreateMemoryTopicInputSchema,
+  CreateOrgMemberProposalInputSchema,
   CreateOrgTemplateInputSchema,
   CreateOrgThreadInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
+  DecideOrgMemberProposalInputSchema,
   OrgProjectPermissionsMapSchema,
   PostOrgMessageInputSchema,
   TransitionWorkItemInputSchema,
@@ -63,6 +65,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       memorySweepIntervalHours: settings.memorySweepIntervalHours,
       memoryCompactionIntervalDays: settings.memoryCompactionIntervalDays,
       exportMemoryMirrorToWorkspace: settings.exportMemoryMirrorToWorkspace,
+      guardrails: settings.guardrails,
     };
   });
 
@@ -75,10 +78,17 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     const msgInbox = ctx.orgMessageBus.listUserInboxDeliveries(user, memberId, allowed, {
       includeRead: q.includeRead === "true",
     });
+    const allProjectIds = (
+      ctx.db.prepare("SELECT id FROM projects").all() as Array<{ id: string }>
+    )
+      .map((r) => r.id)
+      .filter((pid) => (!allowed || allowed.has(pid)) && ctx.memberOrgAclService.hasOrgPermission(user, "manage_org", pid));
+    const pendingMemberProposals = ctx.orgGraphService.listPendingProposalsForProjects(allProjectIds);
     return {
       ...pmInbox,
       deliveries: msgInbox.deliveries,
       directorDigests: msgInbox.directorDigests,
+      pendingMemberProposals,
       unreadMentions: msgInbox.unreadMentions,
       unreadMessages: msgInbox.unreadMessages,
     };
@@ -345,6 +355,10 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       z.object({
         orgMode: z.enum(["solo", "team"]).optional(),
         autoCreateItemForL1Tickets: z.boolean().optional(),
+        maxOrgDepth: z.number().int().min(1).max(4).nullable().optional(),
+        maxBots: z.number().int().min(1).max(32).nullable().optional(),
+        dailyBudgetUsd: z.number().min(0).max(100_000).nullable().optional(),
+        allowR2CodeSummary: z.boolean().optional(),
       }),
       req.body ?? {},
     );
@@ -1350,7 +1364,14 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
       const body = validateInput(UpdateMemoryTopicInputSchema, req.body);
-      return { topic: ctx.memoryFreshnessService.updateTopic(topicId, body) };
+      const actor = actorFromRequest(ctx, req);
+      return {
+        topic: ctx.memoryFreshnessService.updateTopic(topicId, body, Date.now(), {
+          actorKind: "human",
+          userId: actor.userId,
+          memberId: actor.memberId,
+        }),
+      };
     },
   );
 
@@ -1637,4 +1658,193 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       });
     },
   );
+
+  // ==================== Phase 2: Org Graph, Proposals, Bot Turns, Costs & Guardrails ====================
+
+  app.get("/api/projects/:projectId/org/graph", { preHandler: userGuard }, async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    assertProjectVisible(ctx, req.authUser!, projectId);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    return ctx.orgGraphService.getProjectOrgGraph(projectId);
+  });
+
+  app.patch(
+    "/api/projects/:projectId/org/members/:memberId/reporting",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      const body = validateInput(
+        z.object({ reportsToMemberId: z.string().trim().min(1).nullable() }),
+        req.body ?? {},
+      );
+      return {
+        member: ctx.orgGraphService.updateMemberReportingLine(
+          projectId,
+          memberId,
+          body.reportsToMemberId,
+        ),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/pause",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      const body = validateInput(
+        z.object({ paused: z.boolean(), reason: z.string().max(240).nullable().optional() }),
+        req.body ?? {},
+      );
+      ctx.botTurnRunner.setBotPaused(projectId, memberId, body.paused, body.reason ?? null);
+      return { ok: true, profile: ctx.memberProfileService.getBotProfile(memberId) };
+    },
+  );
+
+  app.get("/api/projects/:projectId/org/proposals", { preHandler: userGuard }, async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    assertProjectVisible(ctx, req.authUser!, projectId);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    const q = (req.query ?? {}) as { status?: "pending" | "approved" | "rejected" | "canceled" };
+    return { proposals: ctx.orgGraphService.listMemberProposals(projectId, q.status) };
+  });
+
+  app.post(
+    "/api/projects/:projectId/org/proposals",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(CreateOrgMemberProposalInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const proposal = ctx.orgGraphService.createMemberProposal(projectId, body, {
+        memberId: actor.memberId,
+      });
+      return reply.status(201).send({ proposal });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/proposals/:proposalId/decide",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, proposalId } = req.params as { projectId: string; proposalId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      const body = validateInput(DecideOrgMemberProposalInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      return ctx.orgGraphService.decideMemberProposal(projectId, proposalId, body, {
+        user: req.authUser!,
+        memberId: actor.memberId,
+      });
+    },
+  );
+
+  app.get("/api/projects/:projectId/org/turns", { preHandler: userGuard }, async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    assertProjectVisible(ctx, req.authUser!, projectId);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    const q = (req.query ?? {}) as { limit?: string };
+    const limit = q.limit ? Number(q.limit) : 50;
+    return {
+      turns: ctx.botTurnRunner.listProjectTurns(
+        projectId,
+        Number.isFinite(limit) ? limit : 50,
+      ),
+      pool: ctx.botTurnRunner.pool.getStatus(projectId),
+    };
+  });
+
+  app.get(
+    "/api/projects/:projectId/members/:memberId/turns",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { limit?: string };
+      const limit = q.limit ? Number(q.limit) : 50;
+      return {
+        turns: ctx.botTurnRunner.listMemberTurns(
+          projectId,
+          memberId,
+          Number.isFinite(limit) ? limit : 50,
+        ),
+      };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/org/turns/:turnId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, turnId } = req.params as { projectId: string; turnId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const turn = ctx.botTurnRunner.getTurnDetail(projectId, turnId);
+      if (!turn) {
+        throw new ServiceError(`Bot turn '${turnId}' not found`, 404, "TURN_NOT_FOUND");
+      }
+      return { turn };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/members/:memberId/turns/trigger",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, memberId } = req.params as { projectId: string; memberId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      const body = validateInput(
+        z.object({
+          prompt: z.string().trim().min(1).max(4000).optional(),
+          workItemId: z.string().trim().min(1).optional(),
+          idempotencyKey: z.string().trim().min(1).max(160).optional(),
+        }),
+        req.body ?? {},
+      );
+      const actor = actorFromRequest(ctx, req);
+      const res = ctx.botTurnRunner.scheduleBotTurn({
+        projectId,
+        memberId,
+        triggerKind: "manual",
+        triggerItemId: body.workItemId ?? null,
+        onBehalfOfMemberId: actor.memberId,
+        onBehalfOfUserId: actor.userId,
+        manualPrompt: body.prompt ?? null,
+        idempotencyKey: body.idempotencyKey ?? null,
+      });
+      return reply.status(res.held ? 200 : 202).send(res);
+    },
+  );
+
+  app.get("/api/projects/:projectId/org/costs", { preHandler: userGuard }, async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    assertProjectVisible(ctx, req.authUser!, projectId);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    const q = (req.query ?? {}) as { windowDays?: string };
+    const windowDays = q.windowDays ? Number(q.windowDays) : 7;
+    return ctx.botTurnRunner.getProjectCostSummary(
+      projectId,
+      Number.isFinite(windowDays) ? windowDays : 7,
+    );
+  });
+
+  app.get("/api/projects/:projectId/org/guardrails", { preHandler: userGuard }, async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    assertProjectVisible(ctx, req.authUser!, projectId);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    const q = (req.query ?? {}) as { limit?: string };
+    const limit = q.limit ? Number(q.limit) : 50;
+    return {
+      config: ctx.orgGuardrailService.getEffectiveConfig(projectId),
+      events: ctx.orgGuardrailService.listEvents(projectId, Number.isFinite(limit) ? limit : 50),
+    };
+  });
 }

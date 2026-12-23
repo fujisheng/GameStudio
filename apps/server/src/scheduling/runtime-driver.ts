@@ -13,12 +13,15 @@ export type SessionRole =
   | "explorer"
   | "worker"
   | "integrator"
-  | "peer";
+  | "peer"
+  | "bot";
 
 export const STUDIO_GLOBAL_COORD_KEY = "__studio_global__";
 
 export function resolveMcpServerName(role: SessionRole): string {
-  return role === "global_coordinator" ? "gsglobal" : `gs-${role}`;
+  if (role === "global_coordinator") return "gsglobal";
+  if (role === "bot") return "gsorg";
+  return `gs-${role}`;
 }
 
 export interface PromptImageInput {
@@ -104,6 +107,17 @@ export const EXPLORER_SANDBOX_POLICY: SandboxPolicy = {
   allowedWorkspaceRoot: null,
   allowedMcpPrefixes: ["gs-explorer", "explorer_"],
   allowFileReads: true,
+  allowFileWrites: false,
+  allowShell: false,
+  allowWeb: false,
+};
+
+/** 严格只读协调沙箱：用于多成员组织 Bot 回合（仅允许 gsorg MCP 工具，严禁读写文件、Shell、网络） */
+export const BOT_SANDBOX_POLICY: SandboxPolicy = {
+  role: "bot",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gsorg", "org_"],
+  allowFileReads: false,
   allowFileWrites: false,
   allowShell: false,
   allowWeb: false,

@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { z } from "zod";
 import {
+  ALL_GSORG_TOOL_NAMES,
   DEFAULT_OUTPUT_LANGUAGE,
   DISPATCH_ACTIVITY_IDS,
   DependencyBarrierModeSchema,
@@ -12,6 +13,7 @@ import {
   DependencyFailurePolicySchema,
   DispatchActivityIdSchema,
   ExploreTodoTaskSchema,
+  getAllowedGsorgToolNames,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
@@ -76,6 +78,15 @@ export interface ScopedMcpTokenRecord {
   isLocalCli?: boolean;
   ticketId?: string;
   assignmentId?: string;
+  memberId?: string;
+  botTurnId?: string;
+  onBehalfOfMemberId?: string | null;
+  onBehalfOfUserId?: string | null;
+  readScopeTier?: "R0" | "R1" | "R2";
+  triggerThreadId?: string | null;
+  triggerMessageId?: string | null;
+  triggerIsPrivateDm?: boolean;
+  hopCount?: number;
   createdAt: number;
 }
 export type ScopedAgentTokenRecord = ScopedMcpTokenRecord;
@@ -1960,6 +1971,36 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
   },
 ];
 
+const BOT_TOOLS: McpToolDefinition[] = [
+  { name: "org_members", description: "列出项目内当前启用的成员及角色/汇报关系。", inputSchema: { type: "object", properties: {} } },
+  { name: "org_item_list", description: "列出项目 Work Items（可选按状态或认领人过滤）。", inputSchema: { type: "object", properties: { status: { type: "string" }, assigneeMemberId: { type: "string" } } } },
+  { name: "org_item_show", description: "查看单个 Work Item 详情、清单与关联工单。", inputSchema: { type: "object", required: ["itemId"], properties: { itemId: { type: "string" } } } },
+  { name: "org_thread_read", description: "读取当前可见讨论线程的消息。", inputSchema: { type: "object", properties: { threadId: { type: "string" } } } },
+  { name: "org_inbox", description: "查看当前 Bot 成员的收件箱投递。", inputSchema: { type: "object", properties: {} } },
+  { name: "org_ticket_status", description: "查询项目 CLI 工单状态（只读）。", inputSchema: { type: "object", properties: { ticketId: { type: "string" } } } },
+  { name: "org_report_read", description: "读取工单结构化任务报告。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" } } } },
+  { name: "org_explore_read", description: "读取项目 C2 只读探索方案。", inputSchema: { type: "object", properties: {} } },
+  { name: "org_read_doc", description: "（R1）只读查阅白名单项目文档（≤16KB，自动脱敏）。", inputSchema: { type: "object", required: ["path"], properties: { path: { type: "string" } } } },
+  { name: "org_read_artifact", description: "（R1）只读查阅本项目交付产物元数据与文本预览。", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } } } },
+  { name: "org_read_diff_summary", description: "（R2）只读查看 git diff --stat 或受控文件切片（≤200行）。", inputSchema: { type: "object", properties: { ticketId: { type: "string" }, path: { type: "string" }, startLine: { type: "number" }, endLine: { type: "number" } } } },
+  { name: "org_send", description: "向成员或线程发送协调消息（status 永不唤醒，assign 仅限下级）。", inputSchema: { type: "object", required: ["bodyMd"], properties: { msgType: { type: "string" }, threadId: { type: "string" }, subject: { type: "string" }, bodyMd: { type: "string" }, recipientMemberIds: { type: "array", items: { type: "string" } }, workItemId: { type: "string" }, replyToMessageId: { type: "string" } } } },
+  { name: "org_reply", description: "回复指定消息。", inputSchema: { type: "object", required: ["bodyMd"], properties: { replyToMessageId: { type: "string" }, threadId: { type: "string" }, bodyMd: { type: "string" } } } },
+  { name: "org_ask_human", description: "就 Work Item 向人类成员发起 needs_you 决策卡。", inputSchema: { type: "object", required: ["itemId", "question"], properties: { itemId: { type: "string" }, targetMemberId: { type: "string" }, question: { type: "string" }, options: { type: "array", items: { type: "string" } }, recommendedIndex: { type: "number" }, multiSelect: { type: "boolean" } } } },
+  { name: "org_item_add", description: "创建新的 Work Item（必须包含 doneMeans）。", inputSchema: { type: "object", required: ["title"], properties: { title: { type: "string" }, descriptionMd: { type: "string" }, doneMeans: { type: "string" }, itemType: { type: "string" }, priority: { type: "string" }, parentItemId: { type: "string" }, assigneeMemberId: { type: "string" } } } },
+  { name: "org_item_set", description: "更新 Work Item 字段或流转状态（带乐观锁 expectedVersion）。", inputSchema: { type: "object", required: ["itemId", "expectedVersion"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, status: { type: "string" }, title: { type: "string" }, descriptionMd: { type: "string" }, doneMeans: { type: "string" }, progressPct: { type: "number" }, waitingNote: { type: "string" }, blockedReason: { type: "string" }, reason: { type: "string" } } } },
+  { name: "org_item_comment", description: "在 Work Item 追加评论记录。", inputSchema: { type: "object", required: ["itemId", "bodyMd"], properties: { itemId: { type: "string" }, bodyMd: { type: "string" } } } },
+  { name: "org_item_link", description: "在 Work Item 上添加关联引用。", inputSchema: { type: "object", required: ["itemId", "kind", "ref"], properties: { itemId: { type: "string" }, kind: { type: "string" }, ref: { type: "string" } } } },
+  { name: "org_item_done", description: "标记 Work Item 为已完成。", inputSchema: { type: "object", required: ["itemId", "expectedVersion"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, force: { type: "boolean" }, reason: { type: "string" } } } },
+  { name: "org_item_cancel", description: "取消 Work Item（需填写原因）。", inputSchema: { type: "object", required: ["itemId", "expectedVersion", "reason"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, reason: { type: "string" } } } },
+  { name: "org_route_ticket", description: "为 Work Item 派发 CLI Worker 执行工单（禁止在 mandate 中夹带技术方案预览）。", inputSchema: { type: "object", required: ["itemId", "title", "mandate"], properties: { itemId: { type: "string" }, title: { type: "string" }, mandate: { type: "string" }, roleLabel: { type: "string" }, taskType: { type: "string" }, providerId: { type: "string" }, modelId: { type: "string" } } } },
+  { name: "org_explore", description: "发起只读 Explorer 探索计划。", inputSchema: { type: "object", required: ["goal"], properties: { goal: { type: "string" } } } },
+  { name: "org_retry_ticket", description: "重试已失败的工单。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" } } } },
+  { name: "org_stop_ticket", description: "停止运行中的工单。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" }, reason: { type: "string" } } } },
+  { name: "org_propose_member", description: "提议新增项目成员（须经具备 manage_org 权限的人类审批，绝不直接创建）。", inputSchema: { type: "object", required: ["displayName"], properties: { kind: { type: "string" }, templateIdOrSlug: { type: "string" }, archetypeId: { type: "string" }, displayName: { type: "string" }, title: { type: "string" }, orgRole: { type: "string" }, purposeMd: { type: "string" }, reportsToMemberId: { type: "string" } } } },
+];
+
+export const BOT_TOOL_NAMES: readonly string[] = ALL_GSORG_TOOL_NAMES;
+
 const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   coordinator: COORDINATOR_TOOLS,
   global_coordinator: GLOBAL_COORDINATOR_TOOLS,
@@ -1967,6 +2008,7 @@ const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   worker: WORKER_TOOLS,
   integrator: INTEGRATOR_TOOLS,
   peer: PEER_TOOLS,
+  bot: BOT_TOOLS,
 };
 
 const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
@@ -1976,6 +2018,7 @@ const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
   worker: new Set(WORKER_TOOLS.map((t) => t.name)),
   integrator: new Set(INTEGRATOR_TOOLS.map((t) => t.name)),
   peer: new Set(PEER_TOOLS.map((t) => t.name)),
+  bot: new Set(BOT_TOOLS.map((t) => t.name)),
 };
 
 export const COORDINATOR_TOOL_NAMES: readonly string[] = COORDINATOR_TOOLS.map(
@@ -2025,6 +2068,7 @@ export interface PluginAgentCliProvider {
 const COORDINATOR_FORBIDDEN_ROLES = new Set<SessionRole>([
   "coordinator",
   "global_coordinator",
+  "bot",
 ]);
 
 const AGENT_CLI_FORBIDDEN_ROLES = new Set<SessionRole>([
@@ -2032,6 +2076,7 @@ const AGENT_CLI_FORBIDDEN_ROLES = new Set<SessionRole>([
   "global_coordinator",
   "explorer",
   "peer",
+  "bot",
 ]);
 
 /**
@@ -2104,6 +2149,17 @@ export class SchedulingMcpGateway {
   private readonly pluginMcpProviders = new Map<string, PluginMcpProvider>();
   private readonly agentCliProviders = new Map<string, PluginAgentCliProvider>();
   private readonly agentCliByRoute = new Map<string, PluginAgentCliProvider>();
+  private botToolHandler:
+    | ((session: ScopedMcpTokenRecord, toolName: string, args: Record<string, unknown>) => Promise<unknown>)
+    | null = null;
+
+  setBotToolHandler(
+    handler:
+      | ((session: ScopedMcpTokenRecord, toolName: string, args: Record<string, unknown>) => Promise<unknown>)
+      | null,
+  ): void {
+    this.botToolHandler = handler;
+  }
   private server: http.Server | null = null;
   private unixServer: http.Server | null = null;
   private unixSocketPath: string | null = null;
@@ -2942,7 +2998,11 @@ export class SchedulingMcpGateway {
       const tools =
         session.role === "worker"
           ? this.buildWorkerToolsForSession(session)
-          : TOOLS_BY_ROLE[session.role];
+          : session.role === "bot"
+            ? BOT_TOOLS.filter((t) =>
+                getAllowedGsorgToolNames(session.readScopeTier ?? "R0").includes(t.name),
+              )
+            : TOOLS_BY_ROLE[session.role];
       return {
         jsonrpc: "2.0",
         id: req.id,
@@ -3076,6 +3136,12 @@ export class SchedulingMcpGateway {
     toolName: string,
     rawArgs: Record<string, unknown>,
   ): Promise<unknown> {
+    if (session.role === "bot") {
+      if (!this.botToolHandler) {
+        throw new Error("Bot gsorg tool handler is not configured");
+      }
+      return this.botToolHandler(session, toolName, rawArgs);
+    }
     switch (toolName) {
       case "coord_list_tickets": {
         const tickets = this.deps.engine.listTickets(session.projectId);
