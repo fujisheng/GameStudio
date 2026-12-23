@@ -158,7 +158,7 @@ export function RuntimeStep({
             })) ?? [];
     const clean = sanitizeCleanBaseModels(rawModels);
     return [
-      { value: "", label: "使用 CLI 默认模型" },
+      { value: "", label: "自动选择已认证默认模型" },
       ...clean.map((m) => ({
         value: m.id,
         label: m.displayName || m.name || m.id,

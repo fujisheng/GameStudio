@@ -267,6 +267,7 @@ export function ProjectDispatcherChatView({
     openTaskReport,
     openCreativeReport,
     openTaskInspector,
+    openSettings,
     setProjectKnowledgeCount,
     reportProjectSubviewSignals,
     isProjectOutcomeUnread,
@@ -3412,7 +3413,27 @@ export function ProjectDispatcherChatView({
                               onJumpToReference={jumpToRefMsg}
                             />
                           </div>
-                          <div>{msg.contentMd}</div>
+                          <div className="whitespace-pre-line">{msg.contentMd}</div>
+                          {typeof openSettings === "function" &&
+                            (msg.payload?.actionHint === "switch_model" ||
+                              [
+                                "free_quota_exhausted",
+                                "quota_exhausted",
+                                "fatal_auth",
+                                "coordinator_startup_failed",
+                              ].includes(String(msg.payload?.category ?? ""))) && (
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  data-testid="error-open-model-settings-button"
+                                  onClick={() => openSettings("models")}
+                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+                                >
+                                  <StudioIcon name="sliders" size="xs" />
+                                  <span>前往模型设置</span>
+                                </button>
+                              </div>
+                            )}
                           {inlineQuoteTarget?.targetId === msg.id && (
                             <ChatInlineQuoteComposer
                               quote={inlineQuoteTarget}

@@ -630,7 +630,7 @@ export function ComposerModelSelector({
                     : ""
                 }`}
               >
-                <span className="min-w-0 truncate">默认模型（跟随 CLI）</span>
+                <span className="min-w-0 truncate">默认模型（优先已认证订阅）</span>
                 {isSameTabAsCurrent && !modelId.trim() && (
                   <StudioIcon name="check" size="xs" className="shrink-0" />
                 )}
