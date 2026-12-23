@@ -66,7 +66,9 @@ export type EffectKind =
   | "bot_turn"
   | "item_checkback"
   | "memory_freshness_sweep"
-  | "memory_compaction";
+  | "memory_compaction"
+  | "org_automation_tick"
+  | "org_external_dispatch";
 
 export type MergeQueueStatus =
   | "queued"

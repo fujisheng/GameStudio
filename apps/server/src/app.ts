@@ -68,6 +68,10 @@ import {
   BotTurnRunner,
   type BotDriver,
 } from "./org/bot-turn-runner.js";
+import { StudioMemberService } from "./org/studio-member-service.js";
+import { OrgAutomationService } from "./org/org-automation-service.js";
+import { OrgExternalChannelService } from "./org/org-external-channel-service.js";
+import { OrgBridgeService, type OrcaCommandRunner } from "./org/org-bridge-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
 import {
   SchedulingOrchestrator,
@@ -516,6 +520,8 @@ function registerStaticSpaAndNotFound(
 export interface BuildServerOptions {
   runtimeDriver?: AgentRuntimeDriver;
   botDriver?: BotDriver;
+  channelFetchImpl?: typeof fetch;
+  orcaCommandRunner?: OrcaCommandRunner;
   schedulingOptions?: SchedulingResilienceOptions;
   subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
   enableStartupWarmup?: boolean;
@@ -830,7 +836,10 @@ export async function buildServer(
     let orgMessageBusRef: OrgMessageBus | null = null;
     let orgGraphServiceRef: OrgGraphService | null = null;
     let botTurnRunnerRef: BotTurnRunner | null = null;
+    let orgAutomationServiceRef: OrgAutomationService | null = null;
+    let orgExternalChannelServiceRef: OrgExternalChannelService | null = null;
     let memorySweepTimer: ReturnType<typeof setInterval> | null = null;
+    let automationSweepTimer: ReturnType<typeof setInterval> | null = null;
     let backgroundServicesStarted = false;
     const startBackgroundServices = async () => {
       if (backgroundServicesStarted) return;
@@ -856,6 +865,15 @@ export async function buildServer(
           );
         }, sweepIntervalMs);
         memorySweepTimer.unref?.();
+
+        automationSweepTimer = setInterval(() => {
+          schedulingOrchestrator.enqueueOrgEffect(
+            "org_automation_tick",
+            "studio:automation-sweep",
+            { reason: "interval" },
+          );
+        }, 60_000);
+        automationSweepTimer.unref?.();
       }
     };
 
@@ -996,6 +1014,68 @@ export async function buildServer(
             // Non-fatal: message delivery already committed
           }
         },
+        onMessageCommitted: (payload) => {
+          if (payload.isPrivateThread) return;
+          const isExternalInbound = Boolean(
+            payload.message.payload &&
+              (payload.message.payload as Record<string, unknown>).untrustedExternal === true,
+          );
+          if (isExternalInbound) return;
+          try {
+            const msgType = payload.message.msgType;
+            const proj = projectService.getProjectById(payload.projectId);
+            const isDigest = Boolean(
+              payload.message.payload &&
+                (payload.message.payload as Record<string, unknown>).isDigest === true,
+            );
+            if (isDigest) {
+              orgExternalChannelServiceRef?.dispatchOutboundEvent({
+                eventType: "director_digest",
+                projectId: payload.projectId,
+                projectName: proj?.name ?? null,
+                title: payload.message.subject || "项目总管日报",
+                body: payload.message.bodyMd.slice(0, 2000),
+                messageId: payload.message.id,
+                ts: payload.message.createdAt,
+              });
+            } else if (msgType === "escalation") {
+              orgExternalChannelServiceRef?.dispatchOutboundEvent({
+                eventType: "escalation",
+                projectId: payload.projectId,
+                projectName: proj?.name ?? null,
+                title: payload.message.subject || "组织升级告警",
+                body: payload.message.bodyMd.slice(0, 2000),
+                workItemId: payload.message.workItemId ?? null,
+                messageId: payload.message.id,
+                ts: payload.message.createdAt,
+              });
+            } else if (msgType === "decision") {
+              orgExternalChannelServiceRef?.dispatchOutboundEvent({
+                eventType: "needs_you",
+                projectId: payload.projectId,
+                projectName: proj?.name ?? null,
+                title: payload.message.subject || "需要你拍板",
+                body: payload.message.bodyMd.slice(0, 2000),
+                workItemId: payload.message.workItemId ?? null,
+                messageId: payload.message.id,
+                ts: payload.message.createdAt,
+              });
+            } else if (payload.deliveries.some((d) => d.reason === "mention")) {
+              orgExternalChannelServiceRef?.dispatchOutboundEvent({
+                eventType: "mention",
+                projectId: payload.projectId,
+                projectName: proj?.name ?? null,
+                title: payload.message.subject || "新 @ 提醒",
+                body: payload.message.bodyMd.slice(0, 1200),
+                workItemId: payload.message.workItemId ?? null,
+                messageId: payload.message.id,
+                ts: payload.message.createdAt,
+              });
+            }
+          } catch {
+            // Non-fatal: message already committed
+          }
+        },
       },
     );
     orgMessageBusRef = orgMessageBus;
@@ -1020,12 +1100,45 @@ export async function buildServer(
             version: item.version,
             ts: Date.now(),
           });
+          try {
+            orgAutomationServiceRef?.handleDomainEvent({
+              projectId: item.projectId,
+              eventType:
+                item.status === "needs_you" ? "work_item.needs_you" : "work_item.updated",
+              workItemId: item.id,
+              status: item.status,
+              summary: `item:${item.number} [${item.status}] ${item.title}`,
+            });
+          } catch {
+            // Non-fatal
+          }
         },
         onWorkItemClosed: (item) => {
           try {
             memoryFreshnessServiceRef?.onWorkItemClosed(item);
           } catch {
             // Non-fatal: work item transition already committed
+          }
+          try {
+            orgAutomationServiceRef?.handleDomainEvent({
+              projectId: item.projectId,
+              eventType: "work_item.closed",
+              workItemId: item.id,
+              status: item.status,
+              summary: `item:${item.number} 已关闭 (${item.status}): ${item.title}`,
+            });
+            const proj = projectService.getProjectById(item.projectId);
+            orgExternalChannelServiceRef?.dispatchOutboundEvent({
+              eventType: "work_item_done",
+              projectId: item.projectId,
+              projectName: proj?.name ?? null,
+              title: `任务已结案 · item:${item.number}`,
+              body: item.title,
+              workItemId: item.id,
+              ts: Date.now(),
+            });
+          } catch {
+            // Non-fatal
           }
         },
         onInboxUpdated: (userId) => {
@@ -1186,6 +1299,98 @@ export async function buildServer(
       },
     );
     botTurnRunnerRef = botTurnRunner;
+    const studioMemberService = new StudioMemberService(
+      db,
+      orgSettingsService,
+      memberTemplateService,
+      memberProfileService,
+      orgGraphService,
+      orgMessageBus,
+      {
+        onMemberUpdated: (projectId, memberId) => {
+          wsHub.broadcastToWeb(projectId, {
+            type: "org.member.updated",
+            projectId,
+            memberId,
+            ts: Date.now(),
+          });
+        },
+      },
+    );
+    const orgExternalChannelService = new OrgExternalChannelService(
+      db,
+      orgSettingsService,
+      memberTemplateService,
+      orgMessageBus,
+      {
+        dataDir: config.dataDir,
+        tokenSecret: config.tokenSecret,
+        fetchImpl: options?.channelFetchImpl,
+        enqueueOutboundDispatch: (bindingId, event, deliveryId) => {
+          schedulingOrchestrator.enqueueOrgEffect(
+            "org_external_dispatch",
+            `ext:${bindingId}:${deliveryId}`,
+            { bindingId, event, idempotencyKey: deliveryId },
+          );
+        },
+        onChannelUpdated: (projectId, bindingId) => {
+          if (projectId) {
+            wsHub.broadcastToWeb(projectId, {
+              type: "org.channel.updated",
+              projectId,
+              bindingId,
+              ts: Date.now(),
+            });
+          }
+        },
+      },
+    );
+    orgExternalChannelServiceRef = orgExternalChannelService;
+    const orgAutomationService = new OrgAutomationService(
+      db,
+      orgSettingsService,
+      memberTemplateService,
+      memberProfileService,
+      orgGraphService,
+      orgMessageBus,
+      botTurnRunner,
+      workItemService,
+      {
+        onAutomationUpdated: (automation) => {
+          wsHub.broadcastToWeb(automation.projectId, {
+            type: "org.automation.updated",
+            projectId: automation.projectId,
+            automationId: automation.id,
+            status: automation.status,
+            ts: Date.now(),
+          });
+        },
+        onEscalationAlert: (payload) => {
+          const proj = projectService.getProjectById(payload.projectId);
+          orgExternalChannelService.dispatchOutboundEvent({
+            eventType: "automation_alert",
+            projectId: payload.projectId,
+            projectName: proj?.name ?? null,
+            title: payload.title,
+            body: payload.body,
+            workItemId: payload.workItemId ?? null,
+            ts: Date.now(),
+            metadata: payload.metadata,
+          });
+        },
+      },
+    );
+    orgAutomationServiceRef = orgAutomationService;
+    const orgBridgeService = new OrgBridgeService(
+      db,
+      authService,
+      orgSettingsService,
+      memberIdentityService,
+      memberTemplateService,
+      orgMessageBus,
+      producerMemberId,
+      { orcaCommandRunner: options?.orcaCommandRunner },
+    );
     schedulingOrchestrator.mcpGateway.setBotToolHandler((session, toolName, args) =>
       botTurnRunner.handleMcpToolCall(session, toolName, args),
     );
@@ -1240,9 +1445,43 @@ export async function buildServer(
         } catch {
           // Non-fatal: ticket mutation already committed
         }
+        try {
+          const ticket = schedulingOrchestrator.engine.getTicket(ticketId);
+          if (ticket) {
+            const eventMap: Record<string, import("@gamestudio/protocol").OrgAutomationEventName | undefined> = {
+              merged: "ticket.merged",
+              merge_blocked: "ticket.merge_blocked",
+              failed: "ticket.failed",
+              ready_to_merge: "ticket.completed",
+            };
+            const mapped = eventMap[ticket.status];
+            if (mapped) {
+              orgAutomationService.handleDomainEvent({
+                projectId: ticket.projectId,
+                eventType: mapped,
+                ticketId: ticket.id,
+                workItemId: ticket.itemId ?? null,
+                status: ticket.status,
+                summary: `工单「${ticket.title}」状态变更为 ${ticket.status}`,
+              });
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
       },
       onDecisionResolved: (event) => {
         workItemService.onDecisionResolved(event);
+        try {
+          orgAutomationService.handleDomainEvent({
+            projectId: event.projectId,
+            eventType: "decision.resolved",
+            summary: `决策卡已拍板：${event.summary}`,
+            idempotencyKey: `decision:${event.messageId}`,
+          });
+        } catch {
+          // Non-fatal
+        }
       },
       handleOrgEffect: async (effect) => {
         if (effect.kind === "bot_turn") {
@@ -1316,6 +1555,20 @@ export async function buildServer(
             },
             { isSystem: true },
           );
+          return;
+        }
+        if (effect.kind === "org_automation_tick") {
+          orgAutomationService.processDueAutomations();
+          return;
+        }
+        if (effect.kind === "org_external_dispatch") {
+          const bindingId = typeof effect.payload.bindingId === "string" ? effect.payload.bindingId : null;
+          const event = effect.payload.event as import("@gamestudio/protocol").ExternalChannelOutboundEvent | undefined;
+          const idempotencyKey =
+            typeof effect.payload.idempotencyKey === "string" ? effect.payload.idempotencyKey : undefined;
+          if (bindingId && event) {
+            await orgExternalChannelService.executeOutboundDelivery(bindingId, event, idempotencyKey);
+          }
           return;
         }
       },
@@ -1482,6 +1735,10 @@ export async function buildServer(
       orgGuardrailService,
       memberReadContextGateway,
       botTurnRunner,
+      studioMemberService,
+      orgAutomationService,
+      orgExternalChannelService,
+      orgBridgeService,
       dagService,
       taskService,
       schedulerService,
@@ -1648,6 +1905,10 @@ export async function buildServer(
           if (memorySweepTimer) {
             clearInterval(memorySweepTimer);
             memorySweepTimer = null;
+          }
+          if (automationSweepTimer) {
+            clearInterval(automationSweepTimer);
+            automationSweepTimer = null;
           }
           subscriptionUsageService.markClosed();
           await lanDiscoveryResponder?.close();

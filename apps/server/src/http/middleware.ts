@@ -40,6 +40,10 @@ import type { MemberReadContextGateway } from "../org/member-read-context-gatewa
 import type { BotTurnRunner } from "../org/bot-turn-runner.js";
 import type { OrgMessageBus } from "../org/org-message-bus.js";
 import type { DirectorDigestService } from "../org/director-digest-service.js";
+import type { StudioMemberService } from "../org/studio-member-service.js";
+import type { OrgAutomationService } from "../org/org-automation-service.js";
+import type { OrgExternalChannelService } from "../org/org-external-channel-service.js";
+import type { OrgBridgeService, AuthenticatedBridgeContext } from "../org/org-bridge-service.js";
 import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
 import type { ProjectService } from "../services/project-service.js";
 import type { RunnerService } from "../services/runner-service.js";
@@ -66,6 +70,7 @@ declare module "fastify" {
   interface FastifyRequest {
     authUser?: AuthUser;
     runnerAuth?: RunnerAuthInfo;
+    bridgeAuth?: AuthenticatedBridgeContext;
   }
 }
 
@@ -251,6 +256,10 @@ export interface AppContext {
   orgGuardrailService: OrgGuardrailService;
   memberReadContextGateway: MemberReadContextGateway;
   botTurnRunner: BotTurnRunner;
+  studioMemberService: StudioMemberService;
+  orgAutomationService: OrgAutomationService;
+  orgExternalChannelService: OrgExternalChannelService;
+  orgBridgeService: OrgBridgeService;
   dagService: DagService;
   taskService: TaskService;
   schedulerService: SchedulerService;

@@ -714,7 +714,13 @@ export class SchedulingOrchestrator {
   }
 
   enqueueOrgEffect(
-    kind: "bot_turn" | "item_checkback" | "memory_freshness_sweep" | "memory_compaction",
+    kind:
+      | "bot_turn"
+      | "item_checkback"
+      | "memory_freshness_sweep"
+      | "memory_compaction"
+      | "org_automation_tick"
+      | "org_external_dispatch",
     effectKey: string,
     payload: Record<string, unknown>,
     options?: { delayMs?: number },
@@ -2252,6 +2258,8 @@ export class SchedulingOrchestrator {
     this.effects.registerHandler("item_checkback", orgEffectHandler, { concurrency: 2 });
     this.effects.registerHandler("memory_freshness_sweep", orgEffectHandler, { concurrency: 1 });
     this.effects.registerHandler("memory_compaction", orgEffectHandler, { concurrency: 1 });
+    this.effects.registerHandler("org_automation_tick", orgEffectHandler, { concurrency: 2 });
+    this.effects.registerHandler("org_external_dispatch", orgEffectHandler, { concurrency: 2 });
   }
 
   async start(): Promise<void> {

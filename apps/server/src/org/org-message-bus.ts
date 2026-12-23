@@ -174,6 +174,13 @@ export interface OrgMessageBusOptions {
     workItemId?: string | null;
     isPrivateThread?: boolean;
   }) => void;
+  onMessageCommitted?: (payload: {
+    projectId: string;
+    threadId: string;
+    message: OrgMessage;
+    deliveries: OrgDelivery[];
+    isPrivateThread: boolean;
+  }) => void;
 }
 
 export interface OrgMessageBusPhase2Hooks {
@@ -943,8 +950,16 @@ export class OrgMessageBus {
     const msgRow = this.db
       .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
       .get(messageId) as MessageRow;
+    const hydratedMessage = this.hydrateMessages([mapMessageRow(msgRow)])[0]!;
+    this.options.onMessageCommitted?.({
+      projectId,
+      threadId,
+      message: hydratedMessage,
+      deliveries: createdDeliveries,
+      isPrivateThread: thread.isPrivate || thread.kind === "dm",
+    });
     return {
-      message: this.hydrateMessages([mapMessageRow(msgRow)])[0]!,
+      message: hydratedMessage,
       deliveries: createdDeliveries,
       deduplicated: false,
     };
