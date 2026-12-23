@@ -789,4 +789,275 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
       h.vault?.close();
     }
   });
+
+  it("ignores ERR_ABORTED (-3) on navigate() redirects, supersedes stale load errors, filters did-fail-load, keeps popup creation working, and times out stalled capturePage()", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({
+      spaceId: "space-user",
+      spaceKind: "user",
+      url: "https://example.com",
+      readOnly: false,
+    });
+    const view = h.views[0]!;
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    // 1. Simulate Google multi-hop redirect rejecting loadURL with ERR_ABORTED (-3)
+    const loadUrlMock = view.webContents.loadURL as ReturnType<typeof vi.fn>;
+    loadUrlMock.mockImplementationOnce(async () => {
+      // Simulate redirect committing to final account chooser URL while loadURL rejects with ERR_ABORTED
+      view.emitWcEvent("did-redirect-navigation", {}, "https://accounts.google.com/v3/signin/accountchooser", false, true);
+      view.emitWcEvent("did-fail-load", {}, -3, "ERR_ABORTED", "https://accounts.google.com/ServiceLogin", true);
+      const err = Object.assign(
+        new Error("ERR_ABORTED (-3) loading 'https://accounts.google.com/ServiceLogin'"),
+        { errno: -3, code: "ERR_ABORTED" },
+      );
+      throw err;
+    });
+
+    const navTab = await h.manager.navigate({
+      tabId: userTab.id,
+      url: "https://accounts.google.com/ServiceLogin",
+    });
+    expect(navTab.url).toBe("https://accounts.google.com/v3/signin/accountchooser");
+    expect(navTab.canGoBack).toBe(true);
+    expect(navTab.canGoForward).toBe(false);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    // 2. Superseded non-aborted load error is ignored when a newer navigation started
+    let rejectStale!: (e: Error) => void;
+    loadUrlMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectStale = reject;
+        }),
+    );
+    const stalePromise = h.manager.navigate({ tabId: userTab.id, url: "https://stale.example.com" });
+    loadUrlMock.mockImplementationOnce(async () => {
+      view.emitWcEvent("did-navigate", {}, "https://fresh.example.com");
+      view.emitWcEvent("did-finish-load");
+    });
+    await h.manager.navigate({ tabId: userTab.id, url: "https://fresh.example.com" });
+    rejectStale(new Error("ERR_FAILED (-2) loading 'https://stale.example.com'"));
+    await expect(stalePromise).resolves.toBeDefined();
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    // 2b. Genuine main-frame load failure in navigate() must NOT be swallowed by did-start-navigation on the same URL, and chrome-error:// must not clear lastLoadError
+    const prevGetUrl = view.webContents.getURL;
+    let fakeWcUrl = "https://fresh.example.com";
+    view.webContents.getURL = () => fakeWcUrl;
+    let clearedAtFailLoad = -1;
+    loadUrlMock.mockImplementationOnce(async () => {
+      view.emitWcEvent("did-start-navigation", { url: "https://missing-nav.invalid/", isInPlace: false, isMainFrame: true }, "https://missing-nav.invalid/", false, true);
+      view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://missing-nav.invalid/", true);
+      clearedAtFailLoad = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+      // Electron 45 commits the error page while getURL() stays on the failed URL and emits did-navigate(-1) + did-finish-load
+      fakeWcUrl = "https://missing-nav.invalid/";
+      view.emitWcEvent("did-navigate", {}, "https://missing-nav.invalid/", -1, "");
+      view.emitWcEvent("did-finish-load");
+      // Also guard chrome-error:// commits
+      fakeWcUrl = "chrome-error://chromewebdata/";
+      view.emitWcEvent("did-start-navigation", {}, "chrome-error://chromewebdata/", false, true);
+      view.emitWcEvent("did-finish-load");
+      throw Object.assign(
+        new Error("ERR_NAME_NOT_RESOLVED (-105) loading 'https://missing-nav.invalid/'"),
+        { errno: -105, code: "ERR_NAME_NOT_RESOLVED" },
+      );
+    });
+    await expect(
+      h.manager.navigate({ tabId: userTab.id, url: "https://missing-nav.invalid/" }),
+    ).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(1);
+    expect(clearedAtFailLoad).toBeGreaterThanOrEqual(0);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBe(
+      clearedAtFailLoad,
+    );
+    view.webContents.getURL = prevGetUrl;
+    // Clear that error before step 3 assertions
+    h.uiEvents.length = 0;
+
+    // 3. Subframe, ERR_ABORTED & stale URL did-fail-load are ignored; real main-frame failure emits navigation_error and clears on navigation/finish
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://ads.example.com", false);
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://stale-old.invalid/", true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(0);
+
+    view.emitWcEvent("did-start-navigation", {}, "https://missing.invalid/", false, true);
+    view.emitWcEvent("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/", true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error")).toHaveLength(1);
+    expect(h.uiEvents.find((e) => e.kind === "navigation_error")?.payload).toMatchObject({
+      tabId: userTab.id,
+      code: -105,
+      description: "ERR_NAME_NOT_RESOLVED",
+    });
+
+    const clearedBefore = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+    view.emitWcEvent("did-start-navigation", {}, "https://ok.example.com", false, true);
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBeGreaterThan(clearedBefore);
+
+    // Also clears on did-finish-load
+    const clearedBeforeFinish = h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length;
+    view.emitWcEvent("did-finish-load");
+    expect(h.uiEvents.filter((e) => e.kind === "navigation_error_cleared").length).toBeGreaterThan(clearedBeforeFinish);
+
+    // 4. createTab() with redirecting ERR_ABORTED URL still succeeds and emits popup_created
+    const bridgeEvents: Array<Record<string, unknown>> = [];
+    h.manager.onEvent((ev) => bridgeEvents.push(ev as unknown as Record<string, unknown>));
+    loadUrlMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("ERR_ABORTED (-3) loading 'https://redirect.example.com'"), {
+        errno: -3,
+        code: "ERR_ABORTED",
+      });
+    });
+    const createdPopupTab = await h.manager.createTab({
+      spaceId: "space-user",
+      spaceKind: "user",
+      url: "https://redirect.example.com",
+      readOnly: false,
+    });
+    expect(createdPopupTab.id).toBeTruthy();
+
+    loadUrlMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("ERR_ABORTED (-3) loading 'https://fg.example.com'"), {
+        errno: -3,
+        code: "ERR_ABORTED",
+      });
+    });
+    view.invokeWindowOpen({ url: "https://fg.example.com", disposition: "foreground-tab" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(
+      bridgeEvents.some((e) => e.type === "popup_created" && e.openerTabId === userTab.id && e.activate === true),
+    ).toBe(true);
+
+    // 5. freezeForOverlay() still hides WebContentsView when capturePage() stalls past timeout
+    (view.webContents.capturePage as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    const t0 = Date.now();
+    const frozen = await h.manager.freezeForOverlay(99);
+    const elapsed = Date.now() - t0;
+    expect(frozen.ok).toBe(true);
+    expect(view.isVisible()).toBe(false);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it("handles hostOnly, __Host-/__Secure- prefixes, SameSite=None without secure, cookie cancellation/progress/warning cap, and reloads user tabs only", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const sess = h.sessions.get(h.manager.profileDir)!;
+    const setSpy = sess.cookies.set as ReturnType<typeof vi.fn>;
+    const progressCalls: Array<[number, number]> = [];
+
+    const res = await h.manager.setCookies(
+      [
+        {
+          name: "__Host-GAPS",
+          value: "host-val",
+          domain: "accounts.google.com",
+          path: "/sub",
+          hostOnly: true,
+          secure: false,
+          httpOnly: true,
+          sameSite: "Lax",
+        },
+        {
+          name: "__Secure-1PSID",
+          value: "sec-val",
+          domain: ".google.com",
+          path: "/",
+          hostOnly: false,
+          secure: false,
+          httpOnly: true,
+          sameSite: "None",
+        },
+        {
+          name: "local_sid",
+          value: "local-val",
+          domain: "127.0.0.1",
+          path: "/",
+          hostOnly: true,
+          secure: false,
+          httpOnly: true,
+          sameSite: "None",
+        },
+        {
+          name: "host_only_plain",
+          value: "plain-val",
+          domain: "portal.example.com",
+          path: "/app",
+          hostOnly: true,
+          secure: true,
+        },
+        {
+          name: "domain_cookie",
+          value: "dom-val",
+          domain: ".example.com",
+          path: "/",
+          hostOnly: false,
+          secure: true,
+        },
+      ],
+      {
+        onProgress: (processed, total) => progressCalls.push([processed, total]),
+      },
+    );
+
+    expect(res.imported).toBe(5);
+    expect(res.skipped).toBe(0);
+    expect(sess.cookies.flushStore).toHaveBeenCalled();
+    expect(progressCalls.at(-1)).toEqual([5, 5]);
+
+    const calls = setSpy.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    const hostGaps = calls.find((c) => c.name === "__Host-GAPS")!;
+    expect(hostGaps.url).toBe("https://accounts.google.com/");
+    expect(hostGaps.path).toBe("/");
+    expect(hostGaps.secure).toBe(true);
+    expect("domain" in hostGaps).toBe(false);
+
+    const secPsid = calls.find((c) => c.name === "__Secure-1PSID")!;
+    expect(secPsid.url).toBe("https://google.com/");
+    expect(secPsid.secure).toBe(true);
+    expect(secPsid.domain).toBe(".google.com");
+    expect(secPsid.sameSite).toBe("no_restriction");
+
+    const localSid = calls.find((c) => c.name === "local_sid")!;
+    expect(localSid.url).toBe("http://127.0.0.1/");
+    expect("domain" in localSid).toBe(false);
+    expect("sameSite" in localSid).toBe(false);
+
+    const hostOnlyPlain = calls.find((c) => c.name === "host_only_plain")!;
+    expect("domain" in hostOnlyPlain).toBe(false);
+    expect(hostOnlyPlain.url).toBe("https://portal.example.com/app");
+
+    const domCookie = calls.find((c) => c.name === "domain_cookie")!;
+    expect(domCookie.domain).toBe(".example.com");
+
+    // Warning cap on repeated failures
+    setSpy.mockRejectedValue(new Error("cookie boom"));
+    const manyFail = await h.manager.setCookies(
+      Array.from({ length: 12 }, (_, i) => ({ name: `f${i}`, value: "v", domain: ".fail.test", path: "/" })),
+    );
+    expect(manyFail.skipped).toBe(12);
+    expect(manyFail.warnings.length).toBeLessThanOrEqual(6);
+    setSpy.mockImplementation(async () => undefined);
+
+    // AbortSignal stops importing remaining cookies
+    const ac = new AbortController();
+    ac.abort();
+    const cancelled = await h.manager.setCookies(
+      [{ name: "skip_me", value: "1", domain: ".x.test", path: "/" }],
+      { signal: ac.signal },
+    );
+    expect(cancelled.imported).toBe(0);
+
+    // reloadUserTabsAfterCookieImport reloads http(s) user tabs only, skipping about:blank and agent tabs
+    await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", url: "https://logged-in.example.com", readOnly: false });
+    await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", url: "about:blank", readOnly: false });
+    await h.manager.createTab({ spaceId: "space-agent-1", spaceKind: "agent", url: "https://agent.example.com", readOnly: true });
+    const reloaded = h.manager.reloadUserTabsAfterCookieImport();
+    expect(reloaded).toBe(1);
+    expect(h.views[0]!.webContents.reload).toHaveBeenCalledTimes(1);
+    expect(h.views[1]!.webContents.reload).not.toHaveBeenCalled();
+    expect(h.views[2]!.webContents.reload).not.toHaveBeenCalled();
+  });
 });

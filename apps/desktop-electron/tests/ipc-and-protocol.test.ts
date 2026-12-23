@@ -235,7 +235,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         unavailableReason: null,
       })),
       browserOmniboxSuggest: vi.fn(() => ({ suggestions: [] })),
-      browserImportDetect: vi.fn(() => ({ browsers: [] })),
+      browserImportDetect: vi.fn(async () => ({ browsers: [] })),
       browserImportExecute: vi.fn(async () => ({
         ok: true,
         browserId: "chrome" as const,
@@ -253,6 +253,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         warnings: [],
         needsFallback: false,
       })),
+      browserImportCancel: vi.fn(() => ({ cancelled: true })),
       browserImportFiles: vi.fn(() => ({
         ok: true,
         bookmarksImported: 0,
@@ -373,8 +374,17 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("browser_vault_unlock");
     await dispatch("browser_vault_set_lock_timeout", { minutes: 15 });
     await dispatch("browser_omnibox_suggest", { query: "ex", limit: 5 });
-    await dispatch("browser_import_detect");
+    await dispatch("browser_import_detect", { jobId: "det-1" });
     await dispatch("browser_import_execute", { browserId: "chrome", profileDirName: "Default", includeBookmarks: true });
+    await dispatch("browser_import_execute", {
+      jobId: "imp-1",
+      targets: [
+        { browserId: "chrome", profileDirName: "Default" },
+        { browserId: "edge", profileDirName: "Profile 1" },
+      ],
+      includeCookies: true,
+    });
+    await dispatch("browser_import_cancel", { jobId: "imp-1" });
     await dispatch("browser_import_files", { passwordsCsv: "url,username,password\n" });
     await dispatch("get_desktop_diagnostics");
     await dispatch("open_log_directory");
@@ -385,7 +395,8 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
 
     expect(handlers.browserSubmitHttpAuth).toHaveBeenCalledTimes(1);
     expect(handlers.browserVaultSetLockTimeout).toHaveBeenCalledWith(15);
-    expect(handlers.browserImportExecute).toHaveBeenCalledTimes(1);
+    expect(handlers.browserImportExecute).toHaveBeenCalledTimes(2);
+    expect(handlers.browserImportCancel).toHaveBeenCalledWith({ jobId: "imp-1" });
     expect(handlers.browserImportFiles).toHaveBeenCalledTimes(1);
 
     expect(handlers.setTrayBadge).toHaveBeenCalledWith(4);

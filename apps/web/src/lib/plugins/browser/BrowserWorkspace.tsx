@@ -91,6 +91,18 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isIgnorableNavigationError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === "string") return /\bERR_ABORTED\b|\(-3\)/i.test(err);
+  if (typeof err === "object") {
+    const e = err as { code?: unknown; message?: unknown; errno?: unknown };
+    if (e.errno === -3) return true;
+    if (typeof e.code === "string" && /\bERR_ABORTED\b/i.test(e.code)) return true;
+    if (typeof e.message === "string" && /\bERR_ABORTED\b|\(-3\)/i.test(e.message)) return true;
+  }
+  return false;
+}
+
 function formatCompactDisplayUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed === "about:blank") return "";
@@ -273,6 +285,12 @@ function BrowserWorkspaceDesktop({
   const lastMoveSentAtRef = useRef(0);
   const lastInitialUrlAppliedRef = useRef<string | null>(null);
   const lastSyncedUrlKeyRef = useRef<string | null>(null);
+  const lastActiveTabMetaRef = useRef<{ id: string | null; url: string; loading: boolean }>({
+    id: null,
+    url: "",
+    loading: false,
+  });
+  const lastNavErrorRef = useRef<{ tabId: string | null; url: string } | null>(null);
   const autoLaunchAttemptedRef = useRef(false);
   const stoppedByUserRef = useRef(false);
 
@@ -360,6 +378,31 @@ function BrowserWorkspaceDesktop({
         setNativeDevToolsOpen(ev.payload.open);
         return;
       }
+      if (ev.kind === "navigation_error_cleared") {
+        const eventTabId = typeof ev.payload?.tabId === "string" ? ev.payload.tabId : null;
+        if (!eventTabId || !activeTab?.id || eventTabId === activeTab.id) {
+          lastNavErrorRef.current = null;
+          setErrorMsg(null);
+        }
+        return;
+      }
+      if (ev.kind === "navigation_error" && ev.payload) {
+        const eventTabId = typeof ev.payload.tabId === "string" ? ev.payload.tabId : null;
+        const eventUrl = typeof ev.payload.url === "string" ? ev.payload.url : "";
+        const msg = typeof ev.payload.message === "string" ? ev.payload.message : "";
+        if (
+          msg &&
+          !isIgnorableNavigationError(msg) &&
+          (!eventTabId || !activeTab?.id || eventTabId === activeTab.id)
+        ) {
+          lastNavErrorRef.current = {
+            tabId: eventTabId ?? activeTab?.id ?? null,
+            url: eventUrl,
+          };
+          setErrorMsg(msg);
+        }
+        return;
+      }
       if (ev.kind === "http_auth_required" && ev.payload) {
         setHttpAuthRequest(ev.payload as unknown as ElectronHttpAuthRequestPayload);
         return;
@@ -443,7 +486,14 @@ function BrowserWorkspaceDesktop({
     if (activeTab?.url && !urlInputFocusedRef.current) {
       setUrlInput(activeTab.url);
     }
-  }, [activeTab?.id, activeTab?.url]);
+    if (activeTab) {
+      lastActiveTabMetaRef.current = {
+        id: activeTab.id,
+        url: activeTab.url,
+        loading: Boolean(activeTab.loading),
+      };
+    }
+  }, [activeTab?.id, activeTab?.url, activeTab?.loading]);
 
   useEffect(() => {
     setPluginUtilityBadge(
@@ -523,9 +573,13 @@ function BrowserWorkspaceDesktop({
         : builtinBrowserApi.launch({ url: cleanUrl, autoProvision: true })
       )
         .then((next) => setStatus(next))
-        .catch((err) =>
-          setErrorMsg(err instanceof Error ? err.message : "启动或导航失败"),
-        )
+        .catch((err) => {
+          if (isIgnorableNavigationError(err)) {
+            void refreshStatus();
+            return;
+          }
+          setErrorMsg(err instanceof Error ? err.message : "启动或导航失败");
+        })
         .finally(() => setBusyAction(null));
       return;
     }
@@ -580,8 +634,28 @@ function BrowserWorkspaceDesktop({
         const curTab =
           parsed.status.tabs.find((t) => t.id === parsed.status.activeTabId) ??
           parsed.status.tabs[0];
-        if (curTab?.url) {
-          setUrlInput((prev) => (prev ? prev : curTab.url));
+        if (curTab) {
+          const prevMeta = lastActiveTabMetaRef.current;
+          const urlChanged = prevMeta.id === curTab.id && prevMeta.url !== curTab.url && Boolean(curTab.url);
+          const finishedLoading = prevMeta.id === curTab.id && prevMeta.loading && !curTab.loading;
+          lastActiveTabMetaRef.current = {
+            id: curTab.id,
+            url: curTab.url,
+            loading: Boolean(curTab.loading),
+          };
+          const navErr = lastNavErrorRef.current;
+          const sameErroredPage =
+            Boolean(navErr) &&
+            (!navErr!.tabId || navErr!.tabId === curTab.id) &&
+            Boolean(navErr!.url) &&
+            curTab.url === navErr!.url;
+          if (!parsed.status.error && !sameErroredPage && (urlChanged || finishedLoading)) {
+            lastNavErrorRef.current = null;
+            setErrorMsg(null);
+          }
+          if (curTab.url && !urlInputFocusedRef.current) {
+            setUrlInput((prev) => (prev ? prev : curTab.url));
+          }
         }
         return;
       }
@@ -952,6 +1026,10 @@ function BrowserWorkspaceDesktop({
       const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
       if (cur?.url) setUrlInput(cur.url);
     } catch (err) {
+      if (isIgnorableNavigationError(err)) {
+        void refreshStatus();
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : "导航失败");
     } finally {
       setBusyAction(null);
@@ -2167,6 +2245,7 @@ function BrowserWorkspaceDesktop({
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImported={() => {
+          setErrorMsg(null);
           void refreshStatus();
           if (isElectronLocal && !isAgentSpace) {
             void getElectronVaultOriginMatches(activeTab?.id)

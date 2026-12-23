@@ -1137,4 +1137,474 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
       globalThis.fetch = origFetch;
     }
   });
+
+  it("ignores ERR_ABORTED (-3) navigation errors and clears real navigation error banner on navigation_error_cleared or WS state transition", async () => {
+    const prevDesktop = (window as unknown as { gsDesktop?: unknown }).gsDesktop;
+    const origWs = globalThis.WebSocket;
+    const origFetch = globalThis.fetch;
+    const listeners = new Map<string, Array<(ev: { event: string; payload: unknown }) => void>>();
+    let lastWs: MockBrowserWs | null = null;
+
+    class MockBrowserWs {
+      static OPEN = 1;
+      readyState = 1;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      constructor() {
+        lastWs = this;
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", MockBrowserWs as unknown as typeof WebSocket);
+
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      arch: "arm64",
+      versions: { electron: "45.8.2", chrome: "156.0.0.0", node: "24.24.0" },
+      invoke: async (cmd: string) => {
+        if (cmd === "browser_get_bridge_info") return null;
+        if (cmd === "browser_vault_origin_matches") return { origin: null, matches: [] };
+        return { ok: true };
+      },
+      listen: (evName: string, handler: (ev: { event: string; payload: unknown }) => void) => {
+        const list = listeners.get(evName) ?? [];
+        list.push(handler);
+        listeners.set(evName, list);
+        return () => {
+          listeners.set(evName, (listeners.get(evName) ?? []).filter((h) => h !== handler));
+        };
+      },
+    };
+
+    const emitBrowserEvent = (payload: Record<string, unknown>) => {
+      for (const h of listeners.get("browser-event") ?? []) {
+        h({ event: "browser-event", payload });
+      }
+    };
+
+    const baseTab = {
+      id: "t-nav",
+      title: "Example",
+      url: "https://example.com",
+      active: true,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/navigate`)) {
+        return makeJsonResponse(
+          {
+            error: "BRIDGE_RPC_FAILED",
+            message: "ERR_ABORTED (-3) loading 'https://accounts.google.com/ServiceLogin'",
+          },
+          500,
+        );
+      }
+      return makeJsonResponse(
+        makeStatus({
+          running: true,
+          status: "running",
+          engineMode: "electron-native",
+          renderMode: "direct",
+          bridgeConnected: true,
+          activeTabId: "t-nav",
+          tabs: [baseTab],
+        }),
+      );
+    }) as typeof fetch;
+
+    const user = userEvent.setup();
+    try {
+      const { container } = render(<BrowserWorkspace variant="docked" />);
+      await waitFor(() => {
+        expect(screen.getByTestId("browser-url-input")).toBeInTheDocument();
+      });
+
+      const urlInput = screen.getByTestId("browser-url-input");
+      await user.click(urlInput);
+      await user.clear(urlInput);
+      await user.type(urlInput, "https://accounts.google.com/ServiceLogin{Enter}");
+
+      await waitFor(() => {
+        expect(globalThis.fetch).toHaveBeenCalledWith(
+          expect.stringContaining("/navigate"),
+          expect.anything(),
+        );
+      });
+      expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      expect(container.textContent ?? "").not.toContain("ERR_ABORTED");
+
+      // Genuine navigation_error shows banner, navigation_error_cleared hides it
+      emitBrowserEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: "t-nav",
+          code: -105,
+          description: "ERR_NAME_NOT_RESOLVED",
+          url: "https://missing.invalid/",
+          message: "ERR_NAME_NOT_RESOLVED (-105) loading 'https://missing.invalid/'",
+        },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toHaveTextContent("ERR_NAME_NOT_RESOLVED");
+      });
+      emitBrowserEvent({
+        kind: "navigation_error_cleared",
+        payload: { tabId: "t-nav" },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      });
+
+      // Also keeps navigation_error banner when WS state finishes loading for the SAME errored URL,
+      // and clears automatically when active tab URL changes to a different page
+      emitBrowserEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: "t-nav",
+          code: -105,
+          description: "ERR_NAME_NOT_RESOLVED",
+          url: "https://missing.invalid/",
+          message: "ERR_NAME_NOT_RESOLVED (-105)",
+        },
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeInTheDocument();
+      });
+      expect(lastWs).not.toBeNull();
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://missing.invalid/", loading: true }],
+          }),
+        }),
+      });
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://missing.invalid/", loading: false }],
+          }),
+        }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(container.querySelector(".gs-callout-danger")).toHaveTextContent("ERR_NAME_NOT_RESOLVED");
+      lastWs!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          status: makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            activeTabId: "t-nav",
+            tabs: [{ ...baseTab, url: "https://accounts.google.com/v3/signin/accountchooser", loading: false }],
+          }),
+        }),
+      });
+      await waitFor(() => {
+        expect(container.querySelector(".gs-callout-danger")).toBeNull();
+      });
+    } finally {
+      (window as unknown as { gsDesktop?: unknown }).gsDesktop = prevDesktop;
+      globalThis.WebSocket = origWs;
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("opens BrowserImportDialog immediately while detect is pending, supports multi-browser/profile selection, live progress, cancel, partial failure summary, retry, and storageState.json fallback", async () => {
+    const prevDesktop = (window as unknown as { gsDesktop?: unknown }).gsDesktop;
+    const origFetch = globalThis.fetch;
+    const listeners = new Map<string, Array<(ev: { event: string; payload: unknown }) => void>>();
+    const invokes: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+
+    let resolveDetect!: (val: unknown) => void;
+    let resolveExecute!: (val: unknown) => void;
+
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      arch: "arm64",
+      versions: { electron: "45.8.2", chrome: "156.0.0.0", node: "24.24.0" },
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        invokes.push({ cmd, args });
+        if (cmd === "browser_import_detect") {
+          return new Promise((resolve) => {
+            resolveDetect = resolve;
+          });
+        }
+        if (cmd === "browser_import_execute") {
+          return new Promise((resolve) => {
+            resolveExecute = resolve;
+          });
+        }
+        if (cmd === "browser_import_cancel") {
+          return { cancelled: true };
+        }
+        return { ok: true };
+      },
+      listen: (evName: string, handler: (ev: { event: string; payload: unknown }) => void) => {
+        const list = listeners.get(evName) ?? [];
+        list.push(handler);
+        listeners.set(evName, list);
+        return () => {
+          listeners.set(evName, (listeners.get(evName) ?? []).filter((h) => h !== handler));
+        };
+      },
+    };
+
+    const emitBrowserEvent = (payload: Record<string, unknown>) => {
+      for (const h of listeners.get("browser-event") ?? []) {
+        h({ event: "browser-event", payload });
+      }
+    };
+
+    const storageImportCalls: Array<unknown> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/storage/import")) {
+        storageImportCalls.push(JSON.parse(String(init?.body ?? "{}")));
+        return makeJsonResponse({
+          ok: true,
+          importedCookies: 3,
+          importedOrigins: 1,
+          skippedCookies: 0,
+          warnings: [],
+        });
+      }
+      return makeJsonResponse({});
+    }) as typeof fetch;
+
+    const user = userEvent.setup();
+    const { BrowserImportDialog } = await import("../src/lib/plugins/browser/BrowserImportDialog");
+    const onClose = vi.fn();
+    const onImported = vi.fn();
+
+    try {
+      const { rerender } = render(
+        <BrowserImportDialog open={true} onClose={onClose} onImported={onImported} />,
+      );
+
+      // 1. Opens immediately showing non-blocking detect spinner while IPC is pending (and must have data-motion-state="entered" so .gs-popover is visible)
+      const dialog = screen.getByTestId("browser-import-dialog");
+      expect(dialog).toBeInTheDocument();
+      expect(dialog).toHaveAttribute("data-motion-state", "entered");
+      expect(screen.getByTestId("browser-import-detect-loading")).toBeInTheDocument();
+
+      // Closing while detecting triggers cancel with detect jobId
+      await user.click(screen.getByTestId("browser-import-close"));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(invokes.some((i) => i.cmd === "browser_import_cancel")).toBe(true);
+
+      // Re-open and resolve multi-browser detect (Chrome 2 profiles, Edge 1 profile)
+      rerender(<BrowserImportDialog open={false} onClose={onClose} onImported={onImported} />);
+      rerender(<BrowserImportDialog open={true} onClose={onClose} onImported={onImported} />);
+      expect(screen.getByTestId("browser-import-detect-loading")).toBeInTheDocument();
+
+      resolveDetect({
+        browsers: [
+          {
+            browserId: "chrome",
+            displayName: "Google Chrome",
+            installed: true,
+            rootPath: "/mock/chrome",
+            profiles: [
+              {
+                browserId: "chrome",
+                browserName: "Google Chrome",
+                profileDirName: "Default",
+                displayName: "Work",
+                profilePath: "/mock/chrome/Default",
+                available: { bookmarks: true, history: true, cookies: true, passwords: true },
+              },
+              {
+                browserId: "chrome",
+                browserName: "Google Chrome",
+                profileDirName: "Profile 1",
+                displayName: "Personal",
+                profilePath: "/mock/chrome/Profile 1",
+                available: { bookmarks: true, history: true, cookies: true, passwords: false },
+              },
+            ],
+          },
+          {
+            browserId: "edge",
+            displayName: "Microsoft Edge",
+            installed: true,
+            rootPath: "/mock/edge",
+            profiles: [
+              {
+                browserId: "edge",
+                browserName: "Microsoft Edge",
+                profileDirName: "Default",
+                displayName: "QA Edge",
+                profilePath: "/mock/edge/Default",
+                available: { bookmarks: false, history: true, cookies: true, passwords: true },
+              },
+            ],
+          },
+          {
+            browserId: "arc",
+            displayName: "Arc",
+            installed: false,
+            rootPath: null,
+            profiles: [],
+          },
+        ],
+      });
+
+      // 2. Multi-browser & multi-profile selection
+      const edgeProfile = await screen.findByTestId("browser-import-profile-edge-Default");
+      const chromeP1 = await screen.findByTestId("browser-import-profile-chrome-Profile 1");
+      await user.click(chromeP1);
+      await user.click(edgeProfile);
+      await user.type(screen.getByTestId("browser-import-domain-filter"), "github.com, google.com");
+      await user.click(screen.getByTestId("browser-import-submit"));
+
+      await waitFor(() => {
+        expect(invokes.some((i) => i.cmd === "browser_import_execute")).toBe(true);
+      });
+      const execCall = invokes.filter((i) => i.cmd === "browser_import_execute").at(-1)!;
+      const execJobId = String(execCall.args?.jobId ?? "");
+      expect(execJobId.length).toBeGreaterThan(0);
+      expect(execCall.args?.targets).toEqual([
+        { browserId: "chrome", profileDirName: "Default" },
+        { browserId: "chrome", profileDirName: "Profile 1" },
+        { browserId: "edge", profileDirName: "Default" },
+      ]);
+      expect(execCall.args?.domainFilter).toEqual(["github.com", "google.com"]);
+
+      // 3. Live progress panel + progress bar + cancel button
+      emitBrowserEvent({
+        kind: "import_progress",
+        payload: {
+          jobId: execJobId,
+          phase: "cookies",
+          browserId: "chrome",
+          browserName: "Google Chrome",
+          profileDirName: "Default",
+          targetIndex: 0,
+          targetCount: 3,
+          processed: 120,
+          total: 240,
+          percent: 62,
+          message: "正在写入 Google Chrome 登录态 Cookies (120/240)…",
+        },
+      });
+      const progressPanel = await screen.findByTestId("browser-import-progress");
+      expect(progressPanel).toBeInTheDocument();
+      expect(screen.getByTestId("browser-import-progress-bar")).toHaveAttribute("aria-valuenow", "62");
+      expect(screen.getByTestId("browser-import-progress-message")).toHaveTextContent("120/240");
+
+      await user.click(screen.getByTestId("browser-import-cancel"));
+      expect(
+        invokes.some((i) => i.cmd === "browser_import_cancel" && i.args?.jobId === execJobId),
+      ).toBe(true);
+
+      // 4. Completion summary with partial failure, warnings, reloadedTabs, and retry button
+      resolveExecute({
+        ok: true,
+        jobId: execJobId,
+        cancelled: false,
+        browserId: "chrome",
+        profileDirName: "Default",
+        bookmarksImported: 12,
+        bookmarksSkipped: 0,
+        historyImported: 500,
+        historySkipped: 0,
+        cookiesImported: 40,
+        cookiesSkipped: 5,
+        cookiesExpiredSkipped: 3,
+        passwordsImported: 4,
+        passwordsUpdated: 1,
+        passwordsSkipped: 0,
+        v20BlockedCount: 2,
+        reloadedTabs: 1,
+        profileResults: [
+          {
+            ok: true,
+            browserId: "chrome",
+            browserName: "Google Chrome",
+            profileDirName: "Default",
+            bookmarksImported: 12,
+            bookmarksSkipped: 0,
+            historyImported: 500,
+            historySkipped: 0,
+            cookiesImported: 40,
+            cookiesSkipped: 5,
+            passwordsImported: 4,
+            passwordsUpdated: 1,
+            passwordsSkipped: 0,
+            v20BlockedCount: 2,
+            warnings: ["v20 blocked"],
+          },
+          {
+            ok: false,
+            browserId: "edge",
+            browserName: "Microsoft Edge",
+            profileDirName: "Default",
+            bookmarksImported: 0,
+            bookmarksSkipped: 0,
+            historyImported: 0,
+            historySkipped: 0,
+            cookiesImported: 0,
+            cookiesSkipped: 0,
+            passwordsImported: 0,
+            passwordsUpdated: 0,
+            passwordsSkipped: 0,
+            v20BlockedCount: 0,
+            warnings: ["Edge DB locked"],
+            error: "Edge DB locked",
+          },
+        ],
+        warnings: ["检测到 2 条 v20 App-Bound 加密数据"],
+        needsFallback: true,
+      });
+
+      const resultPanel = await screen.findByTestId("browser-import-result");
+      expect(resultPanel).toHaveTextContent("已自动刷新");
+      expect(resultPanel).toHaveTextContent("Edge DB locked");
+      expect(resultPanel).toHaveTextContent("v20");
+      expect(screen.getByTestId("browser-import-retry")).toBeInTheDocument();
+      expect(onImported).toHaveBeenCalled();
+
+      // 5. Fallback tab includes storageState.json import
+      await user.click(screen.getByTestId("browser-import-tab-files"));
+      expect(screen.getByTestId("browser-import-storage-json-btn")).toBeInTheDocument();
+      const storageInput = screen.getByTestId("browser-import-storage-json-input") as HTMLInputElement;
+      const jsonFile = new File(
+        [JSON.stringify({ cookies: [{ name: "sid", value: "abc", domain: "example.com" }], origins: [] })],
+        "storageState.json",
+        { type: "application/json" },
+      );
+      await user.upload(storageInput, jsonFile);
+      await waitFor(() => {
+        expect(storageImportCalls).toHaveLength(1);
+      });
+      expect(await screen.findByTestId("browser-import-file-result")).toHaveTextContent("Cookie：3");
+    } finally {
+      (window as unknown as { gsDesktop?: unknown }).gsDesktop = prevDesktop;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

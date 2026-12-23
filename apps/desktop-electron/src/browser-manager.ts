@@ -95,6 +95,7 @@ export interface BrowserCookieInput {
   value: string;
   url?: string;
   domain?: string;
+  hostOnly?: boolean;
   path?: string;
   expires?: number;
   httpOnly?: boolean;
@@ -270,6 +271,55 @@ interface ManagedTab {
   domainsEnabled: boolean;
   debuggerListenersBound: boolean;
   prewarmed: boolean;
+  navigationSeq: number;
+  explicitNavSeq: number;
+  lastLoadError: { code: number; description: string; url: string; navSeq: number } | null;
+}
+
+export const CHROMIUM_ERR_ABORTED = -3;
+const FREEZE_CAPTURE_TIMEOUT_MS = 600;
+
+function isChromiumErrorPageUrl(rawUrl: string): boolean {
+  return /^chrome-error:\/\//i.test(rawUrl.trim());
+}
+
+export function isAbortedNavigationError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return typeof err === "string" && /\bERR_ABORTED\b|\(-3\)/i.test(err);
+  }
+  const e = err as { errno?: unknown; code?: unknown; message?: unknown };
+  if (e.errno === CHROMIUM_ERR_ABORTED) return true;
+  if (typeof e.code === "string" && e.code.toUpperCase() === "ERR_ABORTED") return true;
+  if (typeof e.message === "string" && /\bERR_ABORTED\b|\(-3\)/i.test(e.message)) return true;
+  return false;
+}
+
+export function shouldReportDidFailLoad(params: {
+  errorCode: number;
+  errorDescription?: string;
+  validatedURL?: string;
+  isMainFrame?: boolean;
+  currentUrl?: string;
+  pendingUrl?: string;
+}): boolean {
+  if (params.isMainFrame === false) return false;
+  if (params.errorCode === CHROMIUM_ERR_ABORTED) return false;
+  if (
+    typeof params.errorDescription === "string" &&
+    /\bERR_ABORTED\b/i.test(params.errorDescription)
+  ) {
+    return false;
+  }
+  const failedUrl = (params.validatedURL ?? "").trim();
+  if (!failedUrl || failedUrl === "about:blank") return false;
+  const currentUrl = (params.currentUrl ?? "").trim();
+  const pendingUrl = (params.pendingUrl ?? "").trim();
+  const matchesCurrent = !currentUrl || currentUrl === "about:blank" || currentUrl === failedUrl;
+  const matchesPending = Boolean(pendingUrl && pendingUrl === failedUrl);
+  if (!matchesCurrent && !matchesPending) {
+    return false;
+  }
+  return true;
 }
 
 const DEFAULT_VIEWPORT: BrowserViewportConfig = {
@@ -343,16 +393,76 @@ function fromElectronSameSite(
   return undefined;
 }
 
-function buildCookieUrl(cookie: BrowserCookieInput): string | null {
-  if (cookie.url && /^https?:\/\//i.test(cookie.url)) {
-    return cookie.url;
-  }
+function isLocalOrIpHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!clean) return false;
+  if (clean === "localhost" || clean.endsWith(".localhost")) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(clean)) return true;
+  if (clean.includes(":")) return true; // IPv6
+  return false;
+}
+
+function buildNormalizedCookieDetails(
+  cookie: BrowserCookieInput,
+): Record<string, unknown> | null {
+  const name = (cookie.name ?? "").trim();
+  if (!name) return null;
+  const isHostPrefix = name.startsWith("__Host-");
+  const isSecurePrefix = name.startsWith("__Secure-");
+  const effectiveSecure = isHostPrefix || isSecurePrefix ? true : Boolean(cookie.secure);
+  const effectivePath = isHostPrefix
+    ? "/"
+    : cookie.path && cookie.path.startsWith("/")
+      ? cookie.path
+      : "/";
+
   const rawDomain = (cookie.domain ?? "").trim();
-  if (!rawDomain) return null;
-  const host = rawDomain.replace(/^\./, "");
-  const scheme = cookie.secure ? "https" : "http";
-  const cookiePath = cookie.path && cookie.path.startsWith("/") ? cookie.path : "/";
-  return `${scheme}://${host}${cookiePath}`;
+  let url = cookie.url && /^https?:\/\//i.test(cookie.url) ? cookie.url : "";
+  if (!url) {
+    if (!rawDomain) return null;
+    const host = rawDomain.replace(/^\./, "");
+    if (!host) return null;
+    const scheme = effectiveSecure ? "https" : "http";
+    url = `${scheme}://${host}${effectivePath}`;
+  } else if (effectiveSecure && /^http:\/\//i.test(url)) {
+    url = url.replace(/^http:\/\//i, "https://");
+  }
+
+  let effectiveHost = "";
+  try {
+    effectiveHost = new URL(url).hostname;
+  } catch {
+    return null;
+  }
+  const hasLeadingDot = rawDomain.startsWith(".");
+  const omitDomain =
+    isHostPrefix ||
+    cookie.hostOnly === true ||
+    !rawDomain ||
+    (!hasLeadingDot && isLocalOrIpHost(rawDomain)) ||
+    isLocalOrIpHost(effectiveHost);
+
+  let sameSite = toElectronSameSite(cookie.sameSite);
+  if (sameSite === "no_restriction" && !effectiveSecure) {
+    sameSite = undefined;
+  }
+
+  const details: Record<string, unknown> = {
+    url,
+    name,
+    value: cookie.value ?? "",
+    path: effectivePath,
+    ...(omitDomain ? {} : { domain: rawDomain }),
+    ...(typeof cookie.expires === "number" && Number.isFinite(cookie.expires) && cookie.expires > 0
+      ? { expirationDate: cookie.expires }
+      : {}),
+    ...(typeof cookie.httpOnly === "boolean" ? { httpOnly: cookie.httpOnly } : {}),
+    ...(cookie.secure !== undefined || isHostPrefix || isSecurePrefix
+      ? { secure: effectiveSecure }
+      : {}),
+    ...(sameSite ? { sameSite } : {}),
+  };
+  return details;
 }
 
 function createDefaultRuntimeFactory(): ElectronBrowserRuntimeFactory {
@@ -777,12 +887,14 @@ export class ElectronBrowserManager {
     };
   }
 
-  private syncTabMeta(tab: ManagedTab): void {
+  private syncTabMeta(tab: ManagedTab, opts?: { preferTabUrl?: boolean }): void {
     const wc = tab.view.webContents;
     if (wc.isDestroyed()) return;
     try {
-      const u = wc.getURL();
-      if (u) tab.url = u;
+      if (!opts?.preferTabUrl) {
+        const u = wc.getURL();
+        if (u && !isChromiumErrorPageUrl(u)) tab.url = u;
+      }
       const t = wc.getTitle();
       if (t) tab.title = t;
       tab.loading = wc.isLoading();
@@ -1247,6 +1359,17 @@ export class ElectronBrowserManager {
     return { ok: true };
   }
 
+  private clearTabLoadError(tab: ManagedTab): void {
+    const hadError = tab.lastLoadError !== null;
+    tab.lastLoadError = null;
+    if (hadError || tab.spaceKind === "user") {
+      this.emitUiEvent({
+        kind: "navigation_error_cleared",
+        payload: { tabId: tab.id, url: tab.url },
+      });
+    }
+  }
+
   private bindTabEvents(tab: ManagedTab): void {
     const wc = tab.view.webContents;
     const onMetaEvent = () => {
@@ -1275,8 +1398,141 @@ export class ElectronBrowserManager {
         this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
       }
     });
-    wc.on("did-navigate", onMetaEvent);
-    wc.on("did-navigate-in-page", onMetaEvent);
+    wc.on("did-start-navigation", (ev, urlRaw, isInPlaceRaw, isMainFrameRaw) => {
+      const details =
+        ev && typeof ev === "object"
+          ? (ev as { url?: unknown; isInPlace?: unknown; isMainFrame?: unknown })
+          : null;
+      const isMainFrame =
+        typeof details?.isMainFrame === "boolean"
+          ? details.isMainFrame
+          : isMainFrameRaw !== false;
+      if (!isMainFrame) return;
+      const navUrl =
+        typeof details?.url === "string"
+          ? details.url
+          : typeof urlRaw === "string"
+            ? urlRaw
+            : "";
+      if (isChromiumErrorPageUrl(navUrl)) return;
+      tab.navigationSeq += 1;
+      const isInPlace =
+        typeof details?.isInPlace === "boolean" ? details.isInPlace : Boolean(isInPlaceRaw);
+      if (!isInPlace) {
+        tab.loading = true;
+      }
+      if (navUrl.trim()) {
+        tab.url = navUrl.trim();
+      }
+      this.clearTabLoadError(tab);
+      this.syncTabMeta(tab, { preferTabUrl: Boolean(navUrl.trim()) });
+    });
+    wc.on("did-redirect-navigation", (ev, urlRaw, _isInPlaceRaw, isMainFrameRaw) => {
+      const details =
+        ev && typeof ev === "object"
+          ? (ev as { url?: unknown; isMainFrame?: unknown })
+          : null;
+      const isMainFrame =
+        typeof details?.isMainFrame === "boolean"
+          ? details.isMainFrame
+          : isMainFrameRaw !== false;
+      if (!isMainFrame) return;
+      const navUrl =
+        typeof details?.url === "string"
+          ? details.url
+          : typeof urlRaw === "string"
+            ? urlRaw
+            : "";
+      if (isChromiumErrorPageUrl(navUrl)) return;
+      tab.navigationSeq += 1;
+      if (navUrl.trim()) {
+        tab.url = navUrl.trim();
+      }
+      this.clearTabLoadError(tab);
+      this.syncTabMeta(tab, { preferTabUrl: Boolean(navUrl.trim()) });
+    });
+    wc.on("did-finish-load", () => {
+      tab.loading = false;
+      const finishedUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const sameFailedNav =
+        tab.lastLoadError !== null && tab.lastLoadError.navSeq === tab.navigationSeq;
+      if (!isChromiumErrorPageUrl(finishedUrl) && !sameFailedNav) {
+        this.clearTabLoadError(tab);
+      }
+      this.syncTabMeta(tab, { preferTabUrl: isChromiumErrorPageUrl(finishedUrl) || sameFailedNav });
+      if (
+        tab.id === this.attachedTabId &&
+        this.shouldShowAttachedView() &&
+        !wc.isDestroyed()
+      ) {
+        this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+      }
+    });
+    const onFailLoad = (
+      _ev: unknown,
+      errorCodeRaw: unknown,
+      errorDescriptionRaw: unknown,
+      validatedURLRaw: unknown,
+      isMainFrameRaw: unknown,
+    ) => {
+      const errorCode = Number(errorCodeRaw ?? 0);
+      const errorDescription = String(errorDescriptionRaw ?? "");
+      const validatedURL = String(validatedURLRaw ?? "");
+      const isMainFrame = isMainFrameRaw !== false;
+      const currentUrl = wc.isDestroyed() ? "" : wc.getURL();
+      if (
+        !shouldReportDidFailLoad({
+          errorCode,
+          errorDescription,
+          validatedURL,
+          isMainFrame,
+          currentUrl,
+          pendingUrl: tab.url,
+        })
+      ) {
+        return;
+      }
+      tab.lastLoadError = {
+        code: errorCode,
+        description: errorDescription,
+        url: validatedURL,
+        navSeq: tab.navigationSeq,
+      };
+      tab.loading = false;
+      if (validatedURL) {
+        tab.url = validatedURL;
+      }
+      this.syncTabMeta(tab, { preferTabUrl: true });
+      const label = errorDescription || `Error ${errorCode}`;
+      this.emitUiEvent({
+        kind: "navigation_error",
+        payload: {
+          tabId: tab.id,
+          code: errorCode,
+          description: errorDescription,
+          url: validatedURL,
+          message: `${label} (${errorCode}) loading '${validatedURL}'`,
+        },
+      });
+    };
+    wc.on("did-fail-load", onFailLoad);
+    wc.on("did-fail-provisional-load", onFailLoad);
+    wc.on("did-navigate", (_ev, _urlRaw, httpResponseCodeRaw) => {
+      const navUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const httpCode = typeof httpResponseCodeRaw === "number" ? httpResponseCodeRaw : undefined;
+      const sameFailedErrorCommit =
+        tab.lastLoadError !== null &&
+        tab.lastLoadError.navSeq === tab.navigationSeq &&
+        !(httpCode !== undefined && httpCode >= 100);
+      if (!isChromiumErrorPageUrl(navUrl) && !sameFailedErrorCommit) {
+        this.clearTabLoadError(tab);
+      }
+      onMetaEvent();
+    });
+    wc.on("did-navigate-in-page", () => {
+      this.clearTabLoadError(tab);
+      onMetaEvent();
+    });
     wc.on("page-title-updated", (_ev, title) => {
       if (typeof title === "string" && title.trim()) {
         tab.title = title.trim();
@@ -1349,7 +1605,13 @@ export class ElectronBrowserManager {
     if (!currentUrl) {
       // CRITICAL (Electron 45 POC): Load about:blank before debugger.attach("1.3") + Page.enable
       // to prevent Page.enable from hanging indefinitely on fresh views.
-      await tab.view.webContents.loadURL("about:blank");
+      try {
+        await tab.view.webContents.loadURL("about:blank");
+      } catch (err) {
+        if (!isAbortedNavigationError(err)) {
+          throw err;
+        }
+      }
     }
     tab.prewarmed = true;
   }
@@ -1583,6 +1845,9 @@ export class ElectronBrowserManager {
       domainsEnabled: false,
       debuggerListenersBound: false,
       prewarmed: false,
+      navigationSeq: 0,
+      explicitNavSeq: 0,
+      lastLoadError: null,
     };
     this.tabs.set(tabId, tab);
     this.tabByWebContents.set(view.webContents as unknown as object, tab);
@@ -1795,24 +2060,35 @@ export class ElectronBrowserManager {
     let width = 0;
     let height = 0;
     if (activeTab && !activeTab.view.webContents.isDestroyed()) {
+      let timer: ReturnType<typeof setTimeout> | null = null;
       try {
-        const img = await activeTab.view.webContents.capturePage();
-        const size = img.getSize();
-        width = size.width;
-        height = size.height;
-        if (typeof img.toJPEG === "function") {
-          const jpg = img.toJPEG(82);
-          if (jpg.length > 0) {
-            dataUrl = `data:image/jpeg;base64,${jpg.toString("base64")}`;
-          }
-        } else {
-          const png = img.toPNG();
-          if (png.length > 0) {
-            dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+        const img = await Promise.race([
+          activeTab.view.webContents.capturePage(),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), FREEZE_CAPTURE_TIMEOUT_MS);
+            timer.unref?.();
+          }),
+        ]);
+        if (img) {
+          const size = img.getSize();
+          width = size.width;
+          height = size.height;
+          if (typeof img.toJPEG === "function") {
+            const jpg = img.toJPEG(82);
+            if (jpg.length > 0) {
+              dataUrl = `data:image/jpeg;base64,${jpg.toString("base64")}`;
+            }
+          } else {
+            const png = img.toPNG();
+            if (png.length > 0) {
+              dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+            }
           }
         }
       } catch {
         // still hide native view to prevent z-order penetration
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
     // Race guard: if a newer restore arrived while capturePage() was awaiting, do NOT hide.
@@ -2036,22 +2312,94 @@ export class ElectronBrowserManager {
 
   async navigate(input: { tabId: string; url: string }): Promise<BrowserTabDescriptor> {
     const tab = this.getTabOrThrow(input.tabId);
+    const wc = tab.view.webContents;
     const normalized = normalizeNavigateUrl(input.url);
+    const prevCommittedUrl = wc.isDestroyed() ? "" : wc.getURL();
+    const explicitNavSeq = ++tab.explicitNavSeq;
+    const navSeq = ++tab.navigationSeq;
     tab.loading = true;
     tab.url = normalized;
-    this.syncTabMeta(tab);
-    await tab.view.webContents.loadURL(normalized);
-    tab.prewarmed = true;
-    tab.loading = false;
-    this.syncTabMeta(tab);
-    if (
-      tab.id === this.attachedTabId &&
-      this.shouldShowAttachedView() &&
-      !tab.view.webContents.isDestroyed()
-    ) {
-      this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+    this.clearTabLoadError(tab);
+    this.syncTabMeta(tab, { preferTabUrl: true });
+    try {
+      await wc.loadURL(normalized);
+      tab.prewarmed = true;
+      tab.loading = wc.isDestroyed() ? false : wc.isLoading();
+      const postUrl = wc.isDestroyed() ? "" : wc.getURL();
+      const hasNewerTabUrl = tab.navigationSeq !== navSeq && tab.url !== normalized;
+      if (
+        postUrl &&
+        !isChromiumErrorPageUrl(postUrl) &&
+        (!hasNewerTabUrl || postUrl !== prevCommittedUrl)
+      ) {
+        tab.url = postUrl;
+      }
+      this.syncTabMeta(tab, {
+        preferTabUrl:
+          isChromiumErrorPageUrl(postUrl) ||
+          (hasNewerTabUrl && postUrl === prevCommittedUrl),
+      });
+      if (
+        tab.id === this.attachedTabId &&
+        this.shouldShowAttachedView() &&
+        !wc.isDestroyed()
+      ) {
+        this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+      }
+      return this.serializeTab(tab);
+    } catch (err) {
+      const superseded =
+        tab.explicitNavSeq !== explicitNavSeq ||
+        (tab.url !== normalized && !isChromiumErrorPageUrl(tab.url));
+      if (isAbortedNavigationError(err) || superseded) {
+        tab.prewarmed = true;
+        const postUrl = wc.isDestroyed() ? "" : wc.getURL();
+        const urlAdvancedInWc = Boolean(
+          postUrl && postUrl !== prevCommittedUrl && !isChromiumErrorPageUrl(postUrl),
+        );
+        if (urlAdvancedInWc) {
+          tab.url = postUrl;
+        }
+        tab.loading = wc.isDestroyed() ? false : wc.isLoading();
+        this.syncTabMeta(tab, { preferTabUrl: !urlAdvancedInWc });
+        if (
+          tab.id === this.attachedTabId &&
+          this.shouldShowAttachedView() &&
+          !wc.isDestroyed()
+        ) {
+          this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+        }
+        return this.serializeTab(tab);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      const code =
+        typeof (err as { errno?: unknown })?.errno === "number"
+          ? Number((err as { errno?: unknown }).errno)
+          : -2;
+      const alreadyReportedForNav =
+        tab.lastLoadError !== null && tab.lastLoadError.navSeq === tab.navigationSeq;
+      tab.loading = false;
+      tab.lastLoadError = {
+        code,
+        description: message,
+        url: normalized,
+        navSeq: tab.navigationSeq,
+      };
+      this.syncTabMeta(tab, { preferTabUrl: true });
+      if (!alreadyReportedForNav) {
+        this.emitUiEvent({
+          kind: "navigation_error",
+          payload: {
+            tabId: tab.id,
+            code,
+            description: message,
+            url: normalized,
+            message: message || `Error ${code} loading '${normalized}'`,
+          },
+        });
+      }
+      throw err;
     }
-    return this.serializeTab(tab);
   }
 
   async reload(tabId: string): Promise<BrowserTabDescriptor> {
@@ -2229,43 +2577,76 @@ export class ElectronBrowserManager {
 
   async setCookies(
     cookies: ReadonlyArray<BrowserCookieInput>,
+    opts?: {
+      signal?: AbortSignal;
+      onProgress?: (processed: number, total: number) => void;
+    },
   ): Promise<{ imported: number; skipped: number; warnings: string[] }> {
     const sess = this.ensureBrowserSession();
     let imported = 0;
     let skipped = 0;
+    let failedCount = 0;
     const warnings: string[] = [];
+    const total = cookies.length;
+    const CHUNK_SIZE = 25;
+    const MAX_DETAIL_WARNINGS = 5;
 
-    for (const cookie of cookies) {
-      const url = buildCookieUrl(cookie);
-      if (!url || !cookie.name) {
-        skipped += 1;
-        continue;
+    for (let offset = 0; offset < total; offset += CHUNK_SIZE) {
+      if (opts?.signal?.aborted) {
+        break;
       }
-      const sameSite = toElectronSameSite(cookie.sameSite);
-      try {
-        await sess.cookies.set({
-          url,
-          name: cookie.name,
-          value: cookie.value ?? "",
-          ...(cookie.domain ? { domain: cookie.domain } : {}),
-          path: cookie.path || "/",
-          ...(typeof cookie.expires === "number" && cookie.expires > 0
-            ? { expirationDate: cookie.expires }
-            : {}),
-          ...(typeof cookie.httpOnly === "boolean" ? { httpOnly: cookie.httpOnly } : {}),
-          ...(typeof cookie.secure === "boolean" ? { secure: cookie.secure } : {}),
-          ...(sameSite ? { sameSite } : {}),
-        });
-        imported += 1;
-      } catch (err) {
-        skipped += 1;
-        warnings.push(
-          `Cookie '${cookie.name}' 导入失败: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      const chunk = cookies.slice(offset, offset + CHUNK_SIZE);
+      const settled = await Promise.allSettled(
+        chunk.map(async (cookie) => {
+          const details = buildNormalizedCookieDetails(cookie);
+          if (!details) {
+            return { status: "skipped" as const };
+          }
+          await sess.cookies.set(details);
+          return { status: "imported" as const };
+        }),
+      );
+      for (let i = 0; i < settled.length; i += 1) {
+        const result = settled[i]!;
+        if (result.status === "fulfilled") {
+          if (result.value.status === "imported") imported += 1;
+          else skipped += 1;
+        } else {
+          skipped += 1;
+          failedCount += 1;
+          if (warnings.length < MAX_DETAIL_WARNINGS) {
+            const cookie = chunk[i]!;
+            const msg = result.reason instanceof Error ? result.reason.message : String(result.reason);
+            warnings.push(`Cookie '${cookie.name}' 导入失败: ${msg}`);
+          }
+        }
       }
+      const processed = Math.min(total, offset + chunk.length);
+      opts?.onProgress?.(processed, total);
+    }
+    if (failedCount > MAX_DETAIL_WARNINGS) {
+      warnings.push(`另有 ${failedCount - MAX_DETAIL_WARNINGS} 条 Cookie 因校验或站点策略被跳过。`);
     }
     await sess.cookies.flushStore().catch(() => undefined);
     return { imported, skipped, warnings };
+  }
+
+  reloadUserTabsAfterCookieImport(): number {
+    let reloaded = 0;
+    for (const tab of this.tabs.values()) {
+      if (tab.spaceKind !== "user") continue;
+      const wc = tab.view.webContents;
+      if (wc.isDestroyed()) continue;
+      const currentUrl = wc.getURL() || tab.url;
+      if (!/^https?:\/\//i.test(currentUrl)) continue;
+      try {
+        wc.reload();
+        reloaded += 1;
+      } catch {
+        // ignore reload failure on individual tab
+      }
+    }
+    return reloaded;
   }
 
   async importOriginLocalStorage(input: {
@@ -2300,7 +2681,11 @@ export class ElectronBrowserManager {
     hostWin.contentView.addChildView(tempView);
     tempView.setBounds({ x: 0, y: 0, width: 640, height: 480 });
     try {
-      await tempView.webContents.loadURL(origin);
+      try {
+        await tempView.webContents.loadURL(origin);
+      } catch (err) {
+        if (!isAbortedNavigationError(err)) throw err;
+      }
       await tempView.webContents.executeJavaScript(expr, false);
       return { ok: true };
     } finally {

@@ -45,6 +45,7 @@ const ALLOWED_COMMANDS = new Set([
   "browser_omnibox_suggest",
   "browser_import_detect",
   "browser_import_execute",
+  "browser_import_cancel",
   "browser_import_files",
 ]);
 
