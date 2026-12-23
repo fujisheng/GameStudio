@@ -281,7 +281,19 @@ describe("Unity Preview CLI RPC Gateway, Role Boundaries & MCP Expansion (TDD)",
 
     const storageRoot =
       server.ctx.unityPreviewService.resolvePreviewStorageRootForProject(project.id);
-    const fakePlayer = path.join(storageRoot, "standalone-player", "FakePlayer");
+    const fakePlayer =
+      process.platform === "darwin"
+        ? path.join(
+            storageRoot,
+            "standalone-player",
+            "GameStudioPreviewPlayer.app",
+            "Contents",
+            "MacOS",
+            "GameStudioPreviewPlayer",
+          )
+        : process.platform === "win32"
+          ? path.join(storageRoot, "standalone-player", "GameStudioPreviewPlayer.exe")
+          : path.join(storageRoot, "standalone-player", "GameStudioPreviewPlayer.x86_64");
     fs.mkdirSync(path.dirname(fakePlayer), { recursive: true });
     fs.writeFileSync(fakePlayer, "#!/bin/sh\n", { mode: 0o755 });
 

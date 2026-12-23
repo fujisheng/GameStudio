@@ -685,18 +685,19 @@ export function buildStandaloneLaunchEnv(params: {
 export function syncCachedStandaloneNativePlugin(
   outputPath: string,
   sourceNativePluginPath: string | null,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (!sourceNativePluginPath || !fs.existsSync(sourceNativePluginPath)) {
     return false;
   }
   try {
     let destPath: string | null = null;
-    if (process.platform === "darwin") {
+    if (platform === "darwin") {
       const macPluginDir = path.join(outputPath, "Contents", "PlugIns");
       if (fs.existsSync(macPluginDir)) {
         destPath = path.join(macPluginDir, "GameStudioUnityBridge.bundle");
       }
-    } else if (process.platform === "win32") {
+    } else if (platform === "win32") {
       const winPluginDir = path.join(
         path.dirname(outputPath),
         "GameStudioPreviewPlayer_Data",
@@ -713,7 +714,7 @@ export function syncCachedStandaloneNativePlugin(
     if (!srcHash || srcHash === dstHash) return false;
     fs.rmSync(destPath, { recursive: true, force: true });
     fs.cpSync(sourceNativePluginPath, destPath, { recursive: true, dereference: true });
-    if (process.platform === "darwin" && destPath.endsWith(".bundle")) {
+    if (platform === "darwin" && process.platform === "darwin" && destPath.endsWith(".bundle")) {
       try {
         execFileSync("codesign", ["--force", "--sign", "-", destPath], {
           stdio: "ignore",

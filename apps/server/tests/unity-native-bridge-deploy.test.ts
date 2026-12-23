@@ -635,9 +635,9 @@ int main(int argc, char** argv) {
     fs.mkdirSync(path.dirname(cachedBin), { recursive: true });
     fs.writeFileSync(cachedBin, bundleHdr);
 
-    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle)).toBe(true);
+    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(true);
     expect(isMachODylib(cachedBin)).toBe(true);
-    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle)).toBe(false);
+    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(false);
 
     // 5d. buildStandaloneLaunchEnv guards DYLD_INSERT_LIBRARIES on isMachODylib
     const envDylib = buildStandaloneLaunchEnv({
