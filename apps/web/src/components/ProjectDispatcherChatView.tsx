@@ -8,8 +8,18 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { DISPATCH_MESSAGE_MAX_ATTACHMENTS } from "@gamestudio/protocol";
+import {
+  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  isBotMemberKind,
+  type BotProfile,
+} from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import { MemberAvatar } from "./MemberAvatar";
+import { AddMemberModal } from "./team/AddMemberModal";
+import {
+  formatCharterPreview,
+  formatOrgRoleLabel,
+} from "../lib/org-labels";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -296,7 +306,16 @@ export function ProjectDispatcherChatView({
   const [state, setState] = useState<ProjectDispatchState | null>(null);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [projectMembers, setProjectMembers] = useState<ProjectOrgMember[]>([]);
+  const [directorProfile, setDirectorProfile] = useState<BotProfile | null>(null);
+  const [addBotOpen, setAddBotOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const directorMember = useMemo(
+    () =>
+      projectMembers.find((m) => m.enabled && m.orgRole === "director" && isBotMemberKind(m.kind)) ??
+      projectMembers.find((m) => m.enabled && isBotMemberKind(m.kind)) ??
+      null,
+    [projectMembers],
+  );
   const loadOrgBoardData = useCallback(async () => {
     const pid = activeProject?.id;
     if (!pid) return;
@@ -316,6 +335,30 @@ export function ProjectDispatcherChatView({
   }, [
     loadOrgBoardData,
     activeProject?.id ? workItemsVersionByProject?.[activeProject.id] : 0,
+    activeProject?.id ? orgMembersVersionByProject?.[activeProject.id] : 0,
+  ]);
+  useEffect(() => {
+    const pid = activeProject?.id;
+    const mid = directorMember?.memberId;
+    if (!pid || !mid) {
+      setDirectorProfile(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getMemberProfile(pid, mid)
+      .then((res) => {
+        if (!cancelled) setDirectorProfile(res.profile ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setDirectorProfile(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeProject?.id,
+    directorMember?.memberId,
     activeProject?.id ? orgMembersVersionByProject?.[activeProject.id] : 0,
   ]);
   const [error, setError] = useState<string | null>(null);
@@ -2703,21 +2746,101 @@ export function ProjectDispatcherChatView({
                   </button>
                 </div>
               ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
-                <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
-                  <div className="mx-auto flex h-11 w-11 items-center justify-center gs-brand-mark">
-                    <StudioIcon name="brand-mark" size="2xl" weight="bold" />
-                  </div>
-                  <div className="space-y-2">
-                    <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
-                      开始和「{activeProject.name}」总控对话
-                    </h3>
-                    <p className="hidden sm:inline-flex items-center justify-center gap-1.5 mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
-                      <span>描述功能、手感调整或验收要求，总控将自动派发并推进。</span>
-                      <StudioHelpTip
-                        title={UI_HELP_COPY.acp.title}
-                        content={UI_HELP_COPY.acp.body}
-                      />
+                <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-16 text-center space-y-4 sm:space-y-5">
+                  <div className="flex flex-col items-center gap-2.5">
+                    {directorMember ? (
+                      <button
+                        type="button"
+                        data-testid="chat-empty-director-avatar"
+                        title={`打开「${directorMember.displayName}」的档案与设置`}
+                        onClick={() =>
+                          openRightDockPane?.({
+                            kind: "member_profile",
+                            payload: {
+                              projectId: activeProject.id,
+                              memberId: directorMember.memberId,
+                              initialTab: "profile",
+                            },
+                          })
+                        }
+                        className="group rounded-2xl transition hover:scale-[1.03] focus:outline-none focus:ring-2 focus:ring-[var(--gs-accent)]"
+                      >
+                        <MemberAvatar
+                          kind={directorMember.kind}
+                          avatar={directorMember.avatar}
+                          displayName={directorMember.displayName}
+                          size="2xl"
+                          status={directorProfile?.isPaused ? "paused" : "idle"}
+                        />
+                      </button>
+                    ) : (
+                      <div className="mx-auto flex h-14 w-14 items-center justify-center gs-brand-mark">
+                        <StudioIcon name="brand-mark" size="2xl" weight="bold" />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+                        {directorMember
+                          ? directorMember.displayName
+                          : `「${activeProject.name}」总控`}
+                      </h3>
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                        {directorMember
+                          ? directorMember.title || formatOrgRoleLabel(directorMember.orgRole)
+                          : "项目总控"}
+                      </span>
+                    </div>
+                    <p className="mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
+                      <span>
+                        {formatCharterPreview(
+                          directorProfile?.charterMd,
+                          `描述「${activeProject.name}」的功能、手感调整或验收要求，我会帮你拆解并协调推进。`,
+                          110,
+                          {
+                            projectName: activeProject.name,
+                            memberName: directorMember?.displayName,
+                            ownerName: projectMembers.find((m) => m.orgRole === "owner")?.displayName ?? "制作人",
+                          },
+                        )}
+                      </span>{" "}
+                      <span className="inline-flex align-middle">
+                        <StudioHelpTip
+                          title={UI_HELP_COPY.acp.title}
+                          content={UI_HELP_COPY.acp.body}
+                        />
+                      </span>
                     </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                      {directorMember && (
+                        <button
+                          type="button"
+                          data-testid="chat-empty-edit-director-btn"
+                          onClick={() =>
+                            openRightDockPane?.({
+                              kind: "member_profile",
+                              payload: {
+                                projectId: activeProject.id,
+                                memberId: directorMember.memberId,
+                                initialTab: "profile",
+                              },
+                            })
+                          }
+                          className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 text-xs font-medium"
+                        >
+                          <StudioIcon name="sliders" size="xs" />
+                          <span>设置人设与模型</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="chat-empty-add-bot-btn"
+                        onClick={() => setAddBotOpen(true)}
+                        className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--gs-border-strong)] px-3 text-xs font-medium"
+                      >
+                        <StudioIcon name="plus" size="xs" />
+                        <span>添加机器人</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
                     {STARTER_PROMPTS.map((prompt) => (
@@ -3623,7 +3746,7 @@ export function ProjectDispatcherChatView({
                       data-spacing-tier={spacing.tier}
                       data-quote-target-id={msg.id}
                       data-quote-target-kind="assistant_message"
-                      data-quote-source-label="总控回复"
+                      data-quote-source-label={directorMember?.displayName || "总控回复"}
                       data-quote-state={msgQuoteSummary.state}
                       onContextMenu={(e) =>
                         openChatTargetContextMenu(e, {
@@ -3633,10 +3756,59 @@ export function ProjectDispatcherChatView({
                       }
                       className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                     >
-                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)]">
-                        <StudioIcon name="bot" size="sm" />
-                      </div>
+                      {directorMember ? (
+                        <button
+                          type="button"
+                          data-testid="chat-msg-director-avatar"
+                          title={`查看并设置 ${directorMember.displayName}`}
+                          onClick={() =>
+                            openRightDockPane?.({
+                              kind: "member_profile",
+                              payload: {
+                                projectId: activeProject.id,
+                                memberId: directorMember.memberId,
+                                initialTab: "profile",
+                              },
+                            })
+                          }
+                          className="mt-0.5 shrink-0 rounded-lg transition hover:scale-105"
+                        >
+                          <MemberAvatar
+                            kind={directorMember.kind}
+                            avatar={directorMember.avatar}
+                            displayName={directorMember.displayName}
+                            size="sm"
+                          />
+                        </button>
+                      ) : (
+                        <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)]">
+                          <StudioIcon name="bot" size="sm" />
+                        </div>
+                      )}
                       <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
+                        {directorMember && (
+                          <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openRightDockPane?.({
+                                  kind: "member_profile",
+                                  payload: {
+                                    projectId: activeProject.id,
+                                    memberId: directorMember.memberId,
+                                    initialTab: "profile",
+                                  },
+                                })
+                              }
+                              className="font-semibold text-[var(--gs-text)] hover:underline"
+                            >
+                              {directorMember.displayName}
+                            </button>
+                            <span className="text-[10px] text-[var(--gs-text-muted)]">
+                              {directorMember.title || formatOrgRoleLabel(directorMember.orgRole)}
+                            </span>
+                          </div>
+                        )}
                         {isLegacyExploreMsg && (
                           <div className="mb-1 flex items-center justify-between gap-2">
                             <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
@@ -4173,16 +4345,24 @@ export function ProjectDispatcherChatView({
                         onClick={() => insertMention(m.slug || m.displayName)}
                         className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)]"
                       >
-                        <span className="truncate font-medium text-[var(--gs-text)]">
-                          @{m.displayName}
-                          {m.slug && (
-                            <span className="ml-1 font-mono text-[10px] text-[var(--gs-text-muted)]">
-                              {m.slug}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <MemberAvatar
+                            kind={m.kind}
+                            avatar={m.avatar}
+                            displayName={m.displayName}
+                            size="xs"
+                          />
+                          <span className="truncate font-medium text-[var(--gs-text)]">
+                            @{m.displayName}
+                          </span>
+                          {m.title && (
+                            <span className="hidden truncate text-[10px] text-[var(--gs-text-muted)] sm:inline">
+                              {m.title}
                             </span>
                           )}
                         </span>
                         <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
-                          {m.kind === "human" ? "人类" : "Bot"}
+                          {m.kind === "human" ? "人类" : "机器人"}
                         </span>
                       </button>
                     ))}
@@ -4340,6 +4520,16 @@ export function ProjectDispatcherChatView({
           await handleSendMessage(text, []);
         }}
       />
+      {activeProject && (
+        <AddMemberModal
+          open={addBotOpen}
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          existingMembers={projectMembers}
+          onClose={() => setAddBotOpen(false)}
+          onAdded={() => void loadOrgBoardData()}
+        />
+      )}
     </div>
   );
 }

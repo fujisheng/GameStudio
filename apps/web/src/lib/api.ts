@@ -5204,6 +5204,15 @@ export const api = {
       orgRole?: string;
       userId?: string | null;
       reportsToMemberId?: string | null;
+      avatar?: Record<string, unknown>;
+      behaviorProfile?: string;
+      charterMd?: string;
+      neverRules?: string[];
+      readScope?: Record<string, unknown>;
+      turnModelPrefs?: Record<string, unknown>;
+      dispatchPrefs?: Record<string, unknown>;
+      autonomy?: string;
+      budget?: Record<string, unknown>;
       permissions?: Partial<OrgProjectPermissionsMap>;
       saveAsTemplate?: boolean;
       templateSlug?: string;
@@ -5225,6 +5234,17 @@ export const api = {
       userId?: string | null;
       reportsToMemberId?: string | null;
       orgRole?: string;
+      avatar?: Record<string, unknown>;
+      botProfileOverrides?: {
+        behaviorProfile?: string;
+        charterMd?: string;
+        neverRules?: string[];
+        readScope?: Record<string, unknown>;
+        turnModelPrefs?: Record<string, unknown>;
+        dispatchPrefs?: Record<string, unknown>;
+        autonomy?: string;
+        budget?: Record<string, unknown>;
+      };
       permissionsOverride?: Partial<OrgProjectPermissionsMap>;
     },
   ) {
@@ -5241,6 +5261,7 @@ export const api = {
       displayName?: string;
       title?: string;
       orgRole?: string;
+      avatar?: Record<string, unknown>;
       reportsToMemberId?: string | null;
       permissions?: Partial<OrgProjectPermissionsMap>;
       enabled?: boolean;
@@ -5252,9 +5273,59 @@ export const api = {
     );
   },
 
-  removeProjectOrgMember(projectId: string, memberId: string) {
+  removeProjectOrgMember(
+    projectId: string,
+    memberId: string,
+    options?: { replacementDirectorMemberId?: string | null },
+  ) {
+    const query = options?.replacementDirectorMemberId
+      ? `?replacementDirectorMemberId=${encodeURIComponent(options.replacementDirectorMemberId)}`
+      : "";
     return requestJson<{ ok: true }>(
-      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}`,
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}${query}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async uploadMemberAvatar(
+    projectId: string,
+    memberId: string,
+    file: File,
+  ): Promise<{ member: ProjectOrgMember; avatar: Record<string, unknown> }> {
+    const fd = new FormData();
+    fd.append("file", file, file.name || "avatar.png");
+    const url = `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/avatar`;
+    const res = await fetch(resolveApiUrl(url), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAppAuthHeaders(),
+      body: fd,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      member?: ProjectOrgMember;
+      avatar?: Record<string, unknown>;
+      message?: string;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok || !body.member) {
+      notifyUnauthorizedApi(
+        url,
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传成员头像失败",
+      );
+      throw new ApiError(
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传成员头像失败",
+      );
+    }
+    return { member: body.member, avatar: body.avatar ?? {} };
+  },
+
+  resetMemberAvatar(projectId: string, memberId: string) {
+    return requestJson<{ member: ProjectOrgMember; avatar: Record<string, unknown> }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/avatar`,
       { method: "DELETE" },
     );
   },

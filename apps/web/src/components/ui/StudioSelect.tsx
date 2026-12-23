@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { StudioIcon, type StudioIconName } from "../icons";
 import { UserAvatar } from "../UserAvatar";
+import { MemberAvatar } from "../MemberAvatar";
 import {
   computeSelectPopoverPosition,
   filterNormalizedSelectOptions,
@@ -36,9 +37,14 @@ function SelectOptionAvatarBadge({
 }) {
   if (avatar.isBot) {
     return (
-      <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
-        <StudioIcon name="bot" className="h-2.5 w-2.5" />
-      </span>
+      <MemberAvatar
+        kind="bot"
+        avatarId={avatar.avatarId}
+        avatarUrl={avatar.avatarUrl}
+        displayName={label}
+        size="xs"
+        className="shrink-0"
+      />
     );
   }
   if (avatar.avatarId || avatar.avatarUrl) {

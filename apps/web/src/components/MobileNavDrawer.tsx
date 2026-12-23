@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
-import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { UserAvatar } from "./UserAvatar";
-import type { Project, SubscriptionUsageSummary } from "@gamestudio/protocol";
+import { MemberAvatar } from "./MemberAvatar";
+import type { Project, ProjectOrgMember, SubscriptionUsageSummary } from "@gamestudio/protocol";
 import type { DispatchProjectOverviewItem } from "../lib/api";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { MOBILE_PROJECT_SUBVIEWS } from "../lib/mobile-navigation";
@@ -38,6 +38,8 @@ export interface MobileNavDrawerProps {
   markProjectOutcomeSeen?: (projectId: string) => void;
   markProjectSubviewSeen: (projectId: string, mode: ProjectViewMode) => void;
   onOpenGlobalHome: () => void;
+  onOpenMemberTemplates?: () => void;
+  orgSummaryByProject?: Record<string, { count: number; director: ProjectOrgMember | null }>;
   onSelectProjectChat: (projectId: string) => void;
   onOpenProjectView: (projectId: string, mode: ProjectViewMode) => void;
   onRefreshRuntime: () => void;
@@ -52,12 +54,12 @@ export interface MobileNavDrawerProps {
   loadingData: boolean;
   accountMenuOpen: boolean;
   onAccountMenuOpenChange: (open: boolean) => void;
-  quotaPopoverOpen: boolean;
-  onQuotaPopoverOpenChange: (open: boolean) => void;
-  subscriptionUsage: SubscriptionUsageSummary | null;
-  subscriptionUsageLoading: boolean;
-  subscriptionUsageError: string | null;
-  onRefreshSubscriptionUsage: (forceRefresh?: boolean) => Promise<void> | void;
+  quotaPopoverOpen?: boolean;
+  onQuotaPopoverOpenChange?: (open: boolean) => void;
+  subscriptionUsage?: SubscriptionUsageSummary | null;
+  subscriptionUsageLoading?: boolean;
+  subscriptionUsageError?: string | null;
+  onRefreshSubscriptionUsage?: (forceRefresh?: boolean) => Promise<void> | void;
   onClearQuotaCooldown?: (poolKey: string) => Promise<void> | void;
   onOpenSettings: (section: SettingsSection, anchorId?: string | null) => void;
   onOpenAccountModal: () => void;
@@ -88,6 +90,8 @@ export function MobileNavDrawer({
   markProjectOutcomeSeen,
   markProjectSubviewSeen,
   onOpenGlobalHome,
+  onOpenMemberTemplates,
+  orgSummaryByProject,
   onSelectProjectChat,
   onOpenProjectView,
   onRefreshRuntime,
@@ -102,13 +106,13 @@ export function MobileNavDrawer({
   loadingData,
   accountMenuOpen,
   onAccountMenuOpenChange,
-  quotaPopoverOpen,
+  quotaPopoverOpen = false,
   onQuotaPopoverOpenChange,
-  subscriptionUsage,
-  subscriptionUsageLoading,
-  subscriptionUsageError,
-  onRefreshSubscriptionUsage,
-  onClearQuotaCooldown,
+  subscriptionUsage: _subscriptionUsage,
+  subscriptionUsageLoading: _subscriptionUsageLoading,
+  subscriptionUsageError: _subscriptionUsageError,
+  onRefreshSubscriptionUsage: _onRefreshSubscriptionUsage,
+  onClearQuotaCooldown: _onClearQuotaCooldown,
   onOpenSettings,
   onOpenAccountModal,
   onRefreshAll,
@@ -326,6 +330,30 @@ export function MobileNavDrawer({
                 )}
               </span>
             </button>
+            {onOpenMemberTemplates && (
+              <button
+                type="button"
+                data-testid="drawer-global-member-templates"
+                data-active={activeTab === "member_templates" ? "true" : "false"}
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  onOpenMemberTemplates();
+                  onAccountMenuOpenChange(false);
+                  onClose();
+                }}
+                className="gs-sidebar-leaf mt-0.5 flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] transition"
+              >
+                <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                  <StudioIcon
+                    name="users"
+                    size="md"
+                    weight={activeTab === "member_templates" ? "duotone" : "regular"}
+                    tone={activeTab === "member_templates" ? "primary" : "muted"}
+                  />
+                  <span className="truncate">机器人模板</span>
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="gs-sidebar-divider mx-1" aria-hidden="true" />
@@ -532,6 +560,12 @@ export function MobileNavDrawer({
                               p.id,
                               sub.id,
                             );
+                            const orgSummary = orgSummaryByProject?.[p.id];
+                            const director = sub.id === "chat" ? orgSummary?.director : null;
+                            const leafLabel =
+                              sub.id === "chat" && director?.displayName
+                                ? director.displayName
+                                : sub.label;
 
                             return (
                               <div key={sub.id}>
@@ -548,21 +582,35 @@ export function MobileNavDrawer({
                                     onAccountMenuOpenChange(false);
                                     onClose();
                                   }}
-                                  className="gs-sidebar-leaf flex min-h-[36px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-[12.5px] transition"
+                                  className="gs-sidebar-leaf flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-[12.5px] transition"
                                 >
                                   <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                                    <StudioIcon
-                                      name={sub.icon}
-                                      size="md"
-                                      weight={leafActive ? "duotone" : "regular"}
-                                      tone={leafActive ? "primary" : "muted"}
-                                    />
-                                    <span className="truncate">{sub.label}</span>
+                                    {director ? (
+                                      <MemberAvatar
+                                        kind={director.kind}
+                                        avatar={director.avatar}
+                                        displayName={director.displayName}
+                                        size="xs"
+                                        className="!h-[18px] !w-[18px] shrink-0"
+                                      />
+                                    ) : (
+                                      <StudioIcon
+                                        name={sub.icon}
+                                        size="md"
+                                        weight={leafActive ? "duotone" : "regular"}
+                                        tone={leafActive ? "primary" : "muted"}
+                                      />
+                                    )}
+                                    <span className="truncate">{leafLabel}</span>
                                   </span>
 
                                   {sub.id === "board" && totalTasks > 0 ? (
                                     <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
                                       {doneTasks}/{totalTasks}
+                                    </span>
+                                  ) : sub.id === "team" && orgSummary && orgSummary.count > 0 ? (
+                                    <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
+                                      {orgSummary.count}
                                     </span>
                                   ) : sub.id === "knowledge" &&
                                     typeof wikiCount === "number" &&
@@ -750,7 +798,7 @@ export function MobileNavDrawer({
               aria-expanded={accountMenuOpen}
               onClick={() => {
                 void triggerHapticFeedback("light");
-                onQuotaPopoverOpenChange(false);
+                onQuotaPopoverOpenChange?.(false);
                 onAccountMenuOpenChange(!accountMenuOpen);
               }}
               className={`flex flex-1 min-w-0 overflow-hidden items-center justify-between gap-2 rounded-[10px] px-2 py-1.5 text-left transition ${
@@ -786,31 +834,6 @@ export function MobileNavDrawer({
                 </span>
               </span>
             </button>
-
-            <SubscriptionQuotaEntry
-              variant="sidebar"
-              testIdPrefix="mobile-drawer-subscription-quota"
-              usage={subscriptionUsage}
-              loading={subscriptionUsageLoading}
-              error={subscriptionUsageError}
-              open={quotaPopoverOpen}
-              suppressHover={accountMenuOpen}
-              onOpenChange={(nextOpen) => {
-                if (nextOpen) {
-                  onAccountMenuOpenChange(false);
-                  if (!subscriptionUsage && !subscriptionUsageLoading) {
-                    void onRefreshSubscriptionUsage(false);
-                  }
-                }
-                onQuotaPopoverOpenChange(nextOpen);
-              }}
-              onRefresh={onRefreshSubscriptionUsage}
-              onClearCooldown={onClearQuotaCooldown}
-              onOpenQuotaSettings={() => {
-                onClose();
-                onOpenSettings("quotas", "subscription-quota-config");
-              }}
-            />
           </div>
         </div>
       </aside>

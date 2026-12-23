@@ -138,7 +138,7 @@ export function buildMemberDisplayMap(
       (isCurrentUser ? currentUserAvatarId : null);
     const rawAvatarUrl =
       candidate.avatarUrl?.trim() ||
-      readAvatarString(candidate.avatar, ["avatarUrl", "url"]) ||
+      readAvatarString(candidate.avatar, ["customUrl", "avatarUrl", "url"]) ||
       existing?.avatarUrl ||
       (isCurrentUser ? currentUserAvatarUrl : null);
 

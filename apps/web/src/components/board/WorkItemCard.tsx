@@ -11,7 +11,7 @@ import {
   looksLikeRawMemberId,
 } from "../../lib/member-display";
 import { StudioIcon } from "../icons";
-import { UserAvatar } from "../UserAvatar";
+import { MemberAvatar } from "../MemberAvatar";
 
 export interface WorkItemCardProps {
   item: WorkItem;
@@ -90,30 +90,20 @@ export function MemberMicroBadge({
     ? safeBaseName
     : formatMemberDisplayLabel(safeBaseName, isCurrentUser);
   const avatarId = readAvatarString(member.avatar, ["avatarId", "presetId"]);
-  const avatarUrl = readAvatarString(member.avatar, ["avatarUrl", "url"]);
-  const initial = (label || "?").slice(0, 1).toUpperCase();
+  const avatarUrl = readAvatarString(member.avatar, ["customUrl", "avatarUrl", "url"]);
   return (
     <span
       className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[140px] min-w-0"
       title={roleHint ? `${roleHint}：${label}` : label}
     >
-      {isBot ? (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
-          <StudioIcon name="bot" className="h-2.5 w-2.5" />
-        </span>
-      ) : avatarId || avatarUrl ? (
-        <UserAvatar
-          avatarId={avatarId}
-          avatarUrl={avatarUrl}
-          displayName={label}
-          size="xs"
-          className="!h-4 !w-4 shrink-0"
-        />
-      ) : (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
-          {initial}
-        </span>
-      )}
+      <MemberAvatar
+        kind={isBot ? "bot" : "human"}
+        avatarId={avatarId}
+        avatarUrl={avatarUrl}
+        displayName={label}
+        size="xs"
+        className="shrink-0"
+      />
       <span className="truncate">{label}</span>
     </span>
   );

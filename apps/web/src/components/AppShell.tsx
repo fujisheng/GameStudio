@@ -8,7 +8,10 @@ import {
   type CSSProperties,
 } from "react";
 import { StudioIcon } from "./icons";
+import { BottomStatusBar } from "./BottomStatusBar";
 import { UserAvatar } from "./UserAvatar";
+import { MemberAvatar } from "./MemberAvatar";
+import { AddMemberModal } from "./team/AddMemberModal";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { useScrollFeather } from "../lib/use-scroll-feather";
@@ -41,7 +44,7 @@ import {
   type GsDesktopBridge,
 } from "../lib/runtime";
 import { syncElectronBrowserBridge } from "../lib/plugins/browser/electron-bridge";
-import { compareSemver } from "@gamestudio/protocol";
+import { compareSemver, isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import {
   buildGamePreviewHref,
   defaultStudioToolPluginRegistry,
@@ -80,7 +83,6 @@ import { NativeUpdateToast } from "./NativeUpdateToast";
 import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
 import { StudioGlobalBoardView } from "./StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "./StudioGlobalDispatcherChatView";
-import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 
 ensureBuiltinRightDockPanesRegistered();
@@ -201,7 +203,7 @@ const TAB_TITLES: Readonly<Record<StudioTab, string>> = {
   board: "研发看板 & DAG",
   chats: "AI 执行会话",
   capabilities: "通用能力库",
-  member_templates: "成员模板",
+  member_templates: "机器人模板",
   workflows: "工作流编排",
   users: "账号与权限中心",
   nodes: "本机算力与治理",
@@ -214,7 +216,7 @@ const PROJECT_SUBVIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
-  team: "团队",
+  team: "团队与机器人",
 };
 
 export function AppShell() {
@@ -1096,39 +1098,67 @@ export function AppShell() {
     inGlobalView ||
     activeTab === "capabilities" ||
     activeTab === "member_templates";
-  const [teamVisibleByProject, setTeamVisibleByProject] = useState<
-    Record<string, boolean>
+  const [projectOrgSummaryByProject, setProjectOrgSummaryByProject] = useState<
+    Record<
+      string,
+      {
+        count: number;
+        director: ProjectOrgMember | null;
+        members: ProjectOrgMember[];
+      }
+    >
   >({});
+  const [addMemberModalProjectId, setAddMemberModalProjectId] = useState<string | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth > 0 && window.innerWidth < 1024 : false,
+  );
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      setIsMobileViewport(window.innerWidth > 0 && window.innerWidth < 1024);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useEffect(() => {
+    const targetProjectId =
+      effectiveProject?.id ??
+      (selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : null);
     if (
-      !selectedProjectId ||
-      selectedProjectId === "all" ||
+      !targetProjectId ||
       orgFeatureFlags?.org_member_templates_v1 === false
     ) {
       return;
     }
     let cancelled = false;
     void api
-      .listProjectOrgMembers(selectedProjectId)
+      .listProjectOrgMembers(targetProjectId)
       .then((res) => {
         if (cancelled) return;
-        const shouldShow =
-          res.orgSettings?.orgMode === "team" || (res.members?.length ?? 0) > 2;
-        setTeamVisibleByProject((prev) =>
-          prev[selectedProjectId] === shouldShow
-            ? prev
-            : { ...prev, [selectedProjectId]: shouldShow },
-        );
+        const members = (res.members ?? []).filter((m) => m.enabled);
+        const director =
+          members.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
+          members.find((m) => isBotMemberKind(m.kind)) ??
+          null;
+        setProjectOrgSummaryByProject((prev) => ({
+          ...prev,
+          [targetProjectId]: {
+            count: members.length,
+            director,
+            members,
+          },
+        }));
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [
+    effectiveProject?.id,
     selectedProjectId,
     orgFeatureFlags?.org_member_templates_v1,
-    selectedProjectId !== "all"
-      ? orgMembersVersionByProject?.[selectedProjectId]
+    effectiveProject?.id
+      ? orgMembersVersionByProject?.[effectiveProject.id]
       : 0,
   ]);
   const globalActiveAndAttentionCount = useMemo(
@@ -1216,9 +1246,7 @@ export function AppShell() {
           }
         }
       }}
-      className={`gs-page h-dvh w-full overflow-hidden flex flex-col ${
-        isWindowsElectron ? "" : "lg:flex-row"
-      }`}
+      className="gs-page h-dvh w-full overflow-hidden flex flex-col"
     >
       {isWindowsElectron && (
         <div
@@ -1243,13 +1271,7 @@ export function AppShell() {
           </div>
         </div>
       )}
-      <div
-        className={
-          isWindowsElectron
-            ? "flex-1 min-h-0 w-full overflow-hidden flex flex-col lg:flex-row"
-            : "contents"
-        }
-      >
+      <div className="flex-1 min-h-0 w-full overflow-hidden flex flex-col lg:flex-row">
       {/* 左侧栏：按项目组织的可折叠导航树（总控对话 / 任务看板 / 项目知识库） */}
       <aside
         data-testid="desktop-sidebar"
@@ -1419,7 +1441,7 @@ export function AppShell() {
                       weight={activeTab === "member_templates" ? "bold" : "regular"}
                       tone={activeTab === "member_templates" ? "primary" : "muted"}
                     />
-                    <span className="truncate">成员模板</span>
+                    <span className="truncate">机器人模板</span>
                   </span>
                 </button>
               )}
@@ -1737,13 +1759,25 @@ export function AppShell() {
                             className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-                              <StudioIcon
-                                name="message"
-                                size="md"
-                                weight={isChatActive ? "bold" : "regular"}
-                                tone={isChatActive ? "primary" : "muted"}
-                              />
-                              <span className="truncate">总控对话</span>
+                              {projectOrgSummaryByProject[p.id]?.director ? (
+                                <MemberAvatar
+                                  kind={projectOrgSummaryByProject[p.id]!.director!.kind}
+                                  avatar={projectOrgSummaryByProject[p.id]!.director!.avatar}
+                                  displayName={projectOrgSummaryByProject[p.id]!.director!.displayName}
+                                  size="xs"
+                                  className="!h-[18px] !w-[18px] shrink-0"
+                                />
+                              ) : (
+                                <StudioIcon
+                                  name="message"
+                                  size="md"
+                                  weight={isChatActive ? "bold" : "regular"}
+                                  tone={isChatActive ? "primary" : "muted"}
+                                />
+                              )}
+                              <span className="truncate">
+                                {projectOrgSummaryByProject[p.id]?.director?.displayName || "总控对话"}
+                              </span>
                             </span>
                             {isChatUnread && (
                               <span
@@ -1973,8 +2007,8 @@ export function AppShell() {
                             )}
                           </a>
 
-                          {orgFeatureFlags?.org_member_templates_v1 !== false &&
-                            Boolean(teamVisibleByProject[p.id]) && (
+                          {orgFeatureFlags?.org_member_templates_v1 !== false && (
+                            <div className="group/teamrow flex items-center gap-0.5">
                               <button
                                 type="button"
                                 tabIndex={isExpanded ? 0 : -1}
@@ -1993,7 +2027,7 @@ export function AppShell() {
                                     : "false"
                                 }
                                 onClick={() => openSubviewAndMarkSeen("team")}
-                                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
+                                className="gs-sidebar-leaf flex min-w-0 flex-1 items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                               >
                                 <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                   <StudioIcon
@@ -2014,10 +2048,34 @@ export function AppShell() {
                                         : "muted"
                                     }
                                   />
-                                  <span className="truncate">团队</span>
+                                  <span className="truncate">团队与机器人</span>
                                 </span>
+                                {(projectOrgSummaryByProject[p.id]?.count ?? 0) > 0 && (
+                                  <span className="shrink-0 text-[10.5px] gs-text-muted tabular-nums">
+                                    {projectOrgSummaryByProject[p.id]!.count}
+                                  </span>
+                                )}
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                tabIndex={isExpanded ? 0 : -1}
+                                data-testid={
+                                  isExpanded && isCurrentProject
+                                    ? "sidebar-quick-add-bot"
+                                    : undefined
+                                }
+                                aria-label={`为 ${p.name} 添加机器人或成员`}
+                                title="添加机器人 / 成员"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAddMemberModalProjectId(p.id);
+                                }}
+                                className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)] opacity-70 hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] hover:opacity-100 transition"
+                              >
+                                <StudioIcon name="plus" size="xs" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2534,31 +2592,6 @@ export function AppShell() {
                 </span>
               </span>
             </button>
-
-            <SubscriptionQuotaEntry
-              usage={subscriptionUsage}
-              loading={subscriptionUsageLoading}
-              error={subscriptionUsageError}
-              open={quotaPopoverOpen && !leftSidebarCollapsed}
-              suppressHover={accountMenuOpen}
-              onOpenChange={(nextOpen) => {
-                if (nextOpen) {
-                  setAccountMenuOpen(false);
-                  if (!subscriptionUsage && !subscriptionUsageLoading) {
-                    void refreshSubscriptionUsage(false);
-                  }
-                }
-                setQuotaPopoverOpen(nextOpen);
-              }}
-              onRefresh={refreshSubscriptionUsage}
-              onClearCooldown={async (poolKey) => {
-                await api.clearQuotaCooldown(poolKey);
-                await refreshSubscriptionUsage(true);
-              }}
-              onOpenQuotaSettings={() =>
-                openSettings("quotas", "subscription-quota-config")
-              }
-            />
           </div>
         </div>
         </div>
@@ -2911,33 +2944,114 @@ export function AppShell() {
               </>
             ) : (
               activeTab === "chat" &&
-              effectiveProject &&
-              (topbarActiveCount > 0 ||
-                ((projectViewMode === "chat" || projectViewMode === "board") &&
-                  topbarTotalTasks > 0)) && (
-                <button
-                  type="button"
-                  data-tauri-drag-region="false"
-                  data-testid="topbar-progress-pill"
-                  onClick={() => openExecutionDrawer("workers", null, null)}
-                  title="打开右侧栏查看进度与后台 Worker"
-                  className="gs-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition"
-                >
-                  {topbarRunningCount > 0 ? (
-                    <span className="h-1.5 w-1.5 rounded-full shrink-0 gs-dot gs-dot-success gs-dot-breathe" />
-                  ) : topbarActiveCount > 0 ? (
-                    <StudioIcon name="clock" size="xs" tone="muted" />
-                  ) : (
-                    <StudioIcon name="check-circle" size="xs" tone="muted" />
+              effectiveProject && (
+                <>
+                  {orgFeatureFlags?.org_member_templates_v1 !== false && (() => {
+                    const summary = projectOrgSummaryByProject[effectiveProject.id];
+                    const director = summary?.director ?? null;
+                    const stackMembers = (summary?.members ?? []).slice(0, 3);
+                    return (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {director && (
+                          <button
+                            type="button"
+                            data-tauri-drag-region="false"
+                            data-testid="topbar-director-persona-btn"
+                            title={`查看并设置 ${director.displayName}`}
+                            onClick={() =>
+                              openRightDockPane?.({
+                                kind: "member_profile",
+                                payload: {
+                                  projectId: effectiveProject.id,
+                                  memberId: director.memberId,
+                                  initialTab: "profile",
+                                },
+                              })
+                            }
+                            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] pl-1 pr-2 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                          >
+                            <MemberAvatar
+                              kind={director.kind}
+                              avatar={director.avatar}
+                              displayName={director.displayName}
+                              size="xs"
+                              className="!h-5 !w-5"
+                            />
+                            <span className="max-w-[84px] truncate">{director.displayName}</span>
+                          </button>
+                        )}
+                        {stackMembers.length > 0 && (
+                          <button
+                            type="button"
+                            data-tauri-drag-region="false"
+                            data-testid="topbar-team-avatars"
+                            title={`查看团队与机器人（${summary?.count ?? stackMembers.length}）`}
+                            onClick={() =>
+                              openProjectView(effectiveProject.id, "team", {
+                                navigationMode: "peer",
+                              })
+                            }
+                            className="hidden xl:inline-flex h-7 items-center -space-x-1.5 rounded-full px-1 hover:bg-[var(--gs-surface-hover)] transition"
+                          >
+                            {stackMembers.map((m) => (
+                              <MemberAvatar
+                                key={m.memberId}
+                                kind={m.kind}
+                                avatar={m.avatar}
+                                displayName={m.displayName}
+                                size="xs"
+                                className="!h-5 !w-5 ring-2 ring-[var(--gs-surface)]"
+                              />
+                            ))}
+                            {(summary?.count ?? 0) > 3 && (
+                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text-muted)] ring-2 ring-[var(--gs-surface)] tabular-nums">
+                                +{(summary?.count ?? 0) - 3}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-tauri-drag-region="false"
+                          data-testid="topbar-add-bot-btn"
+                          title="添加机器人或成员到当前项目"
+                          onClick={() => setAddMemberModalProjectId(effectiveProject.id)}
+                          className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-full border border-[var(--gs-border)] px-2 text-[11px] font-medium transition"
+                        >
+                          <StudioIcon name="plus" size="xs" />
+                          <span>添加</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
+                  {(topbarActiveCount > 0 ||
+                    ((projectViewMode === "chat" || projectViewMode === "board") &&
+                      topbarTotalTasks > 0)) && (
+                    <button
+                      type="button"
+                      data-tauri-drag-region="false"
+                      data-testid="topbar-progress-pill"
+                      onClick={() => openExecutionDrawer("workers", null, null)}
+                      title="打开右侧栏查看进度与后台 Worker"
+                      className="gs-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition"
+                    >
+                      {topbarRunningCount > 0 ? (
+                        <span className="h-1.5 w-1.5 rounded-full shrink-0 gs-dot gs-dot-success gs-dot-breathe" />
+                      ) : topbarActiveCount > 0 ? (
+                        <StudioIcon name="clock" size="xs" tone="muted" />
+                      ) : (
+                        <StudioIcon name="check-circle" size="xs" tone="muted" />
+                      )}
+                      <span>
+                        {topbarRunningCount > 0
+                          ? `${topbarRunningCount} 进行中`
+                          : topbarActiveCount > 0
+                            ? `${topbarActiveCount} 待推进`
+                            : `${topbarDoneTasks}/${topbarTotalTasks}`}
+                      </span>
+                    </button>
                   )}
-                  <span>
-                    {topbarRunningCount > 0
-                      ? `${topbarRunningCount} 进行中`
-                      : topbarActiveCount > 0
-                        ? `${topbarActiveCount} 待推进`
-                        : `${topbarDoneTasks}/${topbarTotalTasks}`}
-                  </span>
-                </button>
+                </>
               )
             )}
 
@@ -3057,6 +3171,32 @@ export function AppShell() {
           workerRoleLabel={activeWorkerSessionHeader?.roleLabel ?? null}
           workerTaskTitle={activeWorkerSessionHeader?.taskTitle ?? null}
           mobileSubPane={activeMobileSubPane}
+          directorMember={
+            effectiveProject
+              ? projectOrgSummaryByProject[effectiveProject.id]?.director ?? null
+              : null
+          }
+          onOpenDirectorProfile={
+            effectiveProject && projectOrgSummaryByProject[effectiveProject.id]?.director
+              ? () => {
+                  const dir = projectOrgSummaryByProject[effectiveProject.id]?.director;
+                  if (!dir) return;
+                  openRightDockPane?.({
+                    kind: "member_profile",
+                    payload: {
+                      projectId: effectiveProject.id,
+                      memberId: dir.memberId,
+                      initialTab: "profile",
+                    },
+                  });
+                }
+              : undefined
+          }
+          onOpenAddMember={
+            effectiveProject && orgFeatureFlags?.org_member_templates_v1 !== false
+              ? () => setAddMemberModalProjectId(effectiveProject.id)
+              : undefined
+          }
         />
 
         {/* 断线重连 / 服务端热重启轻提示条（正常在线时零渲染，不增加顶栏负担） */}
@@ -3142,12 +3282,48 @@ export function AppShell() {
       <RightDockHost />
       <RightDockUtilityRail />
       </div>
+      <BottomStatusBar
+        studioPlugins={studioPlugins}
+        isMobileViewport={isMobileViewport}
+        usage={subscriptionUsage}
+        loading={subscriptionUsageLoading}
+        error={subscriptionUsageError}
+        open={quotaPopoverOpen}
+        suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) {
+            setAccountMenuOpen(false);
+            setMobileTopAccountMenuOpen(false);
+            if (!subscriptionUsage && !subscriptionUsageLoading) {
+              void refreshSubscriptionUsage(false);
+            }
+          }
+          setQuotaPopoverOpen(nextOpen);
+        }}
+        onRefresh={refreshSubscriptionUsage}
+        onClearCooldown={async (poolKey) => {
+          await api.clearQuotaCooldown(poolKey);
+          await refreshSubscriptionUsage(true);
+        }}
+        onOpenQuotaSettings={() =>
+          openSettings("quotas", "subscription-quota-config")
+        }
+      />
       {onboardingOpen && (
         <Suspense fallback={null}>
           <OnboardingWizard />
         </Suspense>
       )}
       <CreateProjectModal />
+      {addMemberModalProjectId && (
+        <AddMemberModal
+          open={Boolean(addMemberModalProjectId)}
+          projectId={addMemberModalProjectId}
+          projectName={projects.find((p) => p.id === addMemberModalProjectId)?.name}
+          existingMembers={projectOrgSummaryByProject[addMemberModalProjectId]?.members ?? []}
+          onClose={() => setAddMemberModalProjectId(null)}
+        />
+      )}
       <AccountSecurityModal />
       <Suspense fallback={null}>
         <LaunchWorkflowModal />
@@ -3159,7 +3335,7 @@ export function AppShell() {
           data-testid="mobile-exit-toast"
           role="status"
           aria-live="polite"
-          className="gs-surface-elevated gs-floating pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--gs-border-strong)] px-3.5 py-1.5 text-xs font-medium text-[var(--gs-text)] lg:hidden"
+          className="gs-surface-elevated gs-floating pointer-events-none fixed bottom-9 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--gs-border-strong)] px-3.5 py-1.5 text-xs font-medium text-[var(--gs-text)] lg:hidden"
         >
           再按一次返回退出 GameStudio
         </div>
@@ -3169,7 +3345,7 @@ export function AppShell() {
           data-testid="frontend-update-toast"
           role="status"
           aria-live="polite"
-          className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2 text-xs"
+          className="gs-surface-elevated gs-floating fixed bottom-9 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2 text-xs"
         >
           <StudioIcon name="sparkles" size="sm" tone="muted" />
           <span className="text-[var(--gs-text)]">检测到新版界面与图标资源，刷新即可生效</span>
@@ -3220,6 +3396,15 @@ export function AppShell() {
           setActiveTab("global_home", { navigationMode: "peer" });
           clearNavigationBackTarget();
         }}
+        onOpenMemberTemplates={
+          orgFeatureFlags?.org_member_templates_v1 !== false
+            ? () => {
+                setActiveTab("member_templates", { navigationMode: "peer" });
+                clearNavigationBackTarget();
+              }
+            : undefined
+        }
+        orgSummaryByProject={projectOrgSummaryByProject}
         onSelectProjectChat={openProjectChat}
         onOpenProjectView={(projectId, mode) => {
           if (mode === "preview") {

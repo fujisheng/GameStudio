@@ -407,6 +407,7 @@ interface StudioContextValue {
   orgInboxVersion: number;
   unreadOrgMentions: number;
   bumpWorkItemsVersion: (projectId: string) => void;
+  bumpOrgMembersVersion: (projectId: string) => void;
   refreshOrgFeatureFlags: () => Promise<void>;
   wsStatus: WsConnectionStatus;
   theme: StudioTheme;
@@ -842,6 +843,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [unreadOrgMentions, setUnreadOrgMentions] = useState(0);
   const bumpWorkItemsVersion = useCallback((projectId: string) => {
     setWorkItemsVersionByProject((prev) => ({
+      ...prev,
+      [projectId]: (prev[projectId] ?? 0) + 1,
+    }));
+  }, []);
+  const bumpOrgMembersVersion = useCallback((projectId: string) => {
+    setOrgMembersVersionByProject((prev) => ({
       ...prev,
       [projectId]: (prev[projectId] ?? 0) + 1,
     }));
@@ -6287,6 +6294,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       orgInboxVersion,
       unreadOrgMentions,
       bumpWorkItemsVersion,
+      bumpOrgMembersVersion,
       refreshOrgFeatureFlags,
       wsStatus,
       theme,
@@ -6554,6 +6562,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       orgInboxVersion,
       unreadOrgMentions,
       bumpWorkItemsVersion,
+      bumpOrgMembersVersion,
       refreshOrgFeatureFlags,
       wsStatus,
       theme,

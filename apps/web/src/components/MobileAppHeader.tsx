@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { StudioIcon } from "./icons";
 import "../styles/mobile-app.css";
-import type { SubscriptionUsageSummary } from "@gamestudio/protocol";
+import type { ProjectOrgMember, SubscriptionUsageSummary } from "@gamestudio/protocol";
 import { triggerHapticFeedback } from "../lib/runtime";
 import type { ConnectionChannel } from "../lib/lan-discovery";
 import type {
@@ -12,8 +12,8 @@ import type {
 import type { WsConnectionStatus } from "../lib/ws";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { getMobileHeaderContext } from "../lib/mobile-navigation";
-import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { UserAvatar } from "./UserAvatar";
+import { MemberAvatar } from "./MemberAvatar";
 
 export interface MobileAppHeaderProps {
   activeTab: StudioTab;
@@ -28,12 +28,12 @@ export interface MobileAppHeaderProps {
   onOpenDrawer: () => void;
   executionDrawerOpen: boolean;
   onToggleExecutionDrawer: () => void;
-  subscriptionUsage: SubscriptionUsageSummary | null;
-  subscriptionUsageLoading: boolean;
-  subscriptionUsageError: string | null;
-  mobileQuotaPopoverOpen: boolean;
-  onMobileQuotaOpenChange: (open: boolean) => void;
-  onRefreshSubscriptionUsage: (forceRefresh?: boolean) => Promise<void> | void;
+  subscriptionUsage?: SubscriptionUsageSummary | null;
+  subscriptionUsageLoading?: boolean;
+  subscriptionUsageError?: string | null;
+  mobileQuotaPopoverOpen?: boolean;
+  onMobileQuotaOpenChange?: (open: boolean) => void;
+  onRefreshSubscriptionUsage?: (forceRefresh?: boolean) => Promise<void> | void;
   onClearQuotaCooldown?: (poolKey: string) => Promise<void> | void;
   onOpenSettings: (section: SettingsSection, anchorId?: string | null) => void;
   displayName: string;
@@ -58,6 +58,9 @@ export interface MobileAppHeaderProps {
   workerTaskTitle?: string | null;
   mobileSubPane?: "list" | "reader";
   activeDocumentTitle?: string | null;
+  directorMember?: ProjectOrgMember | null;
+  onOpenDirectorProfile?: () => void;
+  onOpenAddMember?: () => void;
 }
 
 export function MobileAppHeader({
@@ -73,13 +76,13 @@ export function MobileAppHeader({
   onOpenDrawer,
   executionDrawerOpen,
   onToggleExecutionDrawer,
-  subscriptionUsage,
-  subscriptionUsageLoading,
-  subscriptionUsageError,
-  mobileQuotaPopoverOpen,
+  subscriptionUsage: _subscriptionUsage,
+  subscriptionUsageLoading: _subscriptionUsageLoading,
+  subscriptionUsageError: _subscriptionUsageError,
+  mobileQuotaPopoverOpen: _mobileQuotaPopoverOpen,
   onMobileQuotaOpenChange,
-  onRefreshSubscriptionUsage,
-  onClearQuotaCooldown,
+  onRefreshSubscriptionUsage: _onRefreshSubscriptionUsage,
+  onClearQuotaCooldown: _onClearQuotaCooldown,
   onOpenSettings,
   displayName,
   displayInitial: _displayInitial,
@@ -103,6 +106,9 @@ export function MobileAppHeader({
   workerTaskTitle = null,
   mobileSubPane = "list",
   activeDocumentTitle = null,
+  directorMember = null,
+  onOpenDirectorProfile,
+  onOpenAddMember,
 }: MobileAppHeaderProps) {
   const ctx = getMobileHeaderContext({
     activeTab,
@@ -179,7 +185,7 @@ export function MobileAppHeader({
             onClick={() => {
               void triggerHapticFeedback("light");
               onTopAccountMenuOpenChange(false);
-              onMobileQuotaOpenChange(false);
+              onMobileQuotaOpenChange?.(false);
               onOpenDrawer();
             }}
             className="gs-icon-btn relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] active:scale-95"
@@ -255,28 +261,49 @@ export function MobileAppHeader({
           </div>
         </div>
 
-        {/* Right: Subscription Quota Range Dial (Hard Constraint #1) + Inspector or Account Menu */}
+        {/* Right: Director Avatar / Add Bot (in chat/team) + Inspector or Account Menu (quota unified in BottomStatusBar) */}
         <div ref={menuRef} className="relative flex shrink-0 items-center gap-1">
-          <SubscriptionQuotaEntry
-            variant="compact"
-            testIdPrefix="mobile-subscription-quota"
-            usage={subscriptionUsage}
-            loading={subscriptionUsageLoading}
-            error={subscriptionUsageError}
-            open={mobileQuotaPopoverOpen}
-            suppressHover={topAccountMenuOpen}
-            onOpenChange={(next) => {
-              if (next) {
-                onTopAccountMenuOpenChange(false);
-              }
-              onMobileQuotaOpenChange(next);
-            }}
-            onRefresh={onRefreshSubscriptionUsage}
-            onClearCooldown={onClearQuotaCooldown}
-            onOpenQuotaSettings={() =>
-              onOpenSettings("quotas", "subscription-quota-config")
-            }
-          />
+          {!inWorkerLiveSession &&
+            activeTab === "chat" &&
+            (projectViewMode === "chat" || projectViewMode === "team") && (
+              <>
+                {directorMember && onOpenDirectorProfile && (
+                  <button
+                    type="button"
+                    data-testid="mobile-header-director-trigger"
+                    aria-label={`查看并设置 ${directorMember.displayName}`}
+                    title={`查看并设置 ${directorMember.displayName}`}
+                    onClick={() => {
+                      void triggerHapticFeedback("light");
+                      onOpenDirectorProfile();
+                    }}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] hover:bg-[var(--gs-surface-hover)] active:scale-95 transition"
+                  >
+                    <MemberAvatar
+                      kind={directorMember.kind}
+                      avatar={directorMember.avatar}
+                      displayName={directorMember.displayName}
+                      size="sm"
+                    />
+                  </button>
+                )}
+                {onOpenAddMember && (
+                  <button
+                    type="button"
+                    data-testid="mobile-header-add-bot-btn"
+                    aria-label="添加机器人或成员"
+                    title="添加机器人或成员"
+                    onClick={() => {
+                      void triggerHapticFeedback("light");
+                      onOpenAddMember();
+                    }}
+                    className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] active:scale-95 transition"
+                  >
+                    <StudioIcon name="plus" size="md" />
+                  </button>
+                )}
+              </>
+            )}
 
           {showInspectorButton ? (
             <button
@@ -318,7 +345,7 @@ export function MobileAppHeader({
               aria-label="账户与设置菜单"
               onClick={() => {
                 void triggerHapticFeedback("light");
-                onMobileQuotaOpenChange(false);
+                onMobileQuotaOpenChange?.(false);
                 onTopAccountMenuOpenChange(!topAccountMenuOpen);
               }}
               className={`gs-mobile-avatar-btn relative flex h-8 w-8 items-center justify-center rounded-full border p-0.5 text-[11px] font-semibold text-[var(--gs-text)] transition active:scale-95 ${

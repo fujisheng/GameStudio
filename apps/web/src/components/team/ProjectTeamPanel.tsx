@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import type {
-  MemberTemplate,
-  OrgTemplate,
-  ProjectOrgMember,
-  ProjectOrgSettings,
-  StudioDirectoryMember,
-  TemplateFieldDiff,
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  isBotMemberKind,
+  type ProjectOrgMember,
+  type ProjectOrgSettings,
+  type TemplateFieldDiff,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import {
+  formatOrgRoleLabel,
+  formatReadScopeLabel,
+} from "../../lib/org-labels";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
+import { useOptionalStudio } from "../../lib/store";
+import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import { AddMemberModal } from "./AddMemberModal";
 import { DirectorDigestCard } from "./DirectorDigestCard";
 import { OrgAutomationsPanel } from "./OrgAutomationsPanel";
 import { OrgCostAndGuardrailsPanel } from "./OrgCostAndGuardrailsPanel";
@@ -33,171 +38,173 @@ type TeamSectionTab =
 
 export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
+  const studio = useOptionalStudio();
+  const projects = studio?.projects ?? [];
+  const bumpOrgMembersVersion = studio?.bumpOrgMembersVersion;
+  const orgMembersVersionByProject = studio?.orgMembersVersionByProject;
+  const projectName = projects.find((p) => p.id === projectId)?.name;
+
   const [section, setSection] = useState<TeamSectionTab>("members");
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
-  const [templates, setTemplates] = useState<MemberTemplate[]>([]);
-  const [orgTemplates, setOrgTemplates] = useState<OrgTemplate[]>([]);
   const [pendingProposalsCount, setPendingProposalsCount] = useState(0);
   const [canManageOrg, setCanManageOrg] = useState(false);
   const [orgSettings, setOrgSettings] = useState<ProjectOrgSettings>({
     orgMode: "solo",
     autoCreateItemForL1Tickets: false,
   });
-  const [showDigest, setShowDigest] = useState(true);
-  const [selectedTpl, setSelectedTpl] = useState("");
-  const [selectedOrgTpl, setSelectedOrgTpl] = useState("");
-  const [studioMembers, setStudioMembers] = useState<StudioDirectoryMember[]>([]);
-  const [attachMemberId, setAttachMemberId] = useState("");
-  const [attachRole, setAttachRole] = useState("member");
-  const [customName, setCustomName] = useState("");
-  const [blankKind, setBlankKind] = useState<"bot" | "human">("bot");
-  const [blankName, setBlankName] = useState("");
-  const [blankTitle, setBlankTitle] = useState("");
+  const [showDigest, setShowDigest] = useState(false);
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const [diffModal, setDiffModal] = useState<{
     memberId: string;
     diffs: TemplateFieldDiff[];
   } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
+  const [replacementDirectorId, setReplacementDirectorId] = useState("");
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [mRes, tRes, otRes, pRes, sRes] = await Promise.all([
+      const [mRes, pRes] = await Promise.all([
         api.listProjectOrgMembers(projectId),
-        api.listMemberTemplates({ projectId }),
-        api.listOrgTemplates({ projectId }).catch(() => ({ templates: [] })),
         api.listOrgMemberProposals(projectId, "pending").catch(() => ({ proposals: [] })),
-        api.listStudioMembers({ sharedOnly: false }).catch(() => ({ members: [] })),
       ]);
-      setMembers(mRes.members);
+      setMembers(mRes.members ?? []);
       setOrgSettings(mRes.orgSettings);
       setCanManageOrg(Boolean(mRes.effectivePermissions?.manage_org));
-      setTemplates(tRes.templates);
-      setOrgTemplates(otRes.templates ?? []);
       setPendingProposalsCount((pRes.proposals ?? []).length);
-      setStudioMembers(sRes.members ?? []);
-      const existingIds = new Set(mRes.members.map((m) => m.memberId));
-      const attachable = (sRes.members ?? []).filter((m) => !existingIds.has(m.memberId));
-      if (!attachMemberId && attachable[0]) {
-        setAttachMemberId(attachable[0].memberId);
-      }
-      if (!selectedTpl && tRes.templates[0]) {
-        setSelectedTpl(tRes.templates[0].id);
-      }
-      if (!selectedOrgTpl && otRes.templates?.[0]) {
-        setSelectedOrgTpl(otRes.templates[0].id);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载团队信息失败");
     }
-  }, [projectId, selectedTpl, selectedOrgTpl]);
+  }, [projectId]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, orgMembersVersionByProject?.[projectId]]);
 
-  const handleInstantiate = async () => {
-    if (!selectedTpl) return;
-    setError(null);
-    setNotice(null);
-    try {
-      await api.instantiateProjectMember(projectId, {
-        templateIdOrSlug: selectedTpl,
-        displayName: customName.trim() || undefined,
-      });
-      setCustomName("");
-      setNotice("已添加模板成员");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "添加成员失败");
-    }
-  };
+  const activeDirectors = useMemo(
+    () =>
+      members.filter(
+        (m) => m.enabled && m.orgRole === "director" && isBotMemberKind(m.kind),
+      ),
+    [members],
+  );
 
-  const handleCreateBlank = async () => {
-    if (!blankName.trim()) return;
-    setError(null);
-    setNotice(null);
-    try {
-      await api.createBlankProjectMember(projectId, {
-        kind: blankKind,
-        displayName: blankName.trim(),
-        title: blankTitle.trim() || undefined,
-      });
-      setBlankName("");
-      setBlankTitle("");
-      setNotice("已创建空白成员");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "创建成员失败");
-    }
-  };
+  const replacementCandidates = useMemo(() => {
+    if (!removeTarget) return [];
+    return members.filter(
+      (m) =>
+        m.memberId !== removeTarget.memberId &&
+        m.enabled &&
+        isBotMemberKind(m.kind),
+    );
+  }, [members, removeTarget]);
 
-  const handleApplyOrgTemplate = async () => {
-    if (!selectedOrgTpl) return;
-    setError(null);
-    setNotice(null);
-    try {
-      await api.applyOrgTemplateToProject(projectId, selectedOrgTpl);
-      setNotice("已应用组织模板");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "应用组织模板失败");
-    }
-  };
+  const removingLastDirector = Boolean(
+    removeTarget &&
+      removeTarget.enabled &&
+      removeTarget.orgRole === "director" &&
+      activeDirectors.length <= 1,
+  );
 
   const handleOpenDiff = async (memberId: string) => {
-    const res = await api.getMemberTemplateDiff(projectId, memberId);
-    setDiffModal({ memberId, diffs: res.diffs });
-  };
-
-  const handleAttachStudioMember = async () => {
-    if (!attachMemberId) return;
-    setError(null);
-    setNotice(null);
     try {
-      await api.attachStudioMemberToProject(projectId, {
-        memberId: attachMemberId,
-        orgRole: attachRole,
-        title: "",
-      });
-      setAttachMemberId("");
-      setNotice("已从工作室目录添加成员");
-      await load();
+      const res = await api.getMemberTemplateDiff(projectId, memberId);
+      setDiffModal({ memberId, diffs: res.diffs });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "附加工作室成员失败");
+      setError(err instanceof Error ? err.message : "获取模板差异失败");
     }
   };
 
-  const memberIdSet = new Set(members.map((m) => m.memberId));
-  const attachableStudioMembers = studioMembers.filter((m) => !memberIdSet.has(m.memberId));
+  const handleConfirmRemove = async () => {
+    if (!removeTarget) return;
+    if (removingLastDirector && !replacementDirectorId) {
+      setError("请先选择一位继任总控机器人");
+      return;
+    }
+    setRemoving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.removeProjectOrgMember(projectId, removeTarget.memberId, {
+        replacementDirectorMemberId: removingLastDirector ? replacementDirectorId : null,
+      });
+      setNotice(`已移除「${removeTarget.displayName}」`);
+      setRemoveTarget(null);
+      setReplacementDirectorId("");
+      bumpOrgMembersVersion?.(projectId);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "移除成员失败");
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const handleSaveAsTemplate = async (m: ProjectOrgMember) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.saveMemberAsTemplate(projectId, m.memberId, { scope: "studio" });
+      setNotice(`已将「${m.displayName}」另存为模板「${res.template.name}」`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "另存为模板失败");
+    }
+  };
+
+  const botCount = members.filter((m) => isBotMemberKind(m.kind) && m.enabled).length;
+  const humanCount = members.filter((m) => m.kind === "human" && m.enabled).length;
 
   return (
-    <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-5" data-testid="project-team-panel">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--gs-text)]">项目团队</h2>
-          <p className="text-xs text-[var(--gs-text-muted)]">
-            当前模式：{orgSettings.orgMode === "team" ? "多成员团队" : "Solo 单人"} · {members.length} 位成员
+    <div
+      className="mx-auto w-full max-w-5xl p-3.5 sm:p-6 space-y-4 sm:space-y-5"
+      data-testid="project-team-panel"
+    >
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+            团队与机器人
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--gs-text-muted)]">
+            共 {members.length} 位成员（{botCount} 位机器人 · {humanCount} 位人类）·{" "}
+            {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步（随时可扩充）"}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            void api
-              .updateProjectOrgSettings(projectId, {
-                orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
-              })
-              .then(() => load())
-          }
-          className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-1.5 text-xs text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-        >
-          {orgSettings.orgMode === "team" ? "切回 Solo" : "开启团队模式"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="team-open-add-member-btn"
+            onClick={() => setAddModalOpen(true)}
+            className="gs-btn-primary inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold sm:min-h-[34px]"
+          >
+            <StudioIcon name="plus" size="xs" />
+            <span>添加机器人 / 成员</span>
+          </button>
+          <button
+            type="button"
+            data-testid="team-toggle-org-mode-btn"
+            onClick={() =>
+              void api
+                .updateProjectOrgSettings(projectId, {
+                  orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
+                })
+                .then(() => {
+                  bumpOrgMembersVersion?.(projectId);
+                  return load();
+                })
+            }
+            className="gs-btn-ghost min-h-[38px] rounded-lg border border-[var(--gs-border)] px-3 text-xs text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] sm:min-h-[34px]"
+          >
+            {orgSettings.orgMode === "team" ? "切回单人模式" : "标记为团队模式"}
+          </button>
+        </div>
       </div>
 
-      {/* Internal Team panel sub-navigation */}
-      <div className="inline-flex flex-wrap rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-xs">
+      {/* Horizontally scrollable sub-tabs (mobile-friendly) */}
+      <div className="flex items-center gap-1 overflow-x-auto pb-0.5 border-b border-[var(--gs-hairline)]">
         {(
           [
             ["members", "成员与组织图"],
@@ -213,10 +220,10 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             type="button"
             data-testid={`team-tab-${id}`}
             onClick={() => setSection(id)}
-            className={`rounded-md px-3 py-1.5 font-medium transition ${
+            className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-1.5 text-xs font-medium transition ${
               section === id
-                ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
-                : "text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                ? "border-[var(--gs-accent)] text-[var(--gs-text-strong)]"
+                : "border-transparent text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
             }`}
           >
             {label}
@@ -236,210 +243,26 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       )}
 
       {section === "members" && (
-        <div className="space-y-5">
-          {/* Add member controls: template, blank, or apply org preset */}
-          <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-[var(--gs-text)]">从模板按需添加成员</div>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-[200px] flex-1">
-                  <StudioSelect
-                    ariaLabel="成员模板"
-                    value={selectedTpl}
-                    onChange={setSelectedTpl}
-                    options={templates.map((t) => ({
-                      value: t.id,
-                      label: `${t.name} (v${t.templateVersion})`,
-                    }))}
-                    size="sm"
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="自定义名称（可选）"
-                  className="w-44 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleInstantiate()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-accent)] px-3 py-1.5 text-xs font-medium text-[var(--gs-accent-fg)]"
+        <div className="space-y-4 sm:space-y-5">
+          {/* Member persona cards */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {members.map((m) => {
+              const isBot = isBotMemberKind(m.kind);
+              const readTier =
+                typeof (m.readScopeOverride as { tier?: unknown } | undefined)?.tier === "string"
+                  ? String((m.readScopeOverride as { tier?: unknown }).tier)
+                  : typeof (m.templateSnapshot?.readScope as { tier?: unknown } | undefined)?.tier === "string"
+                    ? String((m.templateSnapshot.readScope as { tier?: unknown }).tier)
+                    : null;
+              return (
+                <div
+                  key={m.memberId}
+                  data-testid={`team-member-card-${m.memberId}`}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4"
                 >
-                  <StudioIcon name="plus" className="h-3.5 w-3.5" />
-                  添加成员
-                </button>
-              </div>
-            </div>
-
-            <div className="grid gap-3 border-t border-[var(--gs-border)] pt-3 md:grid-cols-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="w-[88px] shrink-0">
-                  <StudioSelect
-                    ariaLabel="空白成员类型"
-                    value={blankKind}
-                    onChange={(v) => setBlankKind(v as "bot" | "human")}
-                    options={[
-                      { value: "bot", label: "Bot" },
-                      { value: "human", label: "人类" },
-                    ]}
-                    size="sm"
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={blankName}
-                  onChange={(e) => setBlankName(e.target.value)}
-                  placeholder="空白成员名称"
-                  className="min-w-[110px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="text"
-                  value={blankTitle}
-                  onChange={(e) => setBlankTitle(e.target.value)}
-                  placeholder="岗位头衔（可选）"
-                  className="w-28 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={!blankName.trim()}
-                  onClick={() => void handleCreateBlank()}
-                  className="rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--gs-text)] disabled:opacity-50"
-                >
-                  新建空白
-                </button>
-              </div>
-
-              {orgTemplates.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-[160px] flex-1">
-                    <StudioSelect
-                      ariaLabel="组织模板"
-                      value={selectedOrgTpl}
-                      onChange={setSelectedOrgTpl}
-                      options={orgTemplates.map((ot) => ({
-                        value: ot.id,
-                        label: `${ot.name}`,
-                      }))}
-                      size="sm"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!selectedOrgTpl}
-                    onClick={() => void handleApplyOrgTemplate()}
-                    className="rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--gs-text)] disabled:opacity-50"
-                  >
-                    应用组织模板
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {attachableStudioMembers.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--gs-border)] pt-3">
-                <div className="min-w-[190px] flex-1">
-                  <StudioSelect
-                    ariaLabel="工作室已有成员"
-                    testId="team-attach-studio-member-select"
-                    value={attachMemberId}
-                    onChange={setAttachMemberId}
-                    options={attachableStudioMembers.map((sm) => ({
-                      value: sm.memberId,
-                      label: `${sm.displayName}${sm.studioShared ? " (共享)" : ""}`,
-                    }))}
-                    size="sm"
-                  />
-                </div>
-                <div className="w-[100px] shrink-0">
-                  <StudioSelect
-                    ariaLabel="项目角色"
-                    size="sm"
-                    value={attachRole}
-                    onChange={setAttachRole}
-                    options={[
-                      { value: "member", label: "成员" },
-                      { value: "lead", label: "主管" },
-                      { value: "observer", label: "观察者" },
-                    ]}
-                  />
-                </div>
-                <button
-                  type="button"
-                  data-testid="team-attach-studio-member-btn"
-                  disabled={!attachMemberId}
-                  onClick={() => void handleAttachStudioMember()}
-                  className="rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--gs-text)] disabled:opacity-50"
-                >
-                  从工作室添加
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Reporting tree & limits */}
-          <OrgGraphPanel
-            projectId={projectId}
-            canManageOrg={canManageOrg}
-            onChanged={() => void load()}
-          />
-
-          {/* Member cards */}
-          <div className="grid gap-3 md:grid-cols-2">
-            {members.map((m) => (
-              <div
-                key={m.memberId}
-                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-xs font-medium ${
-                        m.kind === "human" ? "rounded-full" : "rounded-lg"
-                      }`}
-                    >
-                      {m.kind === "human" ? (
-                        m.displayName.slice(0, 1).toUpperCase()
-                      ) : (
-                        <StudioIcon name="bot" className="h-4 w-4" />
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="truncate text-sm font-medium text-[var(--gs-text)]">
-                          {m.displayName}
-                        </span>
-                        {m.orgRole === "director" && (
-                          <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
-                            总管
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-[var(--gs-text-muted)]">
-                        {m.title || m.orgRole} · {m.kind === "human" ? "人类" : "Bot"}
-                        {m.sourceTemplateVersion ? ` · 模板 v${m.sourceTemplateVersion}` : ""}
-                      </div>
-                    </div>
-                  </div>
-                  {m.hasTemplateUpdate && (
+                  <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
-                      onClick={() => void handleOpenDiff(m.memberId)}
-                      className="shrink-0 rounded bg-[var(--gs-warning-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--gs-warning)]"
-                    >
-                      可同步 v{m.latestTemplateVersion}
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] text-[var(--gs-text-muted)]">
-                  <span>
-                    进行中任务 {m.activeWorkItemsCount ?? 0} · 关联工单 {m.activeTicketsCount ?? 0}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid={`member-open-profile-${m.memberId}`}
                       onClick={() =>
                         rightDockActions?.openRightDockPane({
                           kind: "member_profile",
@@ -450,45 +273,141 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                           },
                         })
                       }
-                      className="text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] font-medium"
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left group"
                     >
-                      档案与人设
+                      <MemberAvatar
+                        kind={m.kind}
+                        avatar={m.avatar}
+                        displayName={m.displayName}
+                        size="lg"
+                        status={isBot ? (m.enabled ? "idle" : "paused") : null}
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)] group-hover:underline">
+                            {m.displayName}
+                          </span>
+                          {m.orgRole === "director" && (
+                            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent)]">
+                              总控
+                            </span>
+                          )}
+                          {m.orgRole === "owner" && (
+                            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                              拥有者
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11.5px] text-[var(--gs-text-muted)]">
+                          {m.title || formatOrgRoleLabel(m.orgRole)} · {isBot ? "机器人" : "人类"}
+                          {readTier && isBot ? ` · ${formatReadScopeLabel(readTier, true)}` : ""}
+                        </div>
+                      </div>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void api.saveMemberAsTemplate(projectId, m.memberId, { scope: "studio" })
-                      }
-                      className="hover:text-[var(--gs-text)]"
-                    >
-                      另存为模板
-                    </button>
-                    {m.orgRole !== "owner" && (
+                    {m.hasTemplateUpdate && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void api.removeProjectOrgMember(projectId, m.memberId).then(() => load())
-                        }
-                        className="text-[var(--gs-danger)]"
+                        onClick={() => void handleOpenDiff(m.memberId)}
+                        className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] px-2 py-1 text-[10px] font-medium text-[var(--gs-warning)]"
                       >
-                        移除
+                        可同步 v{m.latestTemplateVersion}
                       </button>
                     )}
                   </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-hairline)] pt-2.5 text-[11px] text-[var(--gs-text-muted)]">
+                    <span className="tabular-nums">
+                      进行中任务 {m.activeWorkItemsCount ?? 0} · 关联工单 {m.activeTicketsCount ?? 0}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid={`member-open-profile-${m.memberId}`}
+                        onClick={() =>
+                          rightDockActions?.openRightDockPane({
+                            kind: "member_profile",
+                            payload: {
+                              projectId,
+                              memberId: m.memberId,
+                              initialTab: "profile",
+                            },
+                          })
+                        }
+                        className="gs-btn-ghost min-h-[30px] rounded-md border border-[var(--gs-border)] px-2.5 text-[11px] font-medium text-[var(--gs-text)]"
+                      >
+                        档案与设置
+                      </button>
+                      {isBot && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveAsTemplate(m)}
+                          className="min-h-[30px] rounded-md px-2 text-[11px] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                        >
+                          另存模板
+                        </button>
+                      )}
+                      {m.orgRole !== "owner" && canManageOrg && (
+                        <button
+                          type="button"
+                          data-testid={`member-remove-btn-${m.memberId}`}
+                          onClick={() => {
+                            setRemoveTarget(m);
+                            setReplacementDirectorId(
+                              members.find(
+                                (other) =>
+                                  other.memberId !== m.memberId &&
+                                  other.enabled &&
+                                  isBotMemberKind(other.kind),
+                              )?.memberId ?? "",
+                            );
+                          }}
+                          className="min-h-[30px] rounded-md px-2 text-[11px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                        >
+                          移除
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
+
+            {/* Add more shortcut card */}
+            <button
+              type="button"
+              data-testid="team-card-add-member"
+              onClick={() => setAddModalOpen(true)}
+              className="flex min-h-[112px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] p-4 text-center text-xs text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]">
+                <StudioIcon name="plus" size="md" />
+              </span>
+              <span className="font-medium">添加一位新的机器人或人类协作者</span>
+              <span className="text-[11px] text-[var(--gs-text-muted)]">
+                从模板快速加入，或自由定制头像与人设
+              </span>
+            </button>
           </div>
 
-          {/* Director Daily Digest (Work Item backed) */}
+          {/* Reporting tree & limits */}
+          <OrgGraphPanel
+            projectId={projectId}
+            canManageOrg={canManageOrg}
+            onChanged={() => {
+              bumpOrgMembersVersion?.(projectId);
+              void load();
+            }}
+          />
+
+          {/* Director Daily Digest */}
           <div className="space-y-2">
             <button
               type="button"
               onClick={() => setShowDigest((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+              className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
             >
               <StudioIcon name={showDigest ? "chevron-down" : "chevron-right"} size="xs" />
-              <span>总管日报</span>
+              <span>总控日报</span>
             </button>
             {showDigest && <DirectorDigestCard projectId={projectId} />}
           </div>
@@ -500,7 +419,10 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
           projectId={projectId}
           members={members}
           canManageOrg={canManageOrg}
-          onDecided={() => void load()}
+          onDecided={() => {
+            bumpOrgMembersVersion?.(projectId);
+            void load();
+          }}
         />
       )}
 
@@ -516,10 +438,94 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
       {section === "channels" && <OrgExternalChannelsPanel projectId={projectId} />}
 
+      <AddMemberModal
+        open={addModalOpen}
+        projectId={projectId}
+        projectName={projectName}
+        existingMembers={members}
+        onClose={() => setAddModalOpen(false)}
+        onAdded={() => {
+          setNotice("已加入项目团队");
+          void load();
+        }}
+      />
+
+      {removeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="remove-member-confirm-modal"
+        >
+          <div
+            className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
+            onClick={() => {
+              if (!removing) setRemoveTarget(null);
+            }}
+          />
+          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3 text-xs sm:max-w-md sm:rounded-2xl">
+            <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+              确认移除「{removeTarget.displayName}」？
+            </h3>
+            {removingLastDirector ? (
+              replacementCandidates.length === 0 ? (
+                <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                  这是当前项目最后一位总控机器人，且没有其他机器人可以继任。请先添加另一位机器人后再更换总控。
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                    「{removeTarget.displayName}」是最后一位总控机器人。请先指定一位继任总控，原下属汇报线将自动迁移给继任者。
+                  </p>
+                  <StudioSelect
+                    value={replacementDirectorId}
+                    onChange={setReplacementDirectorId}
+                    options={replacementCandidates.map((c) => ({
+                      value: c.memberId,
+                      label: `${c.displayName}${c.title ? `（${c.title}）` : ""}`,
+                    }))}
+                    testId="remove-member-replacement-select"
+                  />
+                </div>
+              )
+            ) : (
+              <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                移除后该成员将不再参与本项目协作与派单，其历史记录仍会保留。
+              </p>
+            )}
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={removing}
+                onClick={() => setRemoveTarget(null)}
+                className="gs-btn-ghost min-h-[38px] rounded-lg border border-[var(--gs-border)] px-3.5 text-xs font-medium sm:min-h-[32px]"
+              >
+                取消
+              </button>
+              {(!removingLastDirector || replacementCandidates.length > 0) && (
+                <button
+                  type="button"
+                  data-testid="remove-member-confirm-btn"
+                  disabled={removing || (removingLastDirector && !replacementDirectorId)}
+                  onClick={() => void handleConfirmRemove()}
+                  className="gs-btn-danger min-h-[38px] rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
+                >
+                  {removing ? "移除中…" : "确认移除"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {diffModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-5 space-y-3 text-xs">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">模板更新差异（OD-5 选择性同步）</h3>
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+          <div
+            className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
+            onClick={() => setDiffModal(null)}
+          />
+          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3 text-xs sm:max-w-md sm:rounded-2xl">
+            <h3 className="text-sm font-semibold text-[var(--gs-text-strong)]">模板更新差异（选择性同步）</h3>
             {diffModal.diffs.length === 0 ? (
               <div className="text-[var(--gs-text-muted)]">当前无字段差异。</div>
             ) : (
@@ -527,9 +533,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 {diffModal.diffs.map((d) => (
                   <div
                     key={d.field}
-                    className="flex items-center justify-between rounded border border-[var(--gs-border)] px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-2"
                   >
-                    <span className="font-mono text-[var(--gs-text)]">{d.field}</span>
+                    <span className="truncate font-mono text-[var(--gs-text)]">{d.field}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -537,10 +543,11 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                           .syncMemberFromTemplate(projectId, diffModal.memberId, [d.field])
                           .then(() => {
                             setDiffModal(null);
+                            bumpOrgMembersVersion?.(projectId);
                             return load();
                           })
                       }
-                      className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px]"
+                      className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border-strong)] px-2 py-1 text-[11px]"
                     >
                       同步此项
                     </button>
@@ -552,7 +559,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               <button
                 type="button"
                 onClick={() => setDiffModal(null)}
-                className="rounded-lg border border-[var(--gs-border)] px-3 py-1"
+                className="gs-btn-ghost min-h-[34px] rounded-lg border border-[var(--gs-border)] px-3 py-1"
               >
                 关闭
               </button>

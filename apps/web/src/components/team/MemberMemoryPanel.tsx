@@ -6,6 +6,7 @@ import type {
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import { StudioIcon } from "../icons";
+import { formatMemoryFreshnessLabel } from "../../lib/org-labels";
 import { StudioSelect } from "../ui/StudioSelect";
 
 interface MemberMemoryPanelProps {
@@ -431,7 +432,7 @@ export function MemberMemoryPanel({
                 <div className="flex items-start gap-2">
                   <span
                     className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${STATE_DOT_CLASS[effState] ?? "bg-[var(--gs-text-muted)]"}`}
-                    title={effState}
+                    title={formatMemoryFreshnessLabel(effState)}
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     {isEditing ? (
@@ -482,7 +483,7 @@ export function MemberMemoryPanel({
                       {fact.sourceRef && <span className="font-mono">{fact.sourceRef}</span>}
                       {fact.topicKey && <span className="rounded bg-[var(--gs-surface-subtle)] px-1">{fact.topicKey}</span>}
                       <span>{ageDays === 0 ? "今日已验证" : `验证于 ${ageDays} 天前`}</span>
-                      <span>状态：{effState}</span>
+                      <span>状态：{formatMemoryFreshnessLabel(effState)}</span>
                     </div>
                   </div>
                 </div>

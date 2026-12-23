@@ -6,6 +6,7 @@ export type SettingsSection =
   | "general"
   | "appearance"
   | "models"
+  | "members"
   | "dispatch"
   | "quotas"
   | "plugins"
@@ -57,6 +58,13 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "CLI 与模型",
     icon: "bot",
     description: "策略预设、CLI 与模型能力目录、能力档位梯队与任务活动路由",
+  },
+  {
+    id: "members",
+    groupId: "ai",
+    label: "成员与机器人",
+    icon: "users",
+    description: "默认新建团队预设、机器人模板库入口、人数/层级/预算护栏与记忆策略",
   },
   {
     id: "dispatch",
@@ -111,7 +119,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<SettingsGroupMeta> = [
   {
     id: "ai",
     label: "AI 与调度",
-    sectionIds: ["models", "dispatch", "quotas"],
+    sectionIds: ["models", "members", "dispatch", "quotas"],
   },
   {
     id: "system",
@@ -139,7 +147,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<
 ) as Readonly<Record<SettingsSection, string>>;
 
 export const SERVER_CONFIG_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> =
-  new Set<SettingsSection>(["models", "dispatch", "quotas"]);
+  new Set<SettingsSection>(["models", "members", "dispatch", "quotas"]);
 
 export function normalizeSettingsSection(raw: unknown): SettingsSection {
   if (raw === "efficiency") {
@@ -474,12 +482,40 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: ["webhook", "slack", "feishu", "telegram", "orca", "bridge", "gs org", "渠道", "桥接", "飞书"],
   },
   {
-    id: "org-cross-project",
-    title: "跨项目成员与组织深度",
-    description: "控制跨项目共享成员、自动化规则、外部桥接开关及最大层级深度 (1..4)",
-    sectionId: "dispatch",
-    anchorId: "settings-org-section",
-    keywords: ["cross project", "跨项目", "自动化", "automations", "max depth", "最大深度"],
+    id: "members-defaults",
+    title: "默认配置与机器人模板库",
+    description: "设置新建项目默认团队预设（单人起步或空白）并管理机器人角色模板库",
+    sectionId: "members",
+    anchorId: "settings-members-templates-section",
+    keywords: ["机器人", "成员", "模板", "团队", "默认", "bot", "member", "template", "总控"],
+  },
+  {
+    id: "members-memory",
+    title: "人设记忆与总控日报",
+    description: "配置总控每日日报推送、记忆自动整理周期与人设档案镜像导出",
+    sectionId: "members",
+    anchorId: "settings-members-memory-section",
+    keywords: ["记忆", "人设", "日报", "整理", "memory", "persona", "digest", "镜像"],
+  },
+  {
+    id: "members-guardrails",
+    title: "协作规模、预算与安全护栏",
+    description: "控制单项目机器人上限、汇报深度、预算护栏、跨项目共享与特性开关",
+    sectionId: "members",
+    anchorId: "settings-members-guardrails-section",
+    keywords: [
+      "护栏",
+      "深度",
+      "上限",
+      "预算",
+      "跨项目",
+      "自动化",
+      "cross project",
+      "max depth",
+      "guardrails",
+      "budget",
+      "多机器人",
+    ],
   },
 ];
 

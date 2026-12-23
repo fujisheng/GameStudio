@@ -7,6 +7,12 @@ import {
 } from "../../lib/member-display";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
+import {
+  formatAutonomyLabel,
+  formatOrgRoleLabel,
+  formatReadScopeLabel,
+} from "../../lib/org-labels";
+import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 
@@ -142,7 +148,7 @@ export function OrgGraphPanel({
           });
           return {
             value: other.memberId,
-            label: `${resolved.displayName} (${other.orgRole})`,
+            label: `${resolved.displayName}（${formatOrgRoleLabel(other.orgRole)}）`,
             avatar: {
               isBot: resolved.isBot,
               initial: resolved.initial,
@@ -177,18 +183,26 @@ export function OrgGraphPanel({
       <div key={node.memberId} className="space-y-2">
         <div
           data-testid={`org-graph-node-${node.memberId}`}
-          style={{ marginLeft: `${Math.min(level, 4) * 16}px` }}
+          style={{ marginLeft: `${Math.min(level, 3) * 12}px` }}
           className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] ${
-                  node.kind === "human" ? "rounded-full" : "rounded-lg"
-                }`}
-              >
-                <StudioIcon name={node.kind === "human" ? "user" : "bot"} size="sm" />
-              </span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <MemberAvatar
+                kind={node.kind}
+                avatar={node.avatar}
+                displayName={node.displayName}
+                size="md"
+                status={
+                  !isBot
+                    ? null
+                    : node.botStatus === "paused"
+                      ? "paused"
+                      : node.botStatus === "running"
+                        ? "running"
+                        : "idle"
+                }
+              />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
@@ -198,18 +212,18 @@ export function OrgGraphPanel({
                     {status.label}
                   </span>
                   {node.readScopeTier && (
-                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--gs-text-muted)]">
-                      {node.readScopeTier}
+                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                      {formatReadScopeLabel(node.readScopeTier, true)}
                     </span>
                   )}
                   {node.autonomy && (
                     <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
-                      {node.autonomy}
+                      {formatAutonomyLabel(node.autonomy)}
                     </span>
                   )}
                 </div>
                 <div className="text-[10px] text-[var(--gs-text-muted)]">
-                  {node.title || node.orgRole} · 深度 L{node.depth}
+                  {node.title || formatOrgRoleLabel(node.orgRole)} · 层级 L{node.depth}
                   {node.pausedReason ? ` · ${node.pausedReason}` : ""}
                 </div>
               </div>
@@ -267,9 +281,9 @@ export function OrgGraphPanel({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5 min-w-[180px]">
+            <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[180px]">
               <span className="shrink-0">汇报给：</span>
-              <div className="w-[150px] shrink-0">
+              <div className="flex-1 min-w-0 sm:w-[156px] sm:flex-none">
                 <StudioSelect
                   ariaLabel={`${node.displayName} 汇报上级`}
                   testId={`org-graph-reporting-${node.memberId}`}

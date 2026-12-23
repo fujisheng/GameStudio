@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import type { StudioDirectoryMember } from "@gamestudio/protocol";
+import {
+  DEFAULT_BOT_AVATAR_PRESET_ID,
+  isBotMemberKind,
+  type BotAvatarPresetId,
+  type StudioDirectoryMember,
+} from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { BOT_AVATAR_PRESETS } from "../../lib/bot-avatars";
+import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 
@@ -8,6 +15,7 @@ export function StudioMembersPanel() {
   const [members, setMembers] = useState<StudioDirectoryMember[]>([]);
   const [sharedOnly, setSharedOnly] = useState(false);
   const [newKind, setNewKind] = useState<"bot" | "human">("bot");
+  const [newAvatarId, setNewAvatarId] = useState<BotAvatarPresetId>(DEFAULT_BOT_AVATAR_PRESET_ID);
   const [newName, setNewName] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newCharter, setNewCharter] = useState("");
@@ -36,6 +44,7 @@ export function StudioMembersPanel() {
       await api.createStudioMember({
         kind: newKind,
         displayName: newName.trim(),
+        avatar: newKind === "bot" ? { avatarId: newAvatarId, icon: "bot" } : { icon: "user" },
         studioShared: true,
         studioMemberNote: newNote.trim(),
         charterMd: newKind === "bot" ? newCharter.trim() : undefined,
@@ -66,23 +75,47 @@ export function StudioMembersPanel() {
       <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">创建跨项目共享成员</h3>
+            <h3 className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+              创建跨项目共享成员
+            </h3>
             <p className="text-[11px] text-[var(--gs-text-muted)]">
-              仅共享人设（章程与人类维护偏好），各项目的权限、预算、消息、任务与上下文严格隔离。
+              仅共享头像与人设（章程与人类维护偏好），各项目的权限、预算、消息与任务严格隔离。
             </p>
           </div>
-          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--gs-text-muted)] cursor-pointer">
+          <label className="inline-flex min-h-[32px] items-center gap-1.5 text-xs text-[var(--gs-text-muted)] cursor-pointer">
             <input
               type="checkbox"
               checked={sharedOnly}
               onChange={(e) => setSharedOnly(e.target.checked)}
+              className="h-3.5 w-3.5"
             />
-            仅看跨项目共享
+            <span>仅看跨项目共享</span>
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-[88px] shrink-0">
+        {newKind === "bot" && (
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+            {BOT_AVATAR_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setNewAvatarId(preset.id)}
+                title={`${preset.label} · ${preset.roleHint}`}
+                className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
+                  newAvatarId === preset.id
+                    ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
+                    : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
+                }`}
+              >
+                <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.label} size="md" />
+                <span className="text-[9.5px] text-[var(--gs-text-secondary)]">{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="w-full sm:w-[96px] shrink-0">
             <StudioSelect
               ariaLabel="共享成员类型"
               testId="studio-member-kind-select"
@@ -90,7 +123,7 @@ export function StudioMembersPanel() {
               value={newKind}
               onChange={(v) => setNewKind(v as "bot" | "human")}
               options={[
-                { value: "bot", label: "Bot" },
+                { value: "bot", label: "机器人" },
                 { value: "human", label: "人类" },
               ]}
             />
@@ -101,21 +134,21 @@ export function StudioMembersPanel() {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="成员名称，例如 QA 盲审官"
-            className="min-w-[160px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:min-w-[160px] sm:flex-1 sm:py-1.5 sm:text-xs"
           />
           <input
             type="text"
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
             placeholder="工作室备注（可选）"
-            className="min-w-[150px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:min-w-[150px] sm:flex-1 sm:py-1.5 sm:text-xs"
           />
           <button
             type="button"
             data-testid="studio-member-create-btn"
             disabled={!newName.trim()}
             onClick={() => void handleCreate()}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-accent)] px-3 py-1.5 text-xs font-medium text-[var(--gs-accent-fg)] disabled:opacity-50"
+            className="gs-btn-primary inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
           >
             <StudioIcon name="plus" size="xs" />
             <span>创建</span>
@@ -127,8 +160,8 @@ export function StudioMembersPanel() {
             rows={2}
             value={newCharter}
             onChange={(e) => setNewCharter(e.target.value)}
-            placeholder="人设章程（跨项目共享，严禁写入具体项目路径、任务或机密）"
-            className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            placeholder="人设章程（跨项目共享，请勿写入具体项目路径或机密）"
+            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
           />
         )}
       </div>
@@ -149,76 +182,72 @@ export function StudioMembersPanel() {
           暂无工作室成员
         </div>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {members.map((m) => (
-            <div
-              key={m.memberId}
-              data-testid={`studio-member-card-${m.memberId}`}
-              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2.5"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-xs font-medium ${
-                      m.kind === "human" ? "rounded-full" : "rounded-lg"
-                    }`}
-                  >
-                    <StudioIcon name={m.kind === "human" ? "user" : "bot"} size="sm" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-medium text-[var(--gs-text)]">
-                        {m.displayName}
-                      </span>
-                      {m.studioShared && (
-                        <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
-                          跨项目共享
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {members.map((m) => {
+            const isBot = isBotMemberKind(m.kind);
+            return (
+              <div
+                key={m.memberId}
+                data-testid={`studio-member-card-${m.memberId}`}
+                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MemberAvatar
+                      kind={m.kind}
+                      avatar={m.avatar}
+                      displayName={m.displayName}
+                      size="lg"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                          {m.displayName}
                         </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-[var(--gs-text-muted)]">
-                      {m.kind === "human" ? "人类" : "Bot"}
-                      {m.slug ? ` · @${m.slug}` : ""}
-                      {m.personaSummary ? ` · 仅人设记忆 (${m.personaSummary.sharedPreferencesCount})` : ""}
+                        {m.studioShared && (
+                          <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent)]">
+                            跨项目共享
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[var(--gs-text-muted)]">
+                        {isBot ? "机器人" : "人类"}
+                        {m.personaSummary ? ` · 共享偏好 ${m.personaSummary.sharedPreferencesCount} 条` : ""}
+                      </div>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    data-testid={`studio-member-toggle-shared-${m.memberId}`}
+                    onClick={() => void handleToggleShared(m)}
+                    className="gs-btn-ghost shrink-0 min-h-[30px] rounded-md border border-[var(--gs-border)] px-2 text-[10.5px]"
+                  >
+                    {m.studioShared ? "取消共享" : "设为共享"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  data-testid={`studio-member-toggle-shared-${m.memberId}`}
-                  onClick={() => void handleToggleShared(m)}
-                  className="shrink-0 rounded border border-[var(--gs-border)] px-2 py-1 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-                >
-                  {m.studioShared ? "取消共享" : "设为共享"}
-                </button>
-              </div>
 
-              {m.studioMemberNote && (
-                <p className="text-[11px] text-[var(--gs-text-secondary)]">{m.studioMemberNote}</p>
-              )}
-
-              <div className="border-t border-[var(--gs-border)] pt-2">
-                <div className="mb-1 text-[10px] font-medium text-[var(--gs-text-muted)]">
-                  已绑定项目（{m.bindings.length}）
-                </div>
-                {m.bindings.length === 0 ? (
-                  <div className="text-[11px] text-[var(--gs-text-muted)]">尚未加入任何项目</div>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {m.bindings.map((b) => (
-                      <span
-                        key={b.projectId}
-                        className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
-                      >
-                        {b.projectName || b.projectId} · {b.orgRole}
-                        {!b.enabled ? " (停用)" : ""}
-                      </span>
-                    ))}
-                  </div>
+                {m.studioMemberNote && (
+                  <p className="text-[11.5px] text-[var(--gs-text-secondary)]">
+                    {m.studioMemberNote}
+                  </p>
                 )}
+
+                <div className="border-t border-[var(--gs-hairline)] pt-2">
+                  <div className="text-[10.5px] text-[var(--gs-text-muted)]">
+                    已加入 {m.bindings.length} 个项目
+                    {m.bindings.length > 0 && (
+                      <span>
+                        {" · "}
+                        {m.bindings
+                          .map((b) => `${b.projectName || b.projectSlug} · ${b.orgRole}`)
+                          .join("，")}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -115,7 +115,7 @@ export interface WorkItemPanePayload {
 export interface MemberProfilePanePayload {
   projectId: string;
   memberId: string;
-  initialTab?: "profile" | "memory" | "turns" | "revisions";
+  initialTab?: "profile" | "config" | "memory" | "turns" | "revisions";
 }
 
 export interface BotTurnReplayPanePayload {
