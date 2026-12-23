@@ -32,6 +32,7 @@ export interface DesktopCommandHandlers {
   getRuntimeInfo: () => Promise<DesktopRuntimeInfo>;
   ensureLocalServer: () => Promise<DesktopRuntimeInfo>;
   restartLocalServer: () => Promise<DesktopRuntimeInfo>;
+  stopStaleServerAndRetry?: (args?: { pid?: number | null }) => Promise<DesktopRuntimeInfo>;
   relaunchClientOnly: () => Promise<void>;
   getDesktopDiagnostics?: () => Promise<DesktopDiagnosticsInfo>;
   openLogDirectory?: () => Promise<{ ok: boolean; path: string; error?: string | null }>;
@@ -124,6 +125,17 @@ export function createDesktopCommandDispatcher(
 
       case "restart_local_server":
         return handlers.restartLocalServer();
+
+      case "stop_stale_server_and_retry": {
+        const pid =
+          typeof args.pid === "number" && Number.isInteger(args.pid) && args.pid > 0
+            ? args.pid
+            : null;
+        if (handlers.stopStaleServerAndRetry) {
+          return handlers.stopStaleServerAndRetry({ pid });
+        }
+        return handlers.ensureLocalServer();
+      }
 
       case "relaunch_client_only":
         await handlers.relaunchClientOnly();

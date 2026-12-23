@@ -20,18 +20,23 @@ import {
   resolveStudioRootWith,
   resolveUserDataDir,
   resolveWebDistDir,
+  serverLockFilePath,
   stripWindowsVerbatimPrefix,
 } from "../src/paths.js";
 import {
   ServerManager,
+  classifyGameStudioServerProcess,
+  cleanupStaleServerPidAndLockFiles,
   clearPendingServerUpgradeMarker,
   hasPendingServerUpgradeMarker,
+  isAccessDeniedOutput,
   matchesGameStudioCommand,
   parseWindowsNetstatListeningPids,
   plistProgramArgumentsExist,
   probeLocalServerInfo,
   readLaunchFailureExcerpt,
   resolveLocalServerSpawnOptions,
+  resolveWindowsSystemBinary,
   shouldAttemptServerReviveWithUpdate,
   shouldRestartLocalServerForUpdate,
   writePendingServerUpgradeMarker,
@@ -1119,5 +1124,523 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     expect(fatalMsg.title).toBeTruthy();
     expect(fatalMsg.detail).toContain("可移除宗卷");
     expect(fatalMsg.detail).toContain("desktop-launch.log");
+  });
+
+  it("classifies GameStudio server processes strictly and refuses unrelated node or non-node services", () => {
+    expect(isAccessDeniedOutput("ERROR: The process with PID 1234 could not be terminated. Reason: Access is denied.")).toBe(true);
+    expect(isAccessDeniedOutput("错误: 无法终止 PID 为 1234 的进程。原因: 拒绝访问。")).toBe(true);
+    expect(isAccessDeniedOutput("kill EPERM")).toBe(true);
+    expect(isAccessDeniedOutput("SUCCESS: The process has been terminated.")).toBe(false);
+
+    expect(
+      resolveWindowsSystemBinary("taskkill.exe", {
+        SystemRoot: "C:\\Windows",
+      }),
+    ).toBe("taskkill.exe");
+
+    // Strong GameStudio Windows & cross-platform signatures
+    expect(
+      classifyGameStudioServerProcess({
+        pid: 4001,
+        imageName: "node.exe",
+        executablePath: "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\bin\\node.exe",
+        commandLine: "node.exe index.js",
+      }).matched,
+    ).toBe(true);
+    expect(
+      classifyGameStudioServerProcess({
+        pid: 4002,
+        imageName: "node.exe",
+        executablePath: "C:\\Program Files\\nodejs\\node.exe",
+        commandLine: '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\apps\\server\\dist\\index.js"',
+      }).matched,
+    ).toBe(true);
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4003,
+          imageName: "node.exe",
+          executablePath: "C:\\Program Files\\nodejs\\node.exe",
+          commandLine: '"node.exe" "D:\\custom\\apps\\server\\dist\\index.js"',
+        },
+        { dataDir: "C:\\Users\\Alice\\.gamestudio" },
+      ).matched,
+    ).toBe(true);
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4004,
+          imageName: "node.exe",
+          executablePath: "C:\\Users\\Alice\\.gamestudio\\runtime\\node.exe",
+          commandLine: "node.exe server.js",
+        },
+        { dataDir: "C:\\Users\\Alice\\.gamestudio" },
+      ).matched,
+    ).toBe(true);
+
+    // Unrelated node process MUST NOT match even when path mentions gamestudio loosely or probeConfirmedGameStudio is true
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4010,
+          imageName: "node.exe",
+          executablePath: "C:\\Program Files\\nodejs\\node.exe",
+          commandLine: '"C:\\Program Files\\nodejs\\node.exe" "C:\\dev\\gamestudio-blog\\server.js"',
+        },
+        { probeConfirmedGameStudio: true },
+      ).matched,
+    ).toBe(false);
+
+    // PID reuse guard: recorded pid pointing to an unrelated node script MUST NOT match
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4011,
+          imageName: "node.exe",
+          executablePath: "C:\\Program Files\\nodejs\\node.exe",
+          commandLine: '"node.exe" "C:\\other-project\\dev-server.js"',
+        },
+        { recordedPids: new Set([4011]), probeConfirmedGameStudio: true },
+      ).matched,
+    ).toBe(false);
+
+    // Non-node process MUST NOT match even if path/cmd happens to mention gamestudio
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4012,
+          imageName: "svchost.exe",
+          executablePath: "C:\\Windows\\System32\\svchost.exe",
+          commandLine: "svchost.exe -k gamestudio",
+        },
+        { probeConfirmedGameStudio: true },
+      ).matched,
+    ).toBe(false);
+
+    // Elevated / inaccessible node process when /healthz confirmed GameStudio signature
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: 4013,
+          imageName: "node.exe",
+          executablePath: null,
+          commandLine: null,
+          accessDenied: true,
+        },
+        { probeConfirmedGameStudio: true },
+      ).matched,
+    ).toBe(true);
+
+    // Self & parent PID are always rejected
+    expect(
+      classifyGameStudioServerProcess(
+        {
+          pid: process.pid,
+          imageName: "node",
+          executablePath: "/opt/gamestudio/server-runtime/bin/node",
+          commandLine: "node /opt/gamestudio/server-runtime/apps/server/dist/index.js",
+        },
+        { selfPid: process.pid },
+      ).matched,
+    ).toBe(false);
+  });
+
+  it("cleans dead/corrupt pid and lock files without removing a lock owned by a live process", () => {
+    const dir = mkTempDir("gs-lock-clean-");
+    const pidFile = path.join(dir, "gamestudio-server.pid");
+    const lockFile = serverLockFilePath(dir);
+    expect(lockFile).toBe(path.join(dir, "server.lock"));
+
+    // Dead PID + corrupt JSON -> both cleaned
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: 999991, port: 3900 }), "utf8");
+    fs.writeFileSync(lockFile, "{corrupt-json", "utf8");
+    const res1 = cleanupStaleServerPidAndLockFiles(dir, {
+      expectedPort: 3900,
+      isPidAliveFn: () => false,
+    });
+    expect(res1).toEqual({ removedPidFile: true, removedLockFile: true });
+    expect(fs.existsSync(pidFile)).toBe(false);
+    expect(fs.existsSync(lockFile)).toBe(false);
+
+    // Live unrelated PID -> preserved
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: 55555, port: 3900 }), "utf8");
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 55555, port: 3900 }), "utf8");
+    const res2 = cleanupStaleServerPidAndLockFiles(dir, {
+      expectedPort: 3900,
+      isPidAliveFn: (pid) => pid === 55555,
+    });
+    expect(res2).toEqual({ removedPidFile: false, removedLockFile: false });
+    expect(fs.existsSync(pidFile)).toBe(true);
+    expect(fs.existsSync(lockFile)).toBe(true);
+  });
+
+  it("rejects generic /healthz without GameStudio fields as port_occupied_by_other", async () => {
+    const genericSrv = http.createServer((req, res) => {
+      if (req.url === "/healthz") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok" }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    servers.push(genericSrv);
+    await new Promise<void>((r) => genericSrv.listen(0, "127.0.0.1", r));
+    const genericPort = (genericSrv.address() as { port: number }).port;
+
+    const probe = await probeLocalServerInfo(genericPort);
+    expect(probe.probe).toBe("port_occupied_by_other");
+  });
+
+  it("auto-stops legacy v0.4.12 GameStudio server, cleans stale pid/lock files, and starts healthy new server on the same port", async () => {
+    const rootDir = mkTempDir("gs-mgr-v0412-upgrade-");
+    const dataDir = path.join(rootDir, "data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    const legacyDir = path.join(rootDir, "legacy-gamestudio-0412", "server-runtime", "apps", "server", "dist");
+    const newDir = path.join(rootDir, "new-app");
+    const newEntryDir = path.join(newDir, "apps", "server", "dist");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.mkdirSync(newEntryDir, { recursive: true });
+
+    const probeSrv = http.createServer();
+    await new Promise<void>((r) => probeSrv.listen(0, "127.0.0.1", r));
+    const port = (probeSrv.address() as { port: number }).port;
+    await new Promise<void>((r) => probeSrv.close(() => r()));
+
+    const legacyScript = path.join(legacyDir, "index.js");
+    fs.writeFileSync(
+      legacyScript,
+      `import http from "node:http";
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.12", runnersOnline: 0 }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(${port}, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(newEntryDir, "index.js"),
+      `import http from "node:http";
+const port = Number(process.env.STUDIO_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.6.1", pid: process.pid, runnersOnline: 0 }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+
+    const legacyChild = spawn(process.execPath, [legacyScript], {
+      cwd: path.dirname(legacyScript),
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    const oldPid = legacyChild.pid!;
+    expect(oldPid).toBeGreaterThan(0);
+
+    // Wait until legacy v0.4.12 server is listening
+    const waitDeadline = Date.now() + 5000;
+    while (Date.now() < waitDeadline) {
+      const p = await probeLocalServerInfo(port);
+      if (p.probe === "healthy" && p.serverVersion === "0.4.12") break;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    fs.writeFileSync(path.join(dataDir, "gamestudio-server.pid"), JSON.stringify({ pid: oldPid, port }), "utf8");
+    fs.writeFileSync(path.join(dataDir, "server.lock"), JSON.stringify({ pid: oldPid, port }), "utf8");
+
+    const mgr = new ServerManager({
+      appVersion: "0.6.1",
+      cwd: newDir,
+      env: {
+        ...process.env,
+        GAMESTUDIO_PORT: String(port),
+        STUDIO_DATA_DIR: dataDir,
+        GAMESTUDIO_ROOT: newDir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      startupTimeoutMs: 8000,
+    });
+
+    try {
+      const res = await mgr.ensureLocalServer();
+      expect(res.started).toBe(true);
+      expect(res.runtimeInfo.localServerRunning).toBe(true);
+      expect(res.runtimeInfo.lastServerError).toBeNull();
+      expect(res.runtimeInfo.staleServer ?? null).toBeNull();
+      expect(res.runtimeInfo.corsAllowsElectron).toBe(true);
+      expect(res.runtimeInfo.serverVersion).toBe("0.6.1");
+      expect(res.runtimeInfo.activePort).toBe(port);
+      expect(mgr.getDaemonPid()).not.toBe(oldPid);
+      // Old PID must be gone and stale pid/lock files must have been removed
+      let oldAlive = true;
+      try {
+        process.kill(oldPid, 0);
+      } catch {
+        oldAlive = false;
+      }
+      expect(oldAlive).toBe(false);
+      expect(fs.existsSync(path.join(dataDir, "gamestudio-server.pid"))).toBe(false);
+      expect(fs.existsSync(path.join(dataDir, "server.lock"))).toBe(false);
+    } finally {
+      await mgr.stopDaemonServerGracefully();
+      try {
+        process.kill(oldPid, "SIGKILL");
+      } catch {}
+    }
+  }, 20_000);
+
+  it("refuses to kill an unrelated node listener on the configured port even if /healthz looks legacy", async () => {
+    const dir = mkTempDir("gs-mgr-unrelated-");
+    const unrelatedDir = path.join(dir, "totally-other-service");
+    fs.mkdirSync(unrelatedDir, { recursive: true });
+    const unrelatedScript = path.join(unrelatedDir, "worker.js");
+    const probeSrv = http.createServer();
+    await new Promise<void>((r) => probeSrv.listen(0, "127.0.0.1", r));
+    const port = (probeSrv.address() as { port: number }).port;
+    await new Promise<void>((r) => probeSrv.close(() => r()));
+
+    fs.writeFileSync(
+      unrelatedScript,
+      `import http from "node:http";
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ status: "ok", serverVersion: "0.4.12" }));
+});
+srv.listen(${port}, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+    const otherProc = spawn(process.execPath, [unrelatedScript], {
+      cwd: unrelatedDir,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    const otherPid = otherProc.pid!;
+    try {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const p = await probeLocalServerInfo(port);
+        if (p.probe === "healthy") break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const appDir = path.join(dir, "new-app");
+      fs.mkdirSync(path.join(appDir, "apps", "server", "dist"), { recursive: true });
+      fs.writeFileSync(path.join(appDir, "apps", "server", "dist", "index.js"), "", "utf8");
+
+      const mgr = new ServerManager({
+        appVersion: "0.6.1",
+        cwd: appDir,
+        env: {
+          ...process.env,
+          GAMESTUDIO_PORT: String(port),
+          STUDIO_DATA_DIR: path.join(dir, "data"),
+          GAMESTUDIO_ROOT: appDir,
+          GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+          GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        },
+      });
+      const res = await mgr.ensureLocalServer();
+      expect(res.started).toBe(false);
+      expect(res.runtimeInfo.localServerRunning).toBe(false);
+      expect(res.runtimeInfo.staleServer?.matchedSignature).toBe(false);
+      expect(res.runtimeInfo.staleServer?.pid).toBe(otherPid);
+      expect(res.runtimeInfo.lastServerError).toContain("未匹配 GameStudio");
+      // Unrelated process MUST still be alive!
+      expect(() => process.kill(otherPid, 0)).not.toThrow();
+    } finally {
+      try {
+        process.kill(otherPid, "SIGKILL");
+      } catch {}
+    }
+  }, 15_000);
+
+  it("surfaces accessDenied metadata on startup failure and recovers via stopStaleServerAndRetry with elevation", async () => {
+    const dir = mkTempDir("gs-mgr-eacces-");
+    const dataDir = path.join(dir, "data");
+    const entryDir = path.join(dir, "apps", "server", "dist");
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(entryDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(entryDir, "index.js"),
+      `import http from "node:http";
+const port = Number(process.env.STUDIO_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "gamestudio://localhost",
+    });
+    res.end(JSON.stringify({ status: "ok", serverVersion: "0.6.1", pid: process.pid }));
+    return;
+  }
+  res.writeHead(404).end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8",
+    );
+
+    const probeSrv = http.createServer();
+    await new Promise<void>((r) => probeSrv.listen(0, "127.0.0.1", r));
+    const port = (probeSrv.address() as { port: number }).port;
+    await new Promise<void>((r) => probeSrv.close(() => r()));
+
+    fs.writeFileSync(path.join(dataDir, "gamestudio-server.pid"), JSON.stringify({ pid: 42424, port }), "utf8");
+    fs.writeFileSync(path.join(dataDir, "server.lock"), JSON.stringify({ pid: 42424, port }), "utf8");
+
+    let oldAlive = true;
+    const killPrompts: boolean[] = [];
+    const mgr = new ServerManager({
+      appVersion: "0.6.1",
+      cwd: dir,
+      env: {
+        ...process.env,
+        GAMESTUDIO_PORT: String(port),
+        STUDIO_DATA_DIR: dataDir,
+        GAMESTUDIO_ROOT: dir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      probeFn: async (p) => {
+        if (oldAlive) {
+          return makeHealthyProbe({
+            serverVersion: "0.4.12",
+            corsAllowsElectron: false,
+            serverPid: 42424,
+          });
+        }
+        return probeLocalServerInfo(p);
+      },
+      processOps: {
+        platform: "win32",
+        findListeningPids: () => (oldAlive ? [42424] : []),
+        inspectProcess: (pid) => ({
+          pid,
+          imageName: "node.exe",
+          executablePath: "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\bin\\node.exe",
+          commandLine: '"node.exe" "C:\\Users\\Alice\\AppData\\Local\\GameStudio\\server-runtime\\apps\\server\\dist\\index.js"',
+        }),
+        isPidAlive: (pid) => pid === 42424 && oldAlive,
+        killProcess: async (_pid, opts) => {
+          killPrompts.push(Boolean(opts.allowElevationPrompt));
+          if (!opts.allowElevationPrompt) {
+            return {
+              ok: false,
+              exited: false,
+              accessDenied: true,
+              error: "Access is denied",
+            };
+          }
+          oldAlive = false;
+          return {
+            ok: true,
+            exited: true,
+            accessDenied: false,
+            usedElevation: true,
+            error: null,
+          };
+        },
+      },
+      startupTimeoutMs: 6000,
+    });
+
+    try {
+      const first = await mgr.ensureLocalServer();
+      expect(first.started).toBe(false);
+      expect(first.runtimeInfo.localServerRunning).toBe(false);
+      expect(first.runtimeInfo.corsAllowsElectron).toBe(false);
+      expect(first.runtimeInfo.staleServer).toMatchObject({
+        port,
+        serverVersion: "0.4.12",
+        pid: 42424,
+        matchedSignature: true,
+        accessDenied: true,
+        requiresElevation: true,
+        stopAttempted: true,
+      });
+      expect(first.runtimeInfo.lastServerError).toContain("42424");
+      expect(first.runtimeInfo.lastServerError).toContain("结束旧服务并重试");
+      expect(killPrompts).toEqual([false]);
+
+      // One-click recovery passes allowElevationPrompt: true, cleans stale locks, starts healthy server
+      const second = await mgr.stopStaleServerAndRetry({ pid: 42424 });
+      expect(second.started).toBe(true);
+      expect(second.runtimeInfo.localServerRunning).toBe(true);
+      expect(second.runtimeInfo.lastServerError).toBeNull();
+      expect(second.runtimeInfo.staleServer).toBeNull();
+      expect(second.runtimeInfo.corsAllowsElectron).toBe(true);
+      expect(killPrompts).toEqual([false, true]);
+      expect(fs.existsSync(path.join(dataDir, "gamestudio-server.pid"))).toBe(false);
+      expect(fs.existsSync(path.join(dataDir, "server.lock"))).toBe(false);
+    } finally {
+      await mgr.stopDaemonServerGracefully();
+    }
+  }, 15_000);
+
+  it("spawnLocalServerOnPort never reports success when an incompatible corsAllowsElectron=false server answers", async () => {
+    const dir = mkTempDir("gs-mgr-nocors-spawn-");
+    const entryDir = path.join(dir, "apps", "server", "dist");
+    fs.mkdirSync(entryDir, { recursive: true });
+    fs.writeFileSync(path.join(entryDir, "index.js"), "setTimeout(() => {}, 5000);\n", "utf8");
+
+    let callCount = 0;
+    const mgr = new ServerManager({
+      appVersion: "0.6.1",
+      cwd: dir,
+      env: {
+        ...process.env,
+        GAMESTUDIO_PORT: "49999",
+        STUDIO_DATA_DIR: path.join(dir, "data"),
+        GAMESTUDIO_ROOT: dir,
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_NODE_BIN: process.execPath,
+      },
+      probeFn: async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            probe: "down",
+            serverVersion: null,
+            webBuildId: null,
+            webBuiltAtMs: null,
+            serverCodeStale: false,
+            serverDistStale: null,
+            serverSourceAhead: false,
+            pendingMigrationsCount: 0,
+            buildMismatch: false,
+            corsAllowsElectron: null,
+            serverPid: null,
+          };
+        }
+        return makeHealthyProbe({
+          serverVersion: "0.4.12",
+          corsAllowsElectron: false,
+          serverPid: 8888,
+        });
+      },
+    });
+
+    await expect(mgr.spawnLocalServerOnPort(49999, 600)).rejects.toThrow(/0\.4\.12|不兼容|跨域/);
   });
 });

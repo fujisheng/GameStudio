@@ -254,6 +254,70 @@ std::wstring Utf8ToWide(const std::string& s) {
     return out;
 }
 
+std::string WideToUtf8(const std::wstring& s) {
+    if (s.empty()) return {};
+    const int needed = WideCharToMultiByte(
+        CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+napi_value MakeInspectError(napi_env env, DWORD win32Err, const std::string& msg) {
+    napi_value out;
+    napi_create_object(env, &out);
+    napi_set_named_property(env, out, "ok", MakeBool(env, false));
+    napi_set_named_property(env, out, "executablePath", MakeString(env, ""));
+    napi_set_named_property(env, out, "accessDenied", MakeBool(env, win32Err == ERROR_ACCESS_DENIED));
+    napi_set_named_property(env, out, "win32Error", MakeDouble(env, static_cast<double>(win32Err)));
+    napi_set_named_property(env, out, "err", MakeString(env, msg.c_str()));
+    return out;
+}
+
+napi_value InspectProcess(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc < 1) {
+        return MakeInspectError(env, 0, "expected pid argument");
+    }
+    uint32_t pid = 0;
+    if (napi_get_value_uint32(env, args[0], &pid) != napi_ok || pid == 0) {
+        return MakeInspectError(env, 0, "pid must be a positive uint32");
+    }
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!hProc) {
+        const DWORD err = GetLastError();
+        return MakeInspectError(env, err, "OpenProcess failed (win32 error " + std::to_string(err) + ")");
+    }
+    std::vector<wchar_t> buf(1024);
+    DWORD lastErr = 0;
+    while (buf.size() <= 32768) {
+        DWORD size = static_cast<DWORD>(buf.size());
+        if (QueryFullProcessImageNameW(hProc, 0, buf.data(), &size)) {
+            CloseHandle(hProc);
+            const std::string exeUtf8 = WideToUtf8(std::wstring(buf.data(), size));
+            napi_value out;
+            napi_create_object(env, &out);
+            napi_set_named_property(env, out, "ok", MakeBool(env, true));
+            napi_set_named_property(env, out, "executablePath", MakeString(env, exeUtf8.c_str()));
+            napi_set_named_property(env, out, "accessDenied", MakeBool(env, false));
+            napi_set_named_property(env, out, "win32Error", MakeDouble(env, 0.0));
+            napi_set_named_property(env, out, "err", MakeString(env, ""));
+            return out;
+        }
+        lastErr = GetLastError();
+        if (lastErr != ERROR_INSUFFICIENT_BUFFER) {
+            break;
+        }
+        buf.resize(buf.size() * 4);
+    }
+    CloseHandle(hProc);
+    return MakeInspectError(env, lastErr, "QueryFullProcessImageNameW failed (win32 error " + std::to_string(lastErr) + ")");
+}
+
 std::wstring QuoteWinArg(const std::wstring& arg) {
     if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
         return arg;
@@ -596,6 +660,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"updateRect", nullptr, UpdateRect, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"detachSurface", nullptr, DetachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"spawnHiddenDetachedProcess", nullptr, SpawnHiddenDetachedProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"inspectProcess", nullptr, InspectProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(descs) / sizeof(descs[0]), descs);
     return exports;

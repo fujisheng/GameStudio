@@ -49,6 +49,16 @@ export type WindowsHiddenProcessSpawner = (
   opts: WindowsHiddenProcessSpawnOptions,
 ) => WindowsHiddenProcessSpawnResult;
 
+export interface WindowsProcessInspectResult {
+  ok: boolean;
+  executablePath?: string;
+  accessDenied?: boolean;
+  win32Error?: number;
+  err?: string;
+}
+
+export type WindowsProcessInspector = (pid: number) => WindowsProcessInspectResult;
+
 export interface UnityNativeSurfaceAddon {
   attachSurface: (
     nativeHandle: Buffer,
@@ -83,6 +93,7 @@ export interface UnityNativeSurfaceAddon {
   getProducerStats?: (handle: number) => Record<string, unknown> | null;
   destroyTestProducer?: (handle: number) => boolean;
   spawnHiddenDetachedProcess?: WindowsHiddenProcessSpawner;
+  inspectProcess?: WindowsProcessInspector;
 }
 
 function sanitizeFinite(value: number): number {
@@ -322,6 +333,35 @@ export function tryLoadWindowsProcessSpawner(opts: {
     }
   }
   return { spawner: null, addonPath: null, error: lastError };
+}
+
+export function tryLoadWindowsProcessInspector(opts: {
+  resourceDir?: string | null;
+  appDir?: string | null;
+  exePath?: string | null;
+} = {}): {
+  inspector: WindowsProcessInspector | null;
+  addonPath: string | null;
+  error: string | null;
+} {
+  let lastError: string | null = null;
+  for (const candidate of resolveUnityAddonCandidates(opts)) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const mod = require(candidate) as UnityNativeSurfaceAddon | null;
+      if (mod && typeof mod.inspectProcess === "function") {
+        return {
+          inspector: mod.inspectProcess,
+          addonPath: candidate,
+          error: null,
+        };
+      }
+      lastError = `addon at ${candidate} does not export inspectProcess`;
+    } catch (err) {
+      lastError = `failed to load ${candidate}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  return { inspector: null, addonPath: null, error: lastError };
 }
 
 export function loadUnityNativeSurfaceAddon(opts: {

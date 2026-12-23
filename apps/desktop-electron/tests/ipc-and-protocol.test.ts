@@ -77,6 +77,19 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         installDirWritable: true,
         installBundlePath: "/tmp/GameStudio.app",
       })),
+      stopStaleServerAndRetry: vi.fn(async () => ({
+        serverUrl: "http://127.0.0.1:3900",
+        managedServer: true,
+        appVersion: "0.6.1",
+        localServerAvailable: true,
+        localServerRunning: true,
+        canLaunchLocalServer: true,
+        serverSource: "bundled",
+        lastServerError: null,
+        staleServer: null,
+        installDirWritable: true,
+        installBundlePath: "/tmp/GameStudio.app",
+      })),
       relaunchClientOnly: vi.fn(async () => undefined),
       checkDesktopUpdate: vi.fn(async () => ({
         available: false,
@@ -298,6 +311,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("get_desktop_runtime_info");
     await dispatch("ensure_local_server");
     await dispatch("restart_local_server");
+    await dispatch("stop_stale_server_and_retry", { pid: 1234 });
     await dispatch("relaunch_client_only");
     await dispatch("check_desktop_update", { endpoints: ["https://example.com/latest.json"] });
     await dispatch("install_desktop_update", {
@@ -365,6 +379,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("get_desktop_diagnostics");
     await dispatch("open_log_directory");
 
+    expect(handlers.stopStaleServerAndRetry).toHaveBeenCalledWith({ pid: 1234 });
     expect(handlers.getDesktopDiagnostics).toHaveBeenCalledTimes(1);
     expect(handlers.openLogDirectory).toHaveBeenCalledTimes(1);
 

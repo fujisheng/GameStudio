@@ -173,7 +173,7 @@ async function bootstrap(): Promise<void> {
     webDistDir,
     env: process.env,
     execPath: process.execPath,
-    cwd: process.cwd(),
+    cwd: app.isPackaged ? path.dirname(process.execPath) : process.cwd(),
   });
   if (STORAGE.fallbackNotice) {
     appendDesktopLaunchLog(DATA_DIR, `storage fallback active: ${STORAGE.fallbackNotice.replace(/\n/g, " | ")}`);
@@ -361,6 +361,15 @@ async function bootstrap(): Promise<void> {
       return res.runtimeInfo;
     },
     restartLocalServer: triggerRestartServer,
+    stopStaleServerAndRetry: async (args) => {
+      const res = await serverManager.stopStaleServerAndRetry(args);
+      if (res.runtimeInfo.localServerRunning && !res.runtimeInfo.lastServerError) {
+        windowController.emitEvent("local-server-recovered", {
+          port: serverManager.getPort(),
+        });
+      }
+      return res.runtimeInfo;
+    },
     relaunchClientOnly: async () => {
       await browserManager.flushCookies();
       await windowController.relaunchInPlace({

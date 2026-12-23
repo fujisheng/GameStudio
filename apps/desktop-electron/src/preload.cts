@@ -9,6 +9,7 @@ const ALLOWED_COMMANDS = new Set([
   "get_desktop_runtime_info",
   "ensure_local_server",
   "restart_local_server",
+  "stop_stale_server_and_retry",
   "relaunch_client_only",
   "get_desktop_diagnostics",
   "open_log_directory",

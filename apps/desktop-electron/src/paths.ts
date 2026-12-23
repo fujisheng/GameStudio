@@ -1009,6 +1009,10 @@ export function pidFilePath(dataDir: string): string {
   return path.join(dataDir, "gamestudio-server.pid");
 }
 
+export function serverLockFilePath(dataDir: string): string {
+  return path.join(dataDir, "server.lock");
+}
+
 export function daemonLogPath(dataDir: string): string {
   return path.join(dataDir, "server-daemon.log");
 }

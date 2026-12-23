@@ -8,10 +8,11 @@ export const DEFAULT_MINISIGN_PUBKEY_B64 =
   "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEQ0EzQjU5Mjc1QzQ5RUEKUldUcVNWd25XVHZLN2JqZkxMbVdPTW9zTlVQWm1BcHgxK0htd2hFbkM3azJsQ2tEZWh5ZkJzOVIK";
 
 export const DESKTOP_COMMAND_NAMES = [
-  // Lifecycle / local server (6)
+  // Lifecycle / local server (7)
   "get_desktop_runtime_info",
   "ensure_local_server",
   "restart_local_server",
+  "stop_stale_server_and_retry",
   "relaunch_client_only",
   "get_desktop_diagnostics",
   "open_log_directory",
@@ -68,6 +69,21 @@ export const ALLOWED_DESKTOP_EVENTS: ReadonlySet<string> = new Set(DESKTOP_EVENT
 export const IPC_INVOKE_CHANNEL = "gs:desktop:invoke";
 export const IPC_EVENT_CHANNEL_PREFIX = "gs:desktop:event:";
 
+export interface DesktopStaleServerInfo {
+  port: number;
+  serverVersion: string | null;
+  pid: number | null;
+  imageName: string | null;
+  executablePath: string | null;
+  commandLine: string | null;
+  matchedSignature: boolean;
+  matchReason: string | null;
+  accessDenied: boolean;
+  requiresElevation: boolean;
+  stopAttempted: boolean;
+  stopError: string | null;
+}
+
 export interface DesktopRuntimeInfo {
   serverUrl: string;
   managedServer: boolean;
@@ -84,6 +100,7 @@ export interface DesktopRuntimeInfo {
   serverPid?: number | null;
   spawnMode?: string | null;
   activePort?: number;
+  staleServer?: DesktopStaleServerInfo | null;
   installDirWritable: boolean;
   installBundlePath: string | null;
 }
@@ -122,6 +139,7 @@ export interface DesktopDiagnosticsInfo {
   nativeSpawnerError: string | null;
   proxyForLocalServer: string | null;
   probe: DesktopDiagnosticsProbe;
+  staleServer?: DesktopStaleServerInfo | null;
   lastServerError: string | null;
   serverLogPath: string;
   launchLogPath: string;
