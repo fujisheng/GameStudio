@@ -3,9 +3,10 @@ import type { Archetype, MemberTemplate, OrgTemplate } from "@gamestudio/protoco
 import { api } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { MemberTemplateEditorModal } from "./MemberTemplateEditorModal";
+import { StudioMembersPanel } from "./StudioMembersPanel";
 
 export function MemberTemplatesView() {
-  const [tab, setTab] = useState<"member" | "org" | "archetypes">("member");
+  const [tab, setTab] = useState<"member" | "org" | "archetypes" | "studio-members">("member");
   const [templates, setTemplates] = useState<MemberTemplate[]>([]);
   const [orgTemplates, setOrgTemplates] = useState<OrgTemplate[]>([]);
   const [archetypes, setArchetypes] = useState<Archetype[]>([]);
@@ -130,6 +131,7 @@ export function MemberTemplatesView() {
               ["member", `成员模板 (${templates.length})`],
               ["org", `组织预设 (${orgTemplates.length})`],
               ["archetypes", `基础原型 (${archetypes.length})`],
+              ["studio-members", "跨项目成员"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -314,6 +316,8 @@ export function MemberTemplatesView() {
           ))}
         </div>
       )}
+
+      {tab === "studio-members" && <StudioMembersPanel />}
 
       {editorTarget.open && (
         <MemberTemplateEditorModal

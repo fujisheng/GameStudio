@@ -395,6 +395,7 @@ interface StudioContextValue {
     org_gantt_view_v1: boolean;
     org_memory_freshness_v1?: boolean;
     org_multi_bot_v1?: boolean;
+    org_cross_project_v1?: boolean;
   };
   workItemsVersionByProject: Record<string, number>;
   orgMembersVersionByProject: Record<string, number>;
@@ -817,6 +818,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     org_gantt_view_v1: true,
     org_memory_freshness_v1: true,
     org_multi_bot_v1: true,
+    org_cross_project_v1: true,
   });
   const [workItemsVersionByProject, setWorkItemsVersionByProject] = useState<
     Record<string, number>

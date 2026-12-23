@@ -69,10 +69,12 @@ export function StudioGlobalBoardView() {
   const [memberFilter, setMemberFilter] = useState<
     "all" | "mine" | "unclaimed" | "human" | "bot"
   >("all");
+  const [selectedMemberId, setSelectedMemberId] = useState<string>("all");
+  const [studioMembers, setStudioMembers] = useState<Array<{ memberId: string; displayName: string; studioShared?: boolean }>>([]);
   const [mobileKanbanLane, setMobileKanbanLane] =
     useState<MobileKanbanLaneFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const boardCacheKey = `${projectFilter}:${statusFilter}:${memberFilter}:${searchQuery.trim()}`;
+  const boardCacheKey = `${projectFilter}:${statusFilter}:${memberFilter}:${selectedMemberId}:${searchQuery.trim()}`;
   const [board, setBoard] = useState<StudioGlobalBoardResponse | null>(() =>
     getCachedGlobalBoard("all:all:"),
   );
@@ -92,6 +94,7 @@ export function StudioGlobalBoardView() {
           ...(projectFilter !== "all" ? { projectId: projectFilter } : {}),
           status: statusFilter,
           ...(memberFilter !== "all" ? { memberFilter } : {}),
+          ...(selectedMemberId !== "all" ? { memberId: selectedMemberId } : {}),
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
         setCachedGlobalBoard(boardCacheKey, res);
@@ -104,8 +107,15 @@ export function StudioGlobalBoardView() {
         setRefreshing(false);
       }
     },
-    [boardCacheKey, projectFilter, statusFilter, memberFilter, searchQuery, board],
+    [boardCacheKey, projectFilter, statusFilter, memberFilter, selectedMemberId, searchQuery, board],
   );
+
+  useEffect(() => {
+    void api
+      .listStudioMembers({ sharedOnly: false })
+      .then((res) => setStudioMembers(res.members ?? []))
+      .catch(() => setStudioMembers([]));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +130,7 @@ export function StudioGlobalBoardView() {
           ...(projectFilter !== "all" ? { projectId: projectFilter } : {}),
           status: statusFilter,
           ...(memberFilter !== "all" ? { memberFilter } : {}),
+          ...(selectedMemberId !== "all" ? { memberId: selectedMemberId } : {}),
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
         if (!cancelled) {
@@ -141,7 +152,7 @@ export function StudioGlobalBoardView() {
     return () => {
       cancelled = true;
     };
-  }, [boardCacheKey, projectFilter, statusFilter, memberFilter, searchQuery, globalBoardVersion]);
+  }, [boardCacheKey, projectFilter, statusFilter, memberFilter, selectedMemberId, searchQuery, globalBoardVersion]);
 
   const pulses = board?.projects ?? [];
   const tasks = board?.tasks ?? [];
@@ -391,6 +402,25 @@ export function StudioGlobalBoardView() {
               ]}
             />
           </div>
+
+          {studioMembers.length > 0 && (
+            <div className="hidden md:block">
+              <StudioSelect
+                ariaLabel="按指定成员筛选"
+                testId="global-board-studio-member-select"
+                size="sm"
+                value={selectedMemberId}
+                onChange={setSelectedMemberId}
+                options={[
+                  { value: "all", label: "指定成员：全部" },
+                  ...studioMembers.map((m) => ({
+                    value: m.memberId,
+                    label: `${m.displayName}${m.studioShared ? " (共享)" : ""}`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
 
           <div className="relative flex-1 min-w-0 sm:flex-none">
             <StudioIcon

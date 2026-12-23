@@ -92,6 +92,19 @@ export function OrgGraphPanel({
     }
   };
 
+  const handleMaxDepthChange = async (val: string) => {
+    const nextDepth = Number(val);
+    if (!Number.isFinite(nextDepth) || nextDepth < 1 || nextDepth > 4) return;
+    setError(null);
+    try {
+      await api.updateProjectOrgSettings(projectId, { maxOrgDepth: nextDepth });
+      await loadGraph();
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "更新组织层级上限失败");
+    }
+  };
+
   const nodeMap = new Map<string, OrgGraphNode>();
   for (const node of graph?.nodes ?? []) {
     nodeMap.set(node.memberId, node);
@@ -241,6 +254,23 @@ export function OrgGraphPanel({
             <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
               层级 {graph.limits.currentDepth}/{graph.limits.maxOrgDepth}
             </span>
+            {canManageOrg && (
+              <div className="w-[92px] shrink-0">
+                <StudioSelect
+                  ariaLabel="项目最大组织深度"
+                  testId="org-graph-max-depth-select"
+                  size="sm"
+                  value={String(graph.limits.maxOrgDepth)}
+                  onChange={(val) => void handleMaxDepthChange(val)}
+                  options={[
+                    { value: "1", label: "上限 1 层" },
+                    { value: "2", label: "上限 2 层" },
+                    { value: "3", label: "上限 3 层" },
+                    { value: "4", label: "上限 4 层" },
+                  ]}
+                />
+              </div>
+            )}
             <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
               Bot {graph.limits.currentBots}/{graph.limits.maxBots}
             </span>

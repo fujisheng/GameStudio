@@ -4,6 +4,7 @@ import { AvatarPicker } from "./AvatarPicker";
 import { UserAvatar } from "./UserAvatar";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
+import { OrgExternalChannelsPanel } from "./team/OrgExternalChannelsPanel";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { resolveConnectionRuntimeSignal } from "../lib/status-signals";
@@ -2535,6 +2536,21 @@ export function StudioSettingsView() {
                         }}
                       />
                     </SettingsRow>
+                    <SettingsRow label="跨项目成员、自动化与外部桥接">
+                      <SettingsSwitch
+                        testId="settings-org-cross-project-toggle"
+                        ariaLabel="跨项目成员、自动化与外部桥接"
+                        checked={orgFeatureFlags?.org_cross_project_v1 !== false}
+                        disabled={!canManage}
+                        onChange={(checked) => {
+                          void commitServerSettingsPayload({
+                            orgSettings: {
+                              featureFlags: { org_cross_project_v1: checked },
+                            },
+                          }).then(() => refreshOrgFeatureFlags?.());
+                        }}
+                      />
+                    </SettingsRow>
                     <SettingsRow label="总管每日日报 (基于 Work Items)">
                       <SettingsSwitch
                         testId="settings-org-director-digest-toggle"
@@ -4643,6 +4659,15 @@ export function StudioSettingsView() {
                         应用
                       </button>
                     </SettingsRow>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    id="settings-org-channels-section"
+                    testId="settings-org-channels-card"
+                    title="外部渠道与 Orca 桥接"
+                    highlighted={highlightedAnchor === "settings-org-channels-section"}
+                  >
+                    <OrgExternalChannelsPanel />
                   </SettingsSection>
                 </>
               )}

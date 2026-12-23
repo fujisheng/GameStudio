@@ -336,9 +336,9 @@ export const ProjectOrgMemberSchema = z.object({
   hasTemplateUpdate: z.boolean().optional(),
   activeWorkItemsCount: z.number().int().nonnegative().optional(),
   activeTicketsCount: z.number().int().nonnegative().optional(),
-  studioShared: z.boolean().optional().default(false),
-  budgetOverride: z.record(z.unknown()).optional().default({}),
-  readScopeOverride: z.record(z.unknown()).optional().default({}),
+  studioShared: z.boolean().optional(),
+  budgetOverride: z.record(z.unknown()).optional(),
+  readScopeOverride: z.record(z.unknown()).optional(),
 });
 export type ProjectOrgMember = z.infer<typeof ProjectOrgMemberSchema>;
 

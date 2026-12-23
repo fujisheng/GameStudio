@@ -105,6 +105,21 @@ import type {
   OrgTemplate,
   OrgTemplateExportBundle,
   OrgThread,
+  AttachStudioMemberToProjectInput,
+  CreateExternalChannelBindingInput,
+  CreateOrgAutomationInput,
+  CreateOrgBridgeTokenInput,
+  CreateStudioMemberInput,
+  ExternalChannelBinding,
+  ExternalChannelDelivery,
+  OrgAutomationRun,
+  OrgBridgeTokenSummary,
+  OrgMemberAutomation,
+  StudioDirectoryMember,
+  UpdateExternalChannelBindingInput,
+  UpdateOrgAutomationInput,
+  UpdateProjectMemberBindingInput,
+  UpdateStudioMemberInput,
   BotTurn,
   CreateOrgMemberProposalInput,
   DecideOrgMemberProposalInput,
@@ -5890,6 +5905,163 @@ export const api = {
   getProjectOrgGuardrails(projectId: string, limit = 50) {
     return requestJson<{ config: OrgGuardrailConfig; events: OrgGuardrailEvent[] }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/guardrails?limit=${encodeURIComponent(String(limit))}`,
+    );
+  },
+
+  // Phase 3: Cross-project studio members, automations, external channels & bridge tokens
+  listStudioMembers(params?: {
+    sharedOnly?: boolean;
+    kind?: "human" | "bot" | "agent" | "pipeline";
+    q?: string;
+    includeInactive?: boolean;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.sharedOnly) qs.set("sharedOnly", "true");
+    if (params?.kind) qs.set("kind", params.kind);
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    if (params?.includeInactive) qs.set("includeInactive", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ members: StudioDirectoryMember[] }>(`/api/org/studio-members${suffix}`);
+  },
+
+  createStudioMember(input: CreateStudioMemberInput) {
+    return requestJson<{ member: StudioDirectoryMember }>("/api/org/studio-members", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateStudioMember(memberId: string, patch: UpdateStudioMemberInput) {
+    return requestJson<{ member: StudioDirectoryMember }>(
+      `/api/org/studio-members/${encodeURIComponent(memberId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  attachStudioMemberToProject(projectId: string, input: AttachStudioMemberToProjectInput) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/attach`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateProjectMemberBinding(
+    projectId: string,
+    memberId: string,
+    patch: UpdateProjectMemberBindingInput,
+  ) {
+    return requestJson<{ member: ProjectOrgMember }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/binding`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  detachProjectMemberBinding(projectId: string, memberId: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/members/${encodeURIComponent(memberId)}/binding`,
+      { method: "DELETE" },
+    );
+  },
+
+  listProjectAutomations(projectId: string) {
+    return requestJson<{ automations: OrgMemberAutomation[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations`,
+    );
+  },
+
+  createProjectAutomation(projectId: string, input: CreateOrgAutomationInput) {
+    return requestJson<{ automation: OrgMemberAutomation }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateProjectAutomation(
+    projectId: string,
+    automationId: string,
+    patch: UpdateOrgAutomationInput,
+  ) {
+    return requestJson<{ automation: OrgMemberAutomation }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations/${encodeURIComponent(automationId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  deleteProjectAutomation(projectId: string, automationId: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations/${encodeURIComponent(automationId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  triggerProjectAutomation(projectId: string, automationId: string) {
+    return requestJson<{ run: OrgAutomationRun | null }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations/${encodeURIComponent(automationId)}/trigger`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
+
+  listProjectAutomationRuns(projectId: string, automationId: string, limit = 30) {
+    return requestJson<{ runs: OrgAutomationRun[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/automations/${encodeURIComponent(automationId)}/runs?limit=${encodeURIComponent(String(limit))}`,
+    );
+  },
+
+  listExternalChannels(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return requestJson<{ bindings: ExternalChannelBinding[] }>(`/api/org/channels${qs}`);
+  },
+
+  createExternalChannel(input: CreateExternalChannelBindingInput) {
+    return requestJson<{ binding: ExternalChannelBinding }>("/api/org/channels", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateExternalChannel(bindingId: string, patch: UpdateExternalChannelBindingInput) {
+    return requestJson<{ binding: ExternalChannelBinding }>(
+      `/api/org/channels/${encodeURIComponent(bindingId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  deleteExternalChannel(bindingId: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/org/channels/${encodeURIComponent(bindingId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  testExternalChannel(bindingId: string) {
+    return requestJson<{ delivery: ExternalChannelDelivery }>(
+      `/api/org/channels/${encodeURIComponent(bindingId)}/test`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
+
+  listExternalChannelDeliveries(bindingId: string, limit = 20) {
+    return requestJson<{ deliveries: ExternalChannelDelivery[] }>(
+      `/api/org/channels/${encodeURIComponent(bindingId)}/deliveries?limit=${encodeURIComponent(String(limit))}`,
+    );
+  },
+
+  listOrgBridgeTokens(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return requestJson<{ tokens: OrgBridgeTokenSummary[] }>(`/api/org/bridge/tokens${qs}`);
+  },
+
+  createOrgBridgeToken(input: CreateOrgBridgeTokenInput) {
+    return requestJson<{ token: string; summary: OrgBridgeTokenSummary }>(
+      "/api/org/bridge/tokens",
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  revokeOrgBridgeToken(tokenId: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/org/bridge/tokens/${encodeURIComponent(tokenId)}`,
+      { method: "DELETE" },
     );
   },
 };

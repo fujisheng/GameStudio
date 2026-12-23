@@ -4,6 +4,7 @@ import type {
   OrgTemplate,
   ProjectOrgMember,
   ProjectOrgSettings,
+  StudioDirectoryMember,
   TemplateFieldDiff,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
@@ -11,7 +12,9 @@ import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { DirectorDigestCard } from "./DirectorDigestCard";
+import { OrgAutomationsPanel } from "./OrgAutomationsPanel";
 import { OrgCostAndGuardrailsPanel } from "./OrgCostAndGuardrailsPanel";
+import { OrgExternalChannelsPanel } from "./OrgExternalChannelsPanel";
 import { OrgGraphPanel } from "./OrgGraphPanel";
 import { OrgMemberProposalsCard } from "./OrgMemberProposalsCard";
 import { OrgThreadsPanel } from "./OrgThreadsPanel";
@@ -20,7 +23,13 @@ interface ProjectTeamPanelProps {
   projectId: string;
 }
 
-type TeamSectionTab = "members" | "proposals" | "costs" | "threads";
+type TeamSectionTab =
+  | "members"
+  | "proposals"
+  | "costs"
+  | "threads"
+  | "automations"
+  | "channels";
 
 export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
@@ -37,6 +46,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const [showDigest, setShowDigest] = useState(true);
   const [selectedTpl, setSelectedTpl] = useState("");
   const [selectedOrgTpl, setSelectedOrgTpl] = useState("");
+  const [studioMembers, setStudioMembers] = useState<StudioDirectoryMember[]>([]);
+  const [attachMemberId, setAttachMemberId] = useState("");
+  const [attachRole, setAttachRole] = useState("member");
   const [customName, setCustomName] = useState("");
   const [blankKind, setBlankKind] = useState<"bot" | "human">("bot");
   const [blankName, setBlankName] = useState("");
@@ -50,11 +62,12 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
   const load = useCallback(async () => {
     try {
-      const [mRes, tRes, otRes, pRes] = await Promise.all([
+      const [mRes, tRes, otRes, pRes, sRes] = await Promise.all([
         api.listProjectOrgMembers(projectId),
         api.listMemberTemplates({ projectId }),
         api.listOrgTemplates({ projectId }).catch(() => ({ templates: [] })),
         api.listOrgMemberProposals(projectId, "pending").catch(() => ({ proposals: [] })),
+        api.listStudioMembers({ sharedOnly: false }).catch(() => ({ members: [] })),
       ]);
       setMembers(mRes.members);
       setOrgSettings(mRes.orgSettings);
@@ -62,6 +75,12 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       setTemplates(tRes.templates);
       setOrgTemplates(otRes.templates ?? []);
       setPendingProposalsCount((pRes.proposals ?? []).length);
+      setStudioMembers(sRes.members ?? []);
+      const existingIds = new Set(mRes.members.map((m) => m.memberId));
+      const attachable = (sRes.members ?? []).filter((m) => !existingIds.has(m.memberId));
+      if (!attachMemberId && attachable[0]) {
+        setAttachMemberId(attachable[0].memberId);
+      }
       if (!selectedTpl && tRes.templates[0]) {
         setSelectedTpl(tRes.templates[0].id);
       }
@@ -131,6 +150,27 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
     setDiffModal({ memberId, diffs: res.diffs });
   };
 
+  const handleAttachStudioMember = async () => {
+    if (!attachMemberId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await api.attachStudioMemberToProject(projectId, {
+        memberId: attachMemberId,
+        orgRole: attachRole,
+        title: "",
+      });
+      setAttachMemberId("");
+      setNotice("已从工作室目录添加成员");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "附加工作室成员失败");
+    }
+  };
+
+  const memberIdSet = new Set(members.map((m) => m.memberId));
+  const attachableStudioMembers = studioMembers.filter((m) => !memberIdSet.has(m.memberId));
+
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-5" data-testid="project-team-panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -164,6 +204,8 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             ["proposals", `提议审批${pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ""}`],
             ["costs", "回合与成本"],
             ["threads", "协作讨论"],
+            ["automations", "自动化"],
+            ["channels", "渠道与桥接"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -293,6 +335,46 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 </div>
               )}
             </div>
+
+            {attachableStudioMembers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--gs-border)] pt-3">
+                <div className="min-w-[190px] flex-1">
+                  <StudioSelect
+                    ariaLabel="工作室已有成员"
+                    testId="team-attach-studio-member-select"
+                    value={attachMemberId}
+                    onChange={setAttachMemberId}
+                    options={attachableStudioMembers.map((sm) => ({
+                      value: sm.memberId,
+                      label: `${sm.displayName}${sm.studioShared ? " (共享)" : ""}`,
+                    }))}
+                    size="sm"
+                  />
+                </div>
+                <div className="w-[100px] shrink-0">
+                  <StudioSelect
+                    ariaLabel="项目角色"
+                    size="sm"
+                    value={attachRole}
+                    onChange={setAttachRole}
+                    options={[
+                      { value: "member", label: "成员" },
+                      { value: "lead", label: "主管" },
+                      { value: "observer", label: "观察者" },
+                    ]}
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="team-attach-studio-member-btn"
+                  disabled={!attachMemberId}
+                  onClick={() => void handleAttachStudioMember()}
+                  className="rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--gs-text)] disabled:opacity-50"
+                >
+                  从工作室添加
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Reporting tree & limits */}
@@ -424,6 +506,12 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       {section === "costs" && <OrgCostAndGuardrailsPanel projectId={projectId} />}
 
       {section === "threads" && <OrgThreadsPanel projectId={projectId} members={members} />}
+
+      {section === "automations" && (
+        <OrgAutomationsPanel projectId={projectId} members={members} />
+      )}
+
+      {section === "channels" && <OrgExternalChannelsPanel projectId={projectId} />}
 
       {diffModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

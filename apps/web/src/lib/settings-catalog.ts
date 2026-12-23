@@ -465,6 +465,22 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     anchorId: "settings-session-section",
     keywords: ["刷新数据", "退出登录", "登出", "会话", "logout"],
   },
+  {
+    id: "org-channels-bridge",
+    title: "外部渠道与 Orca 桥接",
+    description: "配置 Webhook / Slack / 飞书 / Telegram 适配器与 gs org 桥接令牌",
+    sectionId: "network",
+    anchorId: "settings-org-channels-section",
+    keywords: ["webhook", "slack", "feishu", "telegram", "orca", "bridge", "gs org", "渠道", "桥接", "飞书"],
+  },
+  {
+    id: "org-cross-project",
+    title: "跨项目成员与组织深度",
+    description: "控制跨项目共享成员、自动化规则、外部桥接开关及最大层级深度 (1..4)",
+    sectionId: "dispatch",
+    anchorId: "settings-org-section",
+    keywords: ["cross project", "跨项目", "自动化", "automations", "max depth", "最大深度"],
+  },
 ];
 
 export interface SettingsSearchMatch extends SettingsSearchEntry {
