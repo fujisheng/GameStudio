@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   OrgAutomationActionKind,
   OrgAutomationEventName,
@@ -19,6 +19,7 @@ import { StudioSelect } from "../ui/StudioSelect";
 
 interface OrgAutomationsPanelProps {
   projectId: string;
+  projectName?: string;
   members: ProjectOrgMember[];
 }
 
@@ -47,7 +48,11 @@ const EVENT_OPTIONS: ReadonlyArray<{ value: OrgAutomationEventName; label: strin
   { value: "ci.failed", label: "CI 失败" },
 ];
 
-export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelProps) {
+export function OrgAutomationsPanel({
+  projectId,
+  projectName,
+  members,
+}: OrgAutomationsPanelProps) {
   const studio = useOptionalStudio();
   const currentCtx = {
     currentMemberId: studio?.currentMemberId ?? null,
@@ -69,19 +74,35 @@ export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelP
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!memberId && members[0]) {
-      setMemberId(members[0].memberId);
+    setSelectedRuns(null);
+    setError(null);
+    setNotice(null);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (members.length === 0) {
+      if (memberId !== "") {
+        setMemberId("");
+      }
+      return;
+    }
+    if (!memberId || !members.some((m) => m.memberId === memberId)) {
+      setMemberId(members[0]!.memberId);
     }
   }, [memberId, members]);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const res = await api.listProjectAutomations(projectId);
+      if (seq !== loadSeqRef.current) return;
       setAutomations(Array.isArray(res?.automations) ? res.automations : []);
       setError(null);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "加载自动化规则失败");
     }
   }, [projectId]);
@@ -164,9 +185,21 @@ export function OrgAutomationsPanel({ projectId, members }: OrgAutomationsPanelP
     <div className="space-y-4" data-testid="org-automations-panel">
       <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建自动化 / 事件等待</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建自动化 / 事件等待</h3>
+            {projectName ? (
+              <span
+                data-testid="org-automations-scope-badge"
+                className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-muted)]"
+              >
+                项目级 · {projectName}
+              </span>
+            ) : null}
+          </div>
           <p className="text-[11px] text-[var(--gs-text-muted)]">
-            内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。
+            {projectName
+              ? "按所选项目生效 · 内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"
+              : "内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"}
           </p>
         </div>
 

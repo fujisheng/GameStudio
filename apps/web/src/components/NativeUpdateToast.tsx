@@ -6,6 +6,7 @@ import {
   subscribeDesktopUpdateProgress,
   type DesktopUpdateProgressPayload,
 } from "../lib/runtime";
+import { isQaUpdateToastSuppressed } from "../lib/web-build";
 import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
@@ -32,6 +33,7 @@ export function NativeUpdateToast({
   previewOutcome = null,
 }: NativeUpdateToastProps) {
   const isNative = isNativeAppRuntime() || Boolean(previewOutcome);
+  const suppressedByQa = !previewOutcome && isQaUpdateToastSuppressed();
   const stackSlot = useToastStackSlot();
   const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(previewOutcome);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function NativeUpdateToast({
       setOutcome(previewOutcome);
       return;
     }
-    if (!isNative) return;
+    if (suppressedByQa || !isNative) return;
     const prefs = loadUpdatePreferences();
     if (!prefs.autoCheck) return;
 
@@ -85,9 +87,9 @@ export function NativeUpdateToast({
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [isNative, previewOutcome, serverVersion]);
+  }, [isNative, previewOutcome, serverVersion, suppressedByQa]);
 
-  if (!isNative || !outcome || outcome.status !== "update_available") {
+  if (suppressedByQa || !isNative || !outcome || outcome.status !== "update_available") {
     return null;
   }
 

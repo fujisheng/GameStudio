@@ -177,9 +177,14 @@ export function GlobalSidebar() {
           </div>
         ) : (
           sortedProjects.map((proj) => {
+            const attn = v3?.projectAttentionById?.[proj.id];
             const dp = pulseById.get(proj.id);
-            const isNeedsYou = (dp?.pendingDecisionCount ?? 0) > 0;
-            const isRunning = (dp?.runningCount ?? dp?.activeWorkersCount ?? 0) > 0;
+            const isNeedsYou = attn
+              ? attn.hasNeedsYou
+              : (dp?.pendingDecisionCount ?? 0) > 0;
+            const isRunning = attn
+              ? attn.isRunning
+              : (dp?.runningCount ?? dp?.activeWorkersCount ?? 0) > 0;
             const pinned = v3?.pinnedProjectIds.includes(proj.id) ?? false;
             return (
               <button

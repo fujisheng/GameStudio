@@ -5274,8 +5274,112 @@ function resolveDefaultNativePluginsRoot(): string | null {
   return null;
 }
 
-export function computeUnityBridgeRuntimeSha256(): string {
-  return crypto.createHash("sha256").update(UNITY_LIVE_BRIDGE_RUNTIME_CS, "utf8").digest("hex");
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 探测目标 Unity 工程是否启用 `com.unity.ugui`：
+ * 1) `Packages/manifest.json` dependencies 含非空 `"com.unity.ugui"`；
+ * 2) 或 `Packages/packages-lock.json` dependencies 含 `"com.unity.ugui"`（传递依赖）；
+ * 3) 或 `Library/PackageCache` 存在 `com.unity.ugui` 或 `com.unity.ugui@...` 目录。
+ * 目录缺失或 JSON 解析失败时保守返回 false（注入 `#define GAMESTUDIO_DISABLE_UGUI`）。
+ */
+export function detectUnityProjectHasUgui(unityProjectPath: string): boolean {
+  const manifestPath = path.join(unityProjectPath, "Packages", "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+        dependencies?: unknown;
+      };
+      if (parsed?.dependencies && typeof parsed.dependencies === "object") {
+        const ugui = (parsed.dependencies as Record<string, unknown>)["com.unity.ugui"];
+        if (typeof ugui === "string" && ugui.trim().length > 0) {
+          return true;
+        }
+      }
+    } catch {
+      // Malformed manifest.json falls through to lockfile / package cache / false
+    }
+  }
+
+  const lockPath = path.join(unityProjectPath, "Packages", "packages-lock.json");
+  if (fs.existsSync(lockPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
+        dependencies?: unknown;
+      };
+      if (parsed?.dependencies && typeof parsed.dependencies === "object") {
+        if (Boolean((parsed.dependencies as Record<string, unknown>)["com.unity.ugui"])) {
+          return true;
+        }
+      }
+    } catch {
+      // Malformed packages-lock.json falls through to package cache / false
+    }
+  }
+
+  const cacheDir = path.join(unityProjectPath, "Library", "PackageCache");
+  try {
+    if (fs.existsSync(cacheDir) && fs.statSync(cacheDir).isDirectory()) {
+      const entries = fs.readdirSync(cacheDir);
+      if (
+        entries.some(
+          (name) => name === "com.unity.ugui" || name.startsWith("com.unity.ugui@"),
+        )
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore unreadable cache directory
+  }
+
+  return false;
+}
+
+/**
+ * 在 C# 源文件首个 `using` / `#if` / 代码 token 之前注入 `#define <symbol>`（遵循 CS1032），
+ * 若已存在同符号 `#define` 则幂等返回原文避免重复定义。
+ */
+export function injectCSharpDefine(source: string, symbol: string): string {
+  const alreadyDefined = new RegExp(`^\\s*#define\\s+${escapeRegExp(symbol)}\\b`, "m");
+  if (alreadyDefined.test(source)) {
+    return source;
+  }
+  const lines = source.split("\n");
+  let insertAt = 0;
+  while (insertAt < lines.length) {
+    const trimmed = lines[insertAt]!.trim();
+    if (trimmed === "" || trimmed.startsWith("//")) {
+      insertAt += 1;
+      continue;
+    }
+    break;
+  }
+  lines.splice(insertAt, 0, `#define ${symbol}`);
+  return lines.join("\n");
+}
+
+export function renderUnityLiveBridgeRuntimeCs(options?: {
+  disableUgui?: boolean;
+}): string {
+  if (options?.disableUgui) {
+    return injectCSharpDefine(UNITY_LIVE_BRIDGE_RUNTIME_CS, "GAMESTUDIO_DISABLE_UGUI");
+  }
+  return UNITY_LIVE_BRIDGE_RUNTIME_CS;
+}
+
+export function computeUnityBridgeRuntimeSha256(
+  unityProjectPath?: string | null,
+): string {
+  const disableUgui = unityProjectPath
+    ? !detectUnityProjectHasUgui(unityProjectPath)
+    : false;
+  return crypto
+    .createHash("sha256")
+    .update(renderUnityLiveBridgeRuntimeCs({ disableUgui }), "utf8")
+    .digest("hex");
 }
 
 export function computeNativePluginSha256(pluginPath: string): string | null {
@@ -5300,6 +5404,7 @@ export interface InstalledUnityLiveBridge {
   nativePluginPath: string | null;
   nativePluginMetaPath: string | null;
   nativePluginUpdated: boolean;
+  uguiAvailable: boolean;
 }
 
 /**
@@ -5321,7 +5426,12 @@ export function ensureUnityLiveBridgeInstalled(
   const editorBridgePath = path.join(editorDir, "GameStudioEditorLiveBridge.cs");
   const standaloneBuilderPath = path.join(editorDir, "GameStudioStandaloneBuilder.cs");
 
-  writeFileIfChanged(runtimeBridgePath, UNITY_LIVE_BRIDGE_RUNTIME_CS);
+  const uguiAvailable = detectUnityProjectHasUgui(unityReal);
+  const runtimeBridgeCs = renderUnityLiveBridgeRuntimeCs({
+    disableUgui: !uguiAvailable,
+  });
+
+  writeFileIfChanged(runtimeBridgePath, runtimeBridgeCs);
   writeFileIfChanged(editorBridgePath, UNITY_EDITOR_LIVE_BRIDGE_CS);
   writeFileIfChanged(standaloneBuilderPath, UNITY_STANDALONE_BUILDER_CS);
 
@@ -5391,5 +5501,6 @@ export function ensureUnityLiveBridgeInstalled(
     nativePluginPath,
     nativePluginMetaPath,
     nativePluginUpdated,
+    uguiAvailable,
   };
 }

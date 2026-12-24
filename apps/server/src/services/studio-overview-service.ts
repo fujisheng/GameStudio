@@ -4,6 +4,7 @@ import {
   WorkItemNeedsYouOptionSchema,
   WorkItemPrioritySchema,
   WorkItemStatusSchema,
+  resolveProjectMilestoneSummary,
   type MemberKind,
   type Project,
   type StudioGlobalBoardProjectPulse,
@@ -137,11 +138,6 @@ function formatLocalDayKey(ts: number): string {
 
 function roundUsd(value: number): number {
   return Number(value.toFixed(4));
-}
-
-function clampPct(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, Math.round(value)));
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -387,6 +383,7 @@ export class StudioOverviewService {
            COALESCE((SELECT COUNT(*) || ':' || COALESCE(MAX(created_at), 0) || ':' || COALESCE(MAX(resolved_at), 0) FROM dispatch_messages WHERE kind = 'decision_card'), '') || '|' ||
            COALESCE((SELECT COUNT(*) || ':' || COALESCE(MAX(created_at), 0) FROM org_messages), '') || '|' ||
            COALESCE((SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), 0) FROM project_dispatch_threads), '') || '|' ||
+           COALESCE((SELECT COUNT(*) || ':' || COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) FROM org_member_proposals), '') || '|' ||
            COALESCE((SELECT COALESCE(daily_budget_usd, 0) || ':' || COALESCE(updated_at, 0) FROM studio_settings WHERE id = 'default'), '')
          AS watermark`,
       )
@@ -522,6 +519,22 @@ export class StudioOverviewService {
         row.project_id,
         (unlinkedDecisionCountByProject.get(row.project_id) ?? 0) + 1,
       );
+    }
+
+    // 2.5 Pending org member proposals for projects the user can manage (aligned with /api/org/inbox)
+    const manageableProjectIds = visibleProjectIds.filter((pid) =>
+      this.ctx.memberOrgAclService.hasOrgPermission(user, "manage_org", pid),
+    );
+    const pendingProposalCountByProject = new Map<string, number>();
+    if (manageableProjectIds.length > 0) {
+      const pendingProposals =
+        this.ctx.orgGraphService.listPendingProposalsForProjects(manageableProjectIds);
+      for (const prop of pendingProposals) {
+        pendingProposalCountByProject.set(
+          prop.projectId,
+          (pendingProposalCountByProject.get(prop.projectId) ?? 0) + 1,
+        );
+      }
     }
 
     // 3. Latest home-thread director digest/report message per project (batched)
@@ -739,6 +752,7 @@ export class StudioOverviewService {
               ? { multiSelect: payload.multiSelect }
               : {}),
             needsYouMemberId: item.row.needs_you_member_id ?? null,
+            dispatchMessageId: payload.dispatchMessageId,
             assignee,
             dueAt: item.row.due_at,
             createdAt: item.row.created_at,
@@ -767,7 +781,9 @@ export class StudioOverviewService {
       }
 
       const unlinkedDecisions = unlinkedDecisionCountByProject.get(project.id) ?? 0;
-      const needsYouCount = projectNeedsYouItemsCount + unlinkedDecisions;
+      const pendingProposals = pendingProposalCountByProject.get(project.id) ?? 0;
+      const needsYouCount =
+        projectNeedsYouItemsCount + unlinkedDecisions + pendingProposals;
 
       const runningMembers: StudioOverviewRunningMember[] = [];
       const memberIdSet = runningMemberIdsByProject.get(project.id);
@@ -931,69 +947,31 @@ export class StudioOverviewService {
   private selectMilestone(
     items: ParsedWorkItem[],
   ): StudioOverviewMilestone | null {
-    const milestones = items.filter(
-      (i) => i.isMilestone && i.status !== "canceled",
+    const resolved = resolveProjectMilestoneSummary(
+      items.map((i) => ({
+        id: i.row.id,
+        number: i.row.number,
+        title: i.row.title,
+        status: i.status,
+        itemType: i.row.item_type,
+        isMilestone: i.isMilestone,
+        milestoneId: i.row.milestone_id,
+        parentItemId: i.row.parent_item_id,
+        phaseName: i.row.phase_name,
+        progressPct: i.row.progress_pct,
+        progressMode: i.row.progress_mode,
+        dueAt: i.row.due_at,
+        completedAt: i.row.completed_at,
+        updatedAt: i.row.updated_at,
+      })),
     );
-    if (milestones.length === 0) return null;
-
-    const open = milestones
-      .filter((i) => i.status !== "done")
-      .sort((a, b) => {
-        const dueA = a.row.due_at ?? Number.MAX_SAFE_INTEGER;
-        const dueB = b.row.due_at ?? Number.MAX_SAFE_INTEGER;
-        if (dueA !== dueB) return dueA - dueB;
-        return a.row.number - b.row.number;
-      });
-    const chosen =
-      open[0] ??
-      [...milestones].sort((a, b) => {
-        const cA = a.row.completed_at ?? a.row.updated_at;
-        const cB = b.row.completed_at ?? b.row.updated_at;
-        return cB - cA;
-      })[0];
-    if (!chosen) return null;
-
-    let progressPct: number;
-    if (chosen.status === "done") {
-      progressPct = 100;
-    } else if (
-      chosen.row.progress_mode === "manual" &&
-      chosen.row.progress_pct > 0
-    ) {
-      progressPct = clampPct(chosen.row.progress_pct);
-    } else {
-      const explicitChildren = items.filter(
-        (child) =>
-          child.row.id !== chosen.row.id &&
-          child.status !== "canceled" &&
-          (child.row.milestone_id === chosen.row.id ||
-            child.row.parent_item_id === chosen.row.id),
-      );
-      const chosenPhase = chosen.row.phase_name?.trim();
-      const children =
-        explicitChildren.length > 0
-          ? explicitChildren
-          : chosenPhase
-            ? items.filter(
-                (child) =>
-                  child.row.id !== chosen.row.id &&
-                  child.status !== "canceled" &&
-                  child.row.phase_name?.trim() === chosenPhase,
-              )
-            : [];
-      if (children.length > 0) {
-        const doneCount = children.filter((c) => c.status === "done").length;
-        progressPct = Math.round((doneCount / children.length) * 100);
-      } else {
-        progressPct = clampPct(chosen.row.progress_pct);
-      }
-    }
+    if (!resolved) return null;
 
     return {
-      id: chosen.row.id,
-      title: chosen.row.title,
-      progressPct,
-      dueAt: chosen.row.due_at,
+      id: resolved.item.id,
+      title: resolved.item.title,
+      progressPct: resolved.progressPct,
+      dueAt: resolved.item.dueAt ?? null,
     };
   }
 

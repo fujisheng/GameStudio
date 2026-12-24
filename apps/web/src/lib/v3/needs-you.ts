@@ -195,6 +195,113 @@ function noop(): void {
  *   被工作项 needsYouPayload.dispatchMessageId 关联的 dispatch 决策卡不再重复展示。
  * - 排序：createdAt 降序（最新在前），相同时间戳按 id 字典序稳定排序。
  */
+export type ProjectRailSignal = "waiting_for_user" | "running" | "idle";
+
+export interface ProjectAttentionSummary {
+  projectId: string;
+  needsYouCount: number;
+  hasNeedsYou: boolean;
+  isRunning: boolean;
+  runningCount: number;
+  signal: ProjectRailSignal;
+}
+
+export interface BuildProjectAttentionMapInput {
+  projects: ReadonlyArray<{ id: string }>;
+  needsYouItems?: ReadonlyArray<Pick<NeedsYouItem, "projectId" | "source">>;
+  overviewProjects?: ReadonlyArray<{
+    pulse: { id?: string; projectId?: string; runningCount?: number; status?: string };
+    runningMembers?: ReadonlyArray<unknown>;
+    needsYouCount?: number;
+  }>;
+  dispatchProjects?: ReadonlyArray<{
+    projectId: string;
+    pendingDecisionCount?: number;
+    runningCount?: number;
+    activeWorkersCount?: number;
+    status?: string;
+  }>;
+}
+
+/**
+ * 统一跨项目 ProjectRail / GlobalSidebar / GlobalOverview / MobileNavDrawer 的状态点与待拍板口径。
+ * 优先级：waiting_for_user（含 work_item needs_you、dispatch 决策、org 提案/消息等）> running > idle。
+ */
+export function buildProjectAttentionMap(
+  input: BuildProjectAttentionMapInput,
+): Record<string, ProjectAttentionSummary> {
+  const queueCountByProject = new Map<string, number>();
+  for (const item of input.needsYouItems ?? []) {
+    if (!item.projectId) continue;
+    queueCountByProject.set(
+      item.projectId,
+      (queueCountByProject.get(item.projectId) ?? 0) + 1,
+    );
+  }
+
+  const overviewByProject = new Map<
+    string,
+    NonNullable<BuildProjectAttentionMapInput["overviewProjects"]>[number]
+  >();
+  for (const card of input.overviewProjects ?? []) {
+    const pid = card.pulse.projectId || card.pulse.id;
+    if (pid) overviewByProject.set(pid, card);
+  }
+
+  const dispatchByProject = new Map<
+    string,
+    NonNullable<BuildProjectAttentionMapInput["dispatchProjects"]>[number]
+  >();
+  for (const dp of input.dispatchProjects ?? []) {
+    if (dp.projectId) dispatchByProject.set(dp.projectId, dp);
+  }
+
+  const allIds = new Set<string>();
+  for (const p of input.projects) allIds.add(p.id);
+  for (const pid of queueCountByProject.keys()) allIds.add(pid);
+  for (const pid of overviewByProject.keys()) allIds.add(pid);
+  for (const pid of dispatchByProject.keys()) allIds.add(pid);
+
+  const result: Record<string, ProjectAttentionSummary> = {};
+  for (const pid of allIds) {
+    const card = overviewByProject.get(pid);
+    const dp = dispatchByProject.get(pid);
+    const needsYouCount = Math.max(
+      queueCountByProject.get(pid) ?? 0,
+      card?.needsYouCount ?? 0,
+      dp?.pendingDecisionCount ?? 0,
+    );
+    const hasNeedsYou = needsYouCount > 0;
+    const cardBotRunningCount = card?.runningMembers?.length ?? 0;
+    const dpRunningCount = dp ? (dp.runningCount ?? dp.activeWorkersCount ?? 0) : 0;
+    const runningCount = dp
+      ? Math.max(dpRunningCount, cardBotRunningCount)
+      : Math.max(card?.pulse.runningCount ?? 0, cardBotRunningCount);
+    const isRunning = dp
+      ? dpRunningCount > 0 ||
+        cardBotRunningCount > 0 ||
+        dp.status === "working" ||
+        dp.status === "planning"
+      : runningCount > 0 ||
+        card?.pulse.status === "working" ||
+        card?.pulse.status === "planning";
+    const signal: ProjectRailSignal = hasNeedsYou
+      ? "waiting_for_user"
+      : isRunning
+        ? "running"
+        : "idle";
+    result[pid] = {
+      projectId: pid,
+      needsYouCount,
+      hasNeedsYou,
+      isRunning,
+      runningCount,
+      signal,
+    };
+  }
+  return result;
+}
+
 export function buildNeedsYouQueue(
   input: BuildNeedsYouQueueInput = {},
 ): NeedsYouItem[] {

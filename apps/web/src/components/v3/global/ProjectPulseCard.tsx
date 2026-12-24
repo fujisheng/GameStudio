@@ -43,6 +43,7 @@ function formatRelativeTime(ts?: number | null): string | null {
 export interface ProjectPulseCardProps {
   card: StudioOverviewProjectCard;
   expandedAttention?: boolean;
+  needsYouCountOverride?: number;
   onEnterBoard: (projectId: string) => void;
   onEnterComm: (projectId: string) => void;
 }
@@ -50,11 +51,13 @@ export interface ProjectPulseCardProps {
 export function ProjectPulseCard({
   card,
   expandedAttention = false,
+  needsYouCountOverride,
   onEnterBoard,
   onEnterComm,
 }: ProjectPulseCardProps) {
   const { pulse, milestone, keyItem, directorSnippet, runningMembers, needsYouCount, health } =
     card;
+  const effectiveNeedsYouCount = needsYouCountOverride ?? needsYouCount;
   const projectId = pulse.projectId || pulse.id;
   const healthMeta = HEALTH_DOT[health];
   const progressPct =
@@ -102,9 +105,9 @@ export function ProjectPulseCard({
           </div>
         </div>
         <div className="shrink-0">
-          {needsYouCount > 0 ? (
+          {effectiveNeedsYouCount > 0 ? (
             <Badge tone="warning" size="md" testId={`project-pulse-needs-${projectId}`}>
-              <span className="whitespace-nowrap">待拍板 {needsYouCount}</span>
+              <span className="whitespace-nowrap">待拍板 {effectiveNeedsYouCount}</span>
             </Badge>
           ) : (
             <Badge tone="neutral" size="sm">

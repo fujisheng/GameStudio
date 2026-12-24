@@ -59,6 +59,7 @@ import {
 import {
   evaluateFrontendFreshness,
   getClientWebBuildId,
+  isQaUpdateToastSuppressed,
 } from "../lib/web-build";
 import { AccountSecurityModal } from "./AccountSecurityModal";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
@@ -68,6 +69,17 @@ import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import { requestBoardCreateWorkItem } from "../lib/v3/use-project-overview-data";
+import {
+  markNotificationRead,
+  mergeNotificationEntries,
+  useNotificationsStore,
+} from "../lib/v3/notifications";
+import {
+  registerNativeNotificationTapHandler,
+  syncNativeNotifications,
+  useNativeNotificationsEnabled,
+  type NativeNotificationTapPayload,
+} from "../lib/v3/native-notifications";
 import { ConnectionBanner } from "./v3/shell/ConnectionBanner";
 import { ToastStackPortal } from "./ui/Toast";
 
@@ -208,10 +220,12 @@ export function AppShell() {
     [v3],
   );
   const {
+    authStatus,
     user,
     can,
     orgFeatureFlags,
     orgMembersVersionByProject,
+    pendingLanPairings,
     wsStatus,
     connectionChannel,
     activeTab,
@@ -296,6 +310,8 @@ export function AppShell() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
+  const notificationsStore = useNotificationsStore();
+  const nativeNotificationsEnabled = useNativeNotificationsEnabled();
   const [recoveryDialogOpen, setRecoveryDialogOpen] = useState(false);
   const [mobileQuotaPopoverOpen, setMobileQuotaPopoverOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -353,7 +369,8 @@ export function AppShell() {
   );
   // 仅浏览器 / PWA 走页面刷新提示；桌面端与手机端由 NativeUpdateToast 走真自更新闭环，杜绝原生壳空转刷新
   const showFrontendUpdateToast = Boolean(
-    !isNativeApp &&
+    !isQaUpdateToastSuppressed() &&
+      !isNativeApp &&
       frontendFreshness.clientBundleStale &&
       frontendFreshness.latestWebBuildId &&
       dismissedUpdateBuildId !== frontendFreshness.latestWebBuildId,
@@ -693,6 +710,22 @@ export function AppShell() {
         return;
       }
       if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === "/" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !isEditableElement(event.target) &&
+        !commandPaletteOpen &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        event.preventDefault();
+        setCommandPaletteOpen(true);
+        return;
+      }
+      if (
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         !event.altKey &&
@@ -791,6 +824,7 @@ export function AppShell() {
     };
   }, [
     closeExecutionDrawer,
+    commandPaletteOpen,
     effectiveProjectId,
     goBackNavigation,
     rightDockTabs?.length,
@@ -1158,6 +1192,80 @@ export function AppShell() {
       setActiveTab("global_board", { navigationMode: "peer" });
     }
   };
+  const mergedNotifications = useMemo(
+    () =>
+      mergeNotificationEntries({
+        storeItems: notificationsStore.items,
+        readExternalIds: notificationsStore.readExternalIds,
+        needsYouItems: v3?.needsYouItems,
+        orgInbox: v3?.orgInbox,
+        pendingLanPairings,
+      }),
+    [
+      notificationsStore.items,
+      notificationsStore.readExternalIds,
+      pendingLanPairings,
+      v3?.needsYouItems,
+      v3?.orgInbox,
+    ],
+  );
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    void syncNativeNotifications(mergedNotifications, {
+      enabled: nativeNotificationsEnabled,
+    });
+  }, [authStatus, mergedNotifications, nativeNotificationsEnabled]);
+
+  const nativeTapRouteRef = useRef<(payload: NativeNotificationTapPayload) => void>(
+    () => undefined,
+  );
+  nativeTapRouteRef.current = (payload) => {
+    if (payload.notificationId) {
+      markNotificationRead(payload.notificationId, payload.source === "external");
+    }
+    if (payload.category === "needs_you") {
+      if (isMobileViewport) {
+        handleSelectMobileRootTab("triage");
+      } else {
+        openRightDockPane?.({
+          kind: "needs_you_queue",
+          title: "待我拍板",
+          payload: {},
+        });
+      }
+      return;
+    }
+    if (payload.category === "pairing") {
+      setMobileMeOpen(false);
+      setMobileStudioPagesOpen(false);
+      openSettings("network");
+      return;
+    }
+    if (payload.projectId) {
+      setMobileMeOpen(false);
+      setMobileStudioPagesOpen(false);
+      openProjectView(
+        payload.projectId,
+        payload.category === "mention" ? "comm" : "overview",
+        { navigationMode: "drill" },
+      );
+      return;
+    }
+    setNotificationCenterOpen(true);
+  };
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    return registerNativeNotificationTapHandler((payload) => {
+      nativeTapRouteRef.current(payload);
+    });
+  }, [authStatus]);
+
   const showMobileProjectHeader = Boolean(
     isMobileViewport &&
       !mobileMeOpen &&

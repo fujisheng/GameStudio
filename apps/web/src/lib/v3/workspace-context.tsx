@@ -17,8 +17,10 @@ import { fetchStudioOverview } from "../api-v3/overview";
 import { StudioContext } from "../store";
 import {
   buildNeedsYouQueue,
+  buildProjectAttentionMap,
   type NeedsYouItem,
   type OrgInboxLike,
+  type ProjectAttentionSummary,
 } from "./needs-you";
 import {
   deriveWorkspaceMode,
@@ -78,6 +80,7 @@ export interface WorkspaceV3ContextValue {
   refreshOrgInbox: () => Promise<void>;
   needsYouItems: NeedsYouItem[];
   needsYouCount: number;
+  projectAttentionById: Record<string, ProjectAttentionSummary>;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
   enterProjectBoard: (
@@ -107,6 +110,26 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const inbox = studio?.inbox ?? { blockers: [], gates: [] };
   const globalBoardVersion = studio?.globalBoardVersion ?? 0;
   const orgInboxVersion = studio?.orgInboxVersion ?? 0;
+  const workItemsVersionSum = useMemo(
+    () =>
+      Object.values(studio?.workItemsVersionByProject ?? {}).reduce(
+        (sum, v) => sum + (typeof v === "number" ? v : 0),
+        0,
+      ),
+    [studio?.workItemsVersionByProject],
+  );
+  const dispatchOverviewFingerprint = useMemo(
+    () =>
+      `${(dispatchOverview.pendingDecisions ?? []).length}|${(
+        dispatchOverview.projects ?? []
+      )
+        .map(
+          (p) =>
+            `${p.projectId}:${p.status}:${p.runningCount ?? p.activeWorkersCount ?? 0}:${p.pendingDecisionCount ?? 0}`,
+        )
+        .join(",")}`,
+    [dispatchOverview.pendingDecisions, dispatchOverview.projects],
+  );
   const currentProjectId =
     selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "";
 
@@ -309,7 +332,15 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       return;
     }
     void refreshOverview(globalFilter);
-  }, [authStatus, globalFilter, globalBoardVersion, projects.length, refreshOverview]);
+  }, [
+    authStatus,
+    globalFilter,
+    globalBoardVersion,
+    workItemsVersionSum,
+    dispatchOverviewFingerprint,
+    projects.length,
+    refreshOverview,
+  ]);
 
   useEffect(() => {
     if (authStatus !== "authenticated") return;
@@ -399,6 +430,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         question: wi.question,
         summary: wi.summary,
         options: wi.options,
+        needsYouPayload: wi.dispatchMessageId
+          ? { dispatchMessageId: wi.dispatchMessageId }
+          : undefined,
         assignee: wi.assignee,
         createdAt: wi.createdAt,
         updatedAt: wi.updatedAt,
@@ -502,6 +536,17 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     return Math.max(queueCount, overviewCount);
   }, [needsYouItems.length, overview?.totals.needsYou]);
 
+  const projectAttentionById = useMemo(
+    () =>
+      buildProjectAttentionMap({
+        projects,
+        needsYouItems,
+        overviewProjects: overview?.projects,
+        dispatchProjects: dispatchOverview.projects,
+      }),
+    [dispatchOverview.projects, needsYouItems, overview?.projects, projects],
+  );
+
   const value = useMemo<WorkspaceV3ContextValue>(
     () => ({
       startupPref,
@@ -529,6 +574,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       refreshOrgInbox,
       needsYouItems,
       needsYouCount,
+      projectAttentionById,
       commandPaletteOpen,
       setCommandPaletteOpen,
       enterProjectBoard,
@@ -548,6 +594,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       globalFilter,
       needsYouCount,
       needsYouItems,
+      projectAttentionById,
       openGlobalOverview,
       orgInbox,
       overview,

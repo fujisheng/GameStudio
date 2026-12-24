@@ -593,11 +593,11 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "org-automations",
-    title: "自动化与成本护栏（组织级）",
-    description: "按项目管理定时 / 事件自动化与成本护栏告警（每日预算 / 每月预算）",
+    title: "项目级自动化与成本护栏（按项目选择）",
+    description: "选择可访问项目后管理该项目级定时 / 事件自动化与成本护栏（按项目生效）",
     sectionId: "dispatch",
     anchorId: "settings-org-automations-section",
-    keywords: ["自动化", "定时", "automation", "成本护栏", "每日预算", "每月预算", "告警", "预算", "guardrail"],
+    keywords: ["自动化", "定时", "automation", "成本护栏", "组织级", "项目选择器", "每日预算", "每月预算", "告警", "预算", "guardrail"],
   },
 ];
 

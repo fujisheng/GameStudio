@@ -1044,7 +1044,18 @@ export const SCREEN_RECIPES = {
         steps: [
           { click: '[data-testid="titlebar-command-trigger"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
-          { sleep: 300 },
+          {
+            eval: `(() => {
+              const el = document.querySelector('[data-testid="command-palette-input"]');
+              if (!el) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+              setter?.call(el, "M2");
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              return true;
+            })()`,
+          },
+          { waitFor: '[data-testid^="palette-item-search-"]', timeoutMs: 8000 },
+          { sleep: 250 },
         ],
         settleMs: 500,
       },
@@ -1171,6 +1182,7 @@ export const SCREEN_RECIPES = {
         steps: [
           { click: '[data-testid="login-mode-pairing"]' },
           { waitFor: '[data-testid="lan-auto-discovery-card"]' },
+          { waitFor: '[data-testid="login-pairing-qr-section"]' },
           { sleep: 400 },
         ],
       },
@@ -1843,7 +1855,7 @@ export const SCREEN_RECIPES = {
       "ext-m-login-light": mAuth(),
       "ext-m-login-pairing": mAuth([
         { click: '[data-testid="login-mode-pairing"]' },
-        { waitFor: '[data-testid="login-pairing-qr-degraded-notice"]' },
+        { waitFor: '[data-testid="login-pairing-qr-section"]' },
         { sleep: 350 },
       ]),
       "ext-m-server-error": mGallery("ext-m-server-error"),
@@ -2093,7 +2105,18 @@ export const SCREEN_RECIPES = {
           { waitFor: '[data-testid="mobile-me-search-btn"]' },
           { click: '[data-testid="mobile-me-search-btn"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
-          { sleep: 300 },
+          {
+            eval: `(() => {
+              const el = document.querySelector('[data-testid="command-palette-input"]');
+              if (!el) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+              setter?.call(el, "M2");
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              return true;
+            })()`,
+          },
+          { waitFor: '[data-testid^="palette-item-search-"]', timeoutMs: 8000 },
+          { sleep: 250 },
         ],
         geometry: false,
         settleMs: 500,
@@ -3281,7 +3304,7 @@ async function runScreens(opts) {
           });
           const theme = emptyOverviewScreen.theme === "light" ? "light" : "dark";
           const shot = path.join(outDir, `${emptyOverviewScreen.id}.png`);
-          const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+          const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1", gamestudio_qa_suppress_update_toast: "1" };
           const cookie = { name: "studio_session", value: preAuth.sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
           const r = await capturePage(browser, {
             url: new URL(recipe.path, qa.baseUrl).href,
@@ -3373,7 +3396,7 @@ async function runScreens(opts) {
       let checks;
       try {
         if (recipe.beforeCapture) await recipe.beforeCapture(hookCtx);
-        const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+        const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1", gamestudio_qa_suppress_update_toast: "1" };
         let r = await capturePage(browser, { ...baseCapture, localStorage: { ...qaLocalStorage, ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
         let themeNote = null;
         if (r.audit.theme && r.audit.theme !== theme) {

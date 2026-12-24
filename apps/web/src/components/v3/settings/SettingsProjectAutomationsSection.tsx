@@ -1,0 +1,271 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import type { Project, ProjectOrgMember, User, UserPermission } from "@gamestudio/protocol";
+import { api } from "../../../lib/api";
+import { useStudio } from "../../../lib/store";
+import {
+  readAutomationProjectId,
+  writeAutomationProjectId,
+} from "../../../lib/v3/workspace-state";
+import { SettingsRow, SettingsSection } from "../../settings/SettingsControls";
+import { Skeleton } from "../../ui/Skeleton";
+import { StudioSelect } from "../../ui/StudioSelect";
+
+const OrgAutomationsPanel = lazy(() =>
+  import("../../team/OrgAutomationsPanel").then((m) => ({
+    default: m.OrgAutomationsPanel,
+  })),
+);
+
+const OrgCostAndGuardrailsPanel = lazy(() =>
+  import("../../team/OrgCostAndGuardrailsPanel").then((m) => ({
+    default: m.OrgCostAndGuardrailsPanel,
+  })),
+);
+
+/**
+ * Filter non-archived projects visible to the current user for G-23 project-scoped
+ * automation & cost guardrail management inside StudioSettingsView.
+ */
+export function filterAccessibleAutomationProjects(
+  projects: ReadonlyArray<Project>,
+  user: User | null | undefined,
+  can?: (permission: UserPermission, projectId?: string) => boolean,
+): Project[] {
+  const activeProjects = projects.filter((p) => p.status !== "archived");
+  if (!user) {
+    return can ? activeProjects.filter((p) => can("view", p.id)) : activeProjects;
+  }
+  if (user.isActive === false) {
+    return [];
+  }
+  const hasAllProjects =
+    user.role === "admin" || (user.allProjects ?? user.role === "producer");
+
+  return activeProjects.filter((p) => {
+    if (!hasAllProjects) {
+      const entry = (user.projectAccess ?? []).find((a) => a.projectId === p.id);
+      if (!entry) return false;
+      if (
+        entry.permissionsOverride &&
+        entry.permissionsOverride.length > 0 &&
+        !entry.permissionsOverride.includes("view")
+      ) {
+        return false;
+      }
+    }
+    if (can && !can("view", p.id)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export interface SettingsProjectAutomationsSectionProps {
+  active: boolean;
+  highlighted?: boolean;
+}
+
+export function SettingsProjectAutomationsSection({
+  active,
+  highlighted = false,
+}: SettingsProjectAutomationsSectionProps) {
+  const { projects, selectedProjectId, user, can } = useStudio();
+
+  const nonArchivedProjects = useMemo(
+    () => (projects ?? []).filter((p) => p.status !== "archived"),
+    [projects],
+  );
+  const accessibleProjects = useMemo(
+    () => filterAccessibleAutomationProjects(projects ?? [], user, can),
+    [can, projects, user],
+  );
+
+  const [selectedAutomationProjectId, setSelectedAutomationProjectId] = useState<string>(() => {
+    const persisted = readAutomationProjectId();
+    if (persisted) return persisted;
+    return selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "";
+  });
+
+  const effectiveProject = useMemo(() => {
+    if (accessibleProjects.length === 0) return null;
+    return (
+      accessibleProjects.find((p) => p.id === selectedAutomationProjectId) ??
+      accessibleProjects.find((p) => p.id === selectedProjectId) ??
+      accessibleProjects[0] ??
+      null
+    );
+  }, [accessibleProjects, selectedAutomationProjectId, selectedProjectId]);
+  const effectiveProjectId = effectiveProject?.id ?? "";
+
+  const handleProjectChange = useCallback((nextId: string) => {
+    setSelectedAutomationProjectId(nextId);
+    writeAutomationProjectId(nextId);
+  }, []);
+
+  const [membersState, setMembersState] = useState<{
+    projectId: string;
+    members: ProjectOrgMember[];
+    loading: boolean;
+    error: string | null;
+  }>({
+    projectId: "",
+    members: [],
+    loading: false,
+    error: null,
+  });
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  useEffect(() => {
+    if (!active || !effectiveProjectId) {
+      return;
+    }
+    if (typeof api.listProjectOrgMembers !== "function") {
+      setMembersState({
+        projectId: effectiveProjectId,
+        members: [],
+        loading: false,
+        error: null,
+      });
+      return;
+    }
+    let cancelled = false;
+    setMembersState({
+      projectId: effectiveProjectId,
+      members: [],
+      loading: true,
+      error: null,
+    });
+    void api
+      .listProjectOrgMembers(effectiveProjectId)
+      .then((res) => {
+        if (!cancelled) {
+          setMembersState({
+            projectId: effectiveProjectId,
+            members: Array.isArray(res?.members) ? res.members : [],
+            loading: false,
+            error: null,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMembersState({
+            projectId: effectiveProjectId,
+            members: [],
+            loading: false,
+            error: err instanceof Error ? err.message : "加载项目成员失败",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, effectiveProjectId, reloadSeq]);
+
+  const activeMembers =
+    membersState.projectId === effectiveProjectId ? membersState.members : [];
+  const membersError =
+    membersState.projectId === effectiveProjectId ? membersState.error : null;
+
+  return (
+    <SettingsSection
+      id="settings-org-automations-section"
+      testId="settings-org-automations-card"
+      title="项目级自动化与成本护栏 · 选择项目"
+      bare
+      highlighted={highlighted}
+    >
+      <p
+        data-testid="settings-org-automations-scope-note"
+        className="px-0.5 text-[11px] leading-snug gs-text-muted"
+      >
+        以下自动化规则、运行历史与成本护栏均按所选单个项目生效（当前不提供跨项目自动化规则引擎）。
+      </p>
+
+      {nonArchivedProjects.length === 0 ? (
+        <div
+          data-testid="settings-org-automations-empty"
+          className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
+        >
+          暂无可用项目。项目级自动化与成本护栏按单个项目生效，创建项目后可在此选择管理。
+        </div>
+      ) : accessibleProjects.length === 0 ? (
+        <div
+          data-testid="settings-org-automations-no-permission"
+          className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
+        >
+          当前账户没有可访问项目的查看权限，无法管理项目级自动化与成本护栏。请联系管理员分配项目访问权限。
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="gs-settings-list">
+            <SettingsRow
+              testId="settings-row-automation-project"
+              label="作用项目"
+              hint="仅列出当前账号可访问的非归档项目；切换后自动记住上次选择"
+            >
+              <StudioSelect
+                ariaLabel="自动化作用项目"
+                testId="settings-automation-project-select"
+                value={effectiveProjectId}
+                onChange={handleProjectChange}
+                options={accessibleProjects.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                }))}
+                className="w-full sm:w-[220px] max-w-full min-w-0"
+              />
+            </SettingsRow>
+          </div>
+
+          {membersError ? (
+            <div
+              data-testid="settings-org-automations-error"
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]"
+            >
+              <span className="min-w-0 flex-1 break-words">
+                加载项目成员失败：{membersError}
+              </span>
+              <button
+                type="button"
+                data-testid="settings-org-automations-retry"
+                onClick={() => setReloadSeq((n) => n + 1)}
+                className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-danger)] px-2 py-0.5 text-[11px] font-medium"
+              >
+                重试
+              </button>
+            </div>
+          ) : null}
+
+          {effectiveProjectId ? (
+            <div
+              key={effectiveProjectId}
+              data-testid="settings-org-automations-panels"
+              className="gs-v3-settings-embed space-y-3"
+            >
+              <Suspense
+                fallback={
+                  <div className="gs-settings-list p-4">
+                    <Skeleton variant="rect" height={72} />
+                  </div>
+                }
+              >
+                <OrgAutomationsPanel
+                  projectId={effectiveProjectId}
+                  projectName={effectiveProject?.name}
+                  members={activeMembers}
+                />
+                <OrgCostAndGuardrailsPanel
+                  projectId={effectiveProjectId}
+                  projectName={effectiveProject?.name}
+                  members={activeMembers}
+                />
+              </Suspense>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </SettingsSection>
+  );
+}

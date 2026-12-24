@@ -151,7 +151,7 @@ describe("Native App Shell contracts & Capacitor bridge", () => {
     expect(statusSetOverlays).toHaveBeenCalledWith({ overlay: false });
     expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
     expect(statusSetBg).toHaveBeenCalledWith({ color: "#181615" });
-    expect(keyboardSetStyle).toHaveBeenCalledWith({ style: "DARK" });
+    expect(keyboardSetStyle).not.toHaveBeenCalled();
 
     const triggerHaptic = (
       runtime as unknown as {
@@ -221,5 +221,102 @@ describe("Native App Shell contracts & Capacitor bridge", () => {
     // No-op safely when Capacitor is absent
     delete win.Capacitor;
     await expect(triggerHaptic!("light")).resolves.toBeUndefined();
+  });
+
+  it("guards Keyboard.setStyle to iOS only (skips Android and Web)", async () => {
+    const statusSetOverlays = vi.fn(async () => undefined);
+    const statusSetStyle = vi.fn(async () => undefined);
+    const statusSetBg = vi.fn(async () => undefined);
+    const keyboardSetStyle = vi.fn(async () => undefined);
+    const win = window as unknown as Record<string, unknown>;
+
+    // Android: StatusBar synced, Keyboard.setStyle skipped
+    win.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        StatusBar: {
+          setOverlaysWebView: statusSetOverlays,
+          setStyle: statusSetStyle,
+          setBackgroundColor: statusSetBg,
+        },
+        Keyboard: {
+          setStyle: keyboardSetStyle,
+        },
+      },
+    };
+    await runtime.syncWindowAppearance("dark", "#181615");
+    expect(statusSetOverlays).toHaveBeenCalledWith({ overlay: false });
+    expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
+    expect(statusSetBg).toHaveBeenCalledWith({ color: "#181615" });
+    expect(keyboardSetStyle).not.toHaveBeenCalled();
+
+    // iOS: both StatusBar and Keyboard.setStyle synced
+    statusSetOverlays.mockClear();
+    statusSetStyle.mockClear();
+    statusSetBg.mockClear();
+    win.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "ios",
+      Plugins: {
+        StatusBar: {
+          setOverlaysWebView: statusSetOverlays,
+          setStyle: statusSetStyle,
+          setBackgroundColor: statusSetBg,
+        },
+        Keyboard: {
+          setStyle: keyboardSetStyle,
+        },
+      },
+    };
+    await runtime.syncWindowAppearance("dark", "#181615");
+    expect(keyboardSetStyle).toHaveBeenLastCalledWith({ style: "DARK" });
+    await runtime.syncWindowAppearance("light", "#eceef2");
+    expect(keyboardSetStyle).toHaveBeenLastCalledWith({ style: "LIGHT" });
+    expect(keyboardSetStyle).toHaveBeenCalledTimes(2);
+
+    // Web (non-native Capacitor global): neither StatusBar nor Keyboard.setStyle called
+    statusSetOverlays.mockClear();
+    statusSetStyle.mockClear();
+    statusSetBg.mockClear();
+    keyboardSetStyle.mockClear();
+    win.Capacitor = {
+      isNativePlatform: () => false,
+      getPlatform: () => "web",
+      Plugins: {
+        StatusBar: {
+          setOverlaysWebView: statusSetOverlays,
+          setStyle: statusSetStyle,
+          setBackgroundColor: statusSetBg,
+        },
+        Keyboard: {
+          setStyle: keyboardSetStyle,
+        },
+      },
+    };
+    await runtime.syncWindowAppearance("dark", "#181615");
+    expect(statusSetOverlays).not.toHaveBeenCalled();
+    expect(statusSetStyle).not.toHaveBeenCalled();
+    expect(statusSetBg).not.toHaveBeenCalled();
+    expect(keyboardSetStyle).not.toHaveBeenCalled();
+
+    // Web (no Capacitor global)
+    delete win.Capacitor;
+    await expect(runtime.syncWindowAppearance("dark", "#181615")).resolves.toBeUndefined();
+    expect(keyboardSetStyle).not.toHaveBeenCalled();
+  });
+
+  it("declares Android IMAGE_CAPTURE intent query in AndroidManifest.xml without CAMERA permission", () => {
+    const manifest = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/mobile/android/app/src/main/AndroidManifest.xml"),
+      "utf8",
+    );
+    expect(manifest).toMatch(
+      /<queries>[\s\S]*?<intent>[\s\S]*?<action\s+android:name="android\.media\.action\.IMAGE_CAPTURE"\s*\/>[\s\S]*?<\/intent>[\s\S]*?<\/queries>/,
+    );
+    expect(manifest).toContain("android.permission.INTERNET");
+    expect(manifest).toContain("android.permission.POST_NOTIFICATIONS");
+    expect(manifest).toContain("androidx.core.content.FileProvider");
+    expect(manifest).not.toContain("android.permission.CAMERA");
   });
 });

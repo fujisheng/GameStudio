@@ -9,16 +9,7 @@ const OrgExternalChannelsPanel = lazy(() =>
     default: m.OrgExternalChannelsPanel,
   })),
 );
-const OrgAutomationsPanel = lazy(() =>
-  import("./team/OrgAutomationsPanel").then((m) => ({
-    default: m.OrgAutomationsPanel,
-  })),
-);
-const OrgCostAndGuardrailsPanel = lazy(() =>
-  import("./team/OrgCostAndGuardrailsPanel").then((m) => ({
-    default: m.OrgCostAndGuardrailsPanel,
-  })),
-);
+import { SettingsProjectAutomationsSection } from "./v3/settings/SettingsProjectAutomationsSection";
 const MemberTemplatesView = lazy(() =>
   import("./team/MemberTemplatesView").then((m) => ({
     default: m.MemberTemplatesView,
@@ -53,6 +44,7 @@ import {
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  encodeRelayPairingString,
   parseRelayPairingString,
   validateRelayUrl,
   type DispatchActivityId,
@@ -123,6 +115,7 @@ import {
   setServerBaseUrl,
 } from "../lib/runtime";
 import { getSavedRelayBackup, saveRelayBackup } from "../lib/lan-discovery";
+import { PairingQrCodeCard } from "./v3/pairing/PairingQrCodeCard";
 import {
   SERVER_CONFIG_SETTINGS_SECTIONS,
   SETTINGS_GROUPS,
@@ -243,8 +236,6 @@ export function StudioSettingsView({
     approveLanPairing,
     rejectLanPairing,
     revokePairedDevice,
-    projects,
-    selectedProjectId,
     canGoBackNavigation,
     goBackNavigation,
   } = useStudio();
@@ -267,46 +258,6 @@ export function StudioSettingsView({
     },
     [workspaceV3],
   );
-  const automationProjects = useMemo(
-    () => (projects ?? []).filter((p) => p.status !== "archived"),
-    [projects],
-  );
-  const [automationProjectId, setAutomationProjectId] = useState<string>(() =>
-    selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "",
-  );
-  const effectiveAutomationProjectId =
-    automationProjects.find((p) => p.id === automationProjectId)?.id ??
-    automationProjects[0]?.id ??
-    "";
-  const [automationProjectMembers, setAutomationProjectMembers] = useState<
-    Awaited<ReturnType<typeof api.listProjectOrgMembers>>["members"]
-  >([]);
-
-  useEffect(() => {
-    if (section !== "dispatch" || !effectiveAutomationProjectId) {
-      setAutomationProjectMembers([]);
-      return;
-    }
-    if (typeof api.listProjectOrgMembers !== "function") {
-      setAutomationProjectMembers([]);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .listProjectOrgMembers(effectiveAutomationProjectId)
-      .then((res) => {
-        if (!cancelled) {
-          setAutomationProjectMembers(Array.isArray(res?.members) ? res.members : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setAutomationProjectMembers([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [section, effectiveAutomationProjectId]);
-
   // v3 IA：旧深链锚点（如 members / network 下的旧锚点）仅在锚点变化时切换一次分类，避免覆盖用户后续导航
   const lastRedirectedAnchorRef = useRef<string | null>(null);
   useEffect(() => {
@@ -3545,70 +3496,12 @@ export function StudioSettingsView({
                     </div>
                   </SettingsSection>
 
-                  <SettingsSection
-                    id="settings-org-automations-section"
-                    testId="settings-org-automations-card"
-                    title="自动化与成本护栏"
-                    bare
+                  <SettingsProjectAutomationsSection
+                    active={section === "dispatch"}
                     highlighted={
                       highlightedAnchor === "settings-org-automations-section"
                     }
-                  >
-                    {automationProjects.length === 0 ? (
-                      <div
-                        data-testid="settings-org-automations-empty"
-                        className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
-                      >
-                        暂无项目。自动化与成本护栏按项目生效，创建项目后可在此管理。
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="gs-settings-list">
-                          <SettingsRow
-                            testId="settings-row-automation-project"
-                            label="作用项目"
-                            hint="自动化与成本护栏当前按项目生效（组织级汇总后续开放）"
-                          >
-                            <StudioSelect
-                              ariaLabel="自动化作用项目"
-                              testId="settings-automation-project-select"
-                              value={effectiveAutomationProjectId}
-                              onChange={(next) => setAutomationProjectId(next)}
-                              options={automationProjects.map((p) => ({
-                                value: p.id,
-                                label: p.name,
-                              }))}
-                              className="w-full sm:w-[220px] max-w-full min-w-0"
-                            />
-                          </SettingsRow>
-                        </div>
-                        {effectiveAutomationProjectId ? (
-                          <div
-                            key={effectiveAutomationProjectId}
-                            data-testid="settings-org-automations-panels"
-                            className="gs-v3-settings-embed space-y-3"
-                          >
-                            <Suspense
-                              fallback={
-                                <div className="gs-settings-list p-4">
-                                  <Skeleton variant="rect" height={72} />
-                                </div>
-                              }
-                            >
-                              <OrgAutomationsPanel
-                                projectId={effectiveAutomationProjectId}
-                                members={automationProjectMembers}
-                              />
-                              <OrgCostAndGuardrailsPanel
-                                projectId={effectiveAutomationProjectId}
-                                members={automationProjectMembers}
-                              />
-                            </Suspense>
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-                  </SettingsSection>
+                  />
                 </div>
               )}
 
@@ -4893,41 +4786,82 @@ export function StudioSettingsView({
                           {pairingResult && (
                             <div
                               data-testid="relay-pairing-result"
-                              className="gs-callout-success flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                              className="gs-callout-success flex flex-col gap-3 px-4 py-3 text-xs"
                             >
-                              <div>
-                                <div className="text-[11px] gs-text-muted">
-                                  配对码（5 分钟有效）
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-[11px] gs-text-muted">
+                                    配对码（5 分钟有效）
+                                  </div>
+                                  <div
+                                    data-testid="relay-pairing-code-value"
+                                    className="text-base font-bold tracking-widest font-mono"
+                                  >
+                                    {pairingResult.code}
+                                  </div>
                                 </div>
-                                <div
-                                  data-testid="relay-pairing-code-value"
-                                  className="text-base font-bold tracking-widest font-mono"
-                                >
-                                  {pairingResult.code}
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(pairingResult.code)}
+                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
+                                  >
+                                    <StudioIcon name="copy" size="xs" />
+                                    <span>复制码</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      copyText(pairingResult.pairingString)
+                                    }
+                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
+                                  >
+                                    <StudioIcon name="link" size="xs" />
+                                    <span>复制串</span>
+                                  </button>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => copyText(pairingResult.code)}
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
-                                >
-                                  <StudioIcon name="copy" size="xs" />
-                                  <span>复制码</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    copyText(pairingResult.pairingString)
-                                  }
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
-                                >
-                                  <StudioIcon name="link" size="xs" />
-                                  <span>复制串</span>
-                                </button>
+                              <div className="w-full border-t border-[var(--gs-border)] pt-2">
+                                <PairingQrCodeCard
+                                  pairingString={pairingResult.pairingString}
+                                  title="手机扫码配对"
+                                  subtitle="移动端在登录页「配对」拍照、选图或扫码即可自动填入配置"
+                                  size={156}
+                                  onCopy={copyText}
+                                  testIdPrefix="relay-pairing-qr"
+                                />
                               </div>
                             </div>
                           )}
+
+                          {!pairingResult &&
+                            relayConfig?.relayUrl &&
+                            relayConfig?.nodeId &&
+                            relayConfig?.clientAccessToken && (
+                              <SettingsRow
+                                label="扫码配对"
+                                hint="生成本机外网中转配对二维码供手机端扫描"
+                              >
+                                <PairingQrCodeCard
+                                  pairingString={encodeRelayPairingString({
+                                    relayUrl: relayConfig.relayUrl,
+                                    nodeId: relayConfig.nodeId,
+                                    relayToken: relayConfig.clientAccessToken,
+                                    nodeName: relayConfig.nodeName || undefined,
+                                    allowInsecureLan:
+                                      relayConfig.allowInsecureLan,
+                                  })}
+                                  collapsible
+                                  defaultExpanded={false}
+                                  toggleLabel="显示配对二维码"
+                                  title="当前节点配对二维码"
+                                  subtitle="使用移动端「配对」扫码或选图识别后，输入登录口令即可接入"
+                                  size={156}
+                                  onCopy={copyText}
+                                  testIdPrefix="relay-config-qr"
+                                />
+                              </SettingsRow>
+                            )}
                         </>
                       )}
                     </SettingsSection>

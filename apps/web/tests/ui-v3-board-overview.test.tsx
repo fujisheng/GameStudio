@@ -298,4 +298,79 @@ describe("ui-v3 project-activity and board overview", () => {
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
     expect(screen.getByTestId("board-sidebar-create-work-item")).toBeTruthy();
   });
+
+  it("keeps BoardSidebar phase progress and MilestoneSummaryCard aligned on authoritative progressPct and fallback", async () => {
+    const milestone = makeItem({
+      id: "m2",
+      number: 9,
+      title: "M2 核心战斗闭环",
+      itemType: "milestone",
+      isMilestone: true,
+      phaseName: "M2 核心战斗闭环",
+      status: "in_progress",
+      progressMode: "auto_subtasks",
+      progressPct: 64,
+    });
+    const tasks = Array.from({ length: 8 }, (_, idx) =>
+      makeItem({
+        id: `t-${idx}`,
+        number: idx + 1,
+        title: `战斗任务 ${idx + 1}`,
+        phaseName: "M2 核心战斗闭环",
+        milestoneId: "m2",
+        status: idx === 0 ? "done" : "in_progress",
+      }),
+    );
+
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [milestone, ...tasks] } as never);
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({ members: MEMBERS } as never);
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: PROJECT.id, status: "idle" },
+      jobs: [],
+    } as never);
+    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
+
+    const studio = makeStudioValue();
+    const { unmount } = render(
+      <StudioContext.Provider value={studio}>
+        <BoardSidebar project={PROJECT} />
+        <ProjectOverviewHome
+          project={PROJECT}
+          onOpenWorkItem={vi.fn()}
+          onCreateWorkItem={vi.fn()}
+        />
+      </StudioContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
+      expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环")).toBeTruthy();
+    });
+    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("64%");
+    expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环").textContent).toContain("64%");
+    unmount();
+
+    // When progressPct is 0, both fall back consistently to done/total (1/8 = 13%)
+    clearProjectOverviewCache();
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({
+      items: [{ ...milestone, progressPct: 0 }, ...tasks],
+    } as never);
+    render(
+      <StudioContext.Provider value={studio}>
+        <BoardSidebar project={PROJECT} />
+        <ProjectOverviewHome
+          project={PROJECT}
+          onOpenWorkItem={vi.fn()}
+          onCreateWorkItem={vi.fn()}
+        />
+      </StudioContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
+      expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环")).toBeTruthy();
+    });
+    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("13%");
+    expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环").textContent).toContain("13%");
+  });
 });

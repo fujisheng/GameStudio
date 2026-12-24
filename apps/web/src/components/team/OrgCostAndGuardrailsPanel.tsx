@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BotTurn,
   OrgGuardrailConfig,
@@ -22,6 +22,7 @@ import { StudioSelect } from "../ui/StudioSelect";
 
 interface OrgCostAndGuardrailsPanelProps {
   projectId: string;
+  projectName?: string;
   members?: import("@gamestudio/protocol").ProjectOrgMember[];
 }
 
@@ -33,6 +34,7 @@ const SEVERITY_STYLE: Record<string, string> = {
 
 export function OrgCostAndGuardrailsPanel({
   projectId,
+  projectName,
   members = [],
 }: OrgCostAndGuardrailsPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
@@ -52,8 +54,19 @@ export function OrgCostAndGuardrailsPanel({
   const [guardrailConfig, setGuardrailConfig] = useState<OrgGuardrailConfig | null>(null);
   const [events, setEvents] = useState<OrgGuardrailEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    setCosts(null);
+    setTurns([]);
+    setPool(null);
+    setGuardrailConfig(null);
+    setEvents([]);
+    setError(null);
+  }, [projectId]);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setError(null);
     try {
       const [cRes, tRes, gRes] = await Promise.all([
@@ -61,12 +74,14 @@ export function OrgCostAndGuardrailsPanel({
         api.listProjectBotTurns(projectId, 30),
         api.getProjectOrgGuardrails(projectId, 30),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setCosts(cRes);
       setTurns(tRes.turns ?? []);
       setPool(tRes.pool ?? null);
       setGuardrailConfig(gRes.config ?? null);
       setEvents(gRes.events ?? []);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "加载回合成本与护栏数据失败");
     }
   }, [projectId, windowDays]);
@@ -83,7 +98,17 @@ export function OrgCostAndGuardrailsPanel({
       className="space-y-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="font-semibold text-[var(--gs-text)]">协调成本归因与护栏审计</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="font-semibold text-[var(--gs-text)]">协调成本归因与护栏审计</div>
+          {projectName ? (
+            <span
+              data-testid="org-cost-guardrails-scope-badge"
+              className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-muted)]"
+            >
+              项目级 · {projectName}
+            </span>
+          ) : null}
+        </div>
         <div className="w-[116px] shrink-0">
           <StudioSelect
             ariaLabel="统计时间窗口"

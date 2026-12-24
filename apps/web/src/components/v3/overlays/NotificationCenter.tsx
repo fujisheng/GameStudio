@@ -4,10 +4,20 @@ import { useOptionalStudio } from "../../../lib/store";
 import {
   markAllNotificationsRead,
   markNotificationRead,
+  mergeNotificationEntries,
   useNotificationsStore,
   type NotificationEntry,
   type NotificationTone,
 } from "../../../lib/v3/notifications";
+import {
+  getNativeNotificationPermission,
+  isNativeLocalNotificationsSupported,
+  requestNativeNotificationPermission,
+  syncNativeNotifications,
+  useNativeNotificationsEnabled,
+  writeNativeNotificationsEnabled,
+  type NativeNotificationPermissionState,
+} from "../../../lib/v3/native-notifications";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { Button, IconButton } from "../../ui/Button";
@@ -67,6 +77,14 @@ export function NotificationCenter({
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const store = useNotificationsStore();
+  const nativeSupported = isNativeLocalNotificationsSupported();
+  const nativeEnabled = useNativeNotificationsEnabled();
+  const [nativePermission, setNativePermission] =
+    useState<NativeNotificationPermissionState>(() =>
+      nativeSupported ? "prompt" : "unsupported",
+    );
+  const [nativeToggleBusy, setNativeToggleBusy] = useState(false);
+  const [nativeStatusNote, setNativeStatusNote] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -94,104 +112,76 @@ export function NotificationCenter({
     };
   }, [anchorRef, onClose, open]);
 
-  const mergedItems = useMemo<NotificationEntry[]>(() => {
-    const readExternalSet = new Set(store.readExternalIds);
-    const byId = new Map<string, NotificationEntry>();
+  const mergedItems = useMemo<NotificationEntry[]>(
+    () =>
+      mergeNotificationEntries({
+        storeItems: store.items,
+        readExternalIds: store.readExternalIds,
+        extraItems,
+        needsYouItems: v3?.needsYouItems,
+        orgInbox: v3?.orgInbox,
+        pendingLanPairings: studio?.pendingLanPairings,
+      }),
+    [
+      extraItems,
+      store.items,
+      store.readExternalIds,
+      studio?.pendingLanPairings,
+      v3?.needsYouItems,
+      v3?.orgInbox,
+    ],
+  );
 
-    for (const item of store.items) {
-      byId.set(item.id, item);
+  useEffect(() => {
+    if (!open || !nativeSupported) {
+      return;
     }
-
-    if (extraItems) {
-      for (const item of extraItems) {
-        if (!byId.has(item.id)) {
-          byId.set(item.id, {
-            ...item,
-            read: item.read || readExternalSet.has(item.id),
-          });
-        }
+    let cancelled = false;
+    void getNativeNotificationPermission().then((perm) => {
+      if (!cancelled) {
+        setNativePermission(perm);
       }
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeSupported, open]);
 
-    if (v3?.needsYouItems) {
-      for (const ny of v3.needsYouItems) {
-        const id = `needs-you-${ny.id}`;
-        if (byId.has(id)) continue;
-        byId.set(id, {
-          id,
-          category: "needs_you",
-          title: ny.title,
-          description: ny.summary,
-          tone: "warning",
-          createdAt: ny.createdAt || Date.now(),
-          read: readExternalSet.has(id),
-          projectId: ny.projectId ?? undefined,
-          projectName: ny.projectName ?? undefined,
-          actionLabel: "去处理",
-          source: "external",
-        });
+  useEffect(() => {
+    if (!open || !nativeSupported || !nativeEnabled) {
+      return;
+    }
+    void syncNativeNotifications(mergedItems, { enabled: true });
+  }, [mergedItems, nativeEnabled, nativeSupported, open]);
+
+  const handleToggleNativeNotifications = async () => {
+    if (nativeToggleBusy || !nativeSupported) return;
+    setNativeToggleBusy(true);
+    setNativeStatusNote(null);
+    try {
+      if (nativeEnabled) {
+        writeNativeNotificationsEnabled(false);
+        await syncNativeNotifications(mergedItems, { enabled: false });
+        setNativeStatusNote("已关闭系统本地通知，继续保留应用内提醒。");
+        return;
       }
-    }
-
-    if (v3?.orgInbox?.deliveries) {
-      for (const item of v3.orgInbox.deliveries) {
-        const id = `org-inbox-${item.delivery.id}`;
-        if (byId.has(id)) continue;
-        byId.set(id, {
-          id,
-          category: "mention",
-          title: item.message.subject || item.threadTitle || "团队消息提及",
-          description: item.message.bodyMd ?? undefined,
-          tone: "info",
-          createdAt: item.message.createdAt || Date.now(),
-          read: readExternalSet.has(id),
-          projectId: item.delivery.projectId ?? undefined,
-          projectName: item.projectName ?? undefined,
-          source: "external",
-        });
+      const perm = await requestNativeNotificationPermission();
+      setNativePermission(perm);
+      if (perm !== "granted") {
+        writeNativeNotificationsEnabled(false);
+        setNativeStatusNote("未授予系统通知权限，已降级为应用内通知。");
+        return;
       }
+      writeNativeNotificationsEnabled(true);
+      await syncNativeNotifications(mergedItems, { enabled: true });
+      setNativeStatusNote("已开启本地通知（仅应用运行时提醒，不含远程 APNs/FCM 推送）。");
+    } catch {
+      writeNativeNotificationsEnabled(false);
+      setNativeStatusNote("开启系统通知失败，已降级为应用内通知。");
+    } finally {
+      setNativeToggleBusy(false);
     }
-
-    if (v3?.orgInbox?.pendingMemberProposals) {
-      for (const prop of v3.orgInbox.pendingMemberProposals) {
-        const id = `org-proposal-${prop.id}`;
-        if (byId.has(id)) continue;
-        byId.set(id, {
-          id,
-          category: "needs_you",
-          title: `新成员提案：${prop.displayName}`,
-          description: prop.purposeMd ?? undefined,
-          tone: "warning",
-          createdAt: prop.createdAt || Date.now(),
-          read: readExternalSet.has(id),
-          projectId: prop.projectId ?? undefined,
-          projectName: prop.projectName ?? undefined,
-          actionLabel: "去审批",
-          source: "external",
-        });
-      }
-    }
-
-    if (studio?.pendingLanPairings) {
-      for (const pairing of studio.pendingLanPairings) {
-        const id = `lan-pairing-${pairing.id}`;
-        if (byId.has(id)) continue;
-        byId.set(id, {
-          id,
-          category: "pairing",
-          title: `配对请求：${pairing.deviceName}`,
-          description: `核对码 ${pairing.verificationCode}${pairing.clientIp ? ` · ${pairing.clientIp}` : ""}`,
-          tone: "info",
-          createdAt: pairing.createdAt || Date.now(),
-          read: readExternalSet.has(id),
-          actionLabel: "去授权",
-          source: "external",
-        });
-      }
-    }
-
-    return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
-  }, [extraItems, store.items, store.readExternalIds, studio?.pendingLanPairings, v3?.needsYouItems, v3?.orgInbox?.deliveries, v3?.orgInbox?.pendingMemberProposals]);
+  };
 
   const unreadItems = useMemo(
     () => mergedItems.filter((item) => !item.read),
@@ -356,6 +346,72 @@ export function NotificationCenter({
             打开待拍板
           </Button>
         ) : null}
+      </div>
+
+      {/* Native local notification bar (G-14, no APNs/FCM remote push) */}
+      <div
+        data-testid="notification-center-native-bar"
+        className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2"
+      >
+        {nativeSupported ? (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+                  系统本地通知
+                </div>
+                <div className="text-[10.5px] text-[var(--gs-text-muted)]">
+                  {nativeEnabled && nativePermission === "granted"
+                    ? "已开启 · 仅应用运行时本地提醒（不含远程推送）"
+                    : "点击开关授权并同步未读通知（不含 APNs/FCM 远程推送）"}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nativeEnabled && nativePermission === "granted"}
+                aria-label="开启系统本地通知"
+                data-testid="notification-center-native-toggle"
+                disabled={nativeToggleBusy}
+                onClick={() => void handleToggleNativeNotifications()}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
+                  nativeEnabled && nativePermission === "granted"
+                    ? "border-[var(--gs-accent)] bg-[var(--gs-accent)]"
+                    : "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                    nativeEnabled && nativePermission === "granted"
+                      ? "translate-x-[18px] bg-[var(--gs-accent-fg)]"
+                      : "translate-x-[2px] bg-[var(--gs-text-muted)]"
+                  }`}
+                />
+              </button>
+            </div>
+            {nativeStatusNote ? (
+              <div
+                data-testid="notification-center-native-status"
+                role="status"
+                className="text-[10.5px] text-[var(--gs-text-muted)]"
+              >
+                {nativeStatusNote}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            data-testid="notification-center-native-unsupported"
+            className="flex flex-col gap-0.5 text-[10.5px] text-[var(--gs-text-muted)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--gs-text)]">系统本地通知</span>
+              <span>当前环境使用应用内通知</span>
+            </div>
+            <span>移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。</span>
+          </div>
+        )}
       </div>
 
       {/* Body */}

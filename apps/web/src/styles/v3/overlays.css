@@ -51,6 +51,36 @@
   font-weight: 600;
 }
 
+.gs-v3-palette-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface-subtle);
+  padding: 0 5px;
+  height: 18px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--gs-text-secondary);
+}
+
+.gs-v3-palette-chip-muted {
+  color: var(--gs-text-subtle);
+  border-color: transparent;
+  background: transparent;
+  padding: 0 2px;
+}
+
+.gs-v3-palette-snippet {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--gs-text-muted);
+}
+
 .gs-v3-notif-popover {
   position: fixed;
   right: 12px;

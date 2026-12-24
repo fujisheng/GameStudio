@@ -29,6 +29,7 @@ export type GlobalOverviewFilter = "all" | "attention" | "running" | "needs_you"
 
 export const STARTUP_PREF_KEY = "gamestudio_v3_startup";
 export const GLOBAL_FILTER_KEY = "gamestudio_v3_global_filter";
+export const AUTOMATION_PROJECT_KEY = "gamestudio_v3_automation_project";
 export const ARCHIVED_PROJECTS_KEY = "gamestudio_archived_projects";
 export const PINNED_PROJECTS_KEY = "gamestudio_pinned_projects";
 
@@ -461,5 +462,32 @@ export function readPinnedProjectIds(
       : [];
   } catch {
     return [];
+  }
+}
+
+export function readAutomationProjectId(
+  storage?: Pick<Storage, "getItem"> | null,
+): string {
+  const s = storage ?? defaultStorage();
+  if (!s) return "";
+  try {
+    return s.getItem(AUTOMATION_PROJECT_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeAutomationProjectId(
+  projectId: string,
+  storage?: Pick<Storage, "setItem"> | null,
+): void {
+  const s = storage ?? defaultStorage();
+  if (!s) return;
+  try {
+    if (projectId.trim()) {
+      s.setItem(AUTOMATION_PROJECT_KEY, projectId.trim());
+    }
+  } catch {
+    // ignore storage errors
   }
 }

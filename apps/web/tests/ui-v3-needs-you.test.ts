@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildNeedsYouQueue } from "../src/lib/v3/needs-you";
+import { buildNeedsYouQueue, buildProjectAttentionMap } from "../src/lib/v3/needs-you";
 
 describe("UI v3 buildNeedsYouQueue", () => {
   it("merges all sources, deduplicates linked items, sorts by createdAt desc, and wires respond()", async () => {
@@ -185,5 +185,119 @@ describe("UI v3 buildNeedsYouQueue", () => {
       ],
     });
     expect(queue.map((i) => i.id)).toEqual(["work_item:wi-a", "work_item:wi-b"]);
+  });
+
+  it("buildProjectAttentionMap unifies work-item needs_you, running, and idle across filtered overview responses", () => {
+    const map = buildProjectAttentionMap({
+      projects: [{ id: "p-star" }, { id: "p-run" }, { id: "p-tide" }],
+      needsYouItems: [
+        { projectId: "p-star", source: "work_item" },
+        { projectId: "p-star", source: "work_item" },
+      ],
+      // Suppose globalFilter=running omitted p-star from overviewProjects
+      overviewProjects: [
+        {
+          pulse: { id: "p-run", projectId: "p-run", runningCount: 2, status: "working" },
+          runningMembers: [{ memberId: "b1" }],
+          needsYouCount: 0,
+        },
+      ],
+      dispatchProjects: [
+        { projectId: "p-star", pendingDecisionCount: 0, runningCount: 0, status: "idle" },
+        { projectId: "p-tide", pendingDecisionCount: 0, runningCount: 0, status: "idle" },
+      ],
+    });
+
+    expect(map["p-star"]).toEqual({
+      projectId: "p-star",
+      needsYouCount: 2,
+      hasNeedsYou: true,
+      isRunning: false,
+      runningCount: 0,
+      signal: "waiting_for_user",
+    });
+    expect(map["p-run"]).toEqual({
+      projectId: "p-run",
+      needsYouCount: 0,
+      hasNeedsYou: false,
+      isRunning: true,
+      runningCount: 2,
+      signal: "running",
+    });
+    expect(map["p-tide"]).toEqual({
+      projectId: "p-tide",
+      needsYouCount: 0,
+      hasNeedsYou: false,
+      isRunning: false,
+      runningCount: 0,
+      signal: "idle",
+    });
+  });
+
+  it("deduplicates dispatch decision when work item carries dispatchMessageId", () => {
+    const queue = buildNeedsYouQueue({
+      workItems: [
+        {
+          id: "wi-linked",
+          projectId: "p-star",
+          projectName: "星际幸存者",
+          number: 204,
+          title: "武器公式",
+          needsYouPayload: { dispatchMessageId: "dm-linked" },
+          createdAt: 2000,
+        },
+      ],
+      dispatchInbox: [
+        {
+          messageId: "dm-linked",
+          projectId: "p-star",
+          projectName: "星际幸存者",
+          title: "武器公式卡片",
+          createdAt: 2000,
+        },
+      ],
+    });
+    expect(queue).toHaveLength(1);
+    expect(queue[0]?.id).toBe("work_item:wi-linked");
+  });
+
+  it("prefers live dispatchProjects running state over stale overview fallback pulse while preserving active runningMembers", () => {
+    const settled = buildProjectAttentionMap({
+      projects: [{ id: "p-bg" }],
+      overviewProjects: [
+        {
+          pulse: { id: "p-bg", projectId: "p-bg", runningCount: 1, status: "working" },
+          runningMembers: [],
+          needsYouCount: 0,
+        },
+      ],
+      dispatchProjects: [
+        { projectId: "p-bg", status: "new_outcome", activeWorkersCount: 0, pendingDecisionCount: 0 },
+      ],
+    });
+    expect(settled["p-bg"]).toMatchObject({
+      runningCount: 0,
+      isRunning: false,
+      signal: "idle",
+    });
+
+    const withActiveBotTurn = buildProjectAttentionMap({
+      projects: [{ id: "p-bg" }],
+      overviewProjects: [
+        {
+          pulse: { id: "p-bg", projectId: "p-bg", runningCount: 1, status: "working" },
+          runningMembers: [{ memberId: "bot-1" }],
+          needsYouCount: 0,
+        },
+      ],
+      dispatchProjects: [
+        { projectId: "p-bg", status: "new_outcome", activeWorkersCount: 0, pendingDecisionCount: 0 },
+      ],
+    });
+    expect(withActiveBotTurn["p-bg"]).toMatchObject({
+      runningCount: 1,
+      isRunning: true,
+      signal: "running",
+    });
   });
 });
