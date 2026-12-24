@@ -1000,8 +1000,9 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
     expect(screen.queryByText("ACP 已就绪")).toBeNull();
 
-    // Active project StarRunner (status=new_outcome, cold-start read) has idle dot (no topbar-progress-pill in v3 WorkspaceOutlet)
-    expect(activeProjRow.querySelector('[data-status-signal="idle"]')).not.toBeNull();
+    // Active project StarRunner (status=new_outcome, cold-start read) has idle attribute on button and NO visible dot (P1-03)
+    expect(activeProjRow.getAttribute("data-status-signal")).toBe("idle");
+    expect(activeProjRow.querySelector(".gs-status-dot")).toBeNull();
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
     // Background project DungeonCraft (status=working) shows in_progress signal on v3 ProjectRail
@@ -1050,12 +1051,11 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
       });
     });
 
-    // Background project row settles to quiet idle dot after finishing (v3 ProjectRail uses 3-tone status dots)
+    // Background project row settles to idle attribute with no visible dot after finishing (P1-03)
     await waitFor(() => {
-      const dot = screen
-        .getByTestId("project-rail-item-proj-bg")
-        .querySelector('[data-status-signal="idle"]');
-      expect(dot).not.toBeNull();
+      const row = screen.getByTestId("project-rail-item-proj-bg");
+      expect(row.getAttribute("data-status-signal")).toBe("idle");
+      expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
 
     await user.click(screen.getByTestId("project-rail-item-proj-bg"));

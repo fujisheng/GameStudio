@@ -392,8 +392,8 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
 
     const drawer = screen.getByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-member-templates")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-demo-game-team")).toBeInTheDocument();
-    expect(within(drawer).getByText("总控")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-demo-game-board")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-demo-game-comm")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("mobile-drawer-subscription-quota-trigger")).toBeNull();
   });
 

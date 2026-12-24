@@ -10,7 +10,6 @@ import "./styles/v3/overlays.css";
 import "./styles/v3/settings.css";
 import "./lib/v3/theme-mode-bootstrap";
 import { App } from "./App";
-import { ToastProvider } from "./components/ui/Toast";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
@@ -44,8 +43,6 @@ void notifyMobileAppReady();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ToastProvider>
-      <App />
-    </ToastProvider>
+    <App />
   </StrictMode>,
 );

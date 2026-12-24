@@ -3288,6 +3288,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // Kick off subscription usage probe concurrently without blocking workspace hydration.
       void refreshSubscriptionUsage(false);
       try {
+        // Fast-path project list so cold-start deep links into project board/comm lock the right sidebar immediately.
+        const projectsPromise = api.listProjects();
+        void projectsPromise
+          .then((res) => {
+            if (Array.isArray(res?.projects) && projectsRef.current.length === 0) {
+              projectsRef.current = res.projects;
+              setProjects(res.projects);
+            }
+          })
+          .catch(() => undefined);
+
         const [
           projectsRes,
           inboxRes,
@@ -3307,7 +3318,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           overviewRes,
           pluginsRes,
         ] = await Promise.allSettled([
-          api.listProjects(),
+          projectsPromise,
           api.getInbox(),
           api.listGlobalChats(),
           api.listRunners(),

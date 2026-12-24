@@ -283,7 +283,6 @@ export function AppShell() {
     refreshAll,
     refreshRuntimeAndDispatch,
     openCreateProjectModal,
-    openProjectChat,
     openProjectView,
     logout,
     leftSidebarCollapsed,
@@ -1172,6 +1171,64 @@ export function AppShell() {
   const mobileMode: "board" | "comm" =
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
+  const hideOutletHeader = (() => {
+    if (inWorkerLiveSession) return false;
+    if (activeTab === "global_board" || activeTab === "global_home") return false;
+    if (activeTab === "chat") {
+      return (
+        projectViewMode === "overview" ||
+        projectViewMode === "comm" ||
+        projectViewMode === "board" ||
+        projectViewMode === "knowledge" ||
+        projectViewMode === "reports" ||
+        projectViewMode === "skills" ||
+        projectViewMode === "team"
+      );
+    }
+    return (
+      activeTab === "triage" ||
+      activeTab === "discussions" ||
+      activeTab === "workflows" ||
+      activeTab === "nodes" ||
+      activeTab === "settings" ||
+      activeTab === "capabilities" ||
+      activeTab === "member_templates" ||
+      activeTab === "users" ||
+      activeTab === "dashboard"
+    );
+  })();
+
+  const handleTitleBarBrandClick = () => {
+    setActiveTab("global_board", { navigationMode: "peer" });
+    clearNavigationBackTarget();
+  };
+
+  const handleTitleBarProjectClick = () => {
+    if (!effectiveProject) return;
+    if (v3) {
+      v3.enterProjectBoard(effectiveProject.id, {
+        navigationMode: "peer",
+        view: "overview",
+      });
+    } else {
+      openProjectView(effectiveProject.id, "overview", { navigationMode: "peer" });
+    }
+  };
+
+  const desktopBackButton = navigationBackTarget ? (
+    <button
+      type="button"
+      data-tauri-drag-region="false"
+      data-testid="topbar-back-button"
+      aria-label={`返回 ${navigationBackTarget.label}`}
+      title={`返回 ${navigationBackTarget.label} (${isMacDesktopPlatform() ? "⌘[" : "Alt+←"})`}
+      onClick={() => goBackNavigation()}
+      className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
+    >
+      <StudioIcon name="arrow-left" size="xs" />
+    </button>
+  ) : undefined;
+
   return (
     <div
       data-testid="app-shell-root"
@@ -1221,49 +1278,63 @@ export function AppShell() {
       }}
       className="gs-page h-dvh w-full overflow-hidden flex flex-col"
     >
-      <TitleBar
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        contextLabel={outletMeta.contextLabel}
-      />
+      {!isMobileViewport ? (
+        <TitleBar
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          contextLabel={activeTab === "chat" && effectiveProject ? undefined : outletMeta.contextLabel}
+          projectName={activeTab === "chat" && effectiveProject ? effectiveProject.name : null}
+          subviewLabel={activeTab === "chat" && effectiveProject ? outletMeta.subtitle : null}
+          onClickBrand={handleTitleBarBrandClick}
+          onClickProject={effectiveProject ? handleTitleBarProjectClick : undefined}
+          showExpandSidebar={leftSidebarCollapsed}
+          onExpandSidebar={() => setLeftSidebarCollapsed(false)}
+          leading={desktopBackButton}
+        />
+      ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <ProjectRail
-          accountMenuOpen={accountMenuOpen}
-          setAccountMenuOpen={setAccountMenuOpen}
-          accountMenuRef={accountMenuRef}
-          setQuotaPopoverOpen={setQuotaPopoverOpen}
-          roleLabel={roleLabel}
-          dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
-          setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
-          hasRuntimeDrift={hasRuntimeDrift}
-          needsRepoRebuild={needsRepoRebuild}
-          needsServerRestart={needsServerRestart}
-          canSelfRebuild={canSelfRebuild}
-          rebuildingBackendServer={rebuildingBackendServer}
-          restartingBackendServer={restartingBackendServer}
-          reloadingLatestWeb={reloadingLatestWeb}
-          isNativeApp={isNativeApp}
-          isLocalDesktopServer={isLocalDesktopServer}
-          clientBundleStale={frontendFreshness.clientBundleStale}
-          serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
-          pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
-          onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
-          onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
-          onReloadLatestWeb={handleReloadLatestWeb}
-        />
+        {!isMobileViewport ? (
+          <>
+            <ProjectRail
+              accountMenuOpen={accountMenuOpen}
+              setAccountMenuOpen={setAccountMenuOpen}
+              accountMenuRef={accountMenuRef}
+              setQuotaPopoverOpen={setQuotaPopoverOpen}
+              roleLabel={roleLabel}
+              dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
+              setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
+              hasRuntimeDrift={hasRuntimeDrift}
+              needsRepoRebuild={needsRepoRebuild}
+              needsServerRestart={needsServerRestart}
+              canSelfRebuild={canSelfRebuild}
+              rebuildingBackendServer={rebuildingBackendServer}
+              restartingBackendServer={restartingBackendServer}
+              reloadingLatestWeb={reloadingLatestWeb}
+              isNativeApp={isNativeApp}
+              isLocalDesktopServer={isLocalDesktopServer}
+              clientBundleStale={frontendFreshness.clientBundleStale}
+              serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
+              pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
+              onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
+              onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
+              onReloadLatestWeb={handleReloadLatestWeb}
+            />
 
-        <ProjectSidebar
-          onResizeStart={() => {
-            setAccountMenuOpen(false);
-            setQuotaPopoverOpen(false);
-            setIsLeftResizing(true);
-          }}
-          onResizeEnd={() => setIsLeftResizing(false)}
-          isResizing={isLeftResizing}
-        />
+            <ProjectSidebar
+              onResizeStart={() => {
+                setAccountMenuOpen(false);
+                setQuotaPopoverOpen(false);
+                setIsLeftResizing(true);
+              }}
+              onResizeEnd={() => setIsLeftResizing(false)}
+              isResizing={isLeftResizing}
+            />
+          </>
+        ) : null}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <MobileShellHeader
+          {isMobileViewport ? (
+            <MobileShellHeader
             projectHeaderProps={
               showMobileProjectHeader && effectiveProject
                 ? {
@@ -1412,6 +1483,7 @@ export function AppShell() {
                   : undefined,
             }}
           />
+          ) : null}
 
           <ConnectionBanner
             visible={showConnectionSyncBanner}
@@ -1433,23 +1505,7 @@ export function AppShell() {
             subtitle={outletMeta.subtitle}
             showBackToGlobal={outletMeta.showBackToGlobal}
             onBackToGlobal={() => setActiveTab("global_board")}
-            showExpandSidebar={leftSidebarCollapsed}
-            onExpandSidebar={() => setLeftSidebarCollapsed(false)}
-            leading={
-              navigationBackTarget ? (
-                <button
-                  type="button"
-                  data-tauri-drag-region="false"
-                  data-testid="topbar-back-button"
-                  aria-label={`返回 ${navigationBackTarget.label}`}
-                  title={`返回 ${navigationBackTarget.label} (${isMacDesktopPlatform() ? "⌘[" : "Alt+←"})`}
-                  onClick={() => goBackNavigation()}
-                  className="gs-icon-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon name="arrow-left" size="sm" />
-                </button>
-              ) : undefined
-            }
+            hideHeader={hideOutletHeader}
             titleSlot={
               inWorkerLiveSession && effectiveProject && focusedWorkerSessionJobId ? (
                 <WorkerSessionBreadcrumb
@@ -1503,32 +1559,6 @@ export function AppShell() {
                     )
                   }
                 />
-              ) : activeTab === "chat" &&
-                effectiveProject &&
-                !inWorkerLiveSession &&
-                projectViewMode !== "chat" &&
-                projectViewMode !== "comm" ? (
-                <div className="min-w-0">
-                  <button
-                    type="button"
-                    data-tauri-drag-region="false"
-                    data-testid="topbar-breadcrumb-project"
-                    title={`前往 ${effectiveProject.name} 主视图`}
-                    onClick={() =>
-                      openProjectView(effectiveProject.id, "chat", {
-                        navigationMode: "peer",
-                      })
-                    }
-                    className="block max-w-[260px] truncate rounded px-1 text-left text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)] hover:bg-[var(--gs-surface-hover)] transition"
-                  >
-                    {effectiveProject.name}
-                  </button>
-                  {outletMeta.subtitle ? (
-                    <p className="truncate px-1 text-[11px] leading-4 text-[var(--gs-text-muted)]">
-                      {outletMeta.subtitle}
-                    </p>
-                  ) : null}
-                </div>
               ) : undefined
             }
             actions={
@@ -1870,7 +1900,11 @@ export function AppShell() {
           orgSummaryByProject: projectOrgSummaryByProject,
           onSelectProjectChat: (projectId) => {
             setMobileMeOpen(false);
-            openProjectChat(projectId);
+            if (v3) {
+              v3.enterProjectBoard(projectId, { navigationMode: "peer", view: "overview" });
+            } else {
+              openProjectView(projectId, "overview", { navigationMode: "peer" });
+            }
           },
           onOpenProjectView: (projectId, mode) => {
             setMobileMeOpen(false);

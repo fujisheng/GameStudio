@@ -1,24 +1,105 @@
+import type { ReactNode } from "react";
 import {
   getDesktopPlatform,
   isElectronRuntime,
   isWindowsElectronRuntime,
 } from "../../../lib/runtime";
 import { StudioIcon } from "../../icons";
+import { IconButton } from "../../ui/Button";
 
 export interface TitleBarProps {
   onOpenCommandPalette: () => void;
   contextLabel?: string;
+  projectName?: string | null;
+  subviewLabel?: string | null;
+  onClickBrand?: () => void;
+  onClickProject?: () => void;
+  showExpandSidebar?: boolean;
+  onExpandSidebar?: () => void;
+  leading?: ReactNode;
 }
 
 /**
- * UI v3 桌面顶部 32px TitleBar（无导航 Tab）。
+ * UI v3 桌面顶部 32px TitleBar（无导航 Tab，可点击面包屑回全局总览/项目看板概览）。
  * - macOS Electron：左侧预留 72px 给原生红绿灯。
  * - Windows Electron：外层即 data-testid="windows-titlebar" 并保留 brand-mark 与右侧 overlay 预留宽度。
  * - Web/移动端：不渲染系统控件，保留居中 ⌘K 搜索入口。
  */
-export function TitleBar({ onOpenCommandPalette, contextLabel }: TitleBarProps) {
+export function TitleBar({
+  onOpenCommandPalette,
+  contextLabel,
+  projectName,
+  subviewLabel,
+  onClickBrand,
+  onClickProject,
+  showExpandSidebar = false,
+  onExpandSidebar,
+  leading,
+}: TitleBarProps) {
   const isWinElectron = isWindowsElectronRuntime();
   const isMacElectron = isElectronRuntime() && getDesktopPlatform() === "darwin";
+
+  const breadcrumb = (
+    <>
+      {showExpandSidebar && onExpandSidebar ? (
+        <span data-tauri-drag-region="false" className="gs-v3-titlebar-nodrag flex shrink-0 items-center">
+          <IconButton
+            icon="panel-left-open"
+            label="展开侧边栏"
+            size="sm"
+            onClick={onExpandSidebar}
+            testId="workspace-expand-sidebar"
+          />
+        </span>
+      ) : null}
+      {leading ? (
+        <span data-tauri-drag-region="false" className="gs-v3-titlebar-nodrag flex shrink-0 items-center">
+          {leading}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        data-testid="titlebar-brand-home"
+        data-tauri-drag-region="false"
+        onClick={onClickBrand}
+        disabled={!onClickBrand}
+        className="gs-v3-titlebar-nodrag inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-[11.5px] font-medium text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
+        title="返回全局总览"
+      >
+        <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
+        <span className="truncate">GameStudio</span>
+      </button>
+      {projectName ? (
+        <>
+          <span className="shrink-0 text-[var(--gs-text-subtle)]">/</span>
+          <button
+            type="button"
+            data-testid="topbar-breadcrumb-project"
+            data-tauri-drag-region="false"
+            onClick={onClickProject}
+            disabled={!onClickProject}
+            className="gs-v3-titlebar-nodrag max-w-[200px] truncate rounded px-1 py-0.5 text-[11.5px] font-medium text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
+            title={`回到 ${projectName} 项目看板概览`}
+          >
+            {projectName}
+          </button>
+          {subviewLabel ? (
+            <>
+              <span className="shrink-0 text-[var(--gs-text-subtle)]">/</span>
+              <span className="truncate text-[11.5px] text-[var(--gs-text-muted)]">
+                {subviewLabel}
+              </span>
+            </>
+          ) : null}
+        </>
+      ) : contextLabel ? (
+        <>
+          <span className="shrink-0 text-[var(--gs-text-subtle)]">/</span>
+          <span className="truncate text-[11.5px] text-[var(--gs-text)]">{contextLabel}</span>
+        </>
+      ) : null}
+    </>
+  );
 
   return (
     <div
@@ -32,30 +113,16 @@ export function TitleBar({ onOpenCommandPalette, contextLabel }: TitleBarProps) 
         <div
           data-testid="windows-titlebar"
           data-tauri-drag-region
-          className="flex min-w-0 items-center gap-2 text-[11.5px] font-medium text-[var(--gs-text-muted)] h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)]"
+          className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--gs-text-muted)] h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)]"
         >
-          <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
-          <span className="truncate">GameStudio</span>
-          {contextLabel ? (
-            <>
-              <span className="text-[var(--gs-text-subtle)]">/</span>
-              <span className="truncate text-[var(--gs-text)]">{contextLabel}</span>
-            </>
-          ) : null}
+          {breadcrumb}
         </div>
       ) : (
         <div
           data-tauri-drag-region
-          className="flex min-w-0 items-center gap-2 text-[11.5px] font-medium text-[var(--gs-text-muted)]"
+          className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--gs-text-muted)]"
         >
-          <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
-          <span className="truncate">GameStudio</span>
-          {contextLabel ? (
-            <>
-              <span className="text-[var(--gs-text-subtle)]">/</span>
-              <span className="truncate text-[var(--gs-text)]">{contextLabel}</span>
-            </>
-          ) : null}
+          {breadcrumb}
         </div>
       )}
 

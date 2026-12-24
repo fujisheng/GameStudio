@@ -47,7 +47,20 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const orgMembersVersionByProject = studio?.orgMembersVersionByProject;
   const projectName = projects.find((p) => p.id === projectId)?.name;
 
-  const [section, setSection] = useState<TeamSectionTab>("members");
+  const requestedSection = v3?.getProjectTeamSection?.(projectId) ?? "members";
+  const [section, setSectionState] = useState<TeamSectionTab>(requestedSection);
+
+  useEffect(() => {
+    setSectionState(requestedSection);
+  }, [requestedSection, projectId]);
+
+  const setSection = useCallback(
+    (next: TeamSectionTab) => {
+      setSectionState(next);
+      v3?.setProjectTeamSection?.(projectId, next);
+    },
+    [projectId, v3],
+  );
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [pendingProposalsCount, setPendingProposalsCount] = useState(0);
   const [canManageOrg, setCanManageOrg] = useState(false);

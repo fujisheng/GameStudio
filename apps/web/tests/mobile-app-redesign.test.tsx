@@ -238,7 +238,7 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
       <MobileNavDrawer
         open={true}
         onClose={onClose}
-        activeTab="global_home"
+        activeTab="chat"
         projectViewMode="chat"
         effectiveProjectId="p1"
         projects={projects}
@@ -283,18 +283,14 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
     expect(drawer).toHaveAttribute("role", "dialog");
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
 
-    // First project expanded by default or expandable via toggle
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-chat")).toBeInTheDocument();
+    // Active project shows simplified v3 mode shortcuts (项目看板 / 沟通) instead of legacy 9-item tree (P1-08)
     expect(within(drawer).getByTestId("drawer-project-gamestudio-board")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-reports")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-kb")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-skills")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-preview")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-gamestudio-comm")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("drawer-project-gamestudio-kb")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-gamestudio-preview")).toBeNull();
 
-    // Toggle second project tree open and click its Wiki leaf
-    await user.click(within(drawer).getByTestId("drawer-project-toggle-frost-td"));
-    await user.click(within(drawer).getByTestId("drawer-project-frost-td-kb"));
-    expect(onOpenProjectView).toHaveBeenCalledWith("p2", "knowledge");
+    // Clicking the second project switches directly to it and closes the drawer
+    await user.click(within(drawer).getByTestId("drawer-project-frost-td"));
     expect(onClose).toHaveBeenCalled();
 
     // Codex minimalist footer: only account trigger (quota unified in bottom-status-bar)
@@ -853,21 +849,21 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
       within(mobileTabBar).getByTestId("subscription-quota-trigger"),
     ).toBeInTheDocument();
 
-    // 4. Open top-left drawer -> expand FrostTD -> click 任务看板 -> closes drawer & loads Kanban
+    // 4. Open top-left drawer -> click FrostTD 项目看板 -> closes drawer & loads overview
     await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));
     const drawer = await screen.findByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-project-frost-td-board"));
-    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    await user.click(within(drawer).getByTestId("drawer-project-frost-td"));
+    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
     });
 
-    // Legacy board subview keeps MobileAppHeader with FrostTD / 任务看板 breadcrumb and inspector button
-    const boardHeader = await screen.findByTestId("mobile-app-header");
+    // Mobile v3 overview renders MobileProjectHeader with FrostTD and P-B switcher (single instance in DOM)
+    const boardHeader = await screen.findByTestId("mobile-project-header");
     expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-    expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
     expect(within(boardHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-mode-switcher")).toHaveLength(1);
 
     // Switching to the 项目 tab (v3 overview mode) renders MobileProjectHeader with the P-B switcher
     await user.click(within(mobileTabBar).getByTestId("mobile-tab-project"));

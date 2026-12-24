@@ -334,7 +334,7 @@ function readAvatarField(avatar: Record<string, unknown> | undefined, keys: stri
   return null;
 }
 
-function computeOverview(
+export function computeOverview(
   snapshot: CachedSnapshot | undefined,
   loading: boolean,
   refresh: () => Promise<void>,
@@ -396,17 +396,36 @@ function computeOverview(
 
   let milestone: MilestoneSummaryData;
   if (activeMilestone) {
+    const explicitChildren = workItems.filter(
+      (it) =>
+        it.id !== activeMilestone.id &&
+        it.status !== "canceled" &&
+        (it.milestoneId === activeMilestone.id || it.parentItemId === activeMilestone.id),
+    );
     const phaseName = activeMilestone.phaseName?.trim();
-    const scoped = phaseName
-      ? workItems.filter((it) => it.id !== activeMilestone.id && it.phaseName?.trim() === phaseName && it.status !== "canceled")
-      : workItems.filter((it) => it.status !== "canceled");
+    const scoped =
+      explicitChildren.length > 0
+        ? explicitChildren
+        : phaseName
+          ? workItems.filter(
+              (it) =>
+                it.id !== activeMilestone.id &&
+                it.phaseName?.trim() === phaseName &&
+                it.status !== "canceled",
+            )
+          : workItems.filter((it) => it.status !== "canceled");
     const scopedDone = scoped.filter((it) => it.status === "done").length;
     const totalCount = scoped.length > 0 ? scoped.length : 1;
     const doneCount = scoped.length > 0 ? scopedDone : activeMilestone.status === "done" ? 1 : 0;
+    const clampPct = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
     const progressPct =
-      scoped.length > 0
-        ? Math.round((scopedDone / scoped.length) * 100)
-        : activeMilestone.progressPct;
+      activeMilestone.status === "done"
+        ? 100
+        : activeMilestone.progressMode === "manual" && activeMilestone.progressPct > 0
+          ? clampPct(activeMilestone.progressPct)
+          : scoped.length > 0
+            ? Math.round((scopedDone / scoped.length) * 100)
+            : clampPct(activeMilestone.progressPct ?? 0);
     milestone = {
       id: activeMilestone.id,
       title: activeMilestone.title,

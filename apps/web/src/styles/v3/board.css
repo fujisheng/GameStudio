@@ -6,7 +6,7 @@
   gap: 16px;
   min-width: 0;
   color: var(--gs-text);
-  background: var(--gs-bg);
+  background: var(--gs-surface);
 }
 
 .gs-v3-board-section-title {
@@ -29,8 +29,8 @@
 
 .gs-v3-board-column {
   display: flex;
-  min-width: 248px;
-  flex: 1 0 248px;
+  min-width: 260px;
+  flex: 1 0 260px;
   flex-direction: column;
   border-radius: 10px;
   border: 1px solid var(--gs-border);

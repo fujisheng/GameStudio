@@ -18,6 +18,8 @@ import {
 
 interface NativeUpdateToastProps {
   serverVersion: string | null;
+  /** Optional dev-only QA gallery preview payload; never set in production. */
+  previewOutcome?: UpdateCheckOutcome | null;
 }
 
 /**
@@ -25,10 +27,13 @@ interface NativeUpdateToastProps {
  * - 替代原 `frontend-update-toast` 在原生壳内的失效浏览器重载，真正执行签名校验 + 一键应用/重启/安装；
  * - 严格复用 `--gs-*` 令牌与右下角浮层槽位，绝不遮挡主会话输入区。
  */
-export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
-  const isNative = isNativeAppRuntime();
+export function NativeUpdateToast({
+  serverVersion,
+  previewOutcome = null,
+}: NativeUpdateToastProps) {
+  const isNative = isNativeAppRuntime() || Boolean(previewOutcome);
   const stackSlot = useToastStackSlot();
-  const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(null);
+  const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(previewOutcome);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
@@ -54,6 +59,10 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
   }, [applying]);
 
   useEffect(() => {
+    if (previewOutcome) {
+      setOutcome(previewOutcome);
+      return;
+    }
     if (!isNative) return;
     const prefs = loadUpdatePreferences();
     if (!prefs.autoCheck) return;
@@ -76,7 +85,7 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [isNative, serverVersion]);
+  }, [isNative, previewOutcome, serverVersion]);
 
   if (!isNative || !outcome || outcome.status !== "update_available") {
     return null;

@@ -14,6 +14,8 @@ export interface WorkspaceOutletProps {
   onBackToGlobal?: () => void;
   showExpandSidebar?: boolean;
   onExpandSidebar?: () => void;
+  /** 当业务视图自带完整内容页头时隐藏通用 outlet header，防止双/三层头堆叠。 */
+  hideHeader?: boolean;
   children: ReactNode;
 }
 
@@ -30,6 +32,7 @@ export function WorkspaceOutlet({
   onBackToGlobal,
   showExpandSidebar = false,
   onExpandSidebar,
+  hideHeader = false,
   children,
 }: WorkspaceOutletProps) {
   return (
@@ -37,11 +40,12 @@ export function WorkspaceOutlet({
       data-testid="workspace-outlet"
       className="gs-v3-outlet flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <header
-        data-testid="workspace-outlet-header"
-        data-v3-title-row="true"
-        className="hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-4"
-      >
+      {!hideHeader ? (
+        <header
+          data-testid="workspace-outlet-header"
+          data-v3-title-row="true"
+          className="hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-4"
+        >
         <div className="flex min-w-0 items-center gap-2">
           {showExpandSidebar && onExpandSidebar ? (
             <IconButton
@@ -80,7 +84,8 @@ export function WorkspaceOutlet({
         {actions ? (
           <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
         ) : null}
-      </header>
+        </header>
+      ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {children}
       </div>

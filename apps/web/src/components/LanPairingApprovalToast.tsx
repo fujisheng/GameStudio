@@ -15,6 +15,15 @@ const PLATFORM_LABELS: Readonly<Record<string, string>> = {
  * - 仅在存在待审批移动设备且当前账号具备 `governance_manage` 权限时呈现；
  * - 显示设备名称、型号、局域网 IP 与 6 位防误连核对码，明确点击「允许并记住设备」后才会签发会话令牌。
  */
+function isQaLanPairingSuppressed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("gamestudio_qa_suppress_lan_pairing") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function LanPairingApprovalToast() {
   const {
     can,
@@ -26,7 +35,11 @@ export function LanPairingApprovalToast() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!can("governance_manage") || pendingLanPairings.length === 0) {
+  if (
+    isQaLanPairingSuppressed() ||
+    !can("governance_manage") ||
+    pendingLanPairings.length === 0
+  ) {
     return null;
   }
 

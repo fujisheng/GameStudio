@@ -455,19 +455,16 @@ describe("5. Mobile Navigation & Action Icon Alignment + A11y Guards", () => {
     ).toBe("md");
     expect(
       newBtn.querySelector("svg[data-studio-icon]")?.getAttribute("data-icon-size"),
-    ).toBe("md");
+    ).toBe("sm");
 
-    for (const tid of [
-      "drawer-global-home",
-      `drawer-project-${project.slug}-chat`,
-      `drawer-project-${project.slug}-board`,
-      `drawer-project-${project.slug}-reports`,
-      `drawer-project-${project.slug}-kb`,
-      `drawer-project-${project.slug}-skills`,
-      `drawer-project-${project.slug}-preview`,
-    ]) {
+    for (const [tid, expectedSize] of [
+      ["drawer-global-home", "md"],
+      [`drawer-project-${project.slug}-board`, "xs"],
+      [`drawer-project-${project.slug}-comm`, "xs"],
+      ["drawer-global-settings", "md"],
+    ] as const) {
       const svg = within(drawer).getByTestId(tid).querySelector("svg[data-studio-icon]");
-      expect(svg?.getAttribute("data-icon-size"), `${tid} icon size`).toBe("md");
+      expect(svg?.getAttribute("data-icon-size"), `${tid} icon size`).toBe(expectedSize);
       expect(svg?.getAttribute("data-icon-source"), `${tid} icon source`).toBe("lucide");
     }
   });

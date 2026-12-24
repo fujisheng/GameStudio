@@ -665,19 +665,39 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     // Zero legacy mobile bottom nav; mobile left nav drawer mount & animated unmount
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
 
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    const navDrawer = await screen.findByTestId("mobile-nav-drawer");
-    const scrim = screen.getByTestId("mobile-drawer-scrim");
-    await waitFor(() => {
-      expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
-      expect(scrim).toHaveAttribute("data-motion-state", "entered");
-    });
+    const origWidth = window.innerWidth;
+    try {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: 390,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
+      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+      const scrim = screen.getByTestId("mobile-drawer-scrim");
+      await waitFor(() => {
+        expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
+        expect(scrim).toHaveAttribute("data-motion-state", "entered");
+      });
 
-    await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
-    expect(navDrawer).toHaveAttribute("data-motion-state", "exiting");
-    await waitFor(() => {
-      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
-    });
+      await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
+      expect(navDrawer).toHaveAttribute("data-motion-state", "exiting");
+      await waitFor(() => {
+        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+      });
+    } finally {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: origWidth,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
   });
 
   it("unmounts drawer and mobile nav drawer synchronously with 0ms delay when prefers-reduced-motion is reduce", async () => {
@@ -698,10 +718,30 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Open & immediately unmount mobile nav drawer
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    const navDrawer = await screen.findByTestId("mobile-nav-drawer");
-    expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
-    await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
-    expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+    const origWidth = window.innerWidth;
+    try {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: 390,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
+      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+      expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
+      await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
+      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+    } finally {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: origWidth,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
   });
 });

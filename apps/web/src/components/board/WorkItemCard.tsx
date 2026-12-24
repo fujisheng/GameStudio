@@ -171,7 +171,7 @@ export function WorkItemCard({
           onClick={() => onOpen(item.id)}
           className="min-w-0 flex-1 text-left"
         >
-          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+          <div className="mb-1 flex flex-wrap items-center gap-1">
             <span className="font-mono text-[10.5px] tabular-nums text-[var(--gs-text-muted)]">
               {formatWorkItemKey(item)}
             </span>
@@ -188,9 +188,11 @@ export function WorkItemCard({
                 里程碑
               </span>
             )}
-            <span className="truncate text-[10px] text-[var(--gs-text-subtle)]">
-              {item.itemType}
-            </span>
+            {item.itemType !== "task" && !item.isMilestone ? (
+              <span className="truncate text-[10px] text-[var(--gs-text-subtle)]">
+                {item.itemType}
+              </span>
+            ) : null}
           </div>
           <div
             className={`line-clamp-2 text-[13px] font-medium leading-snug ${

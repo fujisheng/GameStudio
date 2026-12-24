@@ -56,6 +56,7 @@ interface OverviewWorkItemRow {
   status: string;
   priority: string;
   labels_json: string;
+  phase_name: string | null;
   owner_member_id: string;
   assignee_member_id: string | null;
   needs_you_member_id: string | null;
@@ -461,7 +462,7 @@ export class StudioOverviewService {
     const workItemRows = this.ctx.db
       .prepare(
         `SELECT id, project_id, number, parent_item_id, milestone_id, title, description_md,
-                item_type, status, priority, labels_json, owner_member_id, assignee_member_id,
+                item_type, status, priority, labels_json, phase_name, owner_member_id, assignee_member_id,
                 needs_you_member_id, needs_you_payload_json, due_at, completed_at, is_milestone,
                 progress_pct, progress_mode, checkback_at, blocked_reason, created_at, updated_at
          FROM work_items
@@ -961,13 +962,25 @@ export class StudioOverviewService {
     ) {
       progressPct = clampPct(chosen.row.progress_pct);
     } else {
-      const children = items.filter(
+      const explicitChildren = items.filter(
         (child) =>
           child.row.id !== chosen.row.id &&
           child.status !== "canceled" &&
           (child.row.milestone_id === chosen.row.id ||
             child.row.parent_item_id === chosen.row.id),
       );
+      const chosenPhase = chosen.row.phase_name?.trim();
+      const children =
+        explicitChildren.length > 0
+          ? explicitChildren
+          : chosenPhase
+            ? items.filter(
+                (child) =>
+                  child.row.id !== chosen.row.id &&
+                  child.status !== "canceled" &&
+                  child.row.phase_name?.trim() === chosenPhase,
+              )
+            : [];
       if (children.length > 0) {
         const doneCount = children.filter((c) => c.status === "done").length;
         progressPct = Math.round((doneCount / children.length) * 100);
