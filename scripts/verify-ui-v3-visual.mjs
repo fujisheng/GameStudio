@@ -1,0 +1,1318 @@
+#!/usr/bin/env node
+/**
+ * GameStudio UI v3 · 视觉对照 QA 工具（plan §3.2 P0-C / §4.2）
+ *
+ * 真实 Chromium（复用 verify-web-real 的 CDP 直连模式与 ms-playwright 缓存中的 Chromium /
+ * headless-shell，零新增依赖、零 CDN）按屏截图并执行自动断言：
+ *   1. console：0 console.error / 0 未捕获异常；
+ *   2. no-horizontal-scroll：document.scrollingElement.scrollWidth <= innerWidth；
+ *   3. geometry：project-rail 56 · desktop-sidebar 268 · workspace-mode-switcher 两段宽差 ≤1px / 高 30 ·
+ *      bottom-status-bar 26 · titlebar 32 · 右栏 340..680 且不遮挡主区；移动：mobile-tab-bar 贴底 ·
+ *      分段器 358×32。元素不存在 → SKIP（计数，不误报失败）；
+ *   4. color：禁用色（core/_src/tokens.py BANNED_HEXES）为 FAIL；非透明背景色须属于当前主题
+ *      `--gs-*` token 集合（允许 alpha / 两 token 线性混合误差 ≤3/255）；文字色非 token 仅 WARN；
+ *   5. copy：禁用文案「团队与机器人」、`143/144` 式计数芯片、标题行「项目总管」/「添加」芯片。
+ *
+ * 用法：
+ *   node scripts/verify-ui-v3-visual.mjs --self-test [--skip-seed]
+ *   node scripts/verify-ui-v3-visual.mjs --phase P1 [--start-server] [--seed]
+ *   node scripts/verify-ui-v3-visual.mjs --screens core-global-overview-all,core-board-kanban
+ *   node scripts/verify-ui-v3-visual.mjs --all
+ *   选项：--base-url http://127.0.0.1:3910  --out DIR  --design-dir DIR  --report-only  --list
+ *        --username admin --password PW（默认取 seed 脚本的 QA 凭据）
+ *
+ * 输出：<out>/<phase>/<id>.png（桌面屏 1440×900，移动屏 390×844）、<out>/<phase>/compare.html
+ *（左 SVG / 右截图 / 50% 叠加切换）、<out>/<phase>/report.json。
+ * <out> 默认 = 主 worktree 的 artifacts/ui-v3-qa（不入库）。
+ */
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  QA_DEFAULT_PASSWORD,
+  QA_DEFAULT_PORT,
+  QA_DEFAULT_USERNAME,
+  DEMO_PROJECTS,
+  assertSafeQaTarget,
+  countDemoData,
+  isServerUp,
+  loginQa,
+  seedUiV3Demo,
+  startIsolatedQaServer,
+} from "./seed-ui-v3-demo.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TEMP_BASE = process.env.TMPDIR?.trim() || os.tmpdir();
+
+export const VIEWPORTS = Object.freeze({
+  desktop: { width: 1440, height: 900, mobile: false },
+  mobile: { width: 390, height: 844, mobile: true },
+});
+
+/** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
+export const BANNED_HEXES = Object.freeze([
+  "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
+  "#6ee7b7", "#67e8f9", "#fbbf24", "#fcd34d", "#d8b4fe", "#0078d4",
+  "#3794ff", "#57e389", "#f2c94c", "#ff757a", "#ec4899", "#a855f7",
+  "#06b6d4", "#fde047", "#fb7185", "#22d3ee", "#10b981", "#34d399",
+  "#16a34a", "#d97706", "#2563eb",
+]);
+
+export const BANNED_COPY = Object.freeze(["团队与机器人"]);
+export const COUNT_CHIP_PATTERN = "^\\d{2,3}\\/\\d{2,3}$";
+export const TITLE_ROW_BANNED_CHIPS = Object.freeze(["项目总管", "添加", "+ 添加", "＋ 添加", "+添加"]);
+export const TITLE_ROW_SELECTOR =
+  '[data-testid="workspace-title-row"], [data-v3-title-row], main h1, main h2';
+
+const COLOR_TOLERANCE = 3;
+
+export const GEOMETRY_SPEC = Object.freeze({
+  desktop: [
+    { id: "geometry:project-rail", selector: '[data-testid="project-rail"]', prop: "width", expect: 56 },
+    { id: "geometry:desktop-sidebar", selector: '[data-testid="desktop-sidebar"]', prop: "width", expect: 268 },
+    { id: "geometry:mode-switcher-equal", selector: '[data-testid="workspace-mode-switcher"]', kind: "segments-equal" },
+    { id: "geometry:mode-switcher-height", selector: '[data-testid="workspace-mode-switcher"]', prop: "height", expect: 30 },
+    { id: "geometry:bottom-status-bar", selector: '[data-testid="bottom-status-bar"]', prop: "height", expect: 26 },
+    { id: "geometry:titlebar", selector: '[data-testid="titlebar"]', prop: "height", expect: 32 },
+    {
+      id: "geometry:right-dock",
+      selector: '[data-testid="right-dock"], [data-right-dock="true"]',
+      kind: "dock",
+      mainSelector: '[data-testid="workspace-outlet"], main',
+      min: 340,
+      max: 680,
+    },
+  ],
+  mobile: [
+    { id: "geometry:mobile-tab-bar", selector: '[data-testid="mobile-tab-bar"]', kind: "bottom-anchored" },
+    {
+      id: "geometry:mode-switcher-mobile",
+      selector: '[data-testid="workspace-mode-switcher"]',
+      kind: "size",
+      width: 358,
+      height: 32,
+    },
+  ],
+});
+
+// ---------------------------------------------------------------------------
+// SCREEN_RECIPES —— 每屏到达目标状态的最短路径（后续阶段追加）
+// ---------------------------------------------------------------------------
+/**
+ * Recipe 结构（对象或 `(ctx) => 对象`；ctx = { screen, seed, projectIdBySlug, baseUrl }）：
+ * {
+ *   path?: "/",                         // 相对 baseUrl
+ *   localStorage?: Record<string,string>,  // 首次加载前写入（主题由 screen.theme 自动写入）
+ *   ready?: "[data-testid=...]",        // 等待出现后再执行 steps
+ *   steps?: Array<
+ *     | { click: selector } | { clickText: string, selector?: string }
+ *     | { waitFor: selector, timeoutMs?: number } | { eval: "js expression" }
+ *     | { key: "Escape" } | { sleep: ms }
+ *   >,
+ *   viewport?: "desktop" | "mobile",    // 默认按 screen.platform
+ *   settleMs?: number,
+ *   geometry?: boolean,                 // false 时跳过几何断言（如纯弹层截图）
+ * }
+ */
+export const SCREEN_RECIPES = {
+  // P0：头像选择器（P0-B）——当前从账户菜单进入；P1 外壳合并后由 P1 更新入口选择器。
+  "core-comm-avatar-picker-modal": {
+    path: "/",
+    ready: '[data-testid="account-menu-trigger"]',
+    steps: [{ click: '[data-testid="account-menu-trigger"]' }, { sleep: 200 }],
+  },
+};
+
+export function resolveRecipe(screen, ctx) {
+  const raw = SCREEN_RECIPES[screen.id];
+  const recipe = typeof raw === "function" ? raw(ctx) : raw;
+  return {
+    path: "/",
+    ready: '[data-testid="app-shell-root"], [data-testid="account-menu-trigger"], #root > *',
+    steps: [],
+    settleMs: 500,
+    geometry: true,
+    viewport: screen.platform === "mobile" ? "mobile" : "desktop",
+    ...(recipe ?? {}),
+    hasRecipe: Boolean(recipe),
+  };
+}
+
+/** 主题预置：优先 Quiet（P0-A，版本 4）；页面未进入期望模式时回退旧默认主题（版本 3）。 */
+export function themeStorage(theme, legacy = false) {
+  const light = theme === "light";
+  if (legacy) {
+    return {
+      gamestudio_theme_version: "3",
+      gamestudio_studio_theme_id: light ? "vs-code-light-modern" : "vs-code-dark-modern",
+    };
+  }
+  return {
+    gamestudio_theme_version: "4",
+    gamestudio_studio_theme_id: light ? "studio-quiet-light" : "studio-quiet-dark",
+    gamestudio_last_dark_theme_id: "studio-quiet-dark",
+    gamestudio_last_light_theme_id: "studio-quiet-light",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Color helpers
+// ---------------------------------------------------------------------------
+
+export function hexToRgb(hex) {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+}
+
+/** 解析 Chrome computed 颜色：rgb()/rgba()/空格语法/color(srgb …)。返回 [r,g,b,a] 或 null。 */
+export function parseCssColor(value) {
+  if (!value) return null;
+  const v = String(value).trim().toLowerCase();
+  if (v === "transparent") return [0, 0, 0, 0];
+  let m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(v);
+  if (m) {
+    const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return [Number(m[1]), Number(m[2]), Number(m[3]), a];
+  }
+  m = /^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(v);
+  if (m) {
+    const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, a];
+  }
+  return null;
+}
+
+function maxChannelDiff(a, b) {
+  return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+}
+
+export function isBannedColor(rgba, tolerance = 1) {
+  if (!rgba || rgba[3] <= 0) return null;
+  for (const hex of BANNED_HEXES) {
+    if (maxChannelDiff(rgba, hexToRgb(hex)) <= tolerance) return hex;
+  }
+  return null;
+}
+
+/** 颜色是否属于 token 集合：与某 token 同 RGB（忽略 alpha），或位于两 token 的线性混合线上。 */
+export function matchesTokenSet(rgba, tokenRgbs, tolerance = COLOR_TOLERANCE) {
+  if (!rgba) return true;
+  for (const t of tokenRgbs) {
+    if (maxChannelDiff(rgba, t) <= tolerance) return true;
+  }
+  for (let i = 0; i < tokenRgbs.length; i += 1) {
+    const a = tokenRgbs[i];
+    for (let j = i + 1; j < tokenRgbs.length; j += 1) {
+      const b = tokenRgbs[j];
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      if (len2 === 0) continue;
+      let t = ((rgba[0] - a[0]) * d[0] + (rgba[1] - a[1]) * d[1] + (rgba[2] - a[2]) * d[2]) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const p = [a[0] + t * d[0], a[1] + t * d[1], a[2] + t * d[2]];
+      if (maxChannelDiff(rgba, p) <= tolerance) return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// In-page audit（序列化后在页面内执行）
+// ---------------------------------------------------------------------------
+
+function pageAudit(cfg) {
+  const visible = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const rectOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  };
+  const firstVisible = (selector) => {
+    const list = Array.from(document.querySelectorAll(selector));
+    return { found: list.length > 0, el: list.find(visible) ?? null };
+  };
+  const describe = (el) => {
+    const tid = el.getAttribute("data-testid");
+    const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 2).join(".") : "";
+    const text = (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 24);
+    return `${el.tagName.toLowerCase()}${tid ? `[data-testid=${tid}]` : ""}${cls ? `.${cls}` : ""}${text ? ` "${text}"` : ""}`;
+  };
+
+  const se = document.scrollingElement || document.documentElement;
+  const out = {
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    scrollWidth: se.scrollWidth,
+    docScrollWidth: document.documentElement.scrollWidth,
+    theme: document.documentElement.dataset.theme || null,
+    studioTheme: document.documentElement.dataset.studioTheme || null,
+    geometry: {},
+    tokens: {},
+    colors: [],
+    bannedCopyHits: [],
+    countChips: [],
+    titleRowChips: [],
+  };
+
+  for (const spec of cfg.geometry) {
+    const { found, el } = firstVisible(spec.selector);
+    const entry = { found, visible: Boolean(el) };
+    if (el) {
+      entry.rect = rectOf(el);
+      if (spec.kind === "segments-equal") {
+        entry.segments = Array.from(el.querySelectorAll('[role="tab"]')).map((t) => t.getBoundingClientRect().width);
+      }
+      if (spec.kind === "dock") {
+        const main = firstVisible(spec.mainSelector).el;
+        entry.main = main ? rectOf(main) : null;
+      }
+    }
+    out.geometry[spec.id] = entry;
+  }
+
+  // ---- theme tokens ----
+  const probe = document.createElement("span");
+  probe.style.display = "none";
+  document.body.appendChild(probe);
+  const toColor = (v) => {
+    probe.style.color = "";
+    probe.style.color = v;
+    if (!probe.style.color) return null;
+    return getComputedStyle(probe).color;
+  };
+  const names = new Set();
+  const rootCs = getComputedStyle(document.documentElement);
+  for (let i = 0; i < rootCs.length; i += 1) if (rootCs[i].startsWith("--gs-")) names.add(rootCs[i]);
+  const inline = document.documentElement.style;
+  for (let i = 0; i < inline.length; i += 1) if (inline[i].startsWith("--gs-")) names.add(inline[i]);
+  const walk = (rules) => {
+    for (const rule of Array.from(rules || [])) {
+      if (rule.style) for (let i = 0; i < rule.style.length; i += 1) if (rule.style[i].startsWith("--gs-")) names.add(rule.style[i]);
+      if (rule.cssRules) walk(rule.cssRules);
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      /* cross-origin */
+    }
+  }
+  for (const n of names) {
+    const raw = rootCs.getPropertyValue(n).trim();
+    if (!raw) continue;
+    const c = toColor(raw);
+    if (c) out.tokens[n] = c;
+  }
+
+  // ---- colors ----
+  const colorMap = new Map();
+  const add = (prop, color, el) => {
+    if (!color) return;
+    const k = `${prop}|${color}`;
+    const e = colorMap.get(k);
+    if (e) e.count += 1;
+    else colorMap.set(k, { prop, color, count: 1, sample: describe(el) });
+  };
+  const all = Array.from(document.body.querySelectorAll("*"));
+  for (const el of all) {
+    if (el === probe || !visible(el)) continue;
+    const cs = getComputedStyle(el);
+    if (parseFloat(cs.opacity) === 0) continue;
+    const hasOwnText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (hasOwnText) add("color", cs.color, el);
+    add("background-color", cs.backgroundColor, el);
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      if (parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none") {
+        add("border-color", cs[`border${side}Color`], el);
+      }
+    }
+  }
+  add("background-color", getComputedStyle(document.body).backgroundColor, document.body);
+  out.colors = Array.from(colorMap.values());
+
+  // ---- copy ----
+  const text = document.body.innerText || "";
+  out.bannedCopyHits = cfg.bannedCopy.filter((s) => text.includes(s));
+  const chipRe = new RegExp(cfg.countChipPattern);
+  for (const el of all) {
+    if (el.children.length > 0 || !visible(el)) continue;
+    const t = (el.textContent || "").trim();
+    if (chipRe.test(t)) out.countChips.push(describe(el));
+  }
+  const rows = new Set();
+  for (const h of Array.from(document.querySelectorAll(cfg.titleRowSelector))) {
+    const row = h.matches('[data-testid="workspace-title-row"], [data-v3-title-row]') ? h : h.parentElement;
+    if (row) rows.add(row);
+  }
+  for (const row of rows) {
+    for (const el of Array.from(row.querySelectorAll("*"))) {
+      if (el.children.length > 0 || !visible(el)) continue;
+      const t = (el.textContent || "").trim();
+      if (cfg.titleRowBannedChips.includes(t)) out.titleRowChips.push(describe(el));
+    }
+  }
+  probe.remove();
+  return out;
+}
+
+export function buildAuditConfig(platform) {
+  return {
+    geometry: GEOMETRY_SPEC[platform] ?? [],
+    bannedCopy: [...BANNED_COPY],
+    countChipPattern: COUNT_CHIP_PATTERN,
+    titleRowSelector: TITLE_ROW_SELECTOR,
+    titleRowBannedChips: [...TITLE_ROW_BANNED_CHIPS],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Node-side evaluation
+// ---------------------------------------------------------------------------
+
+function within(actual, expected, tol = 1) {
+  return Math.abs(actual - expected) <= tol;
+}
+
+/** 把页面审计结果转换为断言列表：[{ id, status: PASS|FAIL|SKIP|WARN, detail }]。 */
+export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions = [], geometry = true } = {}) {
+  const checks = [];
+  const push = (id, status, detail = "") => checks.push({ id, status, detail });
+
+  const errs = [...exceptions.map((e) => `exception: ${e}`), ...consoleErrors];
+  push("console", errs.length === 0 ? "PASS" : "FAIL", errs.length ? errs.slice(0, 5).join(" | ") : "0 errors");
+
+  const sw = Math.max(audit.scrollWidth, audit.docScrollWidth);
+  push(
+    "no-horizontal-scroll",
+    sw <= audit.innerWidth ? "PASS" : "FAIL",
+    `scrollWidth=${sw} innerWidth=${audit.innerWidth}`,
+  );
+
+  for (const spec of GEOMETRY_SPEC[platform] ?? []) {
+    if (!geometry) {
+      push(spec.id, "SKIP", "geometry disabled by recipe");
+      continue;
+    }
+    const g = audit.geometry?.[spec.id];
+    if (!g || !g.visible) {
+      push(spec.id, "SKIP", g?.found ? "element hidden / not open" : "element not present");
+      continue;
+    }
+    const r = g.rect;
+    if (spec.kind === "segments-equal") {
+      const segs = g.segments ?? [];
+      if (segs.length < 2) {
+        push(spec.id, "SKIP", `segments=${segs.length}`);
+        continue;
+      }
+      const diff = Math.max(...segs) - Math.min(...segs);
+      push(spec.id, diff <= 1 ? "PASS" : "FAIL", `segments=${segs.map((w) => w.toFixed(1)).join("/")} diff=${diff.toFixed(2)}`);
+    } else if (spec.kind === "dock") {
+      const okWidth = r.width >= spec.min - 1 && r.width <= spec.max + 1;
+      const okOverlap = !g.main || g.main.right <= r.left + 1;
+      push(
+        spec.id,
+        okWidth && okOverlap ? "PASS" : "FAIL",
+        `width=${r.width.toFixed(1)} (340..680) mainRight=${g.main ? g.main.right.toFixed(1) : "n/a"} dockLeft=${r.left.toFixed(1)}`,
+      );
+    } else if (spec.kind === "bottom-anchored") {
+      const ok = within(r.bottom, audit.innerHeight) && within(r.left, 0) && within(r.width, audit.innerWidth);
+      push(spec.id, ok ? "PASS" : "FAIL", `bottom=${r.bottom.toFixed(1)}/${audit.innerHeight} left=${r.left.toFixed(1)} width=${r.width.toFixed(1)}`);
+    } else if (spec.kind === "size") {
+      const ok = within(r.width, spec.width) && within(r.height, spec.height);
+      push(spec.id, ok ? "PASS" : "FAIL", `${r.width.toFixed(1)}×${r.height.toFixed(1)} (expect ${spec.width}×${spec.height})`);
+    } else {
+      const actual = r[spec.prop];
+      push(spec.id, within(actual, spec.expect) ? "PASS" : "FAIL", `${spec.prop}=${actual.toFixed(1)} (expect ${spec.expect})`);
+    }
+  }
+
+  const parsed = (audit.colors ?? []).map((c) => ({ ...c, rgba: parseCssColor(c.color) }));
+  const banned = parsed
+    .map((c) => ({ ...c, hex: isBannedColor(c.rgba) }))
+    .filter((c) => c.hex);
+  push(
+    "color:banned",
+    banned.length === 0 ? "PASS" : "FAIL",
+    banned.length ? banned.slice(0, 6).map((c) => `${c.prop} ${c.hex} @ ${c.sample}`).join(" | ") : `${parsed.length} colors audited`,
+  );
+
+  const tokenRgbs = Object.values(audit.tokens ?? {})
+    .map(parseCssColor)
+    .filter((c) => c && c[3] > 0)
+    .map((c) => [c[0], c[1], c[2]]);
+  if (tokenRgbs.length === 0) {
+    push("color:token-background", "SKIP", "no --gs-* color tokens found on :root");
+    push("color:token-text", "SKIP", "no --gs-* color tokens found on :root");
+  } else {
+    const offBg = parsed.filter(
+      (c) => c.prop === "background-color" && c.rgba && c.rgba[3] > 0 && !matchesTokenSet(c.rgba, tokenRgbs),
+    );
+    push(
+      "color:token-background",
+      offBg.length === 0 ? "PASS" : "FAIL",
+      offBg.length
+        ? offBg.slice(0, 6).map((c) => `${c.color} ×${c.count} @ ${c.sample}`).join(" | ")
+        : `${tokenRgbs.length} tokens`,
+    );
+    const offText = parsed.filter(
+      (c) => c.prop === "color" && c.rgba && c.rgba[3] > 0 && !matchesTokenSet(c.rgba, tokenRgbs),
+    );
+    push(
+      "color:token-text",
+      offText.length === 0 ? "PASS" : "WARN",
+      offText.length ? offText.slice(0, 4).map((c) => `${c.color} @ ${c.sample}`).join(" | ") : "all text colors on token set",
+    );
+  }
+
+  push(
+    "copy:banned-text",
+    audit.bannedCopyHits.length === 0 ? "PASS" : "FAIL",
+    audit.bannedCopyHits.join(", ") || "none",
+  );
+  push("copy:count-chip", audit.countChips.length === 0 ? "PASS" : "FAIL", audit.countChips.slice(0, 4).join(" | ") || "none");
+  push(
+    "copy:title-row-chip",
+    audit.titleRowChips.length === 0 ? "PASS" : "FAIL",
+    audit.titleRowChips.slice(0, 4).join(" | ") || "none",
+  );
+  return checks;
+}
+
+export function summarizeChecks(checks) {
+  const s = { PASS: 0, FAIL: 0, SKIP: 0, WARN: 0 };
+  for (const c of checks) s[c.status] = (s[c.status] ?? 0) + 1;
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Browser (raw CDP, same strategy as scripts/verify-web-real.mjs)
+// ---------------------------------------------------------------------------
+
+function findFileRecursively(dir, targetNames, maxDepth = 4, depth = 0) {
+  if (depth > maxDepth || !fs.existsSync(dir)) return null;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && targetNames.includes(entry.name)) return full;
+    if (entry.isDirectory()) {
+      const nested = findFileRecursively(full, targetNames, maxDepth, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+export function discoverBrowserExecutable() {
+  const envExe = process.env.CHROME_EXECUTABLE?.trim();
+  if (envExe && fs.existsSync(envExe)) return envExe;
+  const caches = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(os.homedir(), "Library", "Caches", "ms-playwright"),
+    path.join(os.homedir(), ".cache", "ms-playwright"),
+  ].filter(Boolean);
+  for (const pwCache of caches) {
+    if (!fs.existsSync(pwCache)) continue;
+    const dirs = fs
+      .readdirSync(pwCache)
+      .filter((d) => d.startsWith("chromium_headless_shell-") || d.startsWith("chromium-"))
+      .sort()
+      .reverse();
+    for (const dir of dirs) {
+      const found = findFileRecursively(path.join(pwCache, dir), [
+        "chrome-headless-shell",
+        "Google Chrome for Testing",
+        "Chromium",
+        "chrome",
+      ]);
+      if (found) return found;
+    }
+  }
+  for (const appPath of [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  ]) {
+    if (fs.existsSync(appPath)) return appPath;
+  }
+  return null;
+}
+
+export async function launchBrowser() {
+  const exe = discoverBrowserExecutable();
+  if (!exe) throw new Error("No local Chromium found (install via `npx playwright install chromium` or set CHROME_EXECUTABLE).");
+  fs.mkdirSync(TEMP_BASE, { recursive: true });
+  const profileDir = fs.mkdtempSync(path.join(TEMP_BASE, "gs-uiv3-visual-"));
+  const child = spawn(
+    exe,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-networking",
+      "--hide-scrollbars",
+      "--font-render-hinting=none",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profileDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const wsUrl = await new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for DevTools WS:\n${buf}`)), 15_000);
+    child.stderr.on("data", (chunk) => {
+      buf += chunk.toString();
+      const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(buf);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Browser exited early (code=${code}):\n${buf}`));
+    });
+  });
+  const port = new URL(wsUrl).port;
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl) ?? targets[0];
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("CDP connect timeout")), 8_000);
+    ws.addEventListener("open", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+    ws.addEventListener("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`CDP ws error ${e?.message ?? ""}`));
+    }, { once: true });
+  });
+
+  let nextId = 0;
+  const pending = new Map();
+  const listeners = new Set();
+  ws.addEventListener("message", (evt) => {
+    const msg = JSON.parse(String(evt.data));
+    if (typeof msg.id === "number" && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+      else p.resolve(msg.result ?? {});
+      return;
+    }
+    for (const l of listeners) l(msg);
+  });
+  const send = (method, params = {}, timeoutMs = 20_000) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP timeout on ${method}`));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Log.enable");
+  await send("Network.enable");
+
+  return {
+    executable: exe,
+    send,
+    onEvent: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    close: async () => {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      if (child.exitCode === null && !child.killed) {
+        const exited = new Promise((r) => child.once("exit", r));
+        child.kill("SIGKILL");
+        await Promise.race([exited, sleep(3000)]);
+      }
+      try {
+        fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {
+        /* Chromium may still flush its profile; leftover temp dir is harmless */
+      }
+    },
+  };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function evaluate(browser, expression, { awaitPromise = false } = {}) {
+  const res = await browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise });
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "evaluate failed");
+  }
+  return res.result?.value;
+}
+
+async function waitFor(browser, expression, timeoutMs = 15_000, label = expression) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (await evaluate(browser, `Boolean(${expression})`)) return true;
+    } catch {
+      /* navigation in progress */
+    }
+    await sleep(120);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function runStep(browser, step) {
+  if (step.sleep) return sleep(step.sleep);
+  if (step.waitFor) {
+    return waitFor(browser, `document.querySelector(${JSON.stringify(step.waitFor)})`, step.timeoutMs ?? 10_000, step.waitFor);
+  }
+  if (step.click) {
+    await waitFor(browser, `document.querySelector(${JSON.stringify(step.click)})`, step.timeoutMs ?? 10_000, step.click);
+    return evaluate(browser, `document.querySelector(${JSON.stringify(step.click)}).click()`);
+  }
+  if (step.clickText) {
+    const sel = JSON.stringify(step.selector ?? "button, a, [role=tab], [role=menuitem]");
+    const txt = JSON.stringify(step.clickText);
+    await waitFor(browser, `Array.from(document.querySelectorAll(${sel})).some(e => (e.textContent||"").trim().includes(${txt}))`, step.timeoutMs ?? 10_000, step.clickText);
+    return evaluate(browser, `Array.from(document.querySelectorAll(${sel})).find(e => (e.textContent||"").trim().includes(${txt})).click()`);
+  }
+  if (step.key) {
+    await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: step.key });
+    return browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: step.key });
+  }
+  if (step.eval) return evaluate(browser, step.eval, { awaitPromise: true });
+  throw new Error(`Unknown recipe step ${JSON.stringify(step)}`);
+}
+
+/**
+ * 打开页面 → 执行 steps → 截图 → 审计。返回 { audit, consoleErrors, exceptions, screenshotPath }。
+ */
+export async function capturePage(browser, {
+  url,
+  viewport,
+  localStorage,
+  cookies = [],
+  ready,
+  steps = [],
+  settleMs = 400,
+  screenshotPath,
+  platform,
+}) {
+  const consoleErrors = [];
+  const exceptions = [];
+  const off = browser.onEvent((msg) => {
+    if (msg.method === "Runtime.exceptionThrown") {
+      const d = msg.params?.exceptionDetails;
+      exceptions.push(d?.exception?.description ?? d?.text ?? "Uncaught exception");
+    } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+      const text = (msg.params.args ?? []).map((a) => a.value ?? a.description ?? "").join(" ").trim();
+      if (text) consoleErrors.push(text);
+    } else if (msg.method === "Log.entryAdded" && msg.params?.entry?.level === "error") {
+      const u = msg.params.entry.url ?? "";
+      if (!u.endsWith("/favicon.ico")) consoleErrors.push(`${msg.params.entry.text}${u ? ` (${u})` : ""}`);
+    }
+  });
+  let scriptId = null;
+  try {
+    const vp = VIEWPORTS[viewport] ?? VIEWPORTS.desktop;
+    await browser.send("Emulation.setDeviceMetricsOverride", {
+      width: vp.width,
+      height: vp.height,
+      deviceScaleFactor: 1,
+      mobile: vp.mobile,
+    });
+    await browser.send(
+      "Emulation.setTouchEmulationEnabled",
+      vp.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false },
+    );
+    for (const c of cookies) await browser.send("Network.setCookie", c);
+    if (localStorage && Object.keys(localStorage).length > 0) {
+      const source = `try{const kv=${JSON.stringify(localStorage)};for(const k of Object.keys(kv)){window.localStorage.setItem(k,kv[k]);}}catch(e){}`;
+      scriptId = (await browser.send("Page.addScriptToEvaluateOnNewDocument", { source })).identifier;
+    }
+    await browser.send("Page.navigate", { url });
+    await waitFor(browser, `document.readyState === "complete"`, 20_000, "document load");
+    if (scriptId) {
+      await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId });
+      scriptId = null;
+    }
+    if (ready) await waitFor(browser, `document.querySelector(${JSON.stringify(ready)})`, 20_000, ready);
+    for (const step of steps) await runStep(browser, step);
+    await evaluate(browser, "document.fonts ? document.fonts.ready.then(() => true) : true", { awaitPromise: true }).catch(() => true);
+    await sleep(settleMs);
+    if (screenshotPath) {
+      const shot = await browser.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+      fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      fs.writeFileSync(screenshotPath, Buffer.from(shot.data, "base64"));
+    }
+    const cfg = buildAuditConfig(platform);
+    const audit = await evaluate(browser, `(${pageAudit.toString()})(${JSON.stringify(cfg)})`);
+    return { audit, consoleErrors: [...consoleErrors], exceptions: [...exceptions], screenshotPath };
+  } finally {
+    off();
+    if (scriptId) await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId }).catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------------------
+// compare.html
+// ---------------------------------------------------------------------------
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function writeCompareHtml(outDir, title, entries) {
+  const rel = (p) => (p ? path.relative(outDir, p).split(path.sep).join("/") : null);
+  const cards = entries
+    .map((e) => {
+      const s = summarizeChecks(e.checks ?? []);
+      const svg = rel(e.svgPath);
+      const png = rel(e.screenshotPath);
+      const rows = (e.checks ?? [])
+        .map((c) => `<tr class="${c.status}"><td>${escapeHtml(c.status)}</td><td>${escapeHtml(c.id)}</td><td>${escapeHtml(c.detail)}</td></tr>`)
+        .join("");
+      return `<section class="card" id="${escapeHtml(e.id)}">
+  <header><h2>${escapeHtml(e.id)}</h2><span>${escapeHtml(e.title ?? "")}</span>
+    <span class="sum">PASS ${s.PASS} · FAIL ${s.FAIL} · SKIP ${s.SKIP} · WARN ${s.WARN}</span>
+    <label><input type="checkbox" class="ovl"> 50% 叠加</label></header>
+  <div class="pair" style="--w:${e.width ?? 1440}px">
+    <figure class="ref">${svg ? `<img src="${escapeHtml(svg)}" alt="design">` : `<div class="na">无设计稿（演示页）</div>`}<figcaption>设计稿 SVG</figcaption></figure>
+    <figure class="shot">${png ? `<img src="${escapeHtml(png)}" alt="screenshot">` : `<div class="na">无截图</div>`}<figcaption>实现截图</figcaption></figure>
+  </div>
+  <details><summary>断言明细</summary><table>${rows}</table></details>
+</section>`;
+    })
+    .join("\n");
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>
+body{margin:0;padding:24px;background:#16171a;color:#e6e7ea;font:13px/1.5 -apple-system,"PingFang SC",sans-serif}
+h1{font-size:18px;margin:0 0 16px} .card{border:1px solid #2c2e33;border-radius:10px;padding:12px;margin:0 0 20px;background:#1c1d21}
+header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap} h2{font-size:14px;margin:0} .sum{color:#9aa0aa}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;position:relative}
+figure{margin:0} figure img{width:100%;display:block;border:1px solid #2c2e33;border-radius:6px} figcaption{color:#8a909b;font-size:11px}
+.na{height:160px;display:flex;align-items:center;justify-content:center;border:1px dashed #3a3d44;border-radius:6px;color:#8a909b}
+.card.overlay .pair{grid-template-columns:1fr} .card.overlay .shot{position:absolute;inset:0;opacity:.5;pointer-events:none}
+table{border-collapse:collapse;width:100%;margin-top:6px} td{border-top:1px solid #2c2e33;padding:3px 6px;vertical-align:top}
+tr.FAIL td:first-child{color:#c96767} tr.PASS td:first-child{color:#52a878} tr.SKIP td:first-child,tr.WARN td:first-child{color:#cfa14a}
+</style></head><body><h1>${escapeHtml(title)}</h1>
+${cards}
+<script>document.querySelectorAll('.ovl').forEach(function(cb){cb.addEventListener('change',function(){cb.closest('.card').classList.toggle('overlay',cb.checked);});});</script>
+</body></html>`;
+  fs.mkdirSync(outDir, { recursive: true });
+  const file = path.join(outDir, "compare.html");
+  fs.writeFileSync(file, html);
+  return file;
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+function mainWorktreeRoot() {
+  try {
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (common && path.basename(common) === ".git") return path.dirname(common);
+  } catch {
+    /* not a git checkout */
+  }
+  return REPO_ROOT;
+}
+
+export function resolveOutDir(explicit) {
+  if (explicit) return path.resolve(explicit);
+  if (process.env.GS_UI_V3_QA_DIR) return path.resolve(process.env.GS_UI_V3_QA_DIR);
+  return path.join(mainWorktreeRoot(), "artifacts", "ui-v3-qa");
+}
+
+export function resolveDesignDir(explicit) {
+  const candidates = [
+    explicit,
+    process.env.GS_UI_V3_DESIGN_DIR,
+    path.join(REPO_ROOT, "artifacts", "ui-full-review-v3"),
+    path.join(mainWorktreeRoot(), "artifacts", "ui-full-review-v3"),
+  ].filter(Boolean);
+  return candidates.find((d) => fs.existsSync(path.join(d, "core"))) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Self-test demo pages (local, no CDN)
+// ---------------------------------------------------------------------------
+
+const DEMO_TOKENS = {
+  dark: {
+    "--gs-bg": "#141517", "--gs-rail": "#141517", "--gs-sidebar": "#18191c", "--gs-surface": "#1e2024",
+    "--gs-card": "#24262b", "--gs-surface-elevated": "#2a2d33", "--gs-surface-hover": "#282b31",
+    "--gs-sidebar-active": "#2c313b", "--gs-input": "#191b1f", "--gs-text": "#eceef2",
+    "--gs-text-secondary": "#b7bcc6", "--gs-text-muted": "#8a909b", "--gs-text-subtle": "#686e7a",
+    "--gs-accent": "#4c7bb0", "--gs-accent-text": "#8eb4de", "--gs-accent-fg": "#f4f7fb",
+    "--gs-success": "#52a878", "--gs-warning": "#cfa14a", "--gs-danger": "#c96767",
+    "--gs-segment-track": "#24272e", "--gs-segment-thumb": "#313640",
+    "--gs-border": "rgba(255, 255, 255, 0.08)", "--gs-border-strong": "rgba(255, 255, 255, 0.14)",
+  },
+  light: {
+    "--gs-bg": "#f1f3f6", "--gs-rail": "#eceef2", "--gs-sidebar": "#f6f7f9", "--gs-surface": "#ffffff",
+    "--gs-card": "#ffffff", "--gs-surface-elevated": "#f3f5f8", "--gs-surface-hover": "#edeff4",
+    "--gs-sidebar-active": "#e6ebf2", "--gs-input": "#f5f7fa", "--gs-text": "#171a1f",
+    "--gs-text-secondary": "#3e4450", "--gs-text-muted": "#6b7280", "--gs-text-subtle": "#8b929e",
+    "--gs-accent": "#356396", "--gs-accent-text": "#356396", "--gs-accent-fg": "#ffffff",
+    "--gs-success": "#2c7a52", "--gs-warning": "#a16b17", "--gs-danger": "#b54545",
+    "--gs-segment-track": "#e9ecf1", "--gs-segment-thumb": "#ffffff",
+    "--gs-border": "rgba(0, 0, 0, 0.09)", "--gs-border-strong": "rgba(0, 0, 0, 0.15)",
+  },
+};
+
+export function buildSelfTestPage(variant, theme = "dark") {
+  const tokens = DEMO_TOKENS[theme] ?? DEMO_TOKENS.dark;
+  const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
+  const bad = variant === "bad";
+  const bare = variant === "bare";
+  const css = `
+:root{${vars}color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%}
+body{background:var(--gs-bg);color:var(--gs-text);font:13px/1.4 -apple-system,"PingFang SC",sans-serif;overflow-x:auto}
+.desk{display:flex;flex-direction:column;height:100vh}
+.row{display:flex;flex:1;min-height:0}
+[data-testid=titlebar]{height:32px;flex:none;background:var(--gs-rail);border-bottom:1px solid var(--gs-border)}
+[data-testid=project-rail]{width:56px;flex:none;background:var(--gs-rail);border-right:1px solid var(--gs-border)}
+[data-testid=desktop-sidebar]{width:${bad ? 252 : 268}px;flex:none;background:var(--gs-sidebar);border-right:1px solid var(--gs-border);padding:8px}
+.seg{display:grid;grid-template-columns:${bad ? "1fr 2fr" : "repeat(2,minmax(0,1fr))"};gap:2px;padding:2px;border-radius:8px;background:var(--gs-segment-track)}
+.seg button{min-width:0;border:0;border-radius:6px;background:transparent;color:var(--gs-text-muted);font:inherit}
+.seg button[aria-selected=true]{background:var(--gs-segment-thumb);color:var(--gs-text)}
+.desk .seg{height:30px}
+main{flex:1;min-width:0;background:var(--gs-surface);padding:16px}
+.title{display:flex;align-items:baseline;gap:8px} .title h1{font-size:15px;margin:0} .title span{color:var(--gs-text-muted)}
+.card{background:var(--gs-card);border:1px solid var(--gs-border);border-radius:10px;padding:12px;margin-top:12px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gs-success)}
+.btn{background:var(--gs-accent);color:var(--gs-accent-fg);border:0;border-radius:6px;height:28px;padding:0 10px}
+[data-testid=right-dock]{width:382px;flex:none;background:var(--gs-sidebar);border-left:1px solid var(--gs-border)}
+[data-testid=right-dock-utility-rail]{width:40px;flex:none;background:var(--gs-rail)}
+[data-testid=bottom-status-bar]{height:${bad ? 30 : 26}px;flex:none;background:var(--gs-rail);color:var(--gs-text-muted);padding:0 12px;display:flex;align-items:center;border-top:1px solid var(--gs-border)}
+.mob{display:none}
+@media (max-width:1023px){
+  .desk{display:none}
+  .mob{display:flex;flex-direction:column;height:100vh}
+  .mob header{height:44px;flex:none;background:var(--gs-rail);display:flex;align-items:center;padding:0 16px}
+  .mob .seg{height:32px;margin:8px 16px}
+  .mob .content{flex:1;background:var(--gs-surface);padding:16px}
+  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:56px;background:var(--gs-rail);border-top:1px solid var(--gs-border);display:flex}
+  [data-testid=mobile-tab-bar] span{flex:1;text-align:center;line-height:56px;color:var(--gs-text-muted)}
+}
+.neon{background:#38bdf8;color:var(--gs-text);padding:4px}
+.offtoken{background:#7a4bd1;color:var(--gs-text);padding:4px}
+.wide{width:1700px;height:4px;background:var(--gs-border)}
+`;
+  if (bare) {
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>bare</title><style>${css}</style></head>
+<body><div style="padding:24px"><h1 style="font-size:15px">空白演示页</h1><p style="color:var(--gs-text-muted)">无外壳元素：几何断言应全部 SKIP。</p></div></body></html>`;
+  }
+  const seg = (sel) => `<div class="seg" role="tablist" data-testid="workspace-mode-switcher" aria-label="工作区模式">
+      <button role="tab" aria-selected="${sel === "board"}">项目看板</button><button role="tab" aria-selected="${sel === "comm"}">沟通</button></div>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ui-v3 self-test ${variant}</title><style>${css}</style>
+${bad ? "<script>console.error('self-test: intentional console error');</script>" : ""}</head>
+<body>
+<div class="desk">
+  <div data-testid="titlebar"></div>
+  <div class="row">
+    <nav data-testid="project-rail"></nav>
+    <aside data-testid="desktop-sidebar">${seg("board")}${bad ? `<div style="margin-top:8px">团队与机器人</div>` : ""}</aside>
+    <main>
+      <div class="title" data-v3-title-row><h1>项目概览</h1><span>星际幸存者 · Unity 6</span>${bad ? `<span>项目总管</span>` : ""}</div>
+      <div class="card"><span class="dot"></span> 运行中 · 周程序 执行 WI-211 压测 <button class="btn">进入看板</button></div>
+      ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="wide"></div>` : ""}
+    </main>
+    <section data-testid="right-dock"></section>
+    <div data-testid="right-dock-utility-rail"></div>
+  </div>
+  <footer data-testid="bottom-status-bar">● 已连接 · 3 运行中 · v0.7.0</footer>
+</div>
+<div class="mob">
+  <header>星际幸存者</header>
+  ${seg("comm")}
+  <div class="content"><div class="card">主管汇报 · 今日简报</div></div>
+  <nav data-testid="mobile-tab-bar"><span>总览</span><span>项目</span><span>拍板</span><span>我的</span></nav>
+</div>
+</body></html>`;
+}
+
+function startSelfTestServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (u.pathname === "/favicon.ico") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      const m = /^\/selftest\/(good|bad|bare)$/.exec(u.pathname);
+      if (!m) {
+        res.writeHead(404);
+        res.end("not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(buildSelfTestPage(m[1], u.searchParams.get("theme") === "light" ? "light" : "dark"));
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({ base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(() => r())) });
+    });
+  });
+}
+
+const EXPECTED_BAD_FAILURES = Object.freeze([
+  "console",
+  "no-horizontal-scroll",
+  "geometry:desktop-sidebar",
+  "geometry:mode-switcher-equal",
+  "geometry:bottom-status-bar",
+  "color:banned",
+  "color:token-background",
+  "copy:banned-text",
+  "copy:count-chip",
+  "copy:title-row-chip",
+]);
+
+function printChecks(label, checks) {
+  const s = summarizeChecks(checks);
+  console.log(`\n▸ ${label}  (PASS ${s.PASS} · FAIL ${s.FAIL} · SKIP ${s.SKIP} · WARN ${s.WARN})`);
+  for (const c of checks) console.log(`   ${c.status.padEnd(4)} ${c.id.padEnd(30)} ${c.detail}`);
+}
+
+async function runSelfTest({ outDir, skipSeed, port, username, password }) {
+  const phaseDir = path.join(outDir, "P0", "selftest");
+  fs.mkdirSync(phaseDir, { recursive: true });
+  const failures = [];
+  const entries = [];
+  const local = await startSelfTestServer();
+  const browser = await launchBrowser();
+  console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
+  try {
+    const cases = [
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", noSkip: true },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", noSkip: true },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", noSkip: true },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", noSkip: true },
+      { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
+      { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect" },
+    ];
+    for (const c of cases) {
+      const shot = path.join(phaseDir, `${c.id}.png`);
+      const r = await capturePage(browser, {
+        url: `${local.base}/selftest/${c.variant}?theme=${c.theme}`,
+        viewport: c.viewport,
+        platform: c.viewport,
+        screenshotPath: shot,
+        settleMs: 150,
+      });
+      const checks = evaluateAudit(r.audit, { platform: c.viewport, consoleErrors: r.consoleErrors, exceptions: r.exceptions });
+      printChecks(c.id, checks);
+      entries.push({ id: c.id, title: `${c.variant} · ${c.theme} · ${c.viewport}`, checks, screenshotPath: shot, svgPath: null, width: VIEWPORTS[c.viewport].width });
+      const s = summarizeChecks(checks);
+      if (c.expect === "pass") {
+        if (s.FAIL > 0) failures.push(`${c.id}: expected all PASS, got ${s.FAIL} FAIL`);
+        if (c.noSkip && s.SKIP > 0) failures.push(`${c.id}: expected 0 SKIP, got ${s.SKIP}`);
+      } else if (c.expect === "skip-geometry") {
+        const geo = checks.filter((x) => x.id.startsWith("geometry:"));
+        if (s.FAIL > 0) failures.push(`${c.id}: missing elements must not FAIL (${s.FAIL} FAIL)`);
+        if (geo.length !== GEOMETRY_SPEC.desktop.length || geo.some((x) => x.status !== "SKIP")) {
+          failures.push(`${c.id}: all ${GEOMETRY_SPEC.desktop.length} geometry checks should SKIP`);
+        }
+      } else if (c.expect === "detect") {
+        const failed = new Set(checks.filter((x) => x.status === "FAIL").map((x) => x.id));
+        const missed = EXPECTED_BAD_FAILURES.filter((id) => !failed.has(id));
+        if (missed.length) failures.push(`${c.id}: assertions failed to detect: ${missed.join(", ")}`);
+      }
+    }
+
+    if (!skipSeed) {
+      const seedFailures = await runSeedSmoke({ browser, outDir, port, username, password, entries });
+      failures.push(...seedFailures);
+    } else {
+      console.log("\n▸ seed smoke skipped (--skip-seed)");
+    }
+  } finally {
+    await browser.close();
+    await local.close();
+  }
+  const compare = writeCompareHtml(phaseDir, "UI v3 visual QA · self-test", entries);
+  fs.writeFileSync(path.join(phaseDir, "report.json"), JSON.stringify({ failures, entries }, null, 2));
+  console.log(`\ncompare: ${compare}`);
+  if (failures.length) {
+    console.log("\nverify-ui-v3-visual --self-test FAIL");
+    for (const f of failures) console.log(`  ✗ ${f}`);
+    return false;
+  }
+  console.log("\nverify-ui-v3-visual --self-test PASS");
+  return true;
+}
+
+async function ensureQaServer({ baseUrl, port, username, password, startServer }) {
+  assertSafeQaTarget({ baseUrl, port });
+  if (await isServerUp(baseUrl)) return { baseUrl, close: async () => {}, started: false };
+  if (!startServer) throw new Error(`No QA server at ${baseUrl} (pass --start-server or run scripts/seed-ui-v3-demo.mjs --start-server --serve).`);
+  const handle = await startIsolatedQaServer({ port, username, password });
+  return { ...handle, started: true };
+}
+
+async function runSeedSmoke({ browser, outDir, port, username, password, entries }) {
+  const failures = [];
+  const baseUrl = `http://127.0.0.1:${port}`;
+  console.log(`\n▸ seed smoke · isolated QA server ${baseUrl}`);
+  let qa;
+  try {
+    qa = await ensureQaServer({ baseUrl, port, username, password, startServer: true });
+    console.log(`   ${qa.started ? "started in-process QA server" : "reusing running QA server"} at ${qa.baseUrl}`);
+    const first = await seedUiV3Demo({ baseUrl: qa.baseUrl, username, password });
+    const countsA = await countDemoData({ baseUrl: qa.baseUrl, username, password });
+    await seedUiV3Demo({ baseUrl: qa.baseUrl, username, password });
+    const countsB = await countDemoData({ baseUrl: qa.baseUrl, username, password });
+    const idempotent = JSON.stringify(countsA) === JSON.stringify(countsB);
+    console.log(`   ${idempotent ? "PASS" : "FAIL"} seed idempotent ${JSON.stringify(countsB)}`);
+    if (!idempotent) failures.push(`seed not idempotent: ${JSON.stringify(countsA)} vs ${JSON.stringify(countsB)}`);
+    for (const spec of DEMO_PROJECTS) {
+      const c = countsB[spec.slug];
+      const hasDirector = Boolean(first.projects[spec.slug]?.members?.director);
+      const ok =
+        c &&
+        hasDirector &&
+        c.projects === 1 &&
+        c.items >= spec.items.length &&
+        c.members >= spec.cast.filter((r) => r !== "human_lin").length + 1 &&
+        c.channelThreads >= spec.threads.filter((t) => t.kind === "channel").length;
+      console.log(`   ${ok ? "PASS" : "FAIL"} ${spec.name}: ${JSON.stringify(c)} director=${hasDirector}`);
+      if (!ok) failures.push(`seed data incomplete for ${spec.slug}: ${JSON.stringify(c)}`);
+    }
+    for (const w of first.warnings) console.log(`   WARN ${w}`);
+
+    // 真实应用基线截图（P0 非门禁：外壳在 P1 才落地，记录当前偏差供后续阶段对照）
+    const shotsDir = path.join(outDir, "P0");
+    for (const viewport of ["desktop", "mobile"]) {
+      const shot = path.join(shotsDir, `app-baseline-${viewport}.png`);
+      try {
+        const r = await capturePage(browser, {
+          url: `${qa.baseUrl}/`,
+          viewport,
+          platform: viewport,
+          localStorage: themeStorage("dark"),
+          cookies: [{ name: "studio_session", value: first.sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" }],
+          ready: '[data-testid="app-shell-root"], [data-testid="account-menu-trigger"]',
+          settleMs: 800,
+          screenshotPath: shot,
+        });
+        const checks = evaluateAudit(r.audit, { platform: viewport, consoleErrors: r.consoleErrors, exceptions: r.exceptions });
+        printChecks(`app-baseline-${viewport} (informational at P0, theme=${r.audit.studioTheme ?? r.audit.theme})`, checks);
+        entries.push({ id: `app-baseline-${viewport}`, title: "真实应用基线（P0 非门禁）", checks, screenshotPath: shot, svgPath: null, width: VIEWPORTS[viewport].width });
+      } catch (err) {
+        console.log(`   WARN app baseline ${viewport} capture failed: ${err.message}`);
+      }
+    }
+  } catch (err) {
+    failures.push(`seed smoke failed: ${err.message}`);
+  } finally {
+    if (qa) await qa.close();
+  }
+  return failures;
+}
+
+// ---------------------------------------------------------------------------
+// Phase / screens mode
+// ---------------------------------------------------------------------------
+
+export function loadCoverage() {
+  const file = path.join(REPO_ROOT, "docs", "qa", "ui-v3", "screen-coverage.json");
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+export function selectScreens(coverage, { phase, screens, all }) {
+  if (all) return coverage.screens;
+  if (screens?.length) {
+    const set = new Set(screens);
+    const picked = coverage.screens.filter((s) => set.has(s.id));
+    const unknown = screens.filter((id) => !coverage.screens.some((s) => s.id === id));
+    if (unknown.length) throw new Error(`Unknown screen ids: ${unknown.join(", ")}`);
+    return picked;
+  }
+  if (phase) return coverage.screens.filter((s) => s.phase === phase);
+  throw new Error("Specify --self-test, --phase P<N>, --screens <ids> or --all");
+}
+
+async function runScreens(opts) {
+  const coverage = loadCoverage();
+  const selected = selectScreens(coverage, opts);
+  const label = opts.all ? "all" : opts.phase ?? "screens";
+  if (opts.list) {
+    for (const s of selected) console.log(`${s.id}\t${s.phase}\t${s.platform}\t${s.theme}\t${SCREEN_RECIPES[s.id] ? "recipe" : "default"}`);
+    return true;
+  }
+  const outDir = path.join(opts.outDir, label);
+  const designDir = resolveDesignDir(opts.designDir);
+  const qa = await ensureQaServer(opts);
+  const browser = await launchBrowser();
+  const entries = [];
+  let anyFail = false;
+  try {
+    let seed = null;
+    if (opts.seed) seed = await seedUiV3Demo({ baseUrl: qa.baseUrl, username: opts.username, password: opts.password });
+    const { sessionValue } = seed ?? (await loginQa(qa.baseUrl, opts.username, opts.password));
+    const projectIdBySlug = seed ? Object.fromEntries(Object.entries(seed.projects).map(([k, v]) => [k, v.id])) : {};
+    console.log(`verify-ui-v3-visual · ${selected.length} screens · ${qa.baseUrl} · out=${outDir}`);
+    for (const screen of selected) {
+      const recipe = resolveRecipe(screen, { screen, seed, projectIdBySlug, baseUrl: qa.baseUrl });
+      const theme = screen.theme === "light" ? "light" : "dark";
+      const shot = path.join(outDir, `${screen.id}.png`);
+      const cookie = { name: "studio_session", value: sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
+      const baseCapture = {
+        url: new URL(recipe.path, qa.baseUrl).href,
+        viewport: recipe.viewport,
+        platform: recipe.viewport,
+        cookies: [cookie],
+        ready: recipe.ready,
+        steps: recipe.steps,
+        settleMs: recipe.settleMs,
+        screenshotPath: shot,
+      };
+      let checks;
+      try {
+        let r = await capturePage(browser, { ...baseCapture, localStorage: { ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
+        let themeNote = null;
+        if (r.audit.theme && r.audit.theme !== theme) {
+          r = await capturePage(browser, { ...baseCapture, localStorage: { ...themeStorage(theme, true), ...(recipe.localStorage ?? {}) } });
+          themeNote = `Quiet theme unavailable; fell back to legacy ${theme} theme`;
+        }
+        checks = evaluateAudit(r.audit, {
+          platform: recipe.viewport,
+          consoleErrors: r.consoleErrors,
+          exceptions: r.exceptions,
+          geometry: recipe.geometry !== false,
+        });
+        if (themeNote) checks.push({ id: "theme", status: "WARN", detail: themeNote });
+        if (r.audit.theme !== theme) checks.push({ id: "theme", status: "FAIL", detail: `expected ${theme}, page is ${r.audit.theme}` });
+        if (!recipe.hasRecipe) checks.push({ id: "recipe", status: "WARN", detail: "no SCREEN_RECIPES entry; captured default landing state" });
+      } catch (err) {
+        checks = [{ id: "capture", status: "FAIL", detail: err.message }];
+      }
+      printChecks(screen.id, checks);
+      if (checks.some((c) => c.status === "FAIL")) anyFail = true;
+      entries.push({
+        id: screen.id,
+        title: screen.title,
+        checks,
+        screenshotPath: fs.existsSync(shot) ? shot : null,
+        svgPath: designDir ? path.join(designDir, screen.file) : null,
+        width: VIEWPORTS[recipe.viewport].width,
+      });
+    }
+  } finally {
+    await browser.close();
+    await qa.close();
+  }
+  const compare = writeCompareHtml(outDir, `UI v3 visual QA · ${label}`, entries);
+  const totals = summarizeChecks(entries.flatMap((e) => e.checks));
+  fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify({ label, totals, entries }, null, 2));
+  console.log(`\ncompare: ${compare}`);
+  console.log(`totals: PASS ${totals.PASS} · FAIL ${totals.FAIL} · SKIP ${totals.SKIP} · WARN ${totals.WARN}`);
+  console.log(anyFail ? `verify-ui-v3-visual ${label} FAIL` : `verify-ui-v3-visual ${label} PASS`);
+  return !anyFail || opts.reportOnly;
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const flags = new Set();
+  const values = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (!a.startsWith("--")) continue;
+    const [k, inline] = a.slice(2).split("=", 2);
+    if (inline !== undefined) values[k] = inline;
+    else if (argv[i + 1] && !argv[i + 1].startsWith("--")) {
+      values[k] = argv[i + 1];
+      i += 1;
+    } else flags.add(k);
+  }
+  return { flags, values };
+}
+
+async function main() {
+  const { flags, values } = parseArgs(process.argv.slice(2));
+  const port = Number(values.port ?? process.env.UIV3_QA_PORT ?? QA_DEFAULT_PORT);
+  const username = values.username ?? process.env.UIV3_QA_USERNAME ?? QA_DEFAULT_USERNAME;
+  const password = values.password ?? process.env.UIV3_QA_PASSWORD ?? QA_DEFAULT_PASSWORD;
+  const outDir = resolveOutDir(values.out);
+  if (flags.has("self-test")) {
+    return runSelfTest({ outDir, skipSeed: flags.has("skip-seed"), port, username, password });
+  }
+  const phase = values.phase ? String(values.phase).toUpperCase() : undefined;
+  if (phase && !/^P[0-7]$/.test(phase)) throw new Error(`Invalid --phase ${values.phase}`);
+  return runScreens({
+    phase,
+    screens: values.screens ? String(values.screens).split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+    all: flags.has("all"),
+    list: flags.has("list"),
+    seed: flags.has("seed"),
+    startServer: flags.has("start-server"),
+    reportOnly: flags.has("report-only"),
+    baseUrl: values["base-url"] ?? `http://127.0.0.1:${port}`,
+    port,
+    username,
+    password,
+    outDir,
+    designDir: values["design-dir"],
+  });
+}
+
+const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  main().then(
+    (ok) => process.exit(ok ? 0 : 1),
+    (err) => {
+      console.error("verify-ui-v3-visual FAILED:", err?.stack ?? err);
+      process.exit(1);
+    },
+  );
+}
