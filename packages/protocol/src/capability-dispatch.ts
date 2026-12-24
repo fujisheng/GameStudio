@@ -3121,13 +3121,15 @@ export function migrateV2ToV3ModelPool(
   const hasV2ActivityOverride =
     input.activityRouting &&
     typeof input.activityRouting === "object" &&
-    Object.values(input.activityRouting as Record<string, unknown>).some(
-      (v) =>
-        v &&
-        typeof v === "object" &&
-        ((v as Record<string, unknown>).preferredTarget ||
-          (v as Record<string, unknown>).enabled === false),
-    );
+    Object.values(input.activityRouting as Record<string, unknown>).some((v) => {
+      if (!v || typeof v !== "object") return false;
+      const rec = v as Record<string, unknown>;
+      const pt = rec.preferredTarget as Record<string, unknown> | null | undefined;
+      return Boolean(
+        rec.enabled === false ||
+          (pt && typeof pt.modelId === "string" && pt.modelId.trim().length > 0),
+      );
+    });
   const hasV1Legacy = Boolean(
     input.workerModel?.trim() ||
       input.dispatcherModel?.trim() ||

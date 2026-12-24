@@ -363,3 +363,50 @@ export function buildImageGenExecutionContractPrompt(input: {
 
   return lines.join("\n");
 }
+
+/** 仅用于要求 video_generation 能力的工单：向 Worker 注入明确的视频生成执行契约（Decision #1 Option A） */
+export function buildVideoGenExecutionContractPrompt(input: {
+  requiredCapabilities?: ReadonlyArray<ModelCapabilityId>;
+  providerId: string;
+  providerDisplayName?: string;
+  modelId: string | null;
+  decision?: DispatchDecisionRecord | null;
+  executionHints?: ReadonlyArray<string>;
+}): string {
+  const isVideoTask =
+    Boolean(input.requiredCapabilities?.includes("video_generation")) ||
+    Boolean(
+      input.decision?.effectiveRequirement.requiredCapabilities.includes("video_generation"),
+    );
+  if (!isVideoTask) {
+    return "";
+  }
+
+  const via: "native_model" | "cli_tool" =
+    input.decision?.selected?.videoGenVia ?? "native_model";
+  const sourceLabel =
+    input.decision?.selected?.videoGenSource?.trim() ||
+    (via === "cli_tool"
+      ? `${input.providerDisplayName || input.providerId} 视频工具`
+      : "原生生视频模型");
+
+  const lines = [
+    "## 视频生成执行契约（video_generation）",
+    `- 已选执行通道：\`${input.providerId}\`${input.modelId ? ` / \`${input.modelId}\`` : ""}（via=\`${via}\` · ${via === "cli_tool" ? "CLI / 托管视频工具" : "原生生视频模型"} · 来源：${sourceLabel}）`,
+  ];
+  const hints = (input.executionHints ?? []).map((h) => h.trim()).filter(Boolean);
+  for (const hint of hints) {
+    lines.push(`- 工具调用提示：${hint}`);
+  }
+  if (hints.length === 0) {
+    lines.push(
+      via === "cli_tool"
+        ? "- 工具调用提示：请调用当前 CLI 会话已挂载的视频生成工具产出真实视频文件（MP4/WebM），并核对时长、分辨率与输出路径。"
+        : "- 工具调用提示：当前模型具备原生 `video_generation` 能力，请直接输出目标视频资产并保存到项目约定资产目录。",
+    );
+  }
+  lines.push(
+    "- 交付与止损要求：生成后将 MP4/WebM 文件写入项目约定资产目录并校验可播放性；若遇到额度耗尽、限流或工具不可用，请如实调用 `worker_report(state='failed', summary=...)` 触发冷却与容灾回退，**严禁**伪造占位文本假装已完成视频生成。",
+  );
+  return lines.join("\n");
+}

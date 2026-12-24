@@ -409,6 +409,7 @@ export interface AcpAvailableModelMeta {
   contextWindowK?: number;
   supportsVision?: boolean;
   supportsImageGeneration?: boolean;
+  supportsVideoGeneration?: boolean;
 }
 
 export interface AcpConfigOptionEntry {

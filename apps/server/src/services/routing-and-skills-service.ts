@@ -7,7 +7,10 @@ import {
   classifyDispatchActivity,
   classifySchedulingTaskType,
   DEFAULT_MODEL_FALLBACK_POLICY,
+  DEFAULT_MODEL_POOL_CONFIG,
   modelTierToLegacyTier,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
   normalizeTaskTypeRoutingConfig,
   type DispatchActivityId,
   type DispatchDecisionRecord,
@@ -16,6 +19,7 @@ import {
   type ModelCapabilityId,
   type ModelCatalogOverrides,
   type ModelFallbackPolicy,
+  type ModelPoolConfig,
   type NormalizedActivityRoutingConfig,
   type NormalizedCapabilityPoolsConfig,
   type ProjectEngineType,
@@ -62,6 +66,7 @@ export interface WorkerRoutingSettingsLike {
   modelCatalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
 }
 
 export interface ResolvedWorkerRouting {
@@ -262,10 +267,18 @@ function mapDecisionSourceToModelSource(
       return "capability_pool_ladder";
     case "tier_upward_borrow":
       return "tier_upward_borrow";
+    case "matrix_exact_match":
+    case "matrix_quality_bias":
+    case "matrix_economy_fast":
+    case "matrix_retry_effort_bump":
+      return "model_pool_dispatch";
+    case "matrix_upward_borrow":
+      return "pool_upward_borrow";
     case "auto_scored_catalog":
     case "same_cli_same_model_pool":
     case "cross_cli_same_model":
       return "auto_scored_catalog";
+    case "stopped_matrix_empty":
     case "stopped_no_qualified":
     default:
       return "executor_default";
@@ -341,6 +354,7 @@ export function resolveWorkerRouting(input: {
   const isRetryEscalate =
     Boolean(input.forceEscalate) || (input.attemptNo ?? 1) >= 2;
 
+  const isV3 = input.settings.dispatchSchemaVersion === 3;
   const isV2 = input.settings.dispatchSchemaVersion === 2;
   const hasV2RequestOverrides =
     Boolean(input.explicitActivity) ||
@@ -374,6 +388,85 @@ export function resolveWorkerRouting(input: {
     tierToDifficulty(
       input.currentTier ?? (taskType === "docs_ops" ? "t1" : "t2"),
     );
+
+  // v3.1: ALWAYS resolve strictly within modelPool — NEVER fall through to legacy v1 taskRouting/tierT1..T3!
+  if (isV3) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const curProv = input.currentProviderId?.trim() || "";
+    const curModel = input.currentModelId?.trim() || "";
+    const decision = resolver.resolve(
+      {
+        activity: activityId,
+        difficulty: baseDifficulty,
+        ...(input.requiredCapabilities && input.requiredCapabilities.length > 0
+          ? { requiredCapabilities: [...input.requiredCapabilities] }
+          : {}),
+        contextHints: {
+          ...(input.hasImages ? { hasImages: true } : {}),
+          ...(explicitProvider || explicitModel
+            ? {
+                explicitOverride: {
+                  providerId: explicitProvider || curProv,
+                  modelId: explicitModel,
+                  ...(explicitEffort ? { effort: explicitEffort } : {}),
+                },
+              }
+            : {}),
+        },
+        ...(explicitProvider || explicitModel ? { strictExplicitOverride: true } : {}),
+        phase: isRetryEscalate ? "retry_escalate" : "initial",
+        ...(curProv
+          ? {
+              currentTarget: {
+                providerId: curProv,
+                modelId: curModel || null,
+                effort: input.currentEffort ?? null,
+              },
+            }
+          : {}),
+      },
+      {
+        providers: input.providers ?? [],
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy:
+          input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+        capabilityPools: normalizeCapabilityPoolsConfig({}),
+        activityRouting: normalizeActivityRoutingConfig({}, "balanced"),
+        catalogOverrides: {},
+        modelPool: input.settings.modelPool ?? DEFAULT_MODEL_POOL_CONFIG,
+      },
+    );
+    if (decision.resolved && decision.selected) {
+      return {
+        taskType,
+        activityId,
+        taskDifficulty: decision.effectiveRequirement.difficulty,
+        requiredCapabilities: decision.effectiveRequirement.requiredCapabilities,
+        providerId: decision.selected.providerId,
+        modelId: decision.selected.modelId || null,
+        modelEffort: decision.selected.effort,
+        modelTier: modelTierToLegacyTier(decision.selected.effectiveTier),
+        modelSource: mapDecisionSourceToModelSource(decision.selectionSource),
+        ruleMatched: decision.selectionSource === "explicit_override",
+        dispatchDecision: decision,
+      };
+    }
+    return {
+      taskType,
+      activityId,
+      taskDifficulty: decision.effectiveRequirement.difficulty,
+      requiredCapabilities: decision.effectiveRequirement.requiredCapabilities,
+      providerId: explicitProvider || defaultProvider,
+      modelId: null,
+      modelEffort: null,
+      modelTier: tierResolution.tier,
+      modelSource: "executor_default",
+      ruleMatched: false,
+      dispatchDecision: decision,
+    };
+  }
 
   const shouldUseResolver =
     (isV2 || hasV2RequestOverrides || isRetryEscalate) &&
