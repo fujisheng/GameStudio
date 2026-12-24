@@ -4,6 +4,7 @@ import {
   inferModelCapabilityTier,
   isModelSelectedInPool,
   modelTierToLegacyTier,
+  normalizeModelPoolConfig,
   normalizeTaskTypeRoutingConfig,
   type DispatchDecisionRecord,
   type ModelFallbackPolicy,
@@ -183,7 +184,9 @@ export function resolveIntegratorTarget(
       },
       input.providers,
     );
-    const pool = effectiveSettings.modelPool;
+    const pool =
+      effectiveSettings.modelPool ??
+      normalizeModelPoolConfig(input.settings.modelPool);
     const prevProv = providerMap.get(baseline.providerId);
     const prevMid =
       baseline.modelId?.trim() || prevProv?.defaultModelId?.trim() || null;

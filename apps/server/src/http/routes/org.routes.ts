@@ -51,7 +51,6 @@ import {
   isTargetAllowedByPool,
   type OrgBridgeScope,
 } from "@gamestudio/protocol";
-import { ServiceError } from "../../services/json-helpers.js";
 import {
   assertProjectVisible,
   assertUserPermission,
