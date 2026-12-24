@@ -149,7 +149,10 @@ export default defineConfig({
           ) {
             return "vendor-markdown";
           }
-          if (/\/node_modules\/lucide-react\//.test(norm)) {
+          if (
+            /\/node_modules\/lucide-react\//.test(norm) ||
+            /\/apps\/web\/src\/components\/icons\//.test(norm)
+          ) {
             return "vendor-icons";
           }
           if (/\/node_modules\/zod\//.test(norm)) {
@@ -157,6 +160,12 @@ export default defineConfig({
           }
           if (/\/packages\/protocol\//.test(norm)) {
             return "vendor-protocol";
+          }
+          if (
+            /\/apps\/web\/src\/lib\/(themes|settings-catalog)\.ts$/.test(norm) ||
+            /\/apps\/web\/src\/lib\/v3\/avatar-presets\.ts$/.test(norm)
+          ) {
+            return "studio-catalogs";
           }
           return undefined;
         },

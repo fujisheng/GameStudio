@@ -27,21 +27,54 @@ import {
   type BotTurnReplayPanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
-import { PluginUtilityRightDockPane } from "./BrowserRightDockPane";
-import { CapabilityRunRightDockPane } from "./CapabilityRunRightDockPane";
+import { NeedsYouQueuePane } from "../v3/global/NeedsYouQueuePane";
 import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
-import { CreativePlanRightDockPane } from "./CreativePlanRightDockPane";
-import { DagTaskRightDockPane } from "./DagTaskRightDockPane";
 import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
 import { GamePreviewRightDockPane } from "./GamePreviewRightDockPane";
-import { GlobalQueueRightDockPane } from "./GlobalQueueRightDockPane";
-import { NeedsYouQueuePane } from "../v3/global/NeedsYouQueuePane";
-import { ImageViewerPane } from "./ImageViewerPane";
-import { PluginRightDockPane } from "./PluginRightDockPane";
 import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
 import { TaskReportRightDockPane } from "./TaskReportRightDockPane";
 import { TraceRightDockPane } from "./TraceRightDockPane";
 import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
+
+const DockLoadingFallback = (
+  <div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>
+);
+
+const LazyPluginUtilityRightDockPane = lazy(() =>
+  import("./BrowserRightDockPane").then((m) => ({
+    default: m.PluginUtilityRightDockPane,
+  })),
+);
+const LazyCapabilityRunRightDockPane = lazy(() =>
+  import("./CapabilityRunRightDockPane").then((m) => ({
+    default: m.CapabilityRunRightDockPane,
+  })),
+);
+const LazyCreativePlanRightDockPane = lazy(() =>
+  import("./CreativePlanRightDockPane").then((m) => ({
+    default: m.CreativePlanRightDockPane,
+  })),
+);
+const LazyDagTaskRightDockPane = lazy(() =>
+  import("./DagTaskRightDockPane").then((m) => ({
+    default: m.DagTaskRightDockPane,
+  })),
+);
+const LazyGlobalQueueRightDockPane = lazy(() =>
+  import("./GlobalQueueRightDockPane").then((m) => ({
+    default: m.GlobalQueueRightDockPane,
+  })),
+);
+const LazyImageViewerPane = lazy(() =>
+  import("./ImageViewerPane").then((m) => ({
+    default: m.ImageViewerPane,
+  })),
+);
+const LazyPluginRightDockPane = lazy(() =>
+  import("./PluginRightDockPane").then((m) => ({
+    default: m.PluginRightDockPane,
+  })),
+);
 
 const LazyWorkItemRightDockPane = lazy(() =>
   import("./WorkItemRightDockPane").then((m) => ({
@@ -82,7 +115,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     syncToolPluginRightDockPanes(
       defaultStudioToolPluginRegistry,
       defaultRightDockPaneRegistry,
-      (props) => <PluginUtilityRightDockPane {...props} />,
+      (props) => (
+        <Suspense fallback={DockLoadingFallback}>
+          <LazyPluginUtilityRightDockPane {...props} />
+        </Suspense>
+      ),
     );
   };
   syncUtilityPanes();
@@ -121,7 +158,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
       tab.payload.alt?.trim() ||
       extractResourceFileName(tab.payload.sourcePath || tab.payload.src || "") ||
       "图片预览",
-    render: (ctx) => <ImageViewerPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyImageViewerPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<TaskReportPanePayload>({
@@ -145,7 +186,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     resolveSingletonKey: (p) => (p.planId?.trim() ? `plan:${p.planId.trim()}` : null),
     resolveTitle: (tab) =>
       tab.payload.planId ? `方案 · ${tab.payload.planId}` : "创意方案",
-    render: (ctx) => <CreativePlanRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyCreativePlanRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<WorkerSessionPanePayload>({
@@ -198,7 +243,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
       return slug ? `cap:${slug}` : null;
     },
     resolveTitle: (tab) => tab.payload.result?.slug || "能力运行结果",
-    render: (ctx) => <CapabilityRunRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyCapabilityRunRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<DagTaskPanePayload>({
@@ -209,7 +258,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     resolveSingletonKey: (p) => (p.taskId?.trim() ? `dag:${p.taskId.trim()}` : null),
     resolveTitle: (tab) =>
       tab.payload.taskId ? `任务 · ${tab.payload.taskId}` : "任务检查",
-    render: (ctx) => <DagTaskRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyDagTaskRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<WorkItemPanePayload>({
@@ -269,7 +322,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     icon: "layers",
     ariaLabel: "全工作室执行队列",
     resolveSingletonKey: () => "global_queue",
-    render: (ctx) => <GlobalQueueRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyGlobalQueueRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<NeedsYouQueuePanePayload>({
@@ -317,6 +374,10 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.pluginId?.trim() ? `plugin:${p.pluginId.trim()}` : null,
-    render: (ctx) => <PluginRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyPluginRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 }

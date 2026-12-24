@@ -12,10 +12,8 @@ import {
 } from "../src/lib/mobile-navigation";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
-import { MobileGlobalHomeView } from "../src/components/MobileGlobalHomeView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { App } from "../src/App";
-import { api } from "../src/lib/api";
 import type { Project } from "@gamestudio/protocol";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
@@ -222,7 +220,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
   });
 });
 
-describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
+describe("MobileNavDrawer & Mobile Components", () => {
   it("renders MobileNavDrawer with global home leaf, collapsible project tree (all 6 subviews), and Codex minimalist footer", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -397,166 +395,6 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
       expect(topPopover).toHaveAttribute("data-motion-state", "entered");
       expect(drawerPopover).toHaveAttribute("data-motion-state", "entered");
     });
-  });
-
-  it("renders MobileGlobalHomeView with pulse tiles, triage card, live tasks, global entries, and floating global composer", async () => {
-    const user = userEvent.setup();
-    const openDrawer = vi.fn();
-    const setActiveTab = vi.fn();
-    const openSettings = vi.fn();
-    const openProjectView = vi.fn();
-    const bumpGlobalDispatchVersion = vi.fn();
-
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
-      generatedAt: 1_765_000_000_000,
-      capacity: { used: 1, max: 3, queued: 0 },
-      projects: [],
-      tasks: [
-        {
-          id: "job-1",
-          projectId: "proj-2",
-          projectName: "FrostTD",
-          projectSlug: "frost-td",
-          title: "冰冻减速叠加曲线仿真调优",
-          roleLabel: "Gameplay",
-          status: "running",
-          originScope: "project",
-          agentId: "codex",
-          modelId: null,
-          hasReport: false,
-          isStale: false,
-          createdAt: 1_765_000_000_000,
-          updatedAt: 1_765_000_010_000,
-          finishedAt: null,
-        },
-      ],
-      recentReports: [],
-      totals: {
-        projectCount: 2,
-        activeProjectCount: 1,
-        runningCount: 1,
-        queuedCount: 0,
-        attentionCount: 1,
-        doneTodayCount: 2,
-        reportCount: 1,
-      },
-    });
-    const sendSpy = vi.spyOn(api, "sendGlobalDispatchMessage").mockResolvedValue({
-      userMessage: {
-        id: "gmsg-1",
-        role: "user",
-        kind: "text",
-        contentMd: "检查所有项目测试状态",
-        payload: {},
-        targetProjectIds: [],
-        linkedProjectId: null,
-        linkedProjectMessageId: null,
-        status: "sent",
-        decisionChoice: null,
-        createdAt: 1_765_000_020_000,
-        resolvedAt: null,
-      },
-      thread: {
-        id: "global",
-        dispatcherAgent: "claude",
-        dispatcherModel: "claude-sonnet-4-6",
-        status: "working",
-        activeGoal: "检查所有项目测试状态",
-        latestDigest: "",
-        lastError: null,
-        createdAt: 1_765_000_000_000,
-        updatedAt: 1_765_000_020_000,
-      },
-    });
-
-    render(
-      <MobileGlobalHomeView
-        projects={[
-          makeProject({ id: "proj-1", name: "GameStudio", slug: "gamestudio" }),
-          makeProject({ id: "proj-2", name: "FrostTD", slug: "frost-td" }),
-        ]}
-        dispatchOverview={{
-          projects: [],
-          pendingDecisions: [
-            {
-              projectId: "proj-2",
-              projectName: "FrostTD",
-              messageId: "dec-1",
-              title: "第 6 波精英怪抗性是否锁定 35%？",
-              question: "仿真通过率稳定在心流区间",
-              options: [
-                { id: "lock", label: "批准锁定" },
-                { id: "tune", label: "退回微调" },
-              ],
-              createdAt: 1_765_000_000_000,
-            },
-          ],
-          pendingEvolutionCount: 0,
-          pendingEvolutions: [],
-        }}
-        inbox={{ blockers: [], gates: [] }}
-        studioSkillsCount={18}
-        globalBoardVersion={0}
-        onOpenDrawer={openDrawer}
-        onSetActiveTab={setActiveTab}
-        onOpenSettings={openSettings}
-        onOpenProjectView={openProjectView}
-        onBumpGlobalDispatchVersion={bumpGlobalDispatchVersion}
-        onMarkDecisionResolved={vi.fn()}
-        onRefreshRuntimeAndDispatch={vi.fn(async () => undefined)}
-      />,
-    );
-
-    const home = await screen.findByTestId("mobile-global-home");
-    expect(within(home).getByTestId("global-pulse-running")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-pulse-triage")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-pulse-projects")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-home-triage-card")).toHaveTextContent(
-      "第 6 波精英怪抗性是否锁定 35%？",
-    );
-    expect(await within(home).findByText("冰冻减速叠加曲线仿真调优")).toBeInTheDocument();
-
-    // P1 regression guards: dots must have explicit non-zero size & badges must carry padding/font size
-    const dots = home.querySelectorAll(".gs-dot");
-    expect(dots.length).toBeGreaterThanOrEqual(3);
-    for (const dot of Array.from(dots)) {
-      expect(dot.className).toContain("h-1.5");
-      expect(dot.className).toContain("w-1.5");
-    }
-    const badges = home.querySelectorAll(".gs-badge");
-    expect(badges.length).toBeGreaterThanOrEqual(3);
-    for (const badge of Array.from(badges)) {
-      expect(badge.className).toContain("px-2");
-      expect(badge.className).toContain("py-0.5");
-      expect(badge.className).toContain("text-[11px]");
-    }
-
-    // Global entries open settings & capabilities
-    await user.click(within(home).getByTestId("global-home-settings"));
-    expect(openSettings).toHaveBeenCalledWith("general");
-
-    await user.click(within(home).getByTestId("global-home-capabilities"));
-    expect(setActiveTab).toHaveBeenCalledWith("capabilities");
-
-    // Clicking "我的项目" pulse tile opens left drawer
-    await user.click(within(home).getByTestId("global-pulse-projects"));
-    expect(openDrawer).toHaveBeenCalledTimes(1);
-
-    // Floating global dispatch composer sends global prompt and routes to global_chat
-    const composerInput = within(home).getByTestId("mobile-global-composer-input");
-    await user.type(composerInput, "检查所有项目测试状态");
-    await user.click(within(home).getByTestId("mobile-global-send-btn"));
-    await waitFor(() => {
-      expect(sendSpy).toHaveBeenCalledWith({
-        text: "检查所有项目测试状态",
-        targetProjectIds: [],
-        attachmentIds: [],
-      });
-    });
-    expect(bumpGlobalDispatchVersion).toHaveBeenCalledTimes(1);
-    expect(setActiveTab).toHaveBeenCalledWith("global_chat");
-
-    vi.restoreAllMocks();
   });
 
   it("renders mobile lane filter strip in ProjectTaskKanbanBoard and collapses empty lanes cleanly", async () => {
