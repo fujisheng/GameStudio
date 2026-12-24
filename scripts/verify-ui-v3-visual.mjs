@@ -1044,7 +1044,18 @@ export const SCREEN_RECIPES = {
         steps: [
           { click: '[data-testid="titlebar-command-trigger"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
-          { sleep: 300 },
+          {
+            eval: `(() => {
+              const el = document.querySelector('[data-testid="command-palette-input"]');
+              if (!el) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+              setter?.call(el, "M2");
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              return true;
+            })()`,
+          },
+          { waitFor: '[data-testid^="palette-item-search-"]', timeoutMs: 8000 },
+          { sleep: 250 },
         ],
         settleMs: 500,
       },
@@ -2093,7 +2104,18 @@ export const SCREEN_RECIPES = {
           { waitFor: '[data-testid="mobile-me-search-btn"]' },
           { click: '[data-testid="mobile-me-search-btn"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
-          { sleep: 300 },
+          {
+            eval: `(() => {
+              const el = document.querySelector('[data-testid="command-palette-input"]');
+              if (!el) return false;
+              const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+              setter?.call(el, "M2");
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              return true;
+            })()`,
+          },
+          { waitFor: '[data-testid^="palette-item-search-"]', timeoutMs: 8000 },
+          { sleep: 250 },
         ],
         geometry: false,
         settleMs: 500,

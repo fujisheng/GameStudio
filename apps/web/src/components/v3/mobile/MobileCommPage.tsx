@@ -137,8 +137,15 @@ export function MobileCommPage({
       if (exists && subTab !== "groups") {
         setSubTab("groups");
       }
+    } else if (commSelection.kind === "member" && commSelection.memberId) {
+      const exists = members.some(
+        (m) => m.memberId === commSelection.memberId && m.enabled,
+      );
+      if (exists && subTab !== "members") {
+        setSubTab("members");
+      }
     }
-  }, [commSelection, threads]);
+  }, [commSelection, members, threads]);
 
   useBackOverlay(inDetail, () => setInDetail(false), "mobile-comm-detail");
 

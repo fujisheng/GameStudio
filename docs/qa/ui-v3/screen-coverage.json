@@ -2449,9 +2449,9 @@
       "baseType": "N",
       "target": "apps/web/src/components/v3/overlays/CommandPalette.tsx（P1 MVP，P6 全量）",
       "gaps": "G-13",
-      "notes": "",
+      "notes": "跨项目全文搜索（GET /api/search：项目/工作项/报告/Wiki/成员/线程，防抖 180ms + 离线降级本地筛选 + ⌘K/`/` 触发与快捷动作）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-command-palette.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-command-palette.png; apps/web/tests/ui-v3-global-search.test.tsx"
     },
     {
       "id": "ext-toasts-notifications",
@@ -3520,9 +3520,9 @@
       "baseType": "N",
       "target": "apps/web/src/components/v3/overlays/CommandPalette.tsx（移动）",
       "gaps": "G-13",
-      "notes": "",
+      "notes": "移动端全局搜索 Sheet（390×844，复用 GET /api/search 跨项目分组检索与点击跳转，无横溢且保留取消与快捷操作）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-m-search.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-search.png; apps/web/tests/ui-v3-global-search.test.tsx"
     },
     {
       "id": "ext-m-update-toast",
