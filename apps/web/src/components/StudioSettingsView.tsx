@@ -53,6 +53,7 @@ import {
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  encodeRelayPairingString,
   parseRelayPairingString,
   validateRelayUrl,
   type DispatchActivityId,
@@ -123,6 +124,7 @@ import {
   setServerBaseUrl,
 } from "../lib/runtime";
 import { getSavedRelayBackup, saveRelayBackup } from "../lib/lan-discovery";
+import { PairingQrCodeCard } from "./v3/pairing/PairingQrCodeCard";
 import {
   SERVER_CONFIG_SETTINGS_SECTIONS,
   SETTINGS_GROUPS,
@@ -4893,41 +4895,82 @@ export function StudioSettingsView({
                           {pairingResult && (
                             <div
                               data-testid="relay-pairing-result"
-                              className="gs-callout-success flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                              className="gs-callout-success flex flex-col gap-3 px-4 py-3 text-xs"
                             >
-                              <div>
-                                <div className="text-[11px] gs-text-muted">
-                                  配对码（5 分钟有效）
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-[11px] gs-text-muted">
+                                    配对码（5 分钟有效）
+                                  </div>
+                                  <div
+                                    data-testid="relay-pairing-code-value"
+                                    className="text-base font-bold tracking-widest font-mono"
+                                  >
+                                    {pairingResult.code}
+                                  </div>
                                 </div>
-                                <div
-                                  data-testid="relay-pairing-code-value"
-                                  className="text-base font-bold tracking-widest font-mono"
-                                >
-                                  {pairingResult.code}
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(pairingResult.code)}
+                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
+                                  >
+                                    <StudioIcon name="copy" size="xs" />
+                                    <span>复制码</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      copyText(pairingResult.pairingString)
+                                    }
+                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
+                                  >
+                                    <StudioIcon name="link" size="xs" />
+                                    <span>复制串</span>
+                                  </button>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => copyText(pairingResult.code)}
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
-                                >
-                                  <StudioIcon name="copy" size="xs" />
-                                  <span>复制码</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    copyText(pairingResult.pairingString)
-                                  }
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
-                                >
-                                  <StudioIcon name="link" size="xs" />
-                                  <span>复制串</span>
-                                </button>
+                              <div className="w-full border-t border-[var(--gs-border)] pt-2">
+                                <PairingQrCodeCard
+                                  pairingString={pairingResult.pairingString}
+                                  title="手机扫码配对"
+                                  subtitle="移动端在登录页「配对」拍照、选图或扫码即可自动填入配置"
+                                  size={156}
+                                  onCopy={copyText}
+                                  testIdPrefix="relay-pairing-qr"
+                                />
                               </div>
                             </div>
                           )}
+
+                          {!pairingResult &&
+                            relayConfig?.relayUrl &&
+                            relayConfig?.nodeId &&
+                            relayConfig?.clientAccessToken && (
+                              <SettingsRow
+                                label="扫码配对"
+                                hint="生成本机外网中转配对二维码供手机端扫描"
+                              >
+                                <PairingQrCodeCard
+                                  pairingString={encodeRelayPairingString({
+                                    relayUrl: relayConfig.relayUrl,
+                                    nodeId: relayConfig.nodeId,
+                                    relayToken: relayConfig.clientAccessToken,
+                                    nodeName: relayConfig.nodeName || undefined,
+                                    allowInsecureLan:
+                                      relayConfig.allowInsecureLan,
+                                  })}
+                                  collapsible
+                                  defaultExpanded={false}
+                                  toggleLabel="显示配对二维码"
+                                  title="当前节点配对二维码"
+                                  subtitle="使用移动端「配对」扫码或选图识别后，输入登录口令即可接入"
+                                  size={156}
+                                  onCopy={copyText}
+                                  testIdPrefix="relay-config-qr"
+                                />
+                              </SettingsRow>
+                            )}
                         </>
                       )}
                     </SettingsSection>

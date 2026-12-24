@@ -14,6 +14,7 @@ import {
   BookmarkPlus,
   BookOpen,
   Bot,
+  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -77,6 +78,7 @@ import {
   Pin,
   Play,
   Plus,
+  QrCode,
   Quote,
   Radio,
   RefreshCw,
@@ -177,6 +179,7 @@ export const STUDIO_ICON_REGISTRY = {
   "bookmark-plus": lucideEntry(BookmarkPlus, "BookmarkPlus", "action", "StudioCraft:BookmarkPlusGlyph", "收藏/保存方案快照"),
   "book-open": lucideEntry(BookOpen, "BookOpen", "navigation", "StudioCraft:WikiBookGlyph", "Wiki 知识库/文档阅读"),
   bot: lucideEntry(Bot, "Bot", "navigation", "StudioCraft:BotGlyph", "AI 总控/Agent 代理"),
+  camera: lucideEntry(Camera, "Camera", "action", "StudioCraft:CameraGlyph", "调用相机拍照扫码"),
   "brand-mark": {
     component: BrandMarkGlyph,
     source: "studio-craft",
@@ -254,6 +257,7 @@ export const STUDIO_ICON_REGISTRY = {
   pin: lucideEntry(Pin, "Pin", "action", "StudioCraft:PinGlyph", "置顶项目/消息"),
   play: lucideEntry(Play, "Play", "action", "StudioCraft:PlayGlyph", "启动/继续执行/试玩"),
   plus: lucideEntry(Plus, "Plus", "action", "StudioCraft:PlusGlyph", "新建/添加"),
+  "qr-code": lucideEntry(QrCode, "QrCode", "domain", "StudioCraft:QrCodeGlyph", "二维码配对与扫描"),
   "provider-antigravity": {
     component: ProviderAntigravityGlyph,
     source: "studio-craft",

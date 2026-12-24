@@ -67,6 +67,27 @@ interface CapacitorGlobal {
           extra?: Record<string, unknown>;
         }>;
       }) => Promise<unknown>;
+      cancel?: (opts: {
+        notifications: Array<{ id: number }>;
+      }) => Promise<unknown>;
+      getPending?: () => Promise<{
+        notifications: Array<{ id: number }>;
+      }>;
+      removeDeliveredNotifications?: (opts: {
+        notifications: Array<{ id: number; tag?: string; group?: string }>;
+      }) => Promise<unknown>;
+      addListener?: (
+        eventName: "localNotificationActionPerformed" | "localNotificationReceived",
+        listenerFunc: (event: {
+          actionId?: string;
+          notification?: {
+            id?: number;
+            title?: string;
+            body?: string;
+            extra?: Record<string, unknown>;
+          };
+        }) => void,
+      ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
     };
     StatusBar?: {
       setOverlaysWebView?: (options: { overlay: boolean }) => Promise<void>;

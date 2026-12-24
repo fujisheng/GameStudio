@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
-import { parseRelayPairingString } from "@gamestudio/protocol";
+import {
+  encodeRelayPairingString,
+  parseRelayPairingString,
+} from "@gamestudio/protocol";
 import { api, ApiError } from "../lib/api";
 import {
   activateLanDirectChannel,
@@ -34,6 +37,8 @@ import {
   writeThemeModePreference,
 } from "../lib/v3/theme-mode";
 import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
+import { PairingQrCodeCard } from "./v3/pairing/PairingQrCodeCard";
+import { QrPairingScanner } from "./v3/pairing/QrPairingScanner";
 
 type LoginConnectionMode = "direct" | "relay";
 /** v3 登录页顶部三段：局域网直连 / 外网中转 / 配对（局域网发现 + 等待批准 / 配对串）。 */
@@ -100,6 +105,7 @@ export function LoginView({
   const [pairingString, setPairingString] = useState("");
   const [redeemingPair, setRedeemingPair] = useState(false);
   const [pairNotice, setPairNotice] = useState<string | null>(null);
+  const [pairingInputError, setPairingInputError] = useState<string | null>(null);
 
   const [showServerUrl, setShowServerUrl] = useState(
     () =>
@@ -343,15 +349,18 @@ export function LoginView({
   const handleApplyPairingString = (raw: string) => {
     setPairingString(raw);
     if (!raw.trim()) {
+      setPairingInputError(null);
       return;
     }
     const parsed = parseRelayPairingString(raw);
     if (!parsed.ok) {
       setErrorMsg(parsed.message);
+      setPairingInputError(parsed.message);
       setPairNotice(null);
       return;
     }
     setErrorMsg(null);
+    setPairingInputError(null);
     setRelayUrl(parsed.bundle.relayUrl);
     setRelayNodeId(parsed.bundle.nodeId);
     setRelayToken(parsed.bundle.relayToken);
@@ -366,6 +375,20 @@ export function LoginView({
       `已解析配对配置：${parsed.bundle.nodeName || parsed.bundle.nodeId}，输入登录口令即可进入。`,
     );
   };
+
+  const currentPairingBundleString = (() => {
+    if (!relayUrl.trim() || !relayNodeId.trim() || !relayToken.trim()) {
+      return null;
+    }
+    const candidate = encodeRelayPairingString({
+      relayUrl,
+      nodeId: relayNodeId,
+      relayToken,
+      nodeName: relayNodeName.trim() || undefined,
+      allowInsecureLan: relayAllowLan,
+    });
+    return parseRelayPairingString(candidate).ok ? candidate : null;
+  })();
 
   const handleRedeemPairingCode = async () => {
     if (!relayUrl.trim()) {
@@ -595,6 +618,7 @@ export function LoginView({
                 data-selected={selected ? "true" : "false"}
                 onClick={() => {
                   setErrorMsg(null);
+                  setPairingInputError(null);
                   if (tab.id === "pairing") {
                     setPairingTabActive(true);
                     if (!lanScanning && !activeLanPairing && discoveredServers.length === 0) {
@@ -937,18 +961,45 @@ export function LoginView({
             )}
 
             {pairingTabActive && (
+              <QrPairingScanner
+                onDecodedPairingString={(raw) => handleApplyPairingString(raw)}
+              />
+            )}
+
+            {pairingTabActive && pairingInputError && (
               <div
-                data-testid="login-pairing-qr-degraded-notice"
-                role="note"
-                className="gs-callout gs-callout-neutral rounded-xl px-3 py-2 text-[11px] leading-relaxed"
+                data-testid="login-pairing-input-error"
+                role="alert"
+                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[11px] leading-relaxed"
               >
-                <span className="font-semibold text-[var(--gs-text)]">扫码配对已降级（G-15）：</span>
-                <span>
-                  当前版本未内置原生相机扫码插件，已改用局域网自动发现与粘贴{" "}
-                  <code className="font-mono">gsrelay://pair?...</code> 配对串连接（无需升级原生壳）。
-                </span>
+                {pairingInputError}
               </div>
             )}
+
+            {pairingTabActive && !activeLanPairing && currentPairingBundleString && (
+              <PairingQrCodeCard
+                pairingString={currentPairingBundleString}
+                title="当前中转配置二维码"
+                subtitle="供另一台设备扫码或选图导入当前中转配置"
+                size={156}
+                collapsible
+                defaultExpanded={false}
+                toggleLabel="显示当前配置二维码"
+                testIdPrefix="login-pairing-qr"
+              />
+            )}
+
+            {pairingTabActive &&
+              !isMobileNative &&
+              !activeLanPairing &&
+              !currentPairingBundleString && (
+                <div
+                  data-testid="login-pairing-desktop-qr-hint"
+                  className="text-[11px] gs-text-muted leading-relaxed"
+                >
+                  如需生成本机配对二维码，请在登录后前往「设置 → 网络与中转」。
+                </div>
+              )}
 
             {pairingTabActive &&
               !lanScanning &&

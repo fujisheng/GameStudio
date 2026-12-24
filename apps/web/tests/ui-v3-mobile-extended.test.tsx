@@ -266,7 +266,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(onChange).toHaveBeenCalledWith("PingFang SC");
   });
 
-  it("shows G-15 QR degradation notice, paste pairing string, and mobile server error diagnostics in LoginView", async () => {
+  it("shows G-15 QR scan/photo controls, paste pairing string, and mobile server error diagnostics in LoginView", async () => {
     render(
       <ToastProvider>
         <StudioProvider>
@@ -283,10 +283,12 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
 
     fireEvent.click(screen.getByTestId("login-mode-pairing"));
     await waitFor(() => {
-      expect(screen.getByTestId("login-pairing-qr-degraded-notice")).toBeTruthy();
+      expect(screen.getByTestId("login-pairing-qr-section")).toBeTruthy();
     });
+    expect(screen.queryByTestId("login-pairing-qr-degraded-notice")).toBeNull();
+    expect(screen.getByTestId("login-pairing-qr-scan-btn")).toBeTruthy();
+    expect(screen.getByTestId("login-pairing-qr-file-input")).toBeTruthy();
     expect(screen.getByTestId("login-pairing-manual-string-input")).toBeTruthy();
-    expect(screen.getByTestId("login-pairing-qr-degraded-notice").textContent).toContain("G-15");
   });
 
   it("supports zoom controls on OrgGraphPanel at 390px", async () => {
