@@ -38,6 +38,7 @@ describe("capability-dispatch protocol (TDD)", () => {
       "coding",
       "vision",
       "image_generation",
+      "video_generation",
       "tool_calling",
       "long_context",
       "fast_low_cost",
@@ -49,6 +50,7 @@ describe("capability-dispatch protocol (TDD)", () => {
       "effort_control",
       "in_session_switch",
       "native_image_gen",
+      "native_video_gen",
       "multi_pool_quota",
     ]);
     expect(DISPATCH_ACTIVITY_IDS).toHaveLength(8);

@@ -40,6 +40,14 @@ export type DiscoveredModelEffortOption = z.infer<
   typeof DiscoveredModelEffortOptionSchema
 >;
 
+/** 模型本地鉴权状态（仅 OpenCode 支持本地探测，其余标记 unknown） */
+export const ModelAuthStatusSchema = z.enum([
+  "authenticated",
+  "unauthenticated",
+  "unknown",
+]);
+export type ModelAuthStatus = z.infer<typeof ModelAuthStatusSchema>;
+
 const ProbedModelCapabilitySchema = z.union([
   z.enum([
     "text",
@@ -47,10 +55,12 @@ const ProbedModelCapabilitySchema = z.union([
     "coding",
     "vision",
     "image_generation",
+    "video_generation",
     "tool_calling",
     "long_context",
     "fast_low_cost",
   ]),
+  z.string().trim().regex(/^custom:[\p{L}\p{N}_-]{1,40}$/u).max(80),
   z.string().trim().regex(/^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i).max(80),
 ]) as z.ZodType<ModelCapabilityId>;
 
@@ -61,10 +71,12 @@ export const DiscoveredProviderModelSchema = z.object({
   group: z.string().trim().min(1).max(120).nullable().optional(),
   displayName: z.string().trim().min(1).max(200).nullable().optional(),
   effortConfigId: z.string().trim().min(1).max(80).nullable().optional(),
-  defaultEffort: z.string().trim().min(1).max(60).nullable().optional(),
+  defaultEffort: z.string().trim().max(60).nullable().optional(),
   supportedEfforts: z.array(DiscoveredModelEffortOptionSchema).optional(),
   probedCapabilities: z.array(ProbedModelCapabilitySchema).optional(),
   contextWindowK: z.number().int().min(1).max(10_000).nullable().optional(),
+  authStatus: ModelAuthStatusSchema.optional(),
+  inPool: z.boolean().optional(),
 });
 export type DiscoveredProviderModel = z.infer<
   typeof DiscoveredProviderModelSchema
@@ -151,12 +163,21 @@ export const BlindReviewResultSchema = z.object({
 });
 export type BlindReviewResult = z.infer<typeof BlindReviewResultSchema>;
 
-export const ManualHandoffRequestSchema = z.object({
-  providerId: z.string().trim().min(1).max(120),
-  modelId: z.string().trim().max(200).optional().default(""),
-  modelEffort: z.string().trim().max(40).optional().default(""),
-  note: z.string().trim().max(2000).optional().default(""),
-});
+export const ManualHandoffRequestSchema = z
+  .object({
+    mode: z.enum(["manual", "auto"]).optional().default("manual"),
+    providerId: z.string().trim().max(120).optional().default(""),
+    modelId: z.string().trim().max(200).optional().default(""),
+    modelEffort: z.string().trim().max(40).optional().default(""),
+    note: z.string().trim().max(2000).optional().default(""),
+  })
+  .refine(
+    (val) => val.mode === "auto" || val.providerId.trim().length > 0,
+    {
+      message: "providerId is required when mode is 'manual'",
+      path: ["providerId"],
+    },
+  );
 export type ManualHandoffRequest = z.infer<typeof ManualHandoffRequestSchema>;
 
 export const QuotaPoolCooldownSourceSchema = z.enum([
