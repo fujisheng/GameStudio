@@ -47,7 +47,7 @@ TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
 
 - **策划（design）**：输出完整规格、状态流转与优先级拆解，写至 `docs/design/` 并使用 `status: canonical / draft` Frontmatter 标注生命周期。
 - **程序（tech）**：先对照 `CONSTRAINTS.md` 与 `REPO_MAP.md` 再编码；改动需保持 `npm run build && npm run typecheck && npm test` 全绿，并将技术方案或变更说明落盘到 `docs/tech/`。
-- **美术 / UI（art）**：严格遵循 Codex 风格极简三栏布局与页脚头像菜单规范（不新增全局顶栏、不让右侧栏遮挡主会话区、不把设置按钮散落在左下角），修改后保留 Light/Dark 截图并在 `docs/art/` 记录设计依据。
+- **美术 / UI（art）**：严格遵循 UI v3 规范（`docs/art/ui-design-system.md` v4.0）：桌面几何 `TitleBar 32px`（仅窗口 chrome 与 `⌘K` 搜索，无导航 Tab）· `ProjectRail 56px` · `ProjectSidebar 268px`（含 P-B 50/50「看板 | 沟通」分段器）· `RightDock 382px / 340..680px`（并排不遮挡主区）· `UtilityRail 40px` · `BottomStatusBar 26px`（右侧收口额度 CD 盘与通知铃铛）；移动 `390×844` 采用 4-Tab 底栏（总览/项目/拍板/我的）；默认 Quiet Dark/Light（共 34 套主题）+ 24 款几何头像 + 4 组 12 分类设置中心；禁止硬编码 hex 及旧文案（`团队与机器人`、`143/144`、标题行 `项目总管`/`添加` 芯片）；修改后保留 Light/Dark 截图（基准图见 `docs/art/ui-reference/v3/`）并在 `docs/art/` 记录设计依据。
 - **QA（qa）**：除自动化单测外，针对服务端 API 与 Web 界面执行真实请求与 Playwright 浏览器断言（确认控制台 `0` error），验收报告写入 `docs/qa/`。
 - **TDD 开发闭环**：新增功能与 Bug 修复严格遵循 Red -> Green -> Refactor 流程：先编写复现失败的单元测试/集成测试并确认红灯（RED），再编写最小实现使测试转绿（GREEN），最后运行全仓回归门禁。
 - **确定性门禁**：项目根 `.gamestudio/gate.json` 定义每次代码任务收尾时的零 Token 快速门禁命令，任何改动均不得破坏门禁。

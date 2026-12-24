@@ -330,7 +330,8 @@ describe("2. CSS Token System, 6 Palettes x 2 Themes Contrast & Design Hygiene",
       "src/components/ProjectStructureStandardizationPanel.tsx",
       "src/components/LoginView.tsx",
       "src/components/MobileNavDrawer.tsx",
-      "src/components/MobileGlobalHomeView.tsx",
+      "src/components/v3/global/GlobalOverviewView.tsx",
+      "src/components/v3/mobile/MobileTabBar.tsx",
       "src/components/MobileAppHeader.tsx",
     ];
 

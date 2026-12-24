@@ -123,7 +123,8 @@ describe("UI v3 screen coverage manifest", () => {
     expect(doc.schemaVersion).toBe(1);
     expect(PHASES).toContain(doc.currentPhase);
     expect(["in_progress", "closed"]).toContain(doc.phaseStatus);
-    expect(doc.currentPhase).toBe("P1");
+    expect(doc.currentPhase).toBe("P7");
+    expect(doc.phaseStatus).toBe("closed");
   });
 
   it("contains all 224 unique screen ids (core 62 + extended 162)", () => {
