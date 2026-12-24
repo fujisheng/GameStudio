@@ -1,48 +1,47 @@
 ---
 status: draft
-version: 3.0
+version: 3.1
 doc_type: design-spec
-date: 2026-12-24
+date: 2026-12-25
 supersedes: capability-dispatch-engine-v2
 ---
 
-# GameStudio「我的模型池 + 个人偏好 + 组合标签与难度动态调度」设计方案（v3）
+# GameStudio「先选模型（全站隐藏）+ 能力矩阵动态调度」设计方案（v3.1）
 
-> 本文档为 **纯设计稿与评审基线**，本轮不修改任何产品源码（`apps/`、`packages/`、`scripts/`）或数据库。目标是在彻底移除现有 4 层硬编码模型路由设置的前提下，建立一套更直观、可控、可扩展、全链路统一的动态选模与回退体系。
+> 本文档为 **纯设计稿与评审基线**，本轮不修改任何产品源码（`apps/`、`packages/`、`scripts/`）或数据库。
+> 相较 v3.0 初稿，v3.1 按 Owner 直接反馈彻底重构为：**① 先在弹窗/引导里勾选「我要用的模型」（未选中模型在全站任何地方彻底隐藏）→ ② 主屏仅剩一张清爽的「能力矩阵」（单元格即唯一真源：`— / 简 / 中 / 难`）**。
 
 ---
 
 ## 1. 意图与背景（Intent & Why）
 
-### 1.1 现行 v2 设置与调度的 4 层冗余痛点
+### 1.1 现行 v2 设置与 v3.0 初稿的核心问题
 
-在现行 v2（`dispatch_schema_version = 2`，迁移 `036_capability_dispatch_catalog.sql`，规范 [capability-dispatch-engine-v2.md](../../tech/capability-dispatch-engine-v2.md)）中，`StudioSettingsView.tsx` 的「CLI 与模型」（`section === "models"`）叠加了 **4 层重型硬编码结构**：
+在现行 v2（`dispatch_schema_version = 2`，迁移 `036_capability_dispatch_catalog.sql`，[capability-dispatch-engine-v2.md](../../tech/capability-dispatch-engine-v2.md)）中，`StudioSettingsView.tsx` 的「CLI 与模型」（`section === "models"`）叠加了 **4 层冗余结构**：
 
-1. **调度策略预设（`调度策略预设`）**：`StudioSettingsView.tsx:2408-2456` 的 `balanced / quality / economy / custom` 下拉仅用于批量改写下方 8 行任务的默认难度，但一旦用户修改任何池子或活动就会强制切回 `"custom"`，心智与实际结果割裂。
-2. **CLI 与模型能力目录（`ModelCatalogPanel.tsx`）**：列出所有已探测出的 20–60+ 个模型，且默认全部 `enabled: true`（`packages/protocol/src/capability-dispatch.ts:887`）。只要模型未被逐个手动关掉，`CapabilityDispatchResolver` 第 4.6 步 `auto_scored_catalog`（`apps/server/src/scheduling/capability-dispatch.ts:1416-1449`）就会自动从目录里抓出用户并不想用、甚至尚未鉴权/不想消耗额度的模型。
-3. **5 条手工写死的能力档位梯队（`CapabilityLaddersPanel.tsx`）**：写死 `reasoning:high`、`coding:medium`、`text:low`、`vision:any`、`image_generation:any` 5 个固定桶。用户需要把同一个多模态模型在多个梯队中重复添加；且无法表达 `video_generation`（生视频）或用户自定义标签（如 `3D`、`音频`），也无法区分同一能力下的多个难度档位。
-4. **8 类手工写死任务活动路由与“已覆写”状态（`ActivityRoutingPanel.tsx`）**：
-   - 将所有研发/创作活动强制压平到 8 行固定表格；
-   - **已核实的 v2 状态 Bug**：
-     - 前端 `ActivityRoutingPanel.tsx:214-217` 计算 `hasOverride = Boolean(rule.preferredTarget?.providerId) || Boolean(rule.allowedProviders && rule.allowedProviders.length > 0) || rule.enabled === false`，导致用户把某个活动的开关设为**停用**（`enabled === false`）时，按钮仍然显示 **「已覆写」**；
-     - 后端 `apps/server/src/scheduling/capability-dispatch.ts:1343-1356` 仅在读取 `preferredTarget` 时检查 `activityRule?.enabled !== false`，而该规则上的 `defaultDifficulty`（L572）、`extraRequiredCapabilities`（L542）和 `allowedProviders`（L660）即使在 `enabled === false` 时**依然生效**。
+1. **调度策略预设**（`StudioSettingsView.tsx:2408-2456`）：改写下方 8 行任务的默认难度，但任意手工修改会强制跳回 `"custom"`。
+2. **全量模型能力目录**（`ModelCatalogPanel.tsx`）：暴露 20–60+ 已探测模型且默认全部 `enabled: true`（`packages/protocol/src/capability-dispatch.ts:887`），`auto_scored_catalog`（`apps/server/src/scheduling/capability-dispatch.ts:1416-1449`）会自动选中用户根本不想用、甚至未鉴权的模型。
+3. **5 条手工写死的能力档位梯队**（`CapabilityLaddersPanel.tsx`）：`reasoning:high` / `coding:medium` / `text:low` / `vision:any` / `image_generation:any`，多模态模型需重复填入，无法表达 `video_generation` 或自定义能力（`3D`、`音频`）。
+4. **8 类写死任务活动路由与已核实 Bug**（`ActivityRoutingPanel.tsx`）：
+   - 前端 `ActivityRoutingPanel.tsx:214-217` 把 `rule.enabled === false` 算入 `hasOverride`，停用开关后按钮仍显示 **「已覆写」**；
+   - 后端 `apps/server/src/scheduling/capability-dispatch.ts:1343-1356` 仅对 `preferredTarget` 判 `enabled !== false`，而 `defaultDifficulty`（L572）、`extraRequiredCapabilities`（L542）、`allowedProviders`（L660）即使在停用时**依然生效**。
 
-### 1.2 v3 核心心智模型
+此外，**v3.0 初稿仍被 Owner 指出两个体验别扭之处**：
+- 把「全部已探测模型」和顶部大块「组合标签试筛条」常驻铺在主屏上，视觉臃肿且让不想用的模型仍留在视野里；
+- 每行同时出现「整体难度下拉」+ 展开后的「单项标签难度覆写（`tagTiers`）」，存在双轨割裂感。
 
-Owner 期望把模型调度收敛为一条最简单、确定且完全可预期的心智链路：
+### 1.2 v3.1 最终心智模型（两步走 · 单真源 · 全站隐藏）
 
-> **我在「我的模型池」里显式挑出愿意用的模型、排好个人偏好顺序、标好每个模型擅长的能力标签与难度档位 → 任务运行时只申报「需要哪些能力标签组合 + 任务难度」→ 调度引擎严格只在「我的模型池」里动态匹配、按偏好排序、按池顺位自动回退。**
+> **第一步：在「选择/管理模型」弹窗（或首次空状态引导）里勾选我要用的模型。没勾的模型，在软件内其他任何地方彻底消失。**
+> **第二步：在主屏清爽的「能力矩阵」里，行 = 仅已选模型（按个人偏好从上到下排序），列 = 核心能力（`读文档 | 深度决策 | 编码 | 视觉 | 生图 | 生视频 | +能力`），单元格 = 唯一真源（`— / 简 / 中 / 难`）。**
 
-核心变化一览：
-
-| 维度 | v2 现行 | v3 目标 |
-| :--- | :--- | :--- |
-| 候选范围 | 全目录默认启用，靠逐个禁用剔除 | **显式准入「我的模型池」**：不在池内的模型永不自动选中 |
-| 个人偏好 | 分散在 5 条梯队顺序与 8 行 `preferredTarget` | **统一池内优先级顺序**（拖拽/上移/下移/置顶 + 家族偏好快排） |
-| 能力分类 | 8 项内置能力 + 5 个固定梯队 + 8 行写死活动 | **9 项内置标签（含 `生视频`）+ 用户自定义标签**，任意组合交集筛选 |
-| 难度匹配 | 仅主档位 + 5 个梯队硬映射，专用生图免除底线校验 | **模型整体难度（`简单/中等/困难`）+ 按需展开单项标签难度覆写**，生图/生视频同样按难度精确匹配 |
-| 前端配置页 | 预设 + 目录 + 5 梯队 + 8 活动 + 弹窗模拟器 | **3 段极简结构**：顶部「组合标签试筛条」+ 主体「我的模型池 / 全部已探测模型」+ 底部折叠「全局调度偏好」 |
-| 回退与可解释性 | 容易落入未配置全目录自动打分 | 池内精确匹配 → 池内同款换池/跨 CLI 接力 → 全局策略允许时向上借档 → 池内耗尽即清晰止损并给出可执行建议 |
+| 维度 | v2 现行 | v3.0 初稿（已废弃） | v3.1 最终方案 |
+| :--- | :--- | :--- | :--- |
+| 未选模型可见性 | 全目录默认启用，随处可见 | 主屏下方仍铺开全部探测列表；聊天下拉仍展示未选模型 | **全站隐藏不变量**：仅出现在显式打开的「选择/管理模型」弹窗与首次空状态第 1 步 |
+| 能力与难度建模 | 主档位 + 5 个固定梯队 | 整体难度 + 隐藏 `tagTiers` 双轨覆写 | **单一矩阵单元格 `(模型, 能力) ∈ {—, 简, 中, 难}`** |
+| 顶部试筛区 | 弹窗模拟器 | 主屏顶部常驻大块横条 | 标题栏克制 **`试测选模`** 按钮，点开紧凑试测条并在矩阵内**直接高亮 `#1 首选 / #2 回退`** |
+| 技术元标签 | 8 项平铺混杂 | 9 项平铺 | **6 个干净核心列 + 自定义列**；`工具调用 / 长上下文 / 轻量快速` 收口为隐藏自动元数据（行 `⋯` 菜单可微调） |
+| 个人偏好顺序 | 分散在 5 梯队与 8 行首选 | 池列表顺序 | **矩阵行序从上到下**（拖拽 / `↑↓` / 一键偏好家族置顶） |
 
 ---
 
@@ -50,514 +49,472 @@ Owner 期望把模型调度收敛为一条最简单、确定且完全可预期�
 
 ### 2.1 目标（Goals）
 
-1. **显式准入的「我的模型池」**：明确分离「我的模型池」（参与自动调度）与「全部已探测模型」（仅作候选目录），模型必须满足 `inPool === true` 才可能被自动选中。
-2. **个人偏好可控**：支持池内拖拽/按键排序、置顶，以及「偏好家族」（例如 `Gemini`）一键置顶排前与加池智能插入，确保同能力同难度竞争时 Owner 偏好的模型永远胜出，其余匹配模型自动构成回退链。
-3. **内置 + 自定义组合标签**：内置 9 项标签（新增 `video_generation` / `生视频`），支持用户创建任意自定义标签（如 `3D`、`音频`、`Unity`），并与插件 `ext:<pluginId>:<cap>` 标签互通。
-4. **干净的难度分层**：每台入池模型默认只有一个清晰易懂的整体难度（`简单 / 中等 / 困难`，内置规则自动推断并可手动修改）；仅在用户展开单行编辑时才露出可选的「单项标签难度覆写（`tagTiers`）」，优雅覆盖“读文档简单/快、生视频困难、深度决策不勾选”等非对称模型。
-5. **前后端同源纯核心解析器**：将确定性选模引擎 `resolveModelPoolDispatch()` 放入 `@gamestudio/protocol`，服务端 `CapabilityDispatchResolver` 与前端顶部「组合标签试筛条」共享同一份逻辑（零前后端语义漂移），同时保留服务端 `/api/studio/dispatch/simulate` 用于结合实时额度窗口/冷却池/预算的完整演练。
-6. **无损迁移与兼容**：v2（`dispatch_schema_version = 2`）与 v1（`= 1`）升级至 v3 时确定性播种初始「我的模型池」，绝不出现升级后池子为空导致系统停摆；历史 API / MCP 的 `activity` / `taskType` / `requiredCapabilities` 参数保持兼容映射。
-7. **UI v3 规范对齐与双端适配**：严格遵守 `studio-quiet-dark` / `studio-quiet-light`、`var(--gs-*)` 令牌、无保存按钮即时自动保存，桌面 `1440×900` 与移动 `390×844` 均流畅可用，并与「额度与订阅」分区清晰去重。
+1. **全站模型隐藏不变量（App-Wide Hiding Invariant）**：未选中的模型不仅不出现在「CLI 与模型」主屏，而且从聊天输入框下拉、机器人/成员模型选择器、成员模板弹窗、手动接力表单、固定总控下拉、引导完成态、试测模拟器、默认 API 返回（`GET /api/runtime/status`、`providers`、`model-catalog`）和自动调度候选中**彻底消失**。未选中模型的**唯一**可见入口是显式打开的「选择/管理模型」弹窗（以及首次空状态引导第 1 步）。
+2. **能力矩阵单一真源（Single Source of Truth）**：主屏只有一张二维矩阵，每格 `(模型, 能力)` 同时定义「是否具备」和「承担难度」：`—`（不承担）/ `简`（`low`）/ `中`（`medium`）/ `难`（`high`）。点击单元格直接弹出 4 项轻量选择器即时自动保存，彻底消除双轨覆写心智。
+3. **干净的 6 核心列 + 可扩展自定义列**：默认列固定为 `读文档` | `深度决策` | `编码` | `视觉` | `生图` | `生视频` + `+ 新增能力`（自定义列如 `3D`、`音频`）；`工具调用`、`长上下文`、`轻量快速` 作为隐藏技术元数据自动推断并保留运行时约束，不撑宽默认矩阵。
+4. **严格矩阵内动态调度与回退**：任务上报 `requiredCapabilities[] + difficulty` → 仅筛选所有必需列均不为 `—` 的行 → 计算领域列组合有效难度（取 `min()`）→ 先命中目标难度带（允许时向上借档）→ 同带内严格按矩阵从上到下的行顺序决胜（`#1 主力 → #2 回退 → …`）。
+5. **移出模型的平滑边缘态**：取消勾选已被旧线程、机器人或 `pinnedCoordinator` 绑定的模型时，全站下拉**绝不再显示**它；仅在原绑定位置提示 `已移出我的模型` + 一键 `切回自动`，运行时自动回退到矩阵内可用模型，既不报死错也不偷跑未选模型。
+6. **无损迁移与前后端同源**：v1/v2 升级至 v3.1 幂等播种矩阵并保留旧列只读兼容；纯核心 `resolveModelPoolDispatch()` 置于 `@gamestudio/protocol`，服务端调度器与矩阵内 `试测选模` 共享同一套逻辑。
+7. **UI v3 Quiet 规范与双端体验**：严格遵守 `studio-quiet-dark` / `studio-quiet-light`、`var(--gs-*)`、无保存按钮即时自动保存，桌面 `1440×900` 与移动 `390×844` 均零横向溢出、流畅易操作。
 
 ### 2.2 非目标（Non-Goals）
 
-- **不内置付费云端生图/生视频 API 客户端**：仍通过 `StudioServerPlugin`、`ImageGenCapabilityRegistry` 与本方案对齐的视频能力源钩子挂载外部 MCP / CLI / 插件工具，不伪造未配置密钥的云端端点。
-- **不做自动跑分或强化学习动态路由**：保持 100% 确定性、可复现、可解释。
-- **不做项目级独立模型池**：v3 模型池保持工作室全局统一；单个项目/会话仍可通过 `ComposerModelSelector` 或 `project_dispatch_threads` 显式临时指定模型。
-- **不在本版本物理删除旧 SQLite 列**：保留 `tier_t1..t3_model`、`capability_pools_json`、`activity_routing_json`、`task_routing_json` 只读兼容，确保必要时可审计或回退。
+- **不内置付费云端生图/生视频 API 客户端**：继续通过插件钩子槽位接入外部媒体源。
+- **不做自动跑分或强化学习选模**：保持 100% 确定性、可解释、可预测。
+- **不做项目级独立模型矩阵**：矩阵为工作室全局单份；项目/线程/成员仍可在**已选模型范围内**做会话或成员级绑定。
+- **不在本版本物理删除旧 SQLite 列**：保留 `tier_t1..t3_model`、`capability_pools_json`、`activity_routing_json`、`task_routing_json`、`model_catalog_overrides_json` 只读留档。
 
 ### 2.3 反目标 / 红线（Anti-Goals）
 
-- **严禁自动选用池外模型**：包括首次派单、重试升档、限额切池、`cross_cli_same_model` 同款跨 CLI 接力、专家会诊、异构盲审、阶段接棒和 L1 合并升档。不在「我的模型池」里的模型，**绝对不能**在自动调度中出现（仅制作人显式在会话/工具里点名 `explicitOverride` 时允许单次直用）。
-- **严禁静默丢弃硬性能力标签**：若任务要求 `vision`、`image_generation`、`video_generation` 或任何自定义标签（如 `custom:3d`），而池内无健康匹配模型，必须显式止损并返回 `resolved: false` + 中文原因 + 可执行操作提示，严禁回退到纯文本模型凑数。
-- **严禁静默降级或启用免费弱模型兜底**：当 `strictCapabilityFloor = true` 时，严禁把 `medium / high` 任务降到 `low` 或未经用户手动抬档的 `free` 模型。
-- **严禁违背 UI v3 铁律**：禁止硬编码 hex、禁止高饱和霓虹/渐变、禁止原生 `<select>`、禁止手动「保存」按钮、禁止复现 `团队与机器人` / `143/144` / 标题行 `项目总管` 或 `添加` 芯片、禁止新增移动端原生插件（保持 `minNativeVersion=0.5.0`）。
-- **严禁违背 Superintend 总控角色边界**：`coord_route` / `global_coord_route` 产出 `requiredTags` 与 `difficulty` 属于**调度分拣**（与现行 `activity`/`taskType` 同级），严禁借标签字段输出技术方案、架构设计或实现步骤。
+- **严禁全站任何选择器或默认 API 泄露未选中模型**（§7.1 逐入口清单强制守卫）。
+- **严禁自动调度选用未选中模型**（包括限额切池 `cross_cli_same_model`、专家会诊、异构盲审、阶段接棒、Bot 回合与 L1 合并升档）。
+- **严禁把单元格已设为 `—` 的能力通过 CLI 媒体工具暗中放行**：例如某模型所在 CLI 虽支持 `native_image_gen`，只要 Owner 把该行 `生图` 格点成 `—`，运行时**绝不**将它用于生图。
+- **严禁静默丢弃硬能力（`vision`、`image_generation`、`video_generation`、`custom:*`）或静默降级高难任务**。
+- **严禁违背 UI v3 铁律**：零硬编码 hex、零霓虹渐变、零原生 `<select>`、零手动保存按钮、禁用 `团队与机器人` / `143/144` / 标题行 `项目总管`/`添加` 芯片、零新增移动端原生插件（维持 `minNativeVersion=0.5.0`）。
+- **严禁违背 Superintend 总控角色边界**：总控输出 `requiredCapabilities[]` 与 `difficulty` 属于调度分拣，严禁夹带技术方案或实现步骤（保持 `auditCoordinatorBoundary` 不回退）。
 
 ---
 
 ## 3. 约束（Constraints）
 
 1. **仓库硬约束（[CONSTRAINTS.md](../../_ledger/CONSTRAINTS.md)）**：
-   - 外壳几何：`TitleBar 32px` · `ProjectRail 56px` · `ProjectSidebar 268px` · `WorkspaceOutlet ≥340px` · `RightDock 382px (340..680px)` · `UtilityRail 40px` · `BottomStatusBar 26px`（右侧收口订阅额度 CD 圆盘与铃铛）。
-   - 设置中心：维持 4 组 12 分类（`StudioSettingsView.tsx`），本方案重构智能体组下的 `models`（「CLI 与模型」），并与 `quotas`（「额度与订阅」）去重协同。
-   - 移动端 `390×844`：维持 4-Tab 底栏（总览 / 项目 / 拍板 / 我的）+ `26px` 细条；Dialog 自动降级 Sheet；触控操作不依赖 hover。
-   - 外置盘隔离：所有构建/测试/数据与临时产物写入 `/Volumes/FData`（`TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio`、`STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData`）。
-   - 数据库迁移唯一性：经核实 `apps/server/src/db/migrations/` 最新迁移为 `045_org_thread_group_settings.sql`，`scripts/check-migrations.mjs` 强制 3 位递增唯一前缀，因此下一个迁移编号为 **`046_model_pool_tag_dispatch.sql`**。
-   - TDD 门禁：未来实现严格执行 Red → Green → Refactor，且每次代码提交前保持 `.gamestudio/gate.json` 与全量 `build / typecheck / test / verify-ui-v3-visual.mjs / verify:ui-real` 全绿。
-   - 总控角色边界：保持 `@gamestudio/protocol` 中 `auditCoordinatorBoundary` 结构性校验不回退。
-2. **协议与现行代码基线约束**：
-   - `scheduling_tickets` 已存在列：`activity_id`、`task_difficulty`、`required_capabilities_json`、`dispatch_decision_json`（由 `036_capability_dispatch_catalog.sql` 添加），可无缝复用存储 v3 标签与决策回执。
-   - `packages/protocol/src/capability-dispatch.ts` 中 `ModelCapabilityId` 已支持内置词表 + `ext:<pluginId>:<cap>`，且 `EffectiveModelCatalogEntry` 已预留 `capabilityTiers`。
-   - `apps/server/src/scheduling/acp-provider-registry.ts` 已具备 `detectOpenCodeLocalAuthAndConfig()` 本地鉴权探测能力与 `registerCapabilityDiscoveryHook()` 动态能力源注册钩子。
+   - 外壳几何：`TitleBar 32px` · `ProjectRail 56px` · `ProjectSidebar 268px` · `WorkspaceOutlet ≥340px` · `RightDock 382px (340..680px)` · `UtilityRail 40px` · `BottomStatusBar 26px`（右侧额度 CD 圆盘与铃铛）。
+   - 4 组 12 分类设置中心（`StudioSettingsView.tsx`），重构 `models`（「CLI 与模型」）并与 `quotas`（「额度与订阅」）去重协同。
+   - 移动端 `390×844`：4-Tab 底栏（总览 / 项目 / 拍板 / 我的）+ `26px` 细条；`Dialog` 自动转底部 `Sheet`；无 hover-only 交互。
+   - 外置盘隔离：`TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio`、`STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData`。
+   - 迁移前缀唯一：`apps/server/src/db/migrations/` 当前最新为 `045_org_thread_group_settings.sql`，`scripts/check-migrations.mjs` 要求唯一 3 位前缀，故下一个迁移为 **`046_model_pool_tag_dispatch.sql`**。
+   - TDD 红绿重构与 `.gamestudio/gate.json` 快速门禁。
+2. **已核实现行代码事实**：
+   - `scheduling_tickets` 已具备 `activity_id`、`task_difficulty`、`required_capabilities_json`、`dispatch_decision_json`（Migration `036`），可直接复用。
+   - `apps/server/src/scheduling/acp-provider-registry.ts:571,2039-2050` 仅对 `opencode2` 提供 `detectOpenCodeLocalAuthAndConfig()` 本地鉴权探测；其他 CLI 暂无本地凭据探测。
+   - `apps/server/src/services/dispatcher-service.ts:1181-1190` 仅在 `dispatcher_agent` / `dispatcher_model` 变更时清理匹配旧全局总控的 `project_dispatch_threads` 覆写记录并触发 `pendingCoordinatorSwitches`。
 
 ---
 
 ## 4. 备选方案对比与选型结论（Approaches Considered）
 
-| 方案 | 核心机制 | 优点 | 缺点 / 风险 | 结论 |
+| 方案 | 核心机制 | 优点 | 缺点 | 结论 |
 | :--- | :--- | :--- | :--- | :--- |
-| **方案 A（选定）：「我的模型池」显式准入 + 偏好顺序 + 组合标签与难度动态匹配（v3）** | 一张扁平的「我的模型池」有序列表（每模型标整体难度 + 标签 + 可选单项难度覆写）+ 全局 `dispatchBias`；运行时按 `requiredTags ∩ difficulty` 严格在池内过滤并按偏好顺序择优与回退 | 极简直观（1 份列表替代 4 层配置）；自然支持任意多标签组合与自定义标签；天然根绝池外模型误选；单点偏好排序同时决定主力与完整回退链；前后端共享纯核心解析器 | 无法针对「不同标签组合」单独指定完全相反的偏好顺序（可通过单项 `tagTiers` 难度覆写覆盖绝大多数场景，如需要极罕见特例也可通过单次显式指定解决） | **已选定** |
-| **方案 B：条件规则表（Predicate Rule Table）** | 维护多条 `if requiredTags ⊇ X && difficulty == Y → 选用 M` 规则 | 理论表达力极强，可给每种组合写独立模型链 | 标签数上升时规则呈组合爆炸；规则重叠时优先级极难理解和调试；本质上退化为另一种更难维护的活动路由表，违背「做减法」初衷 | 放弃 |
-| **方案 C：修补 v2 四层架构** | 在现有 v2 上新增第 6 条梯队 `video_generation:any`、修复 `enabled=false` 仍显示「已覆写」Bug、给目录增加默认禁用开关 | 改动面最小，测试迁移成本最低 | 保留了 4 层冗余心智模型；同一个多模态模型仍需手工往多个梯队重复填；仍无法支持任意标签组合与自定义标签（`3D`/`音频`）；未解决“按难度选择生视频模型”诉求 | 放弃 |
-
-**选型结论**：采用 **方案 A**。它以最少的概念数量（池子、顺序、标签、难度）完整解决 Owner 全部痛点，同时把 v2 中最容易出错的“默认全启用”“重复填梯队”“`enabled=false` 状态撕裂”一次性根除。
+| **方案 A（选定 · v3.1）：Step 1 选模（全站隐藏）+ Step 2 能力矩阵（单元格单真源）** | 弹窗勾选「我的模型」（未选全站隐藏）→ 主屏仅一张「行=模型 × 列=能力」矩阵，单元格直存 `—/简/中/难` | 最贴近直觉；主屏视觉极简清爽；彻底根除“未选模型污染下拉/设置”与“整体+单项双轨覆写”；行序即偏好与回退链 | 若未来出现极多自定义列（>10 列），桌面矩阵需横向滚动（通过将技术元标签隐藏 + 限制自定义列 ≤16 控制） | **已选定** |
+| 方案 B（v3.0 初稿）：主屏铺开已探测列表 + 整体难度 + 展开 `tagTiers` + 常驻大试筛条 | 双列表 + 双轨难度 + 顶部大条 | 单屏可直接加模型 | 视觉嘈杂；未选模型仍污染主屏和全站其他选择器；整体/单项难度心智割裂 | 放弃 |
+| 方案 C：条件规则表（Predicate Rules） | 编写多条 `if caps && diff -> model` | 可给不同组合写独立顺序 | 规则组合爆炸、冲突难懂，违背做减法 | 放弃 |
+| 方案 D：修补 v2 四层架构 | 增加第 6 条视频梯队、修 `enabled=false` Bug | 改动面较小 | 保留 4 层臃肿心智、重复填梯队、无自定义列、无全站隐藏 | 放弃 |
 
 ---
 
-## 5. 数据模型、协议 Schema（v3）、数据库迁移与 HTTP API
+## 5. 数据模型、协议 Schema（v3.1）、数据库迁移与 HTTP API
 
-### 5.1 能力标签词表（`packages/protocol/src/capability-dispatch.ts`）
+### 5.1 矩阵核心列 vs 隐藏技术元数据
 
-保留原导出名 `ModelCapabilityId` 兼容既有导入，并新增清晰别名 `CapabilityTagId = ModelCapabilityId`：
+在 `packages/protocol/src/capability-dispatch.ts` 中将 9 项内置能力清晰拆为两层（保留 `ModelCapabilityId` 兼容类型导出）：
 
-- **9 项内置受控标签（`BuiltinModelCapabilitySchema`）**：
+#### A. 矩阵核心列（默认展示 6 列，保持清爽不拥挤）
 
-| Tag ID | 中文短标签 | 适用场景示例 |
+| 列 ID | 中文短名 | 适用场景 |
 | :--- | :--- | :--- |
-| `text` | `读文档/文本` | 读文档、摘要、策划整理、文案润色、进度汇总 |
-| `reasoning` | `深度决策/推理` | 架构权衡、根因排查、盲审、复杂数值与系统决策 |
+| `text` | `读文档` | 读文档、摘要、策划整理、文案润色、进度汇总 |
+| `reasoning` | `深度决策` | 架构权衡、根因排查、盲审、复杂数值与系统决策 |
 | `coding` | `编码` | 多文件代码实现、重构、脚本工具、单元测试 |
-| `vision` | `视觉理解` | 界面截图读图、设计稿还原、视觉 QA 盲审 |
-| `image_generation` | `生图` | 原画、图标、立绘、贴图、精灵图素材生成 |
-| `video_generation` | `生视频` | **（新增）**宣传片镜头、动效参考视频、过场视频素材生成 |
-| `tool_calling` | `工具调用` | MCP / CLI 函数调用、结构化调度与多步工具协作 |
-| `long_context` | `长上下文` | 大型代码库通读、长文档/长对话上下文分析 |
-| `fast_low_cost` | `轻量快速` | 高并发、低延迟、省流量的轻量辅助与快答任务 |
+| `vision` | `视觉` | 界面截图读图、设计稿还原、视觉 QA 盲审 |
+| `image_generation` | `生图` | 原画、图标、立绘、贴图素材生成 |
+| `video_generation` | `生视频` | **（新增）**宣传片镜头、动效参考视频、过场视频生成 |
 
-- **用户自定义标签**：
-  ```ts
-  export const CUSTOM_CAPABILITY_RE = /^custom:[\p{L}\p{N}_-]{1,40}$/u;
+- **自定义列（`+ 新增能力`）**：`CUSTOM_CAPABILITY_RE = /^custom:[\p{L}\p{N}_-]{1,40}$/u`（例如 `custom:3d`、`custom:音频`）；插件扩展列保留 `EXT_CAPABILITY_RE = /^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i`，二者共用上限 **16 个额外列**（`MatrixColumnDefSchema.id` 允许 `CUSTOM_CAPABILITY_RE | EXT_CAPABILITY_RE`）。删除自定义列时同步清理所有模型 `cells` 中对应键；卸载插件时仅隐藏对应 `ext:*` 列而不删除历史 `cells` 值（重装插件无损恢复）。
 
-  export const CustomCapabilityTagDefSchema = z.object({
-    id: z.string().trim().regex(CUSTOM_CAPABILITY_RE), // 例如 "custom:3d"、"custom:音频"
-    label: z.string().trim().min(1).max(20),            // 例如 "3D"、"音频"
-    description: z.string().trim().max(120).optional(),
-    createdAt: z.number().int().optional(),
-  });
-  ```
-  - 用户输入标签名称（如 `"3D"` 或 `"音频"`）时，前端与服务端统一规范化为 `id = "custom:" + label.trim().toLowerCase().replace(/\s+/g, "-")`，上限 **32 个**自定义标签；
-  - 保留原有插件扩展前缀 `EXT_CAPABILITY_RE = /^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i` 不变；
-  - 删除某个自定义标签定义时，同步从所有 `entries[].tags` 与 `entries[].tagTiers` 中剔除该引用。
+#### B. 隐藏技术元数据（**不占默认矩阵列**）
 
-- **CLI / 执行器能力词表（`ProviderCapabilityIdSchema`）**：
-  - 在现有 7 项（`acp_image_input`, `workspace_edit`, `mcp_tools`, `effort_control`, `in_session_switch`, `native_image_gen`, `multi_pool_quota`）基础上新增 **`"native_video_gen"`**（供挂载视频生成 MCP/CLI 工具的插件或未来具备内置视频工具的 ACP CLI 声明）。
+| 技术能力 ID | 自动推断与运行时处理 | UI 展示与编辑入口 |
+| :--- | :--- | :--- |
+| `tool_calling` | 对话/编程模型自动推断 `true`（纯生图/生视频专用模型为 `false`）；运行时同时校验 CLI 具备 `mcp_tools` | 仅在行尾 `⋯` 菜单「技术属性」中可手动切换 |
+| `long_context` | 显式 `meta.longContext` 优先于自动推断 `contextWindowK >= 200`；已知 `contextWindowK` 时，**所有**携带 `estimatedContextTokens` 的请求均硬校验 `estimatedContextTokens <= contextWindowK * 1000`（超限记 `context_window_too_small`） | 仅在模型名旁展示克制小灰字（如 `1M`、`200K`），`⋯` 菜单可微调 |
+| `fast_low_cost` | 由 `flash / mini / lite / haiku / instant` 家族规则自动推断；`economy` 策略下在同难度带内优先排前；若上游显式传入 `requiredCapabilities: ["fast_low_cost"]` 则作为硬过滤条件 | 仅在行尾 `⋯` 菜单「技术属性」中可手动切换 |
 
-### 5.2 内置模型家族推断规则补强（`BUILTIN_MODEL_FAMILY_RULES`）
+> **向后兼容**：若上游/旧脚本在 `requiredCapabilities` 中传入 `tool_calling`、`long_context` 或 `fast_low_cost`，引擎自动将其归入「隐藏技术元数据校验」，不要求矩阵中存在对应列，也不拉低领域列的有效难度。
 
-在 `packages/protocol/src/capability-dispatch.ts:438-619` 既有规则前/中补充以下确定性规则（保持未知新模型保守默认不变）：
+### 5.2 内置家族推断与 ACP 探测补强
 
-1. **DeepSeek Flash / Lite / Fast 规则**（置于通用 `deepseek` 规则之前）：
-   - 匹配：`/deepseek[-_.]?(?:v\d+(?:\.\d+)?[-_.])?(?:flash|lite|fast|mini)/i`
-   - 推断：`defaultTier: "low"`, `capabilities: ["text", "coding", "tool_calling", "fast_low_cost"]`, `contextWindowK: 128`（**明确不含 `reasoning` 与 `vision`**）。
-2. **原生生视频模型家族规则**（置于通用关键词规则之前）：
-   - 匹配高阶变体：`/(?:veo[-_.]?3|sora[-_.]?2|kling.*pro|runway.*gen[-_.]?4|wan[-_.]?2\.\d+[-_.]?pro).*/i` → `defaultTier: "high"`, `capabilities: ["video_generation", "vision"]`, `contextWindowK: null`
-   - 匹配常规视频模型：`/(?:veo|sora|kling|runway|luma|wan[-_.]?(?:2|video)|seedance|hailuo|minimax[-_.]?video|pika|vidu)/i` → `defaultTier: "medium"`, `capabilities: ["video_generation", "vision"]`, `contextWindowK: null`
-   - 注：若某款 Gemini 模型（如 `gemini-2.5-flash` 或 `gemini-3-pro`）被 ACP 探测上报了 `video_generation` 或由 Owner 手动勾选了 `生视频` 标签，则遵循 `builtin < acp_probe < manual` 三层合并原则直接生效。
-3. **ACP 探测与鉴权状态透传（`acp-provider-registry.ts`）**：
-   - `normalizeProbedModelCapabilityToken()`（L157）补充识别 `"video"`, `"video_gen"`, `"video_generation"`, `"video-generation"` → `"video_generation"`；
-   - `EffectiveModelCatalogEntry` 新增可选 `authStatus: "authenticated" | "unauthenticated" | "unknown"`：v3 直接复用 `detectOpenCodeLocalAuthAndConfig()` 探测 `opencode2`（`apps/server/src/scheduling/acp-provider-registry.ts:571,2039-2050`），其余非 OpenCode CLI 报告 `"unknown"`（不扩大到多 CLI 凭据逆向探测）；「全部已探测模型」筛选条提供 **`隐藏未鉴权`**（仅剔除 `authStatus === "unauthenticated"`，保留 `"authenticated"` 与 `"unknown"`，避免误隐藏 Antigravity/Claude/Codex）；
-   - 未知/私有新模型维持保守默认：`medium + ["text", "coding", "tool_calling"]`（不含 `vision` / `image_generation` / `video_generation`）。
+1. **DeepSeek Flash / Lite / Fast**：`/deepseek[-_.]?(?:v\d+(?:\.\d+)?[-_.])?(?:flash|lite|fast|mini)/i` → `defaultTier: "low"`，默认 `cells: { text: "low", coding: "low" }`（**不含 `reasoning` / `vision` / `image_generation` / `video_generation`**），`meta: { toolCalling: true, longContext: false, fastLowCost: true, contextWindowK: 128 }`。
+2. **原生生视频模型家族**：
+   - 高阶：`/(?:veo[-_.]?3|sora[-_.]?2|kling.*pro|runway.*gen[-_.]?4|wan[-_.]?2\.\d+[-_.]?pro).*/i` → `cells: { video_generation: "high", vision: "high" }`
+   - 常规：`/(?:veo|sora|kling|runway|luma|wan[-_.]?(?:2|video)|seedance|hailuo|minimax[-_.]?video|pika|vidu)/i` → `cells: { video_generation: "medium", vision: "medium" }`
+3. **Gemini 家族默认矩阵预填（对齐现行 `BUILTIN_MODEL_FAMILY_RULES` `capability-dispatch.ts:448-477`）**：
+   - 仅原生生图变体 `gemini.*[-_.]image`（及 `imagen`、`gpt-image` 等原生生图家族）从模型规则直接预填 `image_generation`。
+   - `gemini-*-pro` / `neon` / `carbon` / `ultra`：默认预填 `{ text: "high", reasoning: "high", coding: "high", vision: "high" }`（`meta.longContext: true, contextWindowK: 1000`）；仅当 **ACP `probedCapabilities` 上报**或**所属 CLI（经 `ImageGenCapabilityRegistry.augmentProviders()` 增强，修复现行 `scheduling-orchestrator.ts:2868` 误传 `rawProviders` 的问题）声明 `native_image_gen` / `native_video_gen`** 时，才以模型自身基准档位（`high`）自动预填 `image_generation` / `video_generation`（标 `CLI` 微标），避免在 `opencode2` 等无工具 CLI 上误亮琥珀警告。
+   - `gemini-*-flash` / `lite`：默认预填 `{ text: "low", coding: "low", vision: "low" }`（`meta.fastLowCost: true, longContext: true, contextWindowK: 1000`）；同理仅在探测上报或 CLI 声明对应工具时以 `low` 档自动预填 `image_generation` / `video_generation`。
+4. **未知/私有新模型保守默认**：`cells: { text: "medium", coding: "medium" }`、`meta: { toolCalling: true, longContext: false, fastLowCost: false }`（不含 `reasoning` / `vision` / `image_generation` / `video_generation`）。
+5. **ACP 探测与 `authStatus`（`acp-provider-registry.ts`）**：
+   - `normalizeProbedModelCapabilityToken()` 新增 `"video"`, `"video_gen"`, `"video_generation"`, `"video-generation"` → `"video_generation"`；
+   - `ProviderCapabilityIdSchema` 新增 `"native_video_gen"`；
+   - `authStatus: "authenticated" | "unauthenticated" | "unknown"`：v3 仅复用 `detectOpenCodeLocalAuthAndConfig()` 探测 `opencode2`（`acp-provider-registry.ts:571,2039-2050`），其余 CLI 返回 `"unknown"`；弹窗筛选提供 **`隐藏未鉴权`**（仅剔除 `"unauthenticated"`，避免误隐藏 Antigravity/Claude/Codex）。
 
-### 5.3 核心配置 Schema：`ModelPoolConfig`（v3）
+### 5.3 核心配置 Schema：`ModelPoolConfig`（v3.1 矩阵单真源）
 
 ```ts
 export const DispatchBiasSchema = z.enum(["balanced", "quality", "economy"]);
 export type DispatchBias = z.infer<typeof DispatchBiasSchema>;
 
+export const MatrixColumnDefSchema = z.object({
+  id: z.union([
+    z.string().trim().regex(CUSTOM_CAPABILITY_RE), // 例如 "custom:3d"、"custom:音频"
+    z.string().trim().regex(EXT_CAPABILITY_RE),    // 例如 "ext:my-plugin:audio"
+  ]),
+  label: z.string().trim().min(1).max(16),             // 例如 "3D"、"音频"
+  description: z.string().trim().max(120).optional(),
+  createdAt: z.number().int().optional(),
+});
+
+export const ModelMetaOverrideSchema = z.object({
+  toolCalling: z.boolean().optional(),
+  longContext: z.boolean().optional(),
+  fastLowCost: z.boolean().optional(),
+  contextWindowK: z.number().int().min(1).max(10_000).nullable().optional(),
+});
+
+/** 能力矩阵中的一行 = 一个已选模型（cells 是唯一真源：键存在=承担，值=难度；键缺失=矩阵显示 "—" 不承担） */
 export const ModelPoolEntrySchema = z.object({
   providerId: z.string().trim().min(1).max(120),
   modelId: z.string().trim().min(1).max(200),
-  /** 入池模型的默认推理强度偏好（运行时按模型 supportedEfforts 自动对齐） */
+  /** 唯一真源：核心能力与自定义能力单元格；缺失键即为 "—"（不承担） */
+  cells: z.record(z.string().min(1).max(80), TaskDifficultySchema).default({}),
+  /** 默认推理强度（运行时按 supportedEfforts 自动对齐） */
   defaultEffort: z.string().trim().max(40).nullable().optional(),
-  /** 整体难度档位覆写（未填时自动跟随 builtin 推断；free 模型入池时默认映射为 low 并保留 isFreeTier 标记） */
-  tier: TaskDifficultySchema.optional(),
-  /** 标签清单覆写（未填时自动跟随 builtin ∪ acp_probe 推断） */
-  tags: z.array(ModelCapabilityIdSchema).max(32).optional(),
-  /** 可选：单项标签难度覆写（如某模型整体 medium，但 text=low、video_generation=high） */
-  tagTiers: z.record(z.string().min(1).max(80), TaskDifficultySchema).optional(),
-  /** 是否允许该模型借用所属 CLI 宿主自带/插件挂载的生图或生视频工具（默认 true） */
-  allowCliMediaTools: z.boolean().optional(),
-  /** 可选备注（例如 "主力偏爱" / "仅简单文档"） */
+  /** 隐藏技术元数据覆写（未填项自动跟随 builtin/acp_probe 推断） */
+  meta: ModelMetaOverrideSchema.optional(),
+  /** 备注（可选） */
   note: z.string().trim().max(120).optional(),
-  /** 入池时间戳（毫秒） */
+  /** 入选时间戳（毫秒） */
   addedAt: z.number().int().optional(),
+  /** 仅用于展示角标：标记该模型原始推断为免费受限档（若用户未改格或手动确认） */
+  isFreeTierHint: z.boolean().optional(),
 });
 export type ModelPoolEntry = z.infer<typeof ModelPoolEntrySchema>;
 
 export const ModelPoolConfigSchema = z.object({
-  /** 数组顺序即为 Owner 个人优先级（index 0 最高，同时决定主力与回退顺序），唯一键 `${providerId}::${modelId}` */
+  /** 数组顺序即为矩阵从上到下的个人偏好顺序（index 0 最高），唯一键 `${providerId}::${modelId}` */
   entries: z.array(ModelPoolEntrySchema).max(64).default([]),
-  /** 个人偏好家族列表（例如 ["gemini"]），用于一键置顶排序与新模型入池智能插位 */
+  /** 个人偏好家族列表（如 ["gemini"]），用于一键置顶排序与新选模型插位 */
   preferredFamilies: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
-  /** 用户自定义标签定义 */
-  customTags: z.array(CustomCapabilityTagDefSchema).max(32).default([]),
+  /** 用户自定义矩阵列（上限 16 列） */
+  customTags: z.array(MatrixColumnDefSchema).max(16).default([]),
   /** 全局偏好：均衡推荐 / 质量优先 / 省流优先 */
   dispatchBias: DispatchBiasSchema.default("balanced"),
-  /** 可选：固定总控会话使用的模型（为 null 时自动从模型池中按 [text, tool_calling] + medium 选择） */
+  /** 可选固定总控模型（为 null 时自动从矩阵中按 [text] + toolCalling + medium 择优；禁止 modelId 为空串） */
   pinnedCoordinator: z
     .object({
       providerId: z.string().trim().min(1).max(120),
-      modelId: z.string().trim().max(200).default(""),
+      modelId: z.string().trim().min(1).max(200),
       effort: z.string().trim().max(40).optional(),
     })
     .nullable()
     .optional(),
-  /** 新探测模型策略：v3 默认仅留在「全部已探测模型」，由 Owner 显式加入 */
+  /** 新探测模型默认仅停留在「选择/管理模型」弹窗，绝不自动进入矩阵或全站可见 */
   newModelPolicy: z.literal("catalog_only").default("catalog_only"),
 });
 export type ModelPoolConfig = z.infer<typeof ModelPoolConfigSchema>;
 ```
 
-**联合有效能力判定规则（按单个入池模型解析）**：
+**矩阵单元格与 CLI 传输/媒体工具的一致性铁律（彻底消除隐式后门）**：
 
-- `effectiveVision`:
-  - `"native"`：模型标签含 `vision` **且** CLI 具备 `acp_image_input`
-  - `"file_fallback"`：模型标签含 `vision` **且** CLI 不具备 `acp_image_input` 但具备 `workspace_edit`
-  - `"none"`：其他
-- `effectiveImageGen`:
-  - `"native_model"`：模型标签含 `image_generation`
-  - `"cli_tool"`：`allowCliMediaTools !== false` **且** CLI 具备 `native_image_gen`
-  - `"none"`：其他
-- `effectiveVideoGen`:
-  - `"native_model"`：模型标签含 `video_generation`
-  - `"cli_tool"`：`allowCliMediaTools !== false` **且** CLI 具备 `native_video_gen`
-  - `"none"`：其他
-
-**「恢复自动识别」语义**：对某入池条目将 `tier`、`tags`、`tagTiers` 设为 `undefined`，即无损回到自动推断结果，同时**保留它在池中的优先级位置与 `defaultEffort`**。
-
-**模型家族提取辅助（`extractModelFamily`）**：用于 `preferredFamilies` 与「全部已探测模型」筛选条，统一从 `modelId` 归类（`gemini`, `claude`, `gpt`, `deepseek`, `qwen`, `glm`, `kimi`, `minimax`, `video`, 或前缀词）。
+- **加入矩阵时的预填**：模型首次被勾选加入矩阵时，若其 CLI 声明 `native_image_gen` 或 `native_video_gen`，弹窗/初始化函数会自动为其预填 `image_generation` / `video_generation` 单元格（并带低调 `CLI` 角标提示来源为宿主工具而非模型原生）。
+- **运行时的唯一真源**：调度时**只看 `entry.cells`**：
+  - 若 Owner 把 `image_generation` 或 `video_generation` 单元格点成 `—`（删除该键），运行时**绝不**再以 CLI 具备 `native_image_gen` / `native_video_gen` 为由放行该模型！
+  - 反之若单元格非 `—`，且模型自身非原生生图/生视频模型、但 CLI 具备相应工具，则运行时标记 `imageGenVia: "cli_tool"` / `videoGenVia: "cli_tool"`；若连 CLI 也不具备该工具，单元格旁显示琥珀色小角标提醒「CLI 无工具，需插件或原生模型」并在运行时安全跳过。
+- **`vision` 传输能力联合校验**：若 `entry.cells.vision` 非 `—`，运行时按 CLI `acp_image_input` → `"native"`、`workspace_edit` → `"file_fallback"`、否则 `"none"`（无传图能力时单元格角标琥珀提醒，带图任务安全跳过）。
+- **「恢复默认能力」**：对单行重置 `cells` 为该模型的自动推断预填值、清空 `meta` 覆写，**保留该行在矩阵中的偏好位置与 `defaultEffort`**。
 
 ### 5.4 `DispatchRequest`、`DispatchDecisionRecord` 与 `ExecutionModelSource` 扩展
 
-保持对历史 `scheduling_tickets.dispatch_decision_json` 的完全解析兼容：
-
 - **`DispatchRequestSchema`**：
-  - `activity`: 改为 **`.optional()`**（仅作历史兼容输入与日志归档标签）；
-  - 新增 `requiredTags?: CapabilityTagId[]`（解析时与旧 `requiredCapabilities` 取并集）；
-  - 新增 `preferredTags?: CapabilityTagId[]`（与旧 `preferredCapabilities` 取并集）；
-  - `difficulty?: TaskDifficulty`（缺省 `"medium"`）；
-  - `contextHints` 新增可选 `allowedProviders?: string[]`（仅供单次调用显式收窄，不再有静态 8 行活动配置）。
-- **`DispatchSkipReasonSchema` 新增枚举**：
-  - `"not_in_pool"`（模型未加入「我的模型池」——硬拦截，绝不选中）
-  - `"missing_required_tag"`（缺少请求的必需标签，如 `video_generation` 或 `custom:3d`）
-  - `"below_difficulty_floor"`（模型对应标签的有效难度低于任务难度）
-  - `"upward_borrow_disabled"`（当前已关闭向上借档且无精确难度匹配）
-  - `"context_window_too_small"`（预估上下文超过模型已知窗口）
-  - 保留原有枚举（`provider_unavailable`, `model_disabled`, `pool_cooldown`, `budget_exceeded`, `visited_pool`, `same_pool`, `missing_model_capability`, `missing_cli_capability`, `free_tier_blocked`, `below_tier_floor`, `not_heterogeneous`）确保历史记录反序列化零报错。
-- **`DispatchSelectionSourceSchema` 新增枚举**：
-  - `"pool_exact_match"`（池内精确匹配标签与难度）
-  - `"pool_upward_borrow"`（池内同标签向上借档）
-  - `"pool_quality_bias"`（质量优先策略命中高阶档）
-  - `"pool_economy_fast"`（省流优先策略命中轻量快速标签）
-  - `"pool_retry_effort_bump"`（高难重试同模型提升推理强度）
-  - `"stopped_pool_empty"`（「我的模型池」为空，已止损）
-  - 保留既有枚举（含 `explicit_override`, `same_cli_same_model_pool`, `cross_cli_same_model`, `stopped_no_qualified` 及 v2 历史值）。
-- **`DispatchDecisionRecordSchema` 新增字段（全部可选以兼容旧数据）**：
-  - `selected.poolRank?: number`（0-based，UI 展示 `#1`、`#2`）
-  - `selected.videoGenVia?: "native_model" | "cli_tool"`
-  - `selected.videoGenSource?: string`
-  - `effectiveRequirement.requiredTags?: CapabilityTagId[]`
-  - `effectiveRequirement.dispatchBias?: DispatchBias`
-  - `effectiveRequirement.poolSize?: number`
-  - `effectiveRequirement.activity` 改为可选
-  - `actionHint?: "add_models_to_pool" | "add_tag_model" | "clear_cooldown" | "enable_upward_borrow"`
-  - `unpooledMatchingCount?: number`（无匹配时告知「全部已探测模型中有 N 个符合条件但尚未加入池子」）
-  - `fallbackPreview`: 最多返回 **5 个**（按不同 `quotaPoolKey` 去重），每项新增可选 `poolRank?: number`、`effectiveTier?: NonFreeModelTier`、`selectionBand?: "exact" | "upward" | "economy_fast"`。
-- **`ExecutionModelSourceSchema`（`packages/protocol/src/execution-trace.ts`）**：
-  - 新增 `"model_pool_dispatch"` 与 `"pool_upward_borrow"`，保留全部既有值。
+  - `activity` 改为 `.optional()`（仅作兼容输入与归档）；
+  - 新增 `requiredTags?: CapabilityTagId[]`（与旧 `requiredCapabilities` 取并集）；`preferredTags?: CapabilityTagId[]`；`difficulty?: TaskDifficulty`（缺省 `"medium"`）。
+- **`DispatchSkipReasonSchema`** 新增：
+  - `"not_in_pool"`（模型未入选「我的模型」）
+  - `"missing_required_capability"`（矩阵对应列为 `—` 或不满足隐藏技术元数据）
+  - `"below_difficulty_floor"`（组合有效难度低于任务难度）
+  - `"upward_borrow_disabled"`（关闭向上借档且无精确难度行）
+  - `"context_window_too_small"`（预估上下文超过 `contextWindowK`）
+- **`DispatchSelectionSourceSchema`** 新增：
+  - `"matrix_exact_match"`（矩阵精确匹配）
+  - `"matrix_upward_borrow"`（矩阵向上借档）
+  - `"matrix_quality_bias"`（质量优先升档命中）
+  - `"matrix_economy_fast"`（省流轻量命中）
+  - `"matrix_retry_effort_bump"`（高难重试同模型升 `effort`）
+  - `"stopped_matrix_empty"`（尚未选择任何模型）
+- **`DispatchDecisionRecordSchema`** 扩展可选字段（兼容解析历史 v1/v2 记录）：
+  - `selected.poolRank?: number`、`selected.videoGenVia?: "native_model" | "cli_tool"`、`selected.videoGenSource?: string`；
+  - `effectiveRequirement.requiredTags?`、`dispatchBias?`、`poolSize?`、`activity` 改为可选；
+  - `actionHint?: "select_models" | "configure_matrix_cell" | "clear_cooldown" | "enable_upward_borrow"`；
+  - `fallbackPreview` 最多 **5 个**（按 `quotaPoolKey` 去重），含 `poolRank`、`effectiveTier`、`selectionBand`。
+  - **注意（全站隐藏不变量）**：默认 `simulate` / 决策回执中的 `skippedCandidates` **绝不列出具体未选中模型名称**，仅在无匹配时返回匿名计数 `unselectedMatchingCount?: number`（「弹窗中还有 N 个未选模型符合条件」）。
+- **`ExecutionModelSourceSchema`**（`packages/protocol/src/execution-trace.ts`）：新增 `"model_pool_dispatch"` 与 `"pool_upward_borrow"`。
 
 ### 5.5 数据库迁移（`apps/server/src/db/migrations/046_model_pool_tag_dispatch.sql`）
 
-仅需单条非破坏性加列语句，完全复用 `036` 已有列，零冗余、零重建表：
+单条非破坏性加列，零重建表、完全复用 `036` 已有字段：
 
 ```sql
--- GameStudio 升级迁移 046：v3「我的模型池 + 个人偏好 + 组合标签与难度动态调度」
+-- GameStudio 升级迁移 046：v3.1 先选模型（全站隐藏）+ 能力矩阵动态调度
 ALTER TABLE studio_settings ADD COLUMN model_pool_json TEXT NOT NULL DEFAULT '{}';
 ```
 
-- `studio_settings.dispatch_schema_version` 语义扩展为 `1 | 2 | 3`（v3 保存后写入 `3`）；
-- `scheduling_tickets.required_capabilities_json` 直接复用存放 `requiredTags` 数组（包括 `video_generation` 与 `custom:*`）；
-- `scheduling_tickets.task_difficulty` 与 `dispatch_decision_json` 直接复用；`activity_id` 允许为空字符串（兼容只传 `requiredTags` 的新工单）。
+### 5.6 HTTP API 可见性契约（`apps/server/src/http/routes/dispatch.routes.ts`）
 
-### 5.6 HTTP API 演进（`apps/server/src/http/routes/dispatch.routes.ts`）
-
-| 路由 | 变更内容 | 鉴权与兼容性 |
-| :--- | :--- | :--- |
-| `GET /api/runtime/model-catalog?refresh=1` | 新增返回 `dispatchSchemaVersion: 1 \| 2 \| 3`、`modelPool: ModelPoolConfig`、`seededHint?: "migrated_from_v2" \| "auto_cold_start" \| null`、**实时运行态快照** `cooldowns: QuotaPoolCooldown[]`、`poolBufferExhaustedKeys: string[]`、`dailyBudgetExceeded: boolean`（供前端 `DispatchTagSandboxBar` 零延迟实现与 `/simulate` 完全一致的结果），以及每个 `models[]` 条目的 `inPool`, `poolRank`, `isFreeTier`, `authStatus`, `effectiveVideoGen` | `userGuard`；保留 `providers` / `overrides` / `dispatchPreset` / `capabilityPools` / `activityRouting` 兼容键 |
-| `PATCH /api/studio/settings` | `UpdateStudioSettingsSchema`（L91）支持 `dispatchSchemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)])` 与 `modelPool: ModelPoolConfigSchema.optional()`；保存 `modelPool` 时自动写入 `dispatch_schema_version = 3` 并同步 `dispatch_preset` ← `dispatchBias`、`worker_*` ← 池内首个满足 `[coding]` 的健康模型。**防误清线程覆写保护**：`apps/server/src/services/dispatcher-service.ts:1181-1190` 仅在 `dispatcher_*` 变更时清理匹配旧全局总控的 `project_dispatch_threads` 快照并触发 `pendingCoordinatorSwitches`，因此**仅当 `modelPool.pinnedCoordinator` 本身发生变化时**才同步 `dispatcher_*` 列；拖拽排序、增删池模型或改标签绝不覆盖 `dispatcher_*` | `governance_manage` |
-| `PATCH /api/runtime/model-catalog` | **v3 单一真相源兼容适配器**：`dispatch_schema_version === 3` 时不再写入已废弃的 `model_catalog_overrides_json`（原表列仅作只读留档，消除双写冲突）。若目标 `(providerId, modelId)` **已在池内**：将 `capabilities`→`tags`、`defaultTier`（`free`→`low`）→`tier`、`capabilityTiers`→`tagTiers`、`enabled: false`→移出 `modelPool.entries`，`null` 重置→清空该条目的 `tags/tier/tagTiers` 覆写但保留池内顺序。若目标**不在池内**：遵守 `newModelPolicy: "catalog_only"` 绝不自动入池，原样返回 `200` 及 `ignoredUnpooledKeys: string[]` | `governance_manage` |
-| `POST /api/studio/dispatch/simulate` | `SimulateDispatchBodySchema`（L145）中 `activity` 改为 `.optional()`；新增 `requiredTags`, `preferredTags`, `needsWorkspaceEdit`, `modelPoolOverride`（支持前端试筛条预览未落盘态），并保持 `simulateCooledPools`, `visitedPools`, `dailyBudgetExceeded`, `hasImages`, `phase` | `userGuard` |
+| 路由 | 默认返回（v3.1 强制 `scope=selected`） | 显式参数 `?includeUnselected=1`（仅弹窗/引导） | 写入校验 / 兼容行为 |
+| :--- | :--- | :--- | :--- |
+| `GET /api/runtime/status` | `providers[].models` **仅含** `modelPool.entries` 已选模型（按去重后的精确 trimmed `(providerId, modelId)` 忽略大小写匹配）；`defaultModelId` 若未入选则归一为该 CLI 下首个已选模型或 `null`；无已选模型的 CLI 保留连通性状态但 `models: []` | 须校验 **`governance_manage`**（防止普通只读成员枚举隐藏模型）；仅供弹窗/引导 | `userGuard`（带 `?includeUnselected=1` 时升级为 `governance_manage`） |
+| `GET /api/runtime/providers` | 同上，`providers[].models` **仅含**已选模型 | 同上，返回全部已探测模型（附 `inPool` 标记） | `userGuard`（`?includeUnselected=1` 须 `governance_manage`） |
+| `GET /api/runtime/model-catalog` | 返回 `dispatchSchemaVersion`、`modelPool`、`seededHint`、`models[]`（**仅已选模型**）、`cooldowns: QuotaPoolCooldown[]`、`poolBufferExhaustedKeys: string[]`、`dailyBudgetExceeded: boolean`（支撑前端 `试测选模` 零延迟与 `/simulate` 同源一致） | 同上，额外返回 `discoveredModels[]`（含 `inPool`、`authStatus`、`isFreeTier`、`isNew`、`defaultCells` 预填预览） | `userGuard`（`?includeUnselected=1` 须 `governance_manage`） |
+| `GET /api/studio/settings` | 默认脱敏：v3.1 下不再向前端返回原始旧列里的未选模型 ID（`tierT1..T3Model`、`capabilityPools`、`activityRouting`、`modelCatalogOverrides` 仅保留在 SQLite 用于回滚/审计；仅显式 `?includeLegacy=1` + `governance_manage` 可读） | — | `userGuard` |
+| `PATCH /api/studio/settings` | 仅当请求携带 `modelPool`（或显式 `dispatchSchemaVersion: 3`）时写入 `dispatch_schema_version = 3`；**未带 `modelPool` 的局部更新（如改 `outputLanguage`、`modelFallbackPolicy`）绝不强行升级版本号**。已处 v3 时：拒绝非空且未选中的旧 `dispatcherModel`/`workerModel` 直写（`400 MODEL_NOT_SELECTED`）；同步 `dispatch_preset` ← `dispatchBias`；`worker_*` 同步矩阵首个 `coding` 行（矩阵无 `coding` 行时置空 `""`）；**仅当 `pinnedCoordinator` 变更时**同步 `dispatcher_*`（置 `null` 时清空 `dispatcher_model = ""` 并令 `resolveEffectiveCoordinatorTarget` `scheduling-orchestrator.ts:3841` 与 `AcpBotDriver` `app.ts:1274` 实时走矩阵解析） | — | `governance_manage` |
+| `PATCH /api/runtime/model-catalog` | v3.1 单真源兼容适配器：不写已废弃的 `model_catalog_overrides_json`。若目标已在矩阵中，翻译 `capabilities`/`defaultTier`/`capabilityTiers` 写入 `entry.cells` 与 `entry.meta`（`enabled: false` 移出行；`null` 恢复默认）；若目标不在矩阵中，绝不自动入矩阵，返回 `200` 及 `ignoredUnpooledKeys: string[]` | — | `governance_manage` |
+| `POST /api/studio/dispatch/simulate` | `activity` 可选；支持 `requiredTags`、`difficulty`、`hasImages`、`needsWorkspaceEdit`、`modelPoolOverride`、`simulateCooledPools`、`visitedPools`、`dailyBudgetExceeded`；仅在矩阵内演算，不泄露未选模型名 | — | `userGuard` |
+| `PATCH /api/projects/:projectId/dispatch/settings` | 线程级总控模型写入校验：若传入非空 `(dispatcherAgent, dispatcherModel)` 且不在 `modelPool.entries` 内（或 `dispatcherModel: ""` 但该 CLI 下无任何已选模型），返回 `400 MODEL_NOT_SELECTED`（传 `null`/空串切回自动永远合法）。全局总控统一通过 `PATCH /api/studio/settings` 的 `pinnedCoordinator: null` 切回自动（不新增冗余全局线程设置路由） | — | `project_manage` |
+| `POST /api/projects/:projectId/scheduling/tickets/:ticketId/handoff` | `ManualHandoffRequestSchema`（`packages/protocol/src/scheduling-routing.ts:154`）新增可选 `mode?: "manual" \| "auto"`：`mode === "auto"` 时忽略 `providerId`/`modelId`，由服务端按工单能力重新走矩阵调度；`mode !== "auto"` 时若目标不在矩阵内（或 `modelId: ""` 且该 CLI 无已选模型）返回 `400 MODEL_NOT_SELECTED` | — | `task_manage` |
+| `org.routes.ts` 模板与成员路由（已核实精确路径与行号） | **直接编辑新值校验（`400 MODEL_NOT_SELECTED`）**：`POST /api/member-templates` (L201)、`PATCH /api/member-templates/:id` (L212)、`PATCH /api/projects/:projectId/members/:memberId/profile` (L1320)、`POST /api/projects/:projectId/work-items/:itemId/dispatch-ticket` (L977)——凡新提交或改动了 `providerId`/`modelId`（含只改 `providerId` 保留同 `modelId`，或非空 `providerId` 配空 `modelId` 且该 CLI 无已选模型）均按精确 `(providerId, modelId)` 校验矩阵。**保留过期绑定不阻断**：`clone` (L224)、`import` (L272)、`instantiate-from-template` (L470)、`profile/rollback` (L1348) 允许落库并在 UI 显式标 `已移出我的模型`、运行时自动回退 | — | 既有组织管理权限 |
 
 ---
 
-## 6. 动态选模与回退算法（Pure Core · 6 步确定性流水线）
+## 6. 动态矩阵选模与回退算法（Pure Core · 6 步确定性流水线）
 
-将纯函数 **`resolveModelPoolDispatch(request, env)`** 放在 `packages/protocol/src/capability-dispatch.ts`，同时被后端 `CapabilityDispatchResolver` 与前端顶部「组合标签试筛条」调用。
+纯核心函数 **`resolveModelPoolDispatch(request, env)`** 位于 `packages/protocol/src/capability-dispatch.ts`，同时驱动后端 `CapabilityDispatchResolver` 与前端矩阵内 `试测选模` 高亮。
 
 ### 6.1 Step 1：需求装配与前置止损
 
-1. **标签合成**：`requiredTags = unique(request.requiredTags ∪ request.requiredCapabilities)`。
-   - 若为空，才回落从 `request.activity` / `legacyTaskType` / 文本启发式推导（含 `video_generation` 正则：命中 `生视频 / 生成视频 / 宣传片 / 过场视频 / video_gen`，且排除纯代码关键词 `video player / ffmpeg / codec / h264 / mp4`）。
+1. **拆分能力请求**：合并 `request.requiredTags ∪ request.requiredCapabilities`（若均为空，才由兼容参数 `activity` / `taskType` / 文本启发式推导），然后按 §5.1 拆分为：
+   - `matrixRequired`：核心列（`text`/`reasoning`/`coding`/`vision`/`image_generation`/`video_generation`）+ 自定义列（`custom:*`）+ 插件扩展列（`ext:*`）；
+   - `metaRequired`：隐藏技术元数据（`tool_calling`、`long_context`、`fast_low_cost`）。
 2. **运行时信号注入**：
-   - `contextHints.hasImages === true` → 若非 `allowTextFallbackForImages: true`，自动将 `"vision"` 加入 `requiredTags`，并在 `preferredCliCapabilities` 加入 `"acp_image_input"`；
-   - `contextHints.estimatedContextTokens >= 150_000` → 将 `"long_context"` 加入 `preferredTags`；
-   - `phase === "retry_escalate"` → 记录 `originalDifficulty`，并将有效目标难度升一档（`low → medium → high`）。
-3. **快速止损检查**：
-   - `phase === "quota_failover" && !policy.enabled` → 止损；
-   - `phase === "quota_failover" && handoffCount >= maxHandoffHops` → 止损；
-   - `dailyBudgetExceeded === true` → 止损；
-   - `modelPool.entries.length === 0` → 返回 `resolved: false`, `selectionSource: "stopped_pool_empty"`, `actionHint: "add_models_to_pool"`。
+   - `hasImages === true`（且未设 `allowTextFallbackForImages`）→ 将 `"vision"` 加入 `matrixRequired`，`preferredCliCapabilities` 加入 `"acp_image_input"`；
+   - `estimatedContextTokens >= 150_000` → 将 `"long_context"` 加入 `preferredMeta`；
+   - `phase === "retry_escalate"` → 记录 `originalDifficulty`，目标难度升一档（`low → medium → high`）。
+3. **快速止损**：`quota_failover && !policy.enabled`、达 `maxHandoffHops`、`dailyBudgetExceeded`，或 `modelPool.entries.length === 0`（返回 `stopped_matrix_empty`, `actionHint: "select_models"`）。
 
-### 6.2 Step 2：严格池内准入与硬过滤
+### 6.2 Step 2：严格矩阵内硬过滤（按行序 `0..N-1`）
 
-1. **池外模型硬隔离**：扫描全部已探测模型，凡不在 `modelPool.entries` 中的模型直接计入 `skippedCandidates`（`reason: "not_in_pool"`），并额外统计 `unpooledMatchingCount`（有多少池外模型本来满足本次 `requiredTags`，仅用于无匹配时的友好引导，**绝不参与候选排序**）。
-2. **按池顺序 `poolRank = 0..N-1` 逐个校验硬条件**：
-   - **CLI 可用性**：`provider.available === true` 且符合可选 `contextHints.allowedProviders`。
-   - **限额防环与冷却**：`quota_failover` 时跳过 `same_pool`；跳过 `visitedPools`；跳过处于 `cooldowns` / `extraCooledPools` 或低于 `safetyBufferPercent` 的池。
-   - **CLI 必需能力**：校验 `requiredCliCapabilities`（如 `mcp_tools`、`workspace_edit`）。
-   - **组合标签交集（AND 语义）**：逐项校验 `requiredTags` 全部满足：
-     - `vision` → `effectiveVision !== "none"`
-     - `image_generation` → `effectiveImageGen !== "none"`
-     - `video_generation` → `effectiveVideoGen !== "none"`
-     - 其余内置/自定义/扩展标签 → `effectiveTags.includes(tag)`
-   - **上下文窗口保护**：若传入 `estimatedContextTokens` 且模型已知 `contextWindowK`，若 `estimatedContextTokens > contextWindowK * 1000` → `context_window_too_small`。
-   - **有效难度计算（核心公式）**：
+1. **未选模型硬隔离**：仅迭代 `modelPool.entries`；外部已探测模型绝不进入候选数组，也不泄露名称至 `skippedCandidates`（仅统计匿名 `unselectedMatchingCount` 供空匹配提示）。
+2. **逐行校验**：
+   - CLI 可用性与可选 `allowedProviders`；
+   - 限额防环与冷却（`same_pool`、`visitedPools`、`cooldowns`、`extraCooledPools`、`poolBufferExhaustedKeys`）；
+   - CLI 必需能力（如 `mcp_tools`、`workspace_edit`）；
+   - **矩阵列交集（AND 语义）**：每一项 `cap ∈ matrixRequired` 都必须满足 `entry.cells[cap] !== undefined`（`vision` 另校验 `effectiveVision !== "none"`；`image_generation`/`video_generation` 另校验模型原生或 CLI 具备对应工具，**但绝不允许在 `cells[cap]` 缺失时用 CLI 工具偷渡**）；
+   - **隐藏技术元数据校验**：`tool_calling` 查 `effectiveMeta.toolCalling && cli.mcp_tools`；`long_context` 查 `effectiveMeta.longContext` 与 `contextWindowK` 硬上限；
+   - **组合有效难度计算（`min()` 短板原则）**：
      ```ts
-     const AUXILIARY_NON_TIER_TAGS = new Set(["tool_calling", "long_context", "fast_low_cost"]);
-     const domainTags = requiredTags.filter(
-       (t) => !AUXILIARY_NON_TIER_TAGS.has(t) && t !== "text",
-     );
-     const tierEvalTags = domainTags.length > 0 ? domainTags : requiredTags;
+     const domainCols = matrixRequired.filter((c) => c !== "text");
+     const evalCols = domainCols.length > 0 ? domainCols : matrixRequired;
      const effectiveTier: TaskDifficulty =
-       tierEvalTags.length > 0
-         ? tierEvalTags
-             .map((t) => entry.tagTiers?.[t] ?? entry.tier)
+       evalCols.length > 0
+         ? evalCols
+             .map((c) => entry.cells[c]!)
              .reduce((min, cur) => (tierRank(cur) < tierRank(min) ? cur : min))
-         : entry.tier;
+         : maxCellDifficulty(entry.cells);
      ```
-     *设计依据*：辅助标签（如 `工具调用`、`长上下文`）及兜底 `text` 不拉低领域标签的真实强度；当请求同时包含多个领域标签（如 `["coding", "video_generation"]`）时，取最弱项（短板原理），确保不会把不擅长其中某一项的模型派去硬扛高难任务。
-   - **免费档底线保护**：若该模型原始推断为 `free`（`isFreeTier === true`）且 Owner 未在池中显式指定 `entry.tier`，当 `difficulty !== "low"` 且 `policy.strictCapabilityFloor` 时 → `free_tier_blocked`。
-   - **难度底线保护（关键修正）**：当 `policy.strictCapabilityFloor === true` 且 `tierRank(effectiveTier) < tierRank(difficulty)` → `below_difficulty_floor`。**v3 刻意移除 v2 对原生生图模型的底线豁免**，因为 Owner 明确要求“当池内有两个 `生视频`（或 `生图`）模型分别对应不同难度时，必须按当前任务难度精确选中对应模型”。
-   - **向上借档开关**：当 `allowUpwardBorrow === false` 且 `tierRank(effectiveTier) > tierRank(difficulty)` 时（注意：若 `dispatchBias === "quality"` 且用户主动选择质量优先，在 UI 中明确提示 `quality` 会将 `medium` 任务优先升档到 `high`；若用户显式关闭 `allowUpwardTierBorrow`，则除 `retry_escalate` 外严格拒绝高档模型 → `upward_borrow_disabled`）。
-   - **异构约束（仅限盲审/会诊传入 `heterogeneousFrom`）**：在通过上述硬过滤的**池内候选**中执行 3 级放宽：`不同 CLI 且不同模型家族` → `不同 CLI` → `不同模型家族`；被排除者记 `not_heterogeneous`。
+     *示例*：某行 `text = 简`、`coding = 中`、`video_generation = 难`：
+     - 查 `[读文档] + 简` → `evalCols = ["text"]` → 有效难度 `简`；
+     - 查 `[编码, 读文档] + 中` → `evalCols = ["coding"]` → 有效难度 `中`（`读文档` 不拉低编码能力）；
+     - 查 `[编码, 生视频] + 难` → `evalCols = ["coding", "video_generation"]` → 取短板 `min(中, 难) = 中` → 低于 `难` 底线被拦截。
+   - **免费档保护**：若 `isFreeTierHint === true` 且未在当前相关列显式配置高于 `low` 的等级、且 `difficulty !== "low"` 与 `strictCapabilityFloor === true` → 跳过（`free_tier_blocked`）；
+   - **难度底线保护**：`strictCapabilityFloor === true && tierRank(effectiveTier) < tierRank(difficulty)` → `below_difficulty_floor`（**无原生生图/生视频豁免**，保证两个生视频模型按难度精确分流）；
+   - **向上借档控制**：`allowUpwardBorrow === false && tierRank(effectiveTier) > tierRank(difficulty)` → `upward_borrow_disabled`（`retry_escalate` 除外）；
+   - **异构 3 级放宽（盲审/会诊传 `heterogeneousFrom`）**：仅在通过硬过滤的矩阵行内依次尝试：`不同 CLI 且不同家族` → `不同 CLI` → `不同家族`。
 
-### 6.3 Step 3：限额切池同款接力（严格池内）
+### 6.3 Step 3：限额切池同款接力（严格矩阵内）
 
-仅在 `phase === "quota_failover"` 且存在 `currentTarget` 时触发：
+`phase === "quota_failover"` 时：F1 同 CLI 不同额度池同款模型 → F2 不同 CLI 同款模型（**必须也在 `modelPool.entries` 中**，未选中的跨 CLI 同款绝不接力）。
 
-- **F1（同 CLI 同款换池）**：若 `policy.preferSameCli`，在**池内合格候选**中优先找同 `providerId`、不同 `quotaPoolKey`、同 `canonicalModelId` 的条目。
-- **F2（跨 CLI 同款接力）**：若 `policy.autoSameModelCrossProvider`，在**池内合格候选**中优先找不同 `providerId`、同 `canonicalModelId` 的条目（例如 `antigravity/gemini-3-pro` 冷却 → 接力至**已入池的** `opencode2/google-ai-plan/gemini-3-pro`）。
-- **铁律**：即使另一家 CLI 探测到了同款模型，只要它不在「我的模型池」中，就**绝不**自动接力。
+### 6.4 Step 4：分档带 + 矩阵行序决胜
 
-### 6.4 Step 4：分档带 + 个人偏好排序
+1. **显式指定（`explicitOverride`）**：详见 §7.2（受收敛后的新规则控制）。
+2. **高难重试原地升 `effort`**：`phase === "retry_escalate"` 且 `originalDifficulty === "high"` 时，若当前行健康且支持更高 `supportedEfforts`，先原地升档返回 `matrix_retry_effort_bump`；否则排除当前行再走分档带。
+3. **分档带顺序（`dispatchBias`）**：
+   - `balanced`：`low → [low, medium, high]`；`medium → [medium, high]`；`high → [high]`。
+   - `quality`：`medium → [high, medium]`；`low → [low, medium, high]`；`high → [high]`。
+   - `economy`：每个难度带内将 `meta.fastLowCost === true` 的行排前，其余按行序。
+4. **同带决胜（确定性顺序）**：
+   1. `hasImages === true` 时，`effectiveVision === "native"` 优先于 `"file_fallback"`；
+   2. 若请求携带 `preferredTags` / `preferredMeta`（如 `estimatedContextTokens >= 150_000` 自动加入 `"long_context"`）：按命中偏好项个数降序作为软决胜（无 `preferred*` 时该步全平，确保 **`rowIndex` 为纯粹唯一真相源**）；
+   3. **矩阵从上到下的行索引 `rowIndex`（`0, 1, 2, ...`）**，无任何其他黑盒加减分。
 
-1. **显式指定（`initial` / `manual_handoff`）**：若传入 `explicitOverride`，**在 Step 2 池隔离过滤之前**独立从全量已探测目录中查找目标模型（因此可合法绕过 `not_in_pool` 与 `dispatchBias` / `below_difficulty_floor` / `upward_borrow_disabled` 偏好档位带，尊重用户手动点名）：
-   - 仍校验硬性运行条件：CLI 可用、未冷却/未超预算、且满足硬模态标签（`vision` / `image_generation` / `video_generation`）。
-   - 若满足 → 直接命中返回 `explicit_override`。
-   - 若不满足且 `strictExplicitOverride === true` 或 `phase === "manual_handoff"` → 立即止损 `resolved: false`（绝不静默丢图或降级）。
-   - 若不满足且 `strictExplicitOverride` 为假/省略 → 记录跳过原因后继续走 Step 2–4 从「我的模型池」内择优回退（绝不强跑已离线/冷却/缺硬模态的模型）。
-2. **高难重试同模型升 `effort`**：若 `phase === "retry_escalate"` 且 `originalDifficulty === "high"`，当前池内高难模型健康且支持更高 `supportedEfforts`，优先原地升档推理强度并返回 `pool_retry_effort_bump`；否则从本轮候选中排除当前失败模型再走分档带（避免原地死循环）。
-3. **按 `dispatchBias` 构造分档带（Band Order）**：
-   - **`balanced`（默认）**：精确难度 → 高一档 → 最高档（例：`low` → `[low, medium, high]`；`medium` → `[medium, high]`；`high` → `[high]`）。
-   - **`quality`**：`medium` 任务优先升至 `high` 再回落 `medium`（`[high, medium]`）；`low` 仍保持 `[low, medium, high]`（避免用最贵模型刷读文档）；`high` 为 `[high]`。
-   - **`economy`**：在每个难度带内（仍保持精确难度优先于向上借档），先排包含 `fast_low_cost` 标签的模型，再排不含该标签的模型。
-4. **同带内决胜排序（唯一真相源）**：
-   1. 若 `hasImages === true`：`effectiveVision === "native"` 优先于 `"file_fallback"`；
-   2. **Owner 的「我的模型池」顺序 `poolRank` 升序（`0, 1, 2, ...`）**。
-   - 取消 v2 中令人难以预测的剩余额度百分比/能力个数加减分黑盒，让结果 100% 符合 Owner 排列的顺序（额度健康保护已在 Step 2 冷却/安全缓冲中完成）。
+### 6.5 Step 5 & Step 6：对齐推理强度、回退链与止损
 
-### 6.5 Step 5：推理强度对齐与回退链预览
+- 按 `supportedEfforts` 对齐 `entry.defaultEffort ?? difficultyDefaultEffort(difficulty)`；
+- 生成最多 **5 个**（按 `quotaPoolKey` 去重）的 `fallbackPreview`，同时在 `試测选模` 下直接把 `#1 首选` / `#2 回退` … 标到对应矩阵行上；
+- 无命中时返回精准中文 `reasonSummary` + `actionHint`（`select_models` / `configure_matrix_cell` / `clear_cooldown` / `enable_upward_borrow`）；若 `unselectedMatchingCount > 0`，仅提示「在 `+ 选择模型` 中还有 N 个可用模型未加入，点击打开勾选」，**不在主屏/回执泄露未选模型名**。
 
-- 按命中模型的 `supportedEfforts` 对齐 `entry.defaultEffort ?? difficultyDefaultEffort(difficulty)`（无 `supportedEfforts` 时置 `null`）。
-- 从剩余合格池内候选中按同样排序规则抽取最多 **5 个**（按 `quotaPoolKey` 去重）填入 `fallbackPreview`，供 UI 试筛条与协作网完整展示回退链。
+### 6.6 演算示例（默认 4 模型能力矩阵）
 
-### 6.6 Step 6：可执行止损提示（`resolved: false`）
+默认矩阵（按个人偏好行序，`dispatchBias: "balanced"`、`allowUpwardTierBorrow: true`、`strictCapabilityFloor: true`）：
 
-按根因生成精准中文 `reasonSummary` + `actionHint`：
+| 顺序 | 已选模型（CLI） | 读文档 | 深度决策 | 编码 | 视觉 | 生图 | 生视频 | 隐藏元数据 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `#1` | `Gemini 2.5 Pro` (`Antigravity`) | **难** | **难** | **难** | **难** | **难** | **难** | `工具 · 1M` |
+| `#2` | `Gemini 2.5 Flash` (`Antigravity`) | **简** | — | **简** | **简** | **简** | **简** | `工具 · 1M · 轻量` |
+| `#3` | `Claude Opus` (`Antigravity`) | **难** | **难** | **难** | **难** | — *(已手动取消)* | — | `工具 · 200K` |
+| `#4` | `DeepSeek Flash` (`OpenCode`) | **简** | — | **简** | — | — | — | `工具 · 128K · 轻量` |
 
-- 池为空 → `actionHint: "add_models_to_pool"`（「我的模型池为空，请先从全部已探测模型加入至少 1 个模型」）
-- 无匹配标签组合 → `actionHint: "add_tag_model"`（若 `unpooledMatchingCount > 0`，明确提示「当前池内无满足 `[生视频]` 的模型；全部已探测模型中有 2 个匹配模型，可前往加入」）
-- 池内匹配模型全部冷却/已试 → `actionHint: "clear_cooldown"`
-- 关闭了向上借档导致无精确匹配 → `actionHint: "enable_upward_borrow"`
-- 达到每日预算上限 → 提示前往「额度与订阅」调整
+> 若 Owner 另外勾选了 `Gemini 2.5 Pro (OpenCode)` 排在 `#2`，则它作为 `#1` 冷却时的跨 CLI 同款接力候选；未勾选的 `Runway Gen-4`、`GPT-5 Codex` 等模型在全站完全隐藏、不参与任何计算。
 
-### 6.7 典型演算示例（5 个 Worked Examples）
+1. **读文档 · 简单**：`[读文档] + 简` → 精确带命中 `[#2 Gemini 2.5 Flash, #4 DeepSeek Flash]` → 因 `#2` 在 `#4` 上方，`#2` 胜出，回退 `#4 DeepSeek Flash` → `#1 Gemini 2.5 Pro`（不同池/借档）。若 Owner 把 `DeepSeek Flash` 拖到 `#2` 上方，立刻改为 `DeepSeek Flash` 首选。
+2. **深度决策 · 困难**：`[深度决策] + 难` → `#2` 与 `#4` 均因 `深度决策 = —` 被剔除；精确带命中 `[#1 Gemini 2.5 Pro, #3 Claude Opus]` → `#1` 首选、`#3`（`antigravity:3p`）回退。
+3. **生视频 · 简单 vs 困难**：
+   - `[生视频] + 简` → `#2 Gemini 2.5 Flash`（格为 `简`）**精确命中 `#1 首选`**，回退 `#1 Gemini 2.5 Pro`（向上借档 `难`）。
+   - `[生视频] + 难` → `#2` 因 `简 < 难` 被跳过，`#1 Gemini 2.5 Pro` **精确命中 `#1 首选`**；若关闭向上借档且查 `[生视频] + 中`，无精确 `中` 行 → 清晰止损 `enable_upward_borrow` 并提示可在矩阵把某格调为 `中`。
+4. **个人偏好 + `生图` 设为 `—` 遵守单真源**：若 Owner 把 `#3 Claude Opus` 的 `生图` 格保持 `—`（即使其所属 CLI `Antigravity` 含 `native_image_gen`），请求 `[生图] + 难` 时 `#3` **绝不**被选中，仅 `#1 Gemini 2.5 Pro` 命中。
+5. **连续 429 冷却回退**：若 `#1 Gemini 2.5 Pro` 所在 `antigravity:gemini` 触发冷却，请求 `[深度决策, 编码] + 难`：
+   - 若池内**有**已选的 `Gemini 2.5 Pro (OpenCode)` → Step 3 F2 跨 CLI 同款接力命中；
+   - 若池内**无** → 直接按矩阵行序回退至 `#3 Claude Opus (antigravity:3p)`；若池外虽有 `OpenCode` 版 `Gemini 2.5 Pro`，也因全站隐藏不变量**绝不**偷接。
 
-假设 Owner 的「我的模型池」与偏好顺序如下（`preferredFamilies: ["gemini"]`, `dispatchBias: "balanced"`, `allowUpwardTierBorrow: true`, `strictCapabilityFloor: true`）：
+---
 
-| 排名 | 模型（CLI） | 整体难度 | 标签（单项难度覆写） |
+## 7. 全站模型可见性契约与上游集成（Audited App-Wide Contract）
+
+### 7.1 全仓模型列表 / 选择器 / API 入口完整审计清单（16 项）
+
+已对当前隔离工作区全面检索，以下为所有会列出、选择、持久化或暴露模型的入口与 v3.1 改造契约：
+
+| # | 模块 / 文件（已核实路径与行号） | 现行行为 | v3.1 全站隐藏契约 |
 | :--- | :--- | :--- | :--- |
-| `#1` | `Gemini 3 Pro` (`antigravity`) | `high` | `读文档, 深度决策, 编码, 视觉, 生图, 生视频(high), 工具, 长上下文` |
-| `#2` | `Gemini 3 Pro` (`opencode2/google-ai-plan`) | `high` | `读文档, 深度决策, 编码, 视觉, 工具, 长上下文`（无原生生图/生视频工具） |
-| `#3` | `Gemini 2.5 Flash` (`antigravity`) | `low` | `读文档, 编码, 视觉, 生图, 生视频(low), 工具, 长上下文, 轻量快速` |
-| `#4` | `Claude Opus 4.5` (`antigravity`) | `high` | `读文档, 深度决策, 编码, 视觉, 工具, 长上下文` |
-| `#5` | `DeepSeek Flash` (`opencode2`) | `low` | `读文档, 编码, 工具, 轻量快速` |
-| 池外 | `Runway Gen-4` (`custom-media`) | `high` | `生视频, 视觉`（**`inPool: false`**） |
+| 1 | `apps/web/src/components/StudioSettingsView.tsx:2406-2530` | 铺开预设 + 全量目录 + 5 梯队 + 8 活动 | 主屏**仅**渲染已选模型能力矩阵 + 折叠偏好；未选模型**仅**在点开 `+ 选择模型` 弹窗（或首次空状态第 1 步）可见 |
+| 2 | `apps/web/src/components/settings/DispatchSimulatorDialog.tsx:28-145` | 接收全量 `models` 并展示所有候选跳过项 | 仅接收/展示矩阵内已选模型；未选模型不出现于任何下拉或跳过明细 |
+| 3 | `apps/web/src/components/composer/ComposerModelSelector.tsx:163-244`（经 `WorkerLiveChatPanel.tsx:931`、`ProjectWorkerLiveSessionView.tsx:758` 调用） | 遍历 `providers[].models` 展示全量探测模型（仅经 `sanitizeCleanBaseModels` 去重 effort） | 仅渲染已选模型（按矩阵顺序排布，可按 CLI 分页签，隐藏无已选模型的 CLI）；顶部固定 **`自动（按能力矩阵调度）`**（调用 `POST .../handoff` `{ mode: "auto" }`）；若当前会话绑定了已移出模型，不列在下拉选项中，仅触发器/提示行显示 `已移出我的模型` + `切回自动` |
+| 4 | `apps/web/src/components/right-dock/execution-pane-shared.tsx:303-380`（`ManualHandoffForm`） | 读 `runtimeStatus.providers` / `getRuntimeProviders()` 渲染自由 `<datalist>` 候选 | 只列有已选模型的 CLI 及该 CLI 下的已选模型（改为 `StudioSelect`），禁止自由输入未选模型 |
+| 5 | `apps/web/src/components/ProjectDispatcherChatView.tsx:1505-1511`、`StudioGlobalDispatcherChatView.tsx:796-800` | 读取 `thread.dispatcherModel` / `studioSettings.dispatcherModel` 显示当前总控模型 | 若显示名对应模型已被移出矩阵，展示 `已移出 · 下轮自动回退` 克制小标并提供 `切回自动`（项目级调 `PATCH /api/projects/:projectId/dispatch/settings` 清空为 `null`；全局级调 `PATCH /api/studio/settings` 将 `pinnedCoordinator` 置 `null`） |
+| 6 | `apps/web/src/components/right-dock/MemberProfileRightDockPane.tsx:117-193,902-955` | `profile-provider-input` / `profile-model-input` 为手输文本框（`turnModelPrefs`） | 替换为基于已选模型的 `StudioSelect`（首项 `跟随全局自动调度`）；若历史绑定的 `modelId` 已被移出，顶部显示 `已移出我的模型` + `切回自动`，不混入下拉列表 |
+| 7 | `apps/web/src/components/team/MemberTemplateEditorModal.tsx:115-215,483-534` | 模板中 `providerId` / `modelId` 为手输文本框（`turnModelPrefs`） | 同上，改为基于已选模型的 `StudioSelect` + 过期绑定 `已移出我的模型` 提示与一键清空 |
+| 8 | `StudioSettingsView.tsx` 底部「全局调度偏好」（`pinnedCoordinator`） | 无（原为独立 `dispatcherAgent/Model` 与 `dispatch_coordinate` 首选） | 下拉仅含 `自动从矩阵选择` + 已选模型；若 `pinnedCoordinator` 被取消勾选，提示 `已移出我的模型` + `切回自动` |
+| 9 | `apps/web/src/components/onboarding/steps/RuntimeStep.tsx:38-219` & `FinishStep.tsx:20-86` | 展示单选默认 CLI/模型 + 预设 | 升级为与空状态一致的极简两步引导：**Step 1 勾选「我要用的模型」（显式传 `?includeUnselected=1`）** → **Step 2 预览/微调能力矩阵**；`FinishStep` 仅汇总已选数量与首选模型 |
+| 10 | `apps/server/src/http/routes/dispatch.routes.ts:310,317` & `apps/web/src/lib/store.tsx:3010,3338` | `GET /api/runtime/status` 与 `GET /api/runtime/providers` 全量返回 `providers[].models` | v3.1 服务端默认 `scope=selected` 过滤 `providers[].models` 为仅已选模型；仅 `?includeUnselected=1`（**须 `governance_manage`**）返回全量 |
+| 11 | `apps/server/src/http/routes/dispatch.routes.ts:329,344` & `430` | `GET /api/runtime/model-catalog`、`POST /dispatch/simulate`、`GET /api/studio/settings` 返回全量模型与旧列 | 默认仅返回矩阵模型 + 实时快照，`/simulate` 仅返回匿名 `unselectedMatchingCount`，`GET /studio/settings` 脱敏旧列中的未选模型 ID |
+| 12 | `apps/server/src/http/routes/dispatch.routes.ts:827,1022` | `PATCH /dispatch/settings` 与 `POST /tickets/:ticketId/handoff` 接受任意 `modelId` | 新增 `mode?: "auto" \| "manual"` 支持；非 auto 写入未选模型返回 `400 MODEL_NOT_SELECTED`（允许 `null`/空串切回自动） |
+| 13 | `apps/server/src/http/routes/org.routes.ts:201,212,224,272,470,1320,1348` & `apps/server/src/org/bot-turn-runner.ts:93-103,456-500` | `org.routes.ts` 接受任意 `turnModelPrefs`；`AcpBotDriver` 无矩阵感知，直接透传 `req.modelId` | 直接新建/编辑路由（L201/L212/L1320）新改动未选 `(providerId, modelId)` 返回 `400 MODEL_NOT_SELECTED`；`clone/import/instantiate/rollback`（L224/L272/L470/L1348）允许保留为过期绑定并 UI 标注。`BotTurnRunner` 运行前校验：若绑定已移出**或**处于冷却/离线，统一按 **`[text] + toolCalling`、`low` 优先再借档 `medium/high`** 从矩阵回退；若矩阵为空或无合格行，则 cleanly `hold` 本回合（绝不跑未选模型） |
+| 14 | `apps/server/src/scheduling/scheduling-mcp-gateway.ts`（`coord_route`, `global_coord_route`, `worker_consult_peer`, `worker_request_review`, `worker_delegate_stage`） | 接收可选 `providerId`/`modelId`/`targetProviderId`/`targetModelId`、`activity`、`requiredCapabilities` | 统一新增可选 `requiredTags`（与 `requiredCapabilities` 合并）；未知/已删 `custom:*` 立即报错回显有效清单；显式传未选 `modelId` 策略见 §10.3 #2 |
+| 15 | `apps/web/src/components/v3/qa/P6aOverlayGallery.tsx:511` & `P6bMobileGallery.tsx:408` | 传入静态演示 `providers` 渲染 `ComposerModelSelector` | 对齐更新为「仅含已选模型 + 自动调度」示例数据 |
+| 16 | `apps/server/src/http/routes/org.routes.ts:977-1001`（经 `gsorg-tool-executor.ts:569-570` → `work-item-service.ts:1570` → `scheduling-orchestrator.ts:12699`） | `POST /api/projects/:projectId/work-items/:itemId/dispatch-ticket` 接受可选 `providerId`/`modelId` | 新增矩阵归属校验：非空未选 `(providerId, modelId)` 返回 `400 MODEL_NOT_SELECTED` |
 
-- **例 1：DeepSeek Flash 读文档 vs 复杂决策拦截**
-  - 请求 A：`requiredTags: ["text"]`, `difficulty: "low"` → 合格候选为 `[#3 Gemini 2.5 Flash (low), #5 DeepSeek Flash (low)]`（精确带）+ `#1/#2/#4`（向上借档带）。若 Owner 把 `#5 DeepSeek Flash` 拖到 `#3` 前（或在 `economy`/只保留 DeepSeek 读文档），则 `#5` 胜出；默认上表顺序下 `#3` 先胜出、`#5` 为第二回退（同池去重后直接体现顺位）。
-  - 请求 B：`requiredTags: ["reasoning"]`, `difficulty: "high"` → `#5 DeepSeek Flash` 在 Step 2 因 `missing_required_tag: reasoning` 被直接剔除；若用户强行手动给它加了 `reasoning` 标签但整体仍是 `low`，也会因 `below_difficulty_floor` 被拦截，绝不派去扛高难决策。
-- **例 2：Gemini 生图**
-  - 请求：`requiredTags: ["image_generation"]`, `difficulty: "medium"`。
-  - Step 2：`#1`（`effectiveTier = high`）与 `#3`（`effectiveTier = low`，低于 `medium` 底线被跳过 `below_difficulty_floor`）；`#2/#4/#5` 无原生 `image_generation` 标签（若 `antigravity` CLI 含 `native_image_gen` 工具，则 `#4` 可走 `cli_tool` 通道；`opencode2` 无此工具被跳过）。
-  - Step 4：精确 `medium` 带为空 → 向上借档带命中 `#1 Gemini 3 Pro`（`pool_upward_borrow`），并携带 `imageGenVia: "native_model"`；回退链展示 `#4`（若支持 `cli_tool`）。
-- **例 3：两个生视频模型按难度区分（且拦截池外 Runway）**
-  - 请求 A：`["video_generation"] + low` → `#3 Gemini 2.5 Flash (video_generation: low)` **精确命中胜出**，回退 `#1 Gemini 3 Pro (high)`；池外 `Runway Gen-4` 记为 `not_in_pool`。
-  - 请求 B：`["video_generation"] + high` → `#3` 因 `tagTiers.video_generation = low < high` 被跳过（`below_difficulty_floor`），`#1 Gemini 3 Pro (video_generation: high)` **精确命中胜出**；`Runway Gen-4` 仍因 `not_in_pool` 被拦截。
-  - 请求 C：`["video_generation"] + medium` → 若池内只有 `low` 与 `high` 两个视频模型：开启 `allowUpwardTierBorrow` 时借用 `#1 (high)`；关闭时清晰止损 `upward_borrow_disabled` 并提示可调整难度或加入 `medium` 视频模型。
-- **例 4：个人偏好决胜（Gemini 优先于 Claude）**
-  - 请求：`["reasoning", "coding"] + high`。
-  - 精确带 `high` 合格：`#1 Gemini 3 Pro (antigravity)`、`#2 Gemini 3 Pro (opencode2)`、`#4 Claude Opus 4.5 (antigravity)`。
-  - 因 `#1` 在池中排第 1 位，`#1` 胜出，回退预览依次为 `#2`（`opencode2/gemini-3-pro`）→ `#4`（`antigravity:3p` 的 `Claude Opus 4.5`）。如果 Owner 把 `#4` 拖到顶部，下一次派单立刻切换为 Claude 优先。
-- **例 5：连续 429 冷却触发跨 CLI 同款接力与全灭止损**
-  - 场景 A：任务运行在 `#1 antigravity/gemini-3-pro`，2 分钟内连续 ≥2 次 429 → `failure-recovery.ts` 触发 `antigravity:gemini` 5 分钟短冷却 → 发起 `phase: "quota_failover"` → Step 3 F2 命中池内同款 `#2 opencode2/google-ai-plan/gemini-3-pro`（`cross_cli_same_model`），若 `#2` 也冷却则顺位回退 `#4 antigravity:3p/Claude Opus 4.5`。
-  - 场景 B：若 `["video_generation"] + high` 且 `antigravity:gemini` 冷却 → `#2` 与 `#4` 均无 `video_generation` 标签 → Step 6 返回 `resolved: false`, `actionHint: "clear_cooldown"`, `unpooledMatchingCount: 1`（提示池外有 `Runway Gen-4` 匹配），绝不误派去纯文本模型。
+> **附带检查**：`apps/server/src/scheduling/acp-provider-registry.ts` 与 `apps/server/src/services/dispatcher-service.ts` 内部仍保留完整探测缓存，以便 `ModelPickerModal`（`?includeUnselected=1`）随时秒开；但所有面向终端用户视图与默认接口的导出均经过单一过滤助手 **`filterProvidersToSelectedPool(providers, modelPool)`**。
 
----
+### 7.2 移出模型后的边缘态与 `explicitOverride` 收敛策略
 
-## 7. 上游全链路集成与向后兼容（Upstream Integration）
+1. **取消勾选时的友好提醒（不阻断）**：在「选择/管理模型」弹窗里取消勾选某模型时，若该模型正被 `pinnedCoordinator`、某项目线程、某成员模板或某 Bot 绑定，行内显示克制提示（例如 `正被「主总控」引用，移出后将自动回退`），**允许直接取消勾选**，不弹强阻断报错弹窗。
+2. **原绑定处 UI 表现**：
+   - 该模型从**所有**下拉选项中立刻消失；
+   - 仅在原绑定字段旁显示中性/琥珀小徽章 **`已移出我的模型`**（不再展示为可选值）及一键按钮 **`切回自动`**。
+3. **运行时无感回退**：
+   - 若某旧线程、Bot（`bot-turn-runner.ts`）或 `pinnedCoordinator` 仍存着已移出模型的 ID：启动新一轮回合/总控时，调度器检测到 `!isModelInPool(providerId, modelId)`，**自动回退至矩阵内可用模型**并写入一条透明调度事件（不中断当前在跑回合、不报死错、绝不偷用池外模型）。
+4. **收敛后的 `explicitOverride` 规则**：
+   - 由于未选模型已从 `ComposerModelSelector` 等所有 UI 下拉彻底移除，`explicitOverride` 在正常使用中只剩两类来源：
+     - **A. 已选模型**：若它健康且满足硬模态，直接命中（可绕过 `dispatchBias` / 难度偏好带）；若冷却/离线/缺硬模态且 `strictExplicitOverride === true` 或 `manual_handoff` → 清晰止损；若 `strictExplicitOverride` 为假 → 自动回退至矩阵内其他健康模型。
+     - **B. 历史 API / MCP 直传未选模型 ID**：遵循全站隐藏不变量，**默认绝不运行未选模型**（见 §10.3 #2 请 Owner 最终确认）。
 
-| 上游模块（已核实路径） | v3 改造内容 | 兼容策略 |
-| :--- | :--- | :--- |
-| `apps/server/src/scheduling/capability-dispatch.ts` | `CapabilityDispatchResolver` 内部对 `dispatchSchemaVersion === 3` 调用 `@gamestudio/protocol` 的 `resolveModelPoolDispatch()`；`resolveEffectiveDispatchSettings` 增加 `1/2 → 3` 懒迁移路径 | v1/v2 单元测试在显式传入旧配置时保持兼容，直至测试套件同步迁移 |
-| `apps/server/src/scheduling/scheduling-orchestrator.ts` | 1) 项目总控（L7468-7584）与全局总控（L6710-6820）提示词及热会话提醒改为要求 `coord_route` / `global_coord_route` 输出 `requiredTags[]` + `difficulty`，并动态注入当前活跃的 `customTags`（id + 中文 label）与 `auditCoordinatorBoundary` 约束；2) 总控自身模型生命周期：**`pinnedCoordinator === null` 时**，仅在新开/冷启动总控会话或遇冷却/故障回退时从池内按 `["text", "tool_calling"] + medium` 动态择优，**不会**因用户在设置里拖拽排序或改标签而中断/热切已在跑的健康温会话；**`pinnedCoordinator` 已固定但 CLI 离线或冷却时**，沿用现行 `coordHop` 容灾路径（L6944-6980, L7612-7685）回退至池内健康模型（`["text", "tool_calling"] + medium`）；3) Explorer 固定发 `["reasoning"] + high`；4) 发射前预检（L9000-9060）与追单带图（`handleDeliverInputEffect`）沿用 `hasImages` 自动追加 `vision`；5) 视频生成执行契约提示词（是否同步建设插件级 `VideoGenCapabilityRegistry` 见 §10.3 待拍板项） | 保留旧 `taskType` / `activity` 字段可选透传 |
-| `apps/server/src/scheduling/scheduling-mcp-gateway.ts` | `coord_route`（L945）、`global_coord_route`（L1231）、`worker_consult_peer`（L1722）、`worker_request_review`（L1742）、`worker_delegate_stage`（L1759）、`explorer_update_plan`（L1884）新增可选 `requiredTags: string[]`（与 `requiredCapabilities` 合并去重），并将 `activity` / `targetActivity` / `taskType` 标为历史兼容可选参数。**未知/已删自定义标签校验**：若 `coord_route` / `global_coord_route` 传入未在 `modelPool.customTags` 中定义的 `custom:*` 标签，MCP 网关**立即返回结构化参数错误并回显当前有效 `customTags` 列表**，让总控同轮纠错重试（避免创建必然卡死的工单）；工单创建后若 Owner 中途删标签，派单时仍按 `missing_required_tag` 安全止损 | 任何老版本提示或脚本仍传 `activity`/`taskType` 时自动按映射表转为默认 `requiredTags` |
-| `apps/server/src/services/routing-and-skills-service.ts` & `apps/server/src/scheduling/scheduling-engine.ts` | `resolveWorkerRouting()`（L281）在 `dispatchSchemaVersion === 3` 或传入 `requiredTags` 时直走 v3 `ModelPoolResolver`；`scheduling_tickets` 继续将解析出的 `requiredTags` 写入 `required_capabilities_json`，将回执写入 `dispatch_decision_json` | 保留 `activity_id` 可空兼容写入 |
-| `apps/server/src/scheduling/merge-escalation-router.ts` | L1 合并与冲突升档统一在 `myModelPool` 内求解（`["coding", "reasoning", "tool_calling"]`，常规 `medium` → 升档 `high` + effort 升档 + 优先异构家族），移除直接读取旧 `tierT3Model` 的旁路 | 若池未初始化才退回旧路径 |
-| `apps/server/src/scheduling/cross-cli-collaboration.ts` | `selectConsultPeer`、`selectHeterogeneousReviewer`、`selectDelegateTarget` 在 v3 下严格只在 `myModelPool` 内求解（传 `heterogeneousFrom` + 实际 `requiredTags` / `hasImages`） | 保持现有导出函数签名不变 |
-| `apps/server/src/org/bot-turn-runner.ts` & `apps/server/src/org/gsorg-tool-executor.ts` | Bot 回合若未配置 `turnModelPrefs` 显式目标，则从 `myModelPool` 按 `["text", "tool_calling"] + low/medium` 动态取值；`org_dispatch_ticket` 支持透传可选 `requiredTags` + `difficulty` | 已有 `turnModelPrefs` / `dispatchPrefs.taskType` 保持生效 |
-| `apps/web/src/components/onboarding/steps/RuntimeStep.tsx` | 引导完成时不再仅写 `dispatchPreset`，而是播种初始 `modelPool`（用户选中模型置 `#1`，并自动附带最多 3 个互补的已鉴权非免费模型，如轻量读文档、主力编码、视觉/生图），并在 `Settings` 中提示可随时调整 | `onRegisterBeforeNext` 保留 `dispatcher*` / `worker*` 同步写入 |
-| `apps/web/src/components/composer/ComposerModelSelector.tsx` | 下拉顶置 **`自动（从我的模型池调度）`**，其次展示「我的模型池」成员，底部折叠「全部已探测模型（仅本会话临时指定）」 | 不影响显式覆盖单次会话的能力 |
-| `apps/web/src/components/ExecutionTraceNetworkView.tsx` | 节点详情展示命中标签（`requiredTags`）、任务难度、池排名（`#1`）、新 `selectionSource` 中文标签（如 `池内精确匹配`、`池内向上借档`）与跳过原因摘要 | 旧 v1/v2 `dispatchDecision` 记录照常渲染 |
-| `apps/web/src/lib/settings-catalog.ts` | 将搜索索引锚点替换为：`settings-tag-sandbox-section`、`settings-model-pool-section`、`settings-discovered-models-section`、`settings-global-dispatch-prefs-section` | 移除旧 3 个失效锚点（`preset`/`ladders`/`activity`） |
+### 7.3 其他上游集成与文档锚点更新
 
-**旧 `activity` / `taskType` 兼容映射表（后端静默转换，UI 不再暴露 8 行表）**：
+- **`apps/server/src/scheduling/scheduling-orchestrator.ts`**：
+  - 项目总控（L7468-7584）与全局总控（L6710-6820）提示词改为要求输出 `requiredCapabilities[]`（含动态注入的自定义列 id+label）+ `difficulty`；
+  - `pinnedCoordinator === null` 时仅在冷启动/冷却故障切换时从矩阵按 `[text] + toolCalling + medium` 选模，**不**因设置页拖拽排序或改格而中断已运行健康温会话；
+  - Explorer 固定请求 `[reasoning] + high`；发射前预检与追单带图沿用 `hasImages → vision`；
+  - 视 Owner 对 §10.3 #1 的决策决定是否补充 `buildVideoGenExecutionContractPrompt()` 及视频插件注册表。
+- **`apps/server/src/scheduling/merge-escalation-router.ts`**、**`cross-cli-collaboration.ts`**：全部只在矩阵内求解（L1 合并请求 `[coding, reasoning] + toolCalling`，`medium → high` 升档 + 异构偏好）。
+- **`apps/web/src/components/ExecutionTraceNetworkView.tsx`**：展示命中的矩阵列、`difficulty`、矩阵行号（`#1`）与中文决策摘要。
+- **`apps/web/src/lib/settings-catalog.ts`**：更新搜索锚点至 `settings-capability-matrix-section`、`settings-global-dispatch-prefs-section`（移除旧 `preset`/`ladders`/`activity`）。
 
-| Legacy `activity` | Legacy `taskType` | 默认转换 `requiredTags` | 默认 `difficulty` |
-| :--- | :--- | :--- | :--- |
-| `dispatch_coordinate` | — | `["text", "tool_calling"]` | `medium` |
-| `explore_decide` | `design` | `["reasoning"]` | `high` |
-| `code_build` | `coding` | `["coding", "tool_calling"]` | `medium` |
-| `ui_visual` | `frontend_ui` | `["coding", "vision", "tool_calling"]` | `medium` |
-| `verify_review` | `qa_verify` | `["reasoning", "coding"]` | `medium` |
-| `merge_resolve` | `integration` | `["coding", "reasoning", "tool_calling"]` | `medium` |
-| `image_create` | `art_audio`（显式生图） | `["image_generation"]` | `medium` |
-| `quick_assist` | `docs_ops` | `["text"]` | `low` |
+**旧 `activity` / `taskType` 兼容映射（后端静默转换，UI 不再暴露）**：
 
----
-
-## 8. 设置中心 UI/UX 设计规范（Desktop `1440×900` + Mobile `390×844`）
-
-### 8.1 页面整体架构（`CLI 与模型` · 3 段清爽结构）
-
-彻底移除 `调度策略预设`、`CapabilityLaddersPanel`（5 条梯队）、`ActivityRoutingPanel`（8 行活动与“已覆写”逻辑），收敛为 3 个清晰分区：
-
-1. **顶部：「组合标签试筛条」（`DispatchTagSandboxBar` · `id="settings-tag-sandbox-section"`）**
-   - 紧凑吸顶/顶部卡片，内置 9 个标签 pill + 用户自定义标签 pill（多选 AND 交集）、右侧 `简单 | 中等 | 困难` 等宽分段器（`SegmentedControl`），附带两个轻量开关：`附带图片`、`模拟主选冷却`。
-   - **实时预览输出**（直接运行 `@gamestudio/protocol` 同源 `resolveModelPoolDispatch()`，零等待）：
-     - 第一行：**主选**（`#1 Gemini 3 Pro · Antigravity · 高阶 · 池内精确匹配`），以及最多 5 步**回退链**（`→ #2 Gemini 3 Pro (OpenCode) → #4 Claude Opus 4.5`）；
-     - 可展开小按钮 `查看跳过原因（N）`：列表展示被跳过的池内模型（冷却中/缺标签/低于难度底线/池外未加入计数）及中文明细；
-     - 底部保留轻量链接 `高级模拟…`（按需懒加载现有 `DispatchSimulatorDialog` 用于演练 `quota_failover`、`visitedPools`、`heterogeneousFrom` 与每日预算超限）。
-2. **主体 A：「我的模型池」（`MyModelPoolPanel` · `id="settings-model-pool-section"`）**
-   - 头部右侧操作区：`偏好家族` 快速排序按钮（例如 `Gemini 优先` 一键置顶全部 Gemini 家族并保存进 `preferredFamilies`）、`+ 自定义标签` 轻量内联弹层/输入行、计数小字（如 `5 个入池`，禁止 `5/24` 式旧计数芯片）。
-   - 有序列表每行展示：
-     - 左侧：拖拽手柄（桌面）+ 触控友好的 `↑` / `↓` / `置顶` 图标按钮（移动常驻可见，无 hover-only 隐藏）+ 等宽排名 `#1`（`tabular-nums`）；
-     - 中间：模型名 + CLI 短名 + 异常/状态圆点（`≤8px`，如冷却琥珀点、CLI 离线红点、`free` 琥珀小徽章、`CLI 不支持传图` 提示）+ 能力标签 chip；
-     - 右侧：整体难度 `StudioSelect`（`简单 / 中等 / 困难`，无原生 `<select>`）+ `编辑标签` 展开按钮 + `移出` 按钮（移除后弹出带 **撤销（Undo）** 的 Toast）。
-   - **展开行编辑抽屉**（默认收起保持扫描清爽）：
-     - 完整能力标签勾选（9 内置 + 所有自定义标签 + 一键新建标签）；
-     - **可选「单项标签难度覆写（`tagTiers`）」**：逐个已勾选标签选择 `跟随整体 | 简单 | 中等 | 困难`；
-     - 默认推理强度 `StudioSelect`（跟随模型实际 `supportedEfforts`）；
-     - 开关：`允许借用 CLI 生图/生视频工具`；
-     - 按钮：`恢复自动识别`（清空 `tags / tier / tagTiers` 覆写但保留池内排名）。
-3. **主体 B：「全部已探测模型」（`DiscoveredModelsPanel` · `id="settings-discovered-models-section"`）**
-   - 默认可折叠/页签切换（桌面默认展开紧跟「我的模型池」下方，移动端可采用分段页签 `我的池 | 全部探测` 降低滚动深度，并在池子为空时自动展开）。
-   - 工具栏：搜索框 + CLI/家族快捷筛选 pill（`全部`, `Gemini`, `DeepSeek`, `Claude`, `Antigravity`, `OpenCode`, `未加入`, `隐藏未鉴权`）+ 能力筛选 + **`刷新探测`** 按钮。
-   - 按 CLI 分组展示健康状态与 CLI 协议能力徽章（`传图`, `工作区`, `MCP`, `推理强度`, `热切`, `生图工具`, `视频工具`, `多池`）。
-   - 模型行：展示模型名、原始 ID（等宽小字）、推断难度、推断标签、鉴权圆点、若为新探测模型显示中性 **`新发现`** 徽章（不自动入池），右侧一键 **`+ 加入池子`**（已在池中则显示 `✓ 在池中 #N`，点击可定位到上方池子行）。
-4. **底部折叠：「全局调度偏好」（`GlobalDispatchPreferencesSection` · `id="settings-global-dispatch-prefs-section"`）**
-   - 默认折叠，摘要行显示当前生效值（如 `均衡推荐 · 允许向上借档 · 跨 CLI 同款接力`）。
-   - 展开项：
-     - 调度倾向：`均衡推荐 | 质量优先 | 省流优先`（`SegmentedControl`）；
-     - 开关：`严格难度底线保护`（禁止降级与默认拦截未抬档 free 模型；**不受**「额度与订阅」中 `启用限额自动回退` 开关禁用，因为对 `initial` / `retry_escalate` 同样生效）；
-     - 开关：`同难度耗尽时允许向上借档`（同上，独立于 `启用限额自动回退` 总开关）；
-     - 开关：`优先同 CLI 换池接力`（对应 Step 3 F1 `preferSameCli`，默认开启；若「额度与订阅」中关闭了限额自动回退总开关，则以小字提示「仅在启用限额自动回退时生效」）；
-     - 开关：`同款模型跨 CLI 接力`（严格限定在池内同款；同上带小字提示，不硬禁用编辑）；
-     - 开关：`连续 429 自动视同短冷却`（同上带小字提示，不硬禁用编辑）；
-     - 选项：`固定总控模型`（默认 `自动从池内选择`，或选具体模型）。
-
-### 8.2 与「额度与订阅」（`quotas`）分区职责去重
-
-| 设置项 | 归属分区 | 说明 |
-| :--- | :--- | :--- |
-| 我的模型池、偏好排序、标签与难度、自定义标签、全部已探测模型 | `CLI 与模型` (`models`) | 唯一模型选择真相源 |
-| 调度倾向（均衡/质量/省流）、向上借档、严格难度底线、优先同 CLI 换池、跨 CLI 同款接力、连续 429 短冷却、固定总控模型 | `CLI 与模型` (`models` 底部折叠) | 直接影响选模结果，紧贴试筛条实时可见 |
-| 启用限额自动回退总开关、余量预警阈值（`safetyBufferPercent`）、订阅额度进度、当前限额冷却池列表与手动「解除冷却」、每日预算 USD | `额度与订阅` (`quotas`) | 聚焦额度消耗监控与预算熔断，底部放一条「前往调整模型池与调度偏好 →」快捷链接，**不再重复渲染**向上借档 / 优先同 CLI / 跨 CLI 接力 / 429 冷却开关 |
-
-### 8.3 空态、异常态与即时自动保存
-
-- **空池态**：显示简洁空态卡（「我的模型池为空，自动调度已暂停」）+ 一键按钮 **`一键加入推荐模型`**（选取已鉴权非免费主力/轻量/视觉/生图代表模型最多 4 个），底部「全部已探测模型」自动展开。
-- **无匹配标签态（试筛条或运行报错）**：琥珀色细线提示卡（禁止大面积红/橙底块），例如「池内没有满足 `[生视频 · 困难]` 的模型；全部已探测模型中有 1 个匹配」+ 快捷按钮 **`去加入`**（自动滚动并填入筛选词）。
-- **迁移提示条**：升级后首次进入「CLI 与模型」时，顶部显示可关闭的中性提示条：「已从旧版能力梯队迁入 N 个模型至「我的模型池」，原有 5 条梯队与 8 行活动设置已精简。」
-- **CLI 离线 / 冷却 / 无传图警告**：仅用 `≤8px` 状态圆点（绿/琥珀/红）、`1px` 细线与短标签表达；CLI 暂未就绪的已入池模型仍保留在池中，不静默删除，并标注 `未就绪`。
-- **即时自动保存**：零手动「保存」按钮；开关/排序/难度/标签/偏好变更乐观更新前端态并防抖（排序与标签切换 0–250ms，文本备注 400ms）发送 `PATCH /api/studio/settings`；失败时回滚至上一稳定快照并弹出 `Toast`。
-
-### 8.4 Quiet 主题与移动端 `390×844` 规范
-
-- 严格消费 `apps/web/src/lib/themes.ts` 中 `var(--gs-*)` 变量（默认 `studio-quiet-dark` / `studio-quiet-light`），组件内零硬编码 hex、零渐变大色块、零 `backdrop-filter`；
-- 唯一主强调色为钢蓝（`--gs-accent` / `--gs-accent-text`），语义色（绿/琥珀/红）仅用于圆点、细线与短标签；
-- **移动端 `390×844`**：
-  - 「组合标签试筛条」标签 pill 横向滚动或紧凑换行，分段器占满宽度；
-  - 采用顶部 `我的模型池 | 全部探测` 双段切换（`SegmentedControl`），避免长页面滚动迷失；
-  - 每张池内模型卡保持两行紧凑布局：上行（`#N` + 模型名 + `↑`/`↓` + `移出`），下行（标签 chip + 难度 `StudioSelect` + `编辑`）；
-  - 点击「编辑标签」与「+ 自定义标签」在 `<1024px` 下自动转为底部 `Sheet`；
-  - 全屏零横向溢出，尊重 `env(safe-area-inset-*)` 与底部 `4-Tab` 栏 + `26px` 额度细条，不引入任何新原生插件。
+| Legacy `activity` | Legacy `taskType` | 默认 `matrixRequired` | 默认 `metaRequired` | 默认 `difficulty` |
+| :--- | :--- | :--- | :--- | :--- |
+| `dispatch_coordinate` | — | `["text"]` | `["tool_calling"]` | `medium` |
+| `explore_decide` | `design` | `["reasoning"]` | `[]` | `high` |
+| `code_build` | `coding` | `["coding"]` | `["tool_calling"]` | `medium` |
+| `ui_visual` | `frontend_ui` | `["coding", "vision"]` | `["tool_calling"]` | `medium` |
+| `verify_review` | `qa_verify` | `["reasoning", "coding"]` | `[]` | `medium` |
+| `merge_resolve` | `integration` | `["coding", "reasoning"]` | `["tool_calling"]` | `medium` |
+| `image_create` | `art_audio`（显式生图） | `["image_generation"]` | `[]` | `medium` |
+| `quick_assist` | `docs_ops` | `["text"]` | `[]` | `low` |
 
 ---
 
-## 9. 无损迁移计划（v2 → v3）、分期实施路线与验证策略
+## 8. 设置中心 UI/UX 规范（Desktop `1440×900` + Mobile `390×844`）
 
-### 9.1 确定性无损迁移算法（`migrateV2ToV3ModelPool`）
+### 8.1 桌面主屏（`CLI 与模型` · 极简清爽）
 
-触发方式：读取 `studio_settings` 时，若 `dispatch_schema_version < 3` 且 `model_pool_json` 为空对象，在内存中执行幂等懒迁移（不破坏旧列），直到用户在设置中做任意写操作或显式升级才落盘为 `dispatch_schema_version = 3`：
+1. **标题行**：
+   - 左侧：`CLI 与模型` + 简洁副标题（`按矩阵行顺序与单元格难度动态选模，未选模型全站隐藏`）+ 克制状态小字（`改动已自动保存`）；
+   - 右侧仅 2 个动作按钮（遵循主区 ≤3 动作铁律）：**`试测选模`**（切换按钮，**默认收起**）与 **`+ 选择模型`**（主按钮，打开 Step 1 弹窗）。
+   - **主屏无常驻大试筛横条，无未选中模型列表。**
+2. **可展开「试测选模」紧凑条（默认隐藏）**：
+   - 点击 **`试测选模`** 后在矩阵正上方滑出单行紧凑条：能力列多选 pill（6 核心 + 自定义）+ `简 | 中 | 难` 分段器 + `附带图片` / `模拟主选冷却` 小开关 + 一行极简结果摘要（如 `首选 #1 Gemini 2.5 Pro · 回退 #3 Claude Opus`）。
+   - **直接联动下方矩阵高亮**：命中的首选行左沿标钢蓝细条 + `#1 首选` 小徽章；回退行标 `#2 回退`；未命中行整体降透明并显示简短原因（`缺「视觉」` / `简 < 难` / `冷却中`）。
+3. **主体「能力矩阵」卡片（`id="settings-capability-matrix-section"`）**：
+   - 顶栏左侧：`能力矩阵` + `N 个模型`（禁止 `4/10` 式计数芯片）；右侧：`偏好 Gemini 置顶` 快捷按钮 + `+ 能力`（内联新增自定义列，如 `3D`、`音频`）。
+   - **表格列**：`偏好顺序` | `模型`（名 + CLI 短名 + 上下文小字 `1M` + 状态圆点 + 必要的 `CLI` 工具/读图降级微标） | `读文档` | `深度决策` | `编码` | `视觉` | `生图` | `生视频` | *自定义列…* | `操作`（`↑↓` + `⋯`）。
+   - **单元格交互（唯一真源）**：
+     - 显示状态：`—`（弱灰短横线，表示不承担）、`简`（中性淡底）、`中`（略深中性/钢蓝细边）、`难`（克制钢蓝软底 + 钢蓝字）；
+     - **点击单元格**就地弹出轻量 4 项小浮层（`— 不承担` / `简 简单` / `中 中等` / `难 困难`），一键即改并自动保存，支持键盘方向键/Escape。
+   - **行操作**：桌面拖拽手柄 + 触控友好 `↑` / `↓` 按钮；行尾 `⋯` 菜单收纳低频操作：`默认推理强度`、`技术属性（工具调用 / 长上下文 / 轻量快速）`、`恢复默认能力`、`移出矩阵`（弹出带 **撤销 Undo** 的 Toast）。
+4. **底部折叠「全局调度偏好」（`id="settings-global-dispatch-prefs-section"` · 默认折叠）**：
+   - 摘要行：`均衡推荐 · 严格难度底线 · 允许向上借档 · 跨 CLI 同款接力`。
+   - 展开内容：`调度倾向`（`均衡推荐 | 质量优先 | 省流优先`）、`严格难度底线保护`（**不受** `额度与订阅` 中限额回退总开关禁用）、`同难度耗尽时允许向上借档`（同上独立生效）、`优先同 CLI 换池接力`、`同款模型跨 CLI 接力`、`连续 429 自动视同短冷却`（后 3 项带小字提示「仅在额度与订阅开启限额自动回退时生效」，不硬禁用）、`固定总控模型`（仅列已选模型；若原绑定已移出则显示 `已移出我的模型` + `切回自动`）。
 
-1. **未探测防护（防误存空池）**：若当前所有 CLI 均无可用模型列表（启动早期/离线），**仅在内存中保留旧配置的已知引用**，绝不自动把空数组写回数据库把用户池子清空。
-2. **从 v2 配置按 7 级去重优先级播种 `entries[]`**（上限 64 条，同一 `${providerId}::${modelId}` 仅入池一次，首次命中的顺序决定初始排名）：
-   1. `activityRouting.explore_decide.preferredTarget`（仅 `enabled !== false` 时）与 `capabilityPools["reasoning:high"]`
-   2. `capabilityPools["coding:medium"]` 与 `activityRouting.code_build.preferredTarget`（仅 `enabled !== false`）
-   3. `capabilityPools["vision:any"]` 与 `activityRouting.ui_visual.preferredTarget`（仅 `enabled !== false`）
-   4. `capabilityPools["image_generation:any"]` 与 `activityRouting.image_create.preferredTarget`（仅 `enabled !== false`）
-   5. `capabilityPools["text:low"]` 与 `activityRouting.quick_assist.preferredTarget`（仅 `enabled !== false`）
-   6. 其余启用活动的 `preferredTarget`（`verify_review`, `merge_resolve`, `dispatch_coordinate`）
-   7. 若从 v1 直接升级（`dispatch_schema_version === 1`）：先经既有 `migrateV1ToV2DispatchConfig()` 归一后再走 1–6。
-   - **过滤规则**：跳过在 `model_catalog_overrides_json` 中显式 `enabled: false` 的模型；跳过未被旧梯队/活动明确引用过的 `free` 免费档模型。
-   - **保留覆写**：把旧 `modelCatalogOverrides[key]` 中的 `capabilities` → `tags`、`defaultTier`（`free` 映射 `low`）→ `tier`、`capabilityTiers` → `tagTiers` 无损搬入对应 `ModelPoolEntry`。
-   - **修复 v2 Bug**：旧 `activityRule.enabled === false` 的活动规则在迁移时被彻底丢弃，不再把停用规则错误标成「已覆写」或残留半生效字段。
-   - **固定总控迁移**：若 `activityRouting.dispatch_coordinate.preferredTarget`（`enabled !== false`）非空，迁入 `modelPool.pinnedCoordinator`；否则置 `null`。
-   - **偏好倾向映射**：`dispatchPreset === "quality"` → `dispatchBias: "quality"`；`"economy"` → `"economy"`；其余 → `"balanced"`。
-3. **冷启动兜底（旧配置为空时）**：若 1–6 收集结果为 0（全新安装或旧梯队全空），从当前已探测、可用、非 `free`、优先已鉴权（`authStatus !== "unauthenticated"`）的模型中自动选取最多 **4 个互补代表模型**（1 个 `high` 推理、1 个 `medium` 编码、1 个 `low` 轻量、1 个 `vision/image_generation/video_generation` 多模态）组成初始池，并在 UI 标明 `seededHint: "auto_cold_start"` 提示 Owner 按需增删。
-4. **后续新探测模型**：一律只出现在「全部已探测模型」并标 `新发现` 徽章，严格遵循 `newModelPolicy: "catalog_only"`，未经 Owner 点击 `+ 加入池子` 不自动进入调度。
+### 8.2 Step 1「选择/管理模型」弹窗（唯一能看到未选模型的地方）
+
+- 点击 **`+ 选择模型`** 打开 `Dialog`（移动端自动转底部 `Sheet`），显式请求 `?includeUnselected=1`。
+- 工具栏：搜索框 + CLI/家族快速筛选（`全部`、`Gemini`、`DeepSeek`、`Claude`、`生视频`、`Antigravity`、`OpenCode`、`隐藏未鉴权`）+ **`刷新探测`**。
+- 分组列表：按 CLI 展示协议能力徽章（`传图`, `工作区`, `MCP`, `推理强度`, `热切`, `生图工具`, `视频工具`, `多池`）与该 CLI 下所有已探测模型，行左侧为勾选框：
+  - 勾选 → 即时加入下方矩阵（自动预填 `cells` 与 `meta`；若属 `preferredFamilies` 自动插入对应偏好段）；
+  - 取消勾选 → 即时移出矩阵与全站下拉；若正被总控/成员/线程引用，行内显示不阻断提示（`正被「主总控」引用，移出后自动回退`）；
+  - 新探测模型标注克制 **`新发现`** 徽章，默认不勾选；
+  - 底部右侧仅显示统计（`已选 N 个模型`）与 **`完成`**（所有勾选即时自动保存，无需提交）。
+
+### 8.3 首次空状态引导（两步流程）
+
+当 `modelPool.entries.length === 0` 时，主屏直接呈现干净的两步空状态卡片：
+- **步骤指示**：`① 先选你要使用的模型` → `② 配置能力矩阵`；
+- **第 1 步内容**：直接内嵌清爽的已探测模型勾选列表（含搜索、`Gemini` 筛选、`一键选推荐 4 个模型` 快捷按钮）；
+- **主动作**：`下一步：配置能力矩阵（已选 N 个）`，点击后无缝进入常规能力矩阵主屏（若直接勾选 0 个，按钮禁用）。
+
+### 8.4 Mobile `390×844` 视图
+
+- 顶部紧凑 `44px` 顶栏（`CLI 与模型` + `试测` + `+ 选模`），下方 `26px` 状态/额度细条。
+- **不硬塞宽横向滚动表格**，改为**仅展示已选模型的卡片列表**：
+  - 卡片头：`#N` + 模型名 + CLI 短名 + `↑` / `↓` / `⋯`；
+  - 卡片体：紧凑 **3×2（或自适应 3 列）可点击能力小格矩阵**（如 `读文档 · 简`、`深度决策 · —`、`生视频 · 难`），点击小格弹出底部 4 项 `ActionSheet`（`— / 简 / 中 / 难`）；
+  - 试测开启时卡片直接高亮钢蓝边框并标 `#1 首选 / #2 回退`，未命中卡降透明并显示原因；
+  - 点击 `+ 选模` 呼出底部 `Sheet` 勾选模型；底部维持 4-Tab `MobileTabBar` 与零横向滚动。
+
+### 8.5 与「额度与订阅」（`quotas`）去重分工
+
+| 设置项 | 归属分区 |
+| :--- | :--- |
+| 选模弹窗、能力矩阵、自定义列、调度倾向、严格难度底线、向上借档、优先同 CLI 换池、跨 CLI 同款接力、连续 429 短冷却、固定总控模型 | `CLI 与模型` (`models`) |
+| 启用限额自动回退总开关、余量预警阈值（`safetyBufferPercent`）、订阅额度进度、冷却池列表与手动「解除冷却」、每日预算 USD | `额度与订阅` (`quotas`) + 一条跳转「前往能力矩阵与调度偏好 →」 |
+
+---
+
+## 9. 无损迁移（v2 → v3.1）、分期路线与验证策略
+
+### 9.1 确定性无损迁移（`migrateV2ToV3ModelPool`）
+
+读取 `studio_settings` 时若 `dispatch_schema_version < 3` 且 `model_pool_json` 为空，内存执行幂等懒迁移（不破坏旧列），用户首次写操作时落盘 `dispatch_schema_version = 3`：
+
+1. **未探测防护**：若当前所有 CLI 均无可用模型列表，仅在内存保留旧引用，绝不覆盖写入空矩阵。
+2. **7 级去重播种 `entries[]`**（上限 64；v1 先经 `migrateV1ToV2DispatchConfig` 归一）：
+   - `explore_decide` 首选 + `reasoning:high` → `coding:medium` + `code_build` 首选 → `vision:any` + `ui_visual` 首选 → `image_generation:any` + `image_create` 首选 → `text:low` + `quick_assist` 首选 → 其余启用活动首选（`verify_review`, `merge_resolve`, `dispatch_coordinate`）。
+   - 跳过 `model_catalog_overrides_json` 中 `enabled: false` 的模型与未显式引用的 `free` 模型；
+   - **彻底丢弃 `activityRule.enabled === false` 的脏规则**（修复 v2 Bug）。
+3. **翻译为 `cells` + `meta`（含 CLI 生图能力保真）**：
+   - 将每个播种模型的 `effectiveCapabilities`（`builtin ∪ acp_probe ∪ override`）逐列映射进 `cells`（取 `capabilityTiers[cap] ?? defaultTier`，`free` 映射 `"low"` 并置 `isFreeTierHint: true`）；
+   - **保留 v2 CLI 生图能力**：若某模型原本处于 v2 `capabilityPools["image_generation:any"]` 或 `activityRouting.image_create.preferredTarget`，且其所属 CLI（经 `ImageGenCapabilityRegistry.augmentProviders()` 增强）具备 `native_image_gen`，则在迁移时自动为该行预填 `cells.image_generation = defaultTier`，绝不静默丢失既有生图路由；
+   - 将 `tool_calling` / `long_context` / `fast_low_cost` 与 `contextWindowK` 迁入 `meta`。
+4. **全新安装冷启动（严格遵循 Owner「先选模型」原则）**：全新安装且旧配置完全为空时，**不再**在后台异步自动塞入 4 个模型（消除 `getSettings()` 同步与 `listProviders()` 异步竞态，且绝不在用户勾选前擅自隐藏其余模型），而是保持 `modelPool.entries = []`，直接呈现 §8.3 **两步空状态引导**（内嵌「一键选推荐 4 个模型」快捷按钮供用户显式确认）。仅存量 v1/v2 升级走第 2–3 步自动无损迁移。
+5. **新探测模型**：永不自动入矩阵（`newModelPolicy: "catalog_only"`）。
 
 ### 9.2 分期实施路线（4 Phases）
 
-- **Phase 1 — 协议、纯核心与持久化（零 UI 风险）**：
-  - 在 `packages/protocol/src/capability-dispatch.ts` 与 `execution-trace.ts` 落地 v3 类型、`video_generation`、自定义标签、`ModelPoolConfigSchema`、纯函数 `resolveModelPoolDispatch()`、`migrateV2ToV3ModelPool()`，补充 `BUILTIN_MODEL_FAMILY_RULES`（`deepseek-flash` / 视频家族）及完整单测（Red → Green）。
-  - 新增 `apps/server/src/db/migrations/046_model_pool_tag_dispatch.sql`，验证 `node scripts/check-migrations.mjs`（46 个唯一迁移）。
-  - 扩展 `DispatcherService` 与 `dispatch.routes.ts`（`GET /model-catalog`、`PATCH /studio/settings`、`POST /dispatch/simulate`）。
-- **Phase 2 — 服务端全链路接入**：
-  - 将 `CapabilityDispatchResolver`、`scheduling-orchestrator.ts`（总控提示词 + 动态自定义标签注入 + 固定/自动总控 + 视频执行契约）、`scheduling-mcp-gateway.ts`、`routing-and-skills-service.ts`、`scheduling-engine.ts`、`merge-escalation-router.ts`、`cross-cli-collaboration.ts`、`org/bot-turn-runner.ts` 与 `org/gsorg-tool-executor.ts` 切至 v3 引擎。
-  - 更新 `acp-provider-registry.ts`（识别 `video_generation` 探测词与透传 `authStatus`）。
-- **Phase 3 — 前端 `CLI 与模型` 重构与全站同步**：
-  - 新建 `DispatchTagSandboxBar.tsx`、`MyModelPoolPanel.tsx`、`DiscoveredModelsPanel.tsx`、`GlobalDispatchPreferencesSection.tsx` 与 `model-pool-ui.ts`；
-  - 移除 `CapabilityLaddersPanel.tsx`、`ActivityRoutingPanel.tsx`（并保留/轻量化 `DispatchSimulatorDialog.tsx` 作为「高级模拟…」入口）；
-  - 更新 `StudioSettingsView.tsx`（`models` 重构 + `quotas` 去重）、`RuntimeStep.tsx`、`ComposerModelSelector.tsx`、`ExecutionTraceNetworkView.tsx`、`settings-catalog.ts`、`ui-help-copy.ts`。
-- **Phase 4 — 回归测试与双端视觉验收**：
-  - 更新既有 v2 设置单测（`capability-dispatch-settings.test.tsx`, `settings-information-architecture.test.tsx`, `model-failover-settings.test.tsx`, `settings-routing-persistence.test.tsx`, `item34-mobile-adaptation.test.tsx`, `onboarding-wizard.test.tsx` 等）；
-  - 跑通全量门禁与桌面 `1440×900` / 移动 `390×844` Quiet Dark & Light 实机视觉验收，截图归档至 `artifacts/ui-v3-qa/`。
+- **Phase 1 — 协议、矩阵纯核心、迁移 `046` 与默认过滤 API**：`packages/protocol` 落地 `MATRIX_CORE_CAPABILITIES`、`HIDDEN_META_CAPABILITIES`、`ModelPoolEntrySchema.cells`、`resolveModelPoolDispatch()`、`migrateV2ToV3ModelPool()`、`filterProvidersToSelectedPool()`；新增 `046_model_pool_tag_dispatch.sql`；改造 `dispatch.routes.ts`（`status`/`providers`/`model-catalog` 默认 `scope=selected` + `?includeUnselected=1`、写校验 `400 MODEL_NOT_SELECTED`、`/simulate`、`PATCH /model-catalog` 兼容适配器）。
+- **Phase 2 — 服务端全链路接入与防泄露**：切入 `CapabilityDispatchResolver`、`scheduling-orchestrator.ts`、`scheduling-mcp-gateway.ts`、`routing-and-skills-service.ts`、`merge-escalation-router.ts`、`cross-cli-collaboration.ts`、`org.routes.ts`、`bot-turn-runner.ts`（含 stale-binding 自动回退）、`acp-provider-registry.ts`（`video_generation` 与 `authStatus`）。
+- **Phase 3 — 前端全站改造与矩阵 UI**：新增 `CapabilityMatrixPanel.tsx`、`ModelPickerModal.tsx`、`MatrixEmptyOnboarding.tsx`、`GlobalDispatchPreferencesSection.tsx`、`model-pool-ui.ts`；移除 `CapabilityLaddersPanel.tsx`、`ActivityRoutingPanel.tsx`、`ModelCatalogPanel.tsx`；改造 `ComposerModelSelector.tsx`、`ManualHandoffForm`、`MemberProfileRightDockPane.tsx`、`MemberTemplateEditorModal.tsx`、`RuntimeStep.tsx`、`FinishStep.tsx`、`ExecutionTraceNetworkView.tsx`、`settings-catalog.ts`、`P6aOverlayGallery.tsx`/`P6bMobileGallery.tsx`。
+- **Phase 4 — 回归测试与双端视觉验收**：更新既有单测并补齐「全站隐藏不变量」自动化断言与视觉验收。
 
 ### 9.3 验证策略
-
-未来实现合入前必须依次通过（全部显式指定外置盘 `TMPDIR`）：
 
 ```bash
 node scripts/check-migrations.mjs
@@ -568,44 +525,44 @@ node scripts/verify-ui-v3-visual.mjs
 npm run verify:ui-real
 ```
 
-关键自动化测试用例清单：
-1. **严格池隔离**：池外模型即使能力匹配、同款跨 CLI 可用、或池内全灭，也绝不被自动选中（且返回 `not_in_pool` / `unpooledMatchingCount`）。
-2. **组合标签与难度**：覆盖 §6.7 全部 5 个演算示例（含 DeepSeek Flash 拦高难决策、两个 `video_generation` 模型按 `low/high` 分流、自定义标签 `custom:3d` 交集、多项领域标签短板计算、关闭向上借档止损）。
-3. **冷却与异构回退**：429 短冷却触发池内 F1/F2 同款接力与顺位回退；盲审在池内执行 3 级异构放宽。
-4. **迁移与 Bug 修复**：v1/v2 → v3 幂等播种、保留 `tagTiers`/覆写、跳过 `enabled=false` 脏规则、离线空列表不覆盖持久化池、全新安装冷启动自动播种。
-5. **前后端同源一致性**：相同输入下前端试筛条直接调用 `resolveModelPoolDispatch()` 与后端 `POST /api/studio/dispatch/simulate` 返回一致的主选与回退顺序。
+重点必测用例：
+1. **全站隐藏不变量（API + UI）**：未选模型不出现在 `GET /api/runtime/status`、`GET /api/runtime/providers`、`GET /api/runtime/model-catalog`（无 `?includeUnselected=1`）、`ComposerModelSelector`、`ManualHandoffForm`、`MemberProfileRightDockPane`、`MemberTemplateEditorModal`、`pinnedCoordinator`、`DispatchSimulatorDialog` 及 `skippedCandidates` 中。
+2. **矩阵单真源**：把 `生图`/`生视频` 格点为 `—` 后，即使 CLI 具备 `native_image_gen`/`native_video_gen` 也绝不被选中；两个 `生视频` 模型按 `简/难` 精确分流；多领域列 `min()` 短板校验。
+3. **移出绑定边缘态**：取消勾选被 `pinnedCoordinator` / 旧线程 / Bot 绑定的模型 → 全站下拉立刻消失 + 原绑定处展示 `已移出我的模型` + 运行时无感自动回退进矩阵；写接口提交未选新模型返回 `400 MODEL_NOT_SELECTED`。
+4. **Migration & Bug 修复**：v1/v2 → v3.1 幂等、保留 `tagTiers` 进 `cells`、丢弃 `enabled=false` 脏规则、离线不写空矩阵。
+5. **同源一致性**：矩阵内 `试测选模` 与 `POST /api/studio/dispatch/simulate` 返回完全一致的首选与回退顺序。
 
 ---
 
-## 10. 显式决策清单：Our Calls vs Left to Builder
+## 10. 显式决策清单：Our Calls vs Left to Builder vs Open Decisions
 
-### 10.1 Our Calls（我们拍板的默认设计，请 Owner 抽检确认）
+### 10.1 Our Calls（默认设计，请 Owner 抽检）
 
-1. **整体难度 + 可选单项标签难度覆写（`tagTiers`）**：默认行内只暴露一个简洁的整体难度下拉（`简单 / 中等 / 困难`），展开后才可按单个标签覆盖难度，兼顾日常清爽与非对称模型（如“读文档简单、生视频困难”）。
-2. **无匹配时的严格止损**：宁可报错并给出可执行按钮（如“池外有 1 个匹配模型，点击去加入”或“解除冷却”），绝不自动选用池外模型或纯文本凑数。
-3. **池内排序为唯一决胜依据（移除分数黑盒）**：在同一难度带内，除了带图任务优先原生 `acp_image_input` 外，严格按照 Owner 在「我的模型池」中排的顺序决定主力与回退链，取消 v2 基于剩余百分比/附加标签数的隐式打分。
-4. **新发现模型默认不自动入池（`newModelPolicy: "catalog_only"`）**：新探测到的模型只出现在「全部已探测模型」并标 `新发现` 徽章，需 Owner 手动加入，防止静默引入不想用的模型。
-5. **去重收口「全局调度偏好」到 `CLI 与模型`**：将影响选模行为的 `调度倾向`、`严格难度底线`、`向上借档`、`同款跨 CLI 接力`、`连续 429 冷却` 收口到 `CLI 与模型` 底部折叠区；`额度与订阅` 仅保留额度进度、冷却池管理、余量预警阈值、每日预算与回退总开关。
-6. **移除 v2 对原生生图模型的难度底线豁免**：`image_generation` 与 `video_generation` 同样严格参与 `low / medium / high` 难度匹配，保证“两个生视频模型按任务难度分流”逻辑一致无例外。
-7. **多项领域标签取短板 `min()`**：辅助标签（`tool_calling`、`long_context`、`fast_low_cost`）及兜底 `text` 不拉低评估档位；同时要求多个领域标签时，取模型在这些标签上的最低有效难度。
-8. **总控模型默认自动从池内取，支持可选固定（`pinnedCoordinator`）**：不再依赖单独的旧 `dispatcherAgent/Model` 文本框，只有显式固定时才钉死某个模型。
-9. **自定义标签命名规范与上限**：最多 32 个，以 `custom:<slug>` 存储并展示中文 label，删除标签定义时同步清理各模型上的引用。
+1. **6 核心矩阵列 + 3 隐藏技术元数据**：默认只铺 `读文档 | 深度决策 | 编码 | 视觉 | 生图 | 生视频` + 自定义列；`工具调用 / 长上下文 / 轻量快速` 自动推断并收纳在行 `⋯` 菜单中，保证桌面清爽、移动端不臃肿。
+2. **单元格是唯一真源（压倒 CLI 媒体工具推断）**：首次入矩阵会按模型+CLI 自动预填；一旦 Owner 把某格设为 `—`，运行时绝不再借用 CLI 媒体工具偷放行。
+3. **服务端默认 `scope=selected` 过滤与权限隔离**：从 `GET /api/runtime/status`、`providers`、`model-catalog` 源头只返回已选模型，`GET /api/studio/settings` 脱敏旧列中的未选模型 ID；仅 `?includeUnselected=1`（**须 `governance_manage`**）供给弹窗和引导，防止普通成员或未来新组件意外枚举/泄露未选模型。
+4. **取消勾选不阻断 + 过期绑定自动回退**：被引用模型允许直接移出，原绑定处显示 `已移出我的模型` 与一键 `切回自动`，运行时自动回退矩阵内健康模型且不中断当前在跑回合。
+5. **矩阵行序即唯一同带决胜依据**：取消 v2 黑盒分数加减；仅带图任务优先原生 `acp_image_input`，其余严格从上到下按行序选出 `#1 首选 → #2 回退 → …`。
+6. **无原生生图/生视频难度底线豁免**：所有领域列统一严格参与 `简 / 中 / 难` 匹配。
+7. **多领域列取短板 `min()`**，`text` 与隐藏技术元数据不拉低专业列档位。
+8. **总控温会话保护与策略开关独立性**：拖拽排序/改格绝不覆盖 `dispatcher_*` 且不打断健康温会话；`strictCapabilityFloor` 与 `allowUpwardTierBorrow` 不受「额度与订阅」中回退总开关禁用；`preferSameCli` 显式暴露于折叠偏好区。
+9. **兼容写入边界**：`PATCH /api/runtime/model-catalog` 在 v3.1 下作为适配层只改已入矩阵行（绝不自动入矩阵）；`coord_route` 传入未定义 `custom:*` 列时立即报参数错并回显有效列表；`authStatus` 本期仅探测 OpenCode，其余标记 `"unknown"` 并采用 `隐藏未鉴权` 筛选。
+10. **新探测模型永不自动入矩阵**（`newModelPolicy: "catalog_only"`），且主屏及 `skippedCandidates` 绝不泄露未选模型名称（仅在无匹配时提供匿名数量提示）。
 
-10. **总控温会话保护与兼容写入边界（源自 Builder Check #1/#4/#5/#7/#8）**：拖拽/改标签绝不覆盖 `dispatcher_*` 且不中断健康温会话；`PATCH /api/runtime/model-catalog` 在 v3 中适配读写 `modelPool.entries` 且不自动入池；`strictCapabilityFloor` 与 `allowUpwardTierBorrow` 不受 `modelFallbackPolicy.enabled` 禁用；`preferSameCli` 显式暴露于折叠偏好区；`coord_route` 对未定义 `custom:*` 标签立即报错回显有效列表；`authStatus` 本期仅透传 OpenCode，其余 CLI 标记 `"unknown"` 并使用 `隐藏未鉴权` 筛选。
+### 10.2 Left to Builder（交由后续实现工程师决定）
 
-### 10.2 Left to Builder（交由后续实现工程师自主决定的细节）
+- 拖拽排序实现细节（原生 HTML5 Drag / Pointer Events，需同时保留触控 `↑`/`↓` 按钮）。
+- 单元格 4 项小浮层与移动底部 `ActionSheet` 的组件复用结构及具体 CSS class（归口 `apps/web/src/styles/v3/settings.css`，仅消费 `var(--gs-*)`）。
+- 首次空状态「一键选推荐 4 个模型」按钮的具体挑选启发式权重（须优先已鉴权、非免费、覆盖不同难度与多模态）。
+- 自动保存防抖毫秒数（建议单元格点击/排序即时或 `150ms`，文本备注 `400ms`）。
 
-- 拖拽排序的底层实现（原生 Pointer/HTML5 Drag 或轻量无新依赖方案），只要同时保证键盘/触控 `↑` / `↓` 按钮可用且无布局抖动。
-- `DispatchTagSandboxBar` 与 `MyModelPoolPanel` 的组件拆分粒度、具体 CSS class 命名（须归口 `apps/web/src/styles/v3/settings.css` 并仅使用 `var(--gs-*)`）。
-- 自动冷启动播种的 4 个默认代表模型的具体启发式权重（须遵守「已鉴权 > 未鉴权、非免费、尽量覆盖不同难度与多模态」原则）。
-- `PATCH /api/studio/settings` 防抖毫秒数（建议开关/排序即时或 `150ms`，备注输入 `400ms`）。
-- 试筛条中 `skippedCandidates` 展示的分页或截断阈值（默认折叠显示计数，展开后列出池内跳过项并单独摘要池外计数）。
+### 10.3 Open Decisions for Owner（待 Owner 拍板 · 源自 Builder Check v3.1）
 
-### 10.3 Open Decisions for Owner（待 Owner 拍板 · 源自 Builder Check）
-
-1. **【重要 · 影响 Phase 1–2 范围】插件挂载式「生视频」能力源注册表是否本期同步建设？**
-   - **背景**：当前仓库仅有 `apps/server/src/scheduling/image-gen-providers.ts`（`ImageGenCapabilityRegistry` 与 `StudioServerPlugin.imageGenProvider`），尚无视频能力源注册表。
-   - **选项 A（轻量聚焦 · 推荐）**：v3 本期仅交付 `video_generation` 标签 + `native_video_gen` ACP 探测词 + 模型手动打标 + 基础 `buildVideoGenExecutionContractPrompt()`，等真正接入首个视频插件时再扩展插件 SDK / `VideoGenCapabilityRegistry`；
-   - **选项 B（同步建设）**：在 v3 Phase 1–2 同步新增或泛化媒体能力源注册表（`VideoGenCapabilityRegistry` / `MediaGenCapabilityRegistry`）、`StudioServerPlugin.videoGenProvider` 钩子与 `videoGenSources` 全链路透传。
-2. **【中度 · 确认默认值】`explicitOverride`（手动在 `ComposerModelSelector` 临时点名池外/受限模型）在非严格模式下遇到冷却/离线/缺硬模态时如何处理？**
-   - 本文当前默认：绕过 `not_in_pool` 与难度偏好带，但遇到离线/冷却/缺硬模态且 `strictExplicitOverride !== true` 时自动回退到「我的模型池」（而非硬跑 doomed 调用）。如 Owner 希望手动点名时连冷却保护也强制忽略直发，请明确说明。
+1. **【高 · 影响 Phase 1–2 范围】插件挂载式「生视频」能力源注册表是否本期同步建设？**
+   - 现状：仓库仅有 `apps/server/src/scheduling/image-gen-providers.ts`（`ImageGenCapabilityRegistry` 与 `StudioServerPlugin.imageGenProvider`）。
+   - **选项 A（轻量聚焦 · 推荐）**：v3.1 本期交付 `生视频` 矩阵列 + `native_video_gen` ACP 探测词 + 单元格预填与手动配置 + 基础 `buildVideoGenExecutionContractPrompt()`，待首个视频插件接入时再泛化/新增 `VideoGenCapabilityRegistry`；
+   - **选项 B（同步建设）**：Phase 1–2 同步新增/泛化媒体能力源注册表与 `StudioServerPlugin.videoGenProvider` 钩子。
+2. **【中 · MCP/运行时直传未选模型 ID 的处理策略】**
+   - 说明：全站所有 UI 下拉已彻底隐藏未选模型，且 HTTP 写接口（`handoff`/`dispatch/settings`/`org`/`dispatch-ticket`）已确定返回 `400 MODEL_NOT_SELECTED`。仅剩历史脚本/MCP 工具（`coord_route`、`global_coord_route`、`worker_consult_peer`、`worker_request_review`、`worker_delegate_stage`）仍可能直传一个未选模型 ID：
+   - **选项 A（显式报错 · 推荐）**：立即返回结构化工具错误（提示该模型不在「我的模型」中并附当前可用能力列表），让调用方同轮改用标签或已选模型重试，绝不静默换跑别的模型；
+   - **选项 B（静默回退）**：忽略该未选目标，直接按任务能力回退到矩阵内可用模型并记录一条审计事件。
