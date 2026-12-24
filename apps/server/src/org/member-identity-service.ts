@@ -3,11 +3,16 @@ import type Database from "better-sqlite3";
 import {
   AgentOverrideSchema,
   MemberKindSchema,
+  isValidAvatarToneId,
+  isValidUserAvatarPresetId,
   type Member,
   type MemberKind,
 } from "@gamestudio/protocol";
-import { parseJson } from "../services/json-helpers.js";
-import { sanitizeMemberAvatarForClient } from "./member-avatar-storage.js";
+import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
+import {
+  sanitizeMemberAvatarForClient,
+  sanitizeMemberAvatarPatch,
+} from "./member-avatar-storage.js";
 
 export interface UserIdentityInput {
   id: string;
@@ -15,6 +20,8 @@ export interface UserIdentityInput {
   displayName: string;
   role?: string;
   isActive?: boolean;
+  avatarId?: string | null;
+  avatarTone?: string | null;
 }
 
 export interface MemberSummary {
@@ -132,21 +139,63 @@ export class MemberIdentityService {
         existing.display_name !== user.displayName.trim() &&
         existing.display_name !== "制作人(我)";
       const needsActive = existing.is_active !== isActiveNum;
+      const shouldSyncAvatar =
+        user.avatarId !== undefined || user.avatarTone !== undefined;
+      let nextAvatarJson: string | null = null;
+      if (shouldSyncAvatar) {
+        const currentAvatar = parseJson<Record<string, unknown>>(
+          existing.avatar_json ?? "{}",
+          {},
+        );
+        const mergedAvatar: Record<string, unknown> = { ...currentAvatar };
+        let avatarChanged = false;
+        if (user.avatarId !== undefined && isValidUserAvatarPresetId(user.avatarId)) {
+          if (mergedAvatar.presetId !== user.avatarId || mergedAvatar.avatarId !== user.avatarId) {
+            mergedAvatar.presetId = user.avatarId;
+            mergedAvatar.avatarId = user.avatarId;
+            avatarChanged = true;
+          }
+        }
+        if (user.avatarTone !== undefined) {
+          if (user.avatarTone === null || user.avatarTone === "") {
+            if ("tone" in mergedAvatar) {
+              delete mergedAvatar.tone;
+              avatarChanged = true;
+            }
+          } else if (isValidAvatarToneId(user.avatarTone) && mergedAvatar.tone !== user.avatarTone) {
+            mergedAvatar.tone = user.avatarTone;
+            avatarChanged = true;
+          }
+        }
+        if (avatarChanged) {
+          nextAvatarJson = stringifyJson(mergedAvatar);
+        }
+      }
 
-      if (needsSlug || needsDisplayName || needsActive) {
+      if (needsSlug || needsDisplayName || needsActive || nextAvatarJson !== null) {
         const nextSlug = needsSlug
           ? this.allocateUniqueSlug(sanitizeSlugBase(user.username, user.id), existing.id)
           : existing.slug;
         const nextDisplayName = needsDisplayName
           ? user.displayName.trim()
           : existing.display_name;
-        this.db
-          .prepare(
-            `UPDATE members
-             SET slug = ?, display_name = ?, is_active = ?, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(nextSlug, nextDisplayName, isActiveNum, now, existing.id);
+        if (nextAvatarJson !== null) {
+          this.db
+            .prepare(
+              `UPDATE members
+               SET slug = ?, display_name = ?, is_active = ?, avatar_json = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(nextSlug, nextDisplayName, isActiveNum, nextAvatarJson, now, existing.id);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE members
+               SET slug = ?, display_name = ?, is_active = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(nextSlug, nextDisplayName, isActiveNum, now, existing.id);
+        }
         return this.getMemberById(existing.id)!;
       }
       return mapRow(existing);
@@ -211,6 +260,31 @@ export class MemberIdentityService {
       )
       .get(userId) as MemberIdentityRow | undefined;
     return row ? mapRow(row) : null;
+  }
+
+  /** 校验并更新成员头像预设/底色字段，拒绝非法 presetId 或 tone */
+  updateMemberAvatar(
+    memberId: string,
+    avatarPatch: Record<string, unknown>,
+  ): Member {
+    const row = this.db
+      .prepare("SELECT * FROM members WHERE id = ? LIMIT 1")
+      .get(memberId) as MemberIdentityRow | undefined;
+    if (!row) {
+      throw new ServiceError(`Member '${memberId}' not found`, 404, "MEMBER_NOT_FOUND");
+    }
+    const sanitizedPatch = sanitizeMemberAvatarPatch(avatarPatch);
+    const currentAvatar = parseJson<Record<string, unknown>>(row.avatar_json ?? "{}", {});
+    const merged: Record<string, unknown> = { ...currentAvatar, ...sanitizedPatch };
+    for (const key of ["presetId", "avatarId", "tone"] as const) {
+      if (sanitizedPatch[key] === null) {
+        delete merged[key];
+      }
+    }
+    this.db
+      .prepare("UPDATE members SET avatar_json = ?, updated_at = ? WHERE id = ?")
+      .run(stringifyJson(merged), Date.now(), memberId);
+    return this.getMemberById(memberId)!;
   }
 
   getMemberSummariesByIds(memberIds: readonly string[]): Map<string, MemberSummary> {

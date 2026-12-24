@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  AvatarToneIdSchema,
   USER_AVATAR_MAX_BYTES,
   UserAvatarPresetIdSchema,
 } from "@gamestudio/protocol";
@@ -26,6 +27,7 @@ const UpdateMeBodySchema = z.object({
   username: z.string().min(1).optional(),
   displayName: z.string().min(1).optional(),
   avatarId: UserAvatarPresetIdSchema.nullable().optional(),
+  avatarTone: AvatarToneIdSchema.nullable().optional(),
 });
 
 const ChangePasswordBodySchema = z.object({
@@ -129,6 +131,17 @@ export async function registerAuthRoutes(
       "INVALID_PROFILE_INPUT",
     );
     const updated = ctx.authService.updateOwnProfile(req.authUser!.id, body);
+    if (body.avatarId !== undefined || body.avatarTone !== undefined) {
+      ctx.memberIdentityService.ensureHumanMemberForUser({
+        id: updated.id,
+        username: updated.username,
+        displayName: updated.displayName,
+        role: updated.role,
+        isActive: updated.isActive,
+        avatarId: updated.avatarId,
+        avatarTone: updated.avatarTone,
+      });
+    }
     return {
       user: updated,
       memberId: ctx.memberIdentityService.resolveMemberIdForUser(

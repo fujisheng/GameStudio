@@ -5,6 +5,12 @@ import {
   OrgGuardrailConfigSchema,
   normalizeOrgGuardrailConfig,
 } from "./org-phase2.js";
+import {
+  AnyAvatarPresetIdSchema,
+  AvatarToneIdSchema,
+  isValidAnyAvatarPresetId,
+  isValidAvatarToneId,
+} from "./user-avatars.js";
 
 /** Multi-member org feature flags (persisted in studio_settings.org_settings_json). */
 export const OrgFeatureFlagsSchema = z.object({
@@ -356,4 +362,52 @@ export interface ProjectOrgSettings {
 
 export function isBotMemberKind(kind: MemberKind | string | null | undefined): boolean {
   return kind === "bot" || kind === "agent";
+}
+
+export const MemberAvatarSchema = z
+  .object({
+    presetId: AnyAvatarPresetIdSchema.nullable().optional(),
+    avatarId: AnyAvatarPresetIdSchema.nullable().optional(),
+    tone: AvatarToneIdSchema.nullable().optional(),
+    file: z.string().min(1).nullable().optional(),
+    icon: z.string().min(1).nullable().optional(),
+    customUrl: z.string().min(1).nullable().optional(),
+    customUpdatedAt: z.number().int().nonnegative().nullable().optional(),
+  })
+  .passthrough();
+export type MemberAvatarConfig = z.infer<typeof MemberAvatarSchema>;
+
+export interface MemberAvatarValidationResult {
+  valid: boolean;
+  error?: string;
+}
+
+/** Validates member avatar presetId/avatarId and tone fields without rejecting unrelated metadata. */
+export function validateMemberAvatarConfig(
+  avatar: Record<string, unknown> | null | undefined,
+): MemberAvatarValidationResult {
+  if (!avatar || typeof avatar !== "object") {
+    return { valid: true };
+  }
+  for (const key of ["presetId", "avatarId"] as const) {
+    const val = avatar[key];
+    if (val === undefined || val === null) {
+      continue;
+    }
+    if (!isValidAnyAvatarPresetId(val)) {
+      return {
+        valid: false,
+        error: `Invalid member avatar ${key}: ${String(val)}`,
+      };
+    }
+  }
+  if (avatar.tone !== undefined && avatar.tone !== null) {
+    if (!isValidAvatarToneId(avatar.tone)) {
+      return {
+        valid: false,
+        error: `Invalid member avatar tone: ${String(avatar.tone)}`,
+      };
+    }
+  }
+  return { valid: true };
 }

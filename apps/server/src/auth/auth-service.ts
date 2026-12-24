@@ -8,8 +8,10 @@ import {
   USER_PERMISSION_PRESETS,
   UserPermissionSchema,
   UserRoleSchema,
+  isValidAvatarToneId,
   isValidUserAvatarPresetId,
   resolveEffectiveAvatarId,
+  type AvatarToneId,
   type User,
   type UserAvatarMimeType,
   type UserAvatarPresetId,
@@ -70,6 +72,7 @@ export interface AuthUser extends User {
   permissions: UserPermission[];
   projectAccess: UserProjectAccess[];
   avatarId: UserAvatarPresetId;
+  avatarTone: AvatarToneId | null;
   avatarUrl: string | null;
   updatedAt: number;
 }
@@ -112,6 +115,7 @@ interface UserRow {
   all_projects?: number;
   permissions_json?: string;
   avatar_id?: string | null;
+  avatar_tone?: string | null;
   avatar_file?: string | null;
   avatar_mime?: string | null;
   avatar_updated_at?: number | null;
@@ -182,6 +186,7 @@ function normalizePassword(raw: string): string {
 export class AuthService {
   private upgradedRbacColumnsCached = false;
   private avatarColumnsCached = false;
+  private avatarToneColumnCached = false;
   private stmtGetUserById: Database.Statement | null = null;
   private stmtGetProjectAccessByUserId: Database.Statement | null = null;
 
@@ -202,6 +207,20 @@ export class AuthService {
       this.avatarColumnsCached = true;
     }
     return hasCols;
+  }
+
+  private hasAvatarToneColumn(): boolean {
+    if (this.avatarToneColumnCached) {
+      return true;
+    }
+    const rows = this.db
+      .prepare("PRAGMA table_info(users)")
+      .all() as Array<{ name: string }>;
+    const hasCol = rows.some((r) => r.name === "avatar_tone");
+    if (hasCol) {
+      this.avatarToneColumnCached = true;
+    }
+    return hasCol;
   }
 
   private getAvatarsDir(): string {
@@ -339,6 +358,7 @@ export class AuthService {
       permissions,
       projectAccess: accessList,
       avatarId: resolveEffectiveAvatarId(row.avatar_id),
+      avatarTone: isValidAvatarToneId(row.avatar_tone) ? row.avatar_tone : null,
       avatarUrl: avatarFile
         ? `/api/users/${encodeURIComponent(row.id)}/avatar?v=${avatarVersion}`
         : null,
@@ -580,10 +600,15 @@ export class AuthService {
     return rows.map((row) => this.mapUserRow(row, accessMap.get(row.id) ?? []));
   }
 
-  /** 当前登录用户修改自己的用户名、显示名称或预设头像 */
+  /** 当前登录用户修改自己的用户名、显示名称、预设头像或底色基调 */
   updateOwnProfile(
     userId: string,
-    patch: { username?: string; displayName?: string; avatarId?: string | null },
+    patch: {
+      username?: string;
+      displayName?: string;
+      avatarId?: string | null;
+      avatarTone?: string | null;
+    },
   ): AuthUser {
     const current = this.getUserById(userId);
     if (!current) {
@@ -615,11 +640,10 @@ export class AuthService {
       }
     }
 
-    const now = Date.now();
-    if (patch.avatarId !== undefined && this.hasAvatarColumns()) {
-      let nextAvatarId: UserAvatarPresetId;
+    let resolvedAvatarId: UserAvatarPresetId | undefined;
+    if (patch.avatarId !== undefined) {
       if (patch.avatarId === null || patch.avatarId === "") {
-        nextAvatarId = DEFAULT_USER_AVATAR_PRESET_ID;
+        resolvedAvatarId = DEFAULT_USER_AVATAR_PRESET_ID;
       } else {
         if (!isValidUserAvatarPresetId(patch.avatarId)) {
           throw new ServiceError(
@@ -628,25 +652,60 @@ export class AuthService {
             "INVALID_AVATAR_PRESET",
           );
         }
-        nextAvatarId = patch.avatarId;
+        resolvedAvatarId = patch.avatarId;
       }
+    }
+
+    let resolvedAvatarTone: AvatarToneId | null | undefined;
+    if (patch.avatarTone !== undefined) {
+      if (patch.avatarTone === null || patch.avatarTone === "") {
+        resolvedAvatarTone = null;
+      } else {
+        if (!isValidAvatarToneId(patch.avatarTone)) {
+          throw new ServiceError(
+            "Invalid avatar tone",
+            400,
+            "INVALID_AVATAR_TONE",
+          );
+        }
+        resolvedAvatarTone = patch.avatarTone;
+      }
+    }
+
+    const now = Date.now();
+    const sets: string[] = ["username = ?", "display_name = ?", "updated_at = ?"];
+    const params: unknown[] = [nextUsername, nextDisplayName, now];
+    let existingAvatarFile: string | null = null;
+    let shouldUpdateAvatarTimestamp = false;
+
+    if (resolvedAvatarId !== undefined && this.hasAvatarColumns()) {
       const existingRow = this.db
         .prepare("SELECT avatar_file FROM users WHERE id = ? LIMIT 1")
         .get(userId) as { avatar_file: string | null } | undefined;
-      this.db
-        .prepare(
-          `UPDATE users
-           SET username = ?, display_name = ?, avatar_id = ?, avatar_file = NULL, avatar_mime = NULL, avatar_updated_at = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(nextUsername, nextDisplayName, nextAvatarId, now, now, userId);
-      this.removeCustomAvatarFile(existingRow?.avatar_file);
-    } else {
-      this.db
-        .prepare(
-          "UPDATE users SET username = ?, display_name = ?, updated_at = ? WHERE id = ?",
-        )
-        .run(nextUsername, nextDisplayName, now, userId);
+      existingAvatarFile = existingRow?.avatar_file ?? null;
+      sets.push("avatar_id = ?", "avatar_file = NULL", "avatar_mime = NULL");
+      params.push(resolvedAvatarId);
+      shouldUpdateAvatarTimestamp = true;
+    }
+
+    if (resolvedAvatarTone !== undefined && this.hasAvatarToneColumn()) {
+      sets.push("avatar_tone = ?");
+      params.push(resolvedAvatarTone);
+      shouldUpdateAvatarTimestamp = true;
+    }
+
+    if (shouldUpdateAvatarTimestamp && this.hasAvatarColumns()) {
+      sets.push("avatar_updated_at = ?");
+      params.push(now);
+    }
+
+    params.push(userId);
+    this.db
+      .prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...params);
+
+    if (existingAvatarFile) {
+      this.removeCustomAvatarFile(existingAvatarFile);
     }
 
     return this.getUserById(userId)!;
@@ -732,10 +791,11 @@ export class AuthService {
     }
     if (this.hasAvatarColumns()) {
       const now = Date.now();
+      const toneClause = this.hasAvatarToneColumn() ? ", avatar_tone = NULL" : "";
       this.db
         .prepare(
           `UPDATE users
-           SET avatar_id = ?, avatar_file = NULL, avatar_mime = NULL, avatar_updated_at = ?, updated_at = ?
+           SET avatar_id = ?, avatar_file = NULL, avatar_mime = NULL${toneClause}, avatar_updated_at = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(DEFAULT_USER_AVATAR_PRESET_ID, now, now, userId);

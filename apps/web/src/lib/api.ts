@@ -296,6 +296,7 @@ import type {
   UpdateSubscriptionQuotaConfigInput,
   UpsertTaskReportInput,
   User,
+  AvatarToneId,
   UserAvatarPresetId,
   UserPermission,
   UserRole,
@@ -2176,6 +2177,7 @@ export const api = {
     username?: string;
     displayName?: string;
     avatarId?: UserAvatarPresetId | null;
+    avatarTone?: AvatarToneId | null;
   }) {
     return requestJson<{ user: User; producerMemberId: string; memberId?: string }>("/api/auth/me", {
       method: "PATCH",
