@@ -691,6 +691,7 @@ img {
 }
 
 .gs-main-canvas {
+  position: relative;
   container-type: inline-size;
   container-name: gs-main;
 }
@@ -1390,6 +1391,10 @@ button:disabled:not([class*="disabled:opacity-"]) .gs-icon {
   --gs-card-accent-rail: var(--gs-info);
   background-color: color-mix(in srgb, var(--gs-info-soft) 20%, var(--gs-surface-subtle));
   border-color: transparent;
+}
+
+.gs-switch-control {
+  position: relative;
 }
 
 .gs-switch-track {

@@ -289,7 +289,7 @@ export function BoardView() {
   return (
     <div className="gs-kanban-container space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center gap-2">
           <label htmlFor="board-project-select" className="sr-only">
             看板当前项目
           </label>

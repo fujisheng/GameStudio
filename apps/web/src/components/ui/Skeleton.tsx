@@ -65,7 +65,7 @@ export interface SkeletonGroupProps {
 /** 加载区容器：role="status" + aria-busy，读屏播报 label。 */
 export function SkeletonGroup({ label = "加载中", children, className = "", testId }: SkeletonGroupProps) {
   return (
-    <div role="status" aria-busy="true" data-testid={testId} className={className}>
+    <div role="status" aria-busy="true" data-testid={testId} className={`relative ${className}`.trim()}>
       <span className="sr-only">{label}</span>
       {children}
     </div>

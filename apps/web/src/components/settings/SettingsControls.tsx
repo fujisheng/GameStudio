@@ -184,7 +184,7 @@ export function SettingsSwitch({
 }) {
   return (
     <label
-      className={`gs-switch-control inline-flex items-center gap-2 select-none ${
+      className={`gs-switch-control relative inline-flex items-center gap-2 select-none ${
         disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer"
       }`}
     >
@@ -195,7 +195,7 @@ export function SettingsSwitch({
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="sr-only"
+        className="sr-only top-0 left-0"
       />
       {label && <span className="text-[11px] gs-text-muted">{label}</span>}
       <span
