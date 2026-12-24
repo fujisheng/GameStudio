@@ -112,7 +112,7 @@ export function ProjectOverviewHome({
   return (
     <div
       data-testid="project-overview-home"
-      className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-5 py-4"
+      className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-4 py-3 lg:px-5 lg:py-4"
     >
       <BoardHeader
         title={`${project.name} · 概览`}

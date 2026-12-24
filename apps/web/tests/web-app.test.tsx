@@ -5636,11 +5636,12 @@ describe("@gamestudio/web PWA & Workbench", () => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
 
-      // Return to Global Home via drawer
+      // Return to Global Overview via drawer
       await user.click(drawerTrigger);
       const drawer4 = await screen.findByTestId("mobile-nav-drawer");
       await user.click(within(drawer4).getByTestId("drawer-global-home"));
-      expect(await screen.findByTestId("mobile-global-home")).toBeInTheDocument();
+      expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+      expect(screen.getByTestId("mobile-tab-bar")).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,

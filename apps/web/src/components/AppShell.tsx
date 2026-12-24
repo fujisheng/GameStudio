@@ -9,7 +9,6 @@ import {
 import { StudioIcon } from "./icons";
 import { BottomStatusBar } from "./BottomStatusBar";
 import { AddMemberModal } from "./team/AddMemberModal";
-import { resolveProjectDispatchSignal } from "../lib/status-signals";
 import { api } from "../lib/api";
 import {
   consumeTopBackOverlay,
@@ -18,6 +17,8 @@ import {
 import {
   formatMobileConnectionLabel,
   resolveMobileBackAction,
+  resolveMobileRootTab,
+  type MobileRootTab,
 } from "../lib/mobile-navigation";
 import {
   bootstrapDesktopRuntime,
@@ -61,18 +62,19 @@ import {
 import { AccountSecurityModal } from "./AccountSecurityModal";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
-import { MobileGlobalHomeView } from "./MobileGlobalHomeView";
 import { NativeUpdateToast } from "./NativeUpdateToast";
 import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
-import { ProjectBoardHome } from "./v3/board";
-import { CommunicationHome } from "./v3/comm";
-import { GlobalOverviewView } from "./v3/global/GlobalOverviewView";
+import { requestBoardCreateWorkItem } from "../lib/v3/use-project-overview-data";
 import { CommandPalette } from "./v3/overlays/CommandPalette";
 import { ConnectionBanner } from "./v3/shell/ConnectionBanner";
-import { MobileShellHeader, MobileShellOverlays } from "./v3/shell/MobileShell";
+import {
+  MobileShellHeader,
+  MobileShellOverlays,
+  MobileTabBar,
+} from "./v3/shell/MobileShell";
 import { ProjectRail } from "./v3/shell/ProjectRail";
 import { ProjectSidebar } from "./v3/shell/ProjectSidebar";
 import { TitleBar } from "./v3/shell/TitleBar";
@@ -91,6 +93,29 @@ const importStudioSettingsView = () =>
   }));
 
 const BoardView = lazyWithRetry(importBoardView);
+const ProjectBoardHome = lazyWithRetry(() =>
+  import("./v3/board/ProjectBoardHome").then((m) => ({
+    default: m.ProjectBoardHome,
+  })),
+);
+const CommunicationHome = lazyWithRetry(() =>
+  import("./v3/comm/CommunicationHome").then((m) => ({
+    default: m.CommunicationHome,
+  })),
+);
+const GlobalOverviewView = lazyWithRetry(() =>
+  import("./v3/global/GlobalOverviewView").then((m) => ({
+    default: m.GlobalOverviewView,
+  })),
+);
+const MobileMePage = lazyWithRetry(() =>
+  import("./v3/mobile/MobileMePage").then((m) => ({ default: m.MobileMePage })),
+);
+const MobileNeedsYouPage = lazyWithRetry(() =>
+  import("./v3/mobile/MobileNeedsYouPage").then((m) => ({
+    default: m.MobileNeedsYouPage,
+  })),
+);
 const DashboardView = lazyWithRetry(() =>
   import("./DashboardView").then((m) => ({ default: m.DashboardView })),
 );
@@ -170,7 +195,6 @@ export function AppShell() {
     projects,
     dagByProject,
     inbox,
-    skills,
     subscriptionUsage,
     subscriptionUsageLoading,
     subscriptionUsageError,
@@ -183,9 +207,6 @@ export function AppShell() {
     goForwardNavigation,
     clearNavigationBackTarget,
     dispatchOverview,
-    globalBoardVersion,
-    bumpGlobalDispatchVersion,
-    markDecisionResolved,
     projectViewMode,
     setProjectViewMode,
     knowledgeMobilePane,
@@ -202,7 +223,6 @@ export function AppShell() {
     isProjectSubviewUnread,
     markProjectSubviewSeen,
     isProjectOutcomeUnread,
-    isGlobalOutcomeUnread,
     markProjectOutcomeSeen,
     rightDockOpen = false,
     activeRightDockTab = null,
@@ -255,6 +275,7 @@ export function AppShell() {
   const [mobileDrawerAccountMenuOpen, setMobileDrawerAccountMenuOpen] = useState(false);
   const [mobileDrawerQuotaPopoverOpen, setMobileDrawerQuotaPopoverOpen] = useState(false);
   const [mobileTopAccountMenuOpen, setMobileTopAccountMenuOpen] = useState(false);
+  const [mobileMeOpen, setMobileMeOpen] = useState(false);
   const [mobileExitHintVisible, setMobileExitHintVisible] = useState(false);
   const lastRootBackAtRef = useRef<number>(0);
   const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -464,6 +485,7 @@ export function AppShell() {
     launchWorkflowModalOpen: launchWorkflowModalState.open,
     focusedWorkerSessionJobId,
     activeMobileSubPane,
+    mobileMeOpen,
     canGoBackNavigation,
     activeTab,
     projectViewMode,
@@ -483,6 +505,7 @@ export function AppShell() {
     launchWorkflowModalOpen: launchWorkflowModalState.open,
     focusedWorkerSessionJobId,
     activeMobileSubPane,
+    mobileMeOpen,
     canGoBackNavigation,
     activeTab,
     projectViewMode,
@@ -561,7 +584,11 @@ export function AppShell() {
       case "return_chat_view":
         setProjectViewMode("chat");
         break;
+      case "close_mobile_me":
+        setMobileMeOpen(false);
+        break;
       case "return_global_home":
+        setMobileMeOpen(false);
         setActiveTab("global_home", { navigationMode: "peer" });
         clearNavigationBackTarget();
         break;
@@ -748,7 +775,6 @@ export function AppShell() {
     dispatchOverview.pendingDecisions.length +
     (dispatchOverview.pendingEvolutionCount ?? 0) +
     inboxCount;
-  const studioSkillsCount = skills.filter((sk) => sk.scope === "studio").length;
 
   const overviewByProjectId = new Map(
     dispatchOverview.projects.map((item) => [item.projectId, item]),
@@ -786,6 +812,46 @@ export function AppShell() {
   };
 
   const renderMainView = () => {
+    if (isMobileViewport && mobileMeOpen) {
+      return (
+        <MobileMePage
+          displayName={user?.displayName || user?.username || "制作人"}
+          username={user?.username || "producer"}
+          roleLabel={roleLabel}
+          avatarId={user?.avatarId}
+          avatarUrl={user?.avatarUrl}
+          mustChangePassword={Boolean(user?.mustChangePassword)}
+          connectionLabel={mobileConnectionLabel}
+          serverVersion={healthz?.serverVersion ?? null}
+          usage={subscriptionUsage}
+          usageLoading={subscriptionUsageLoading}
+          usageError={subscriptionUsageError}
+          showMemberTemplates={orgFeatureFlags?.org_member_templates_v1 !== false}
+          onOpenQuota={() => {
+            if (!subscriptionUsage && !subscriptionUsageLoading) {
+              void refreshSubscriptionUsage(false);
+            }
+            setQuotaPopoverOpen(true);
+          }}
+          onOpenSettings={(section) => {
+            setMobileMeOpen(false);
+            openSettings(section);
+          }}
+          onOpenMemberTemplates={
+            orgFeatureFlags?.org_member_templates_v1 !== false
+              ? () => {
+                  setMobileMeOpen(false);
+                  setActiveTab("member_templates", { navigationMode: "peer" });
+                  clearNavigationBackTarget();
+                }
+              : undefined
+          }
+          onOpenAccountModal={() => setAccountModalOpen(true)}
+          onRefreshAll={() => void refreshAll()}
+          onLogout={() => void logout()}
+        />
+      );
+    }
     switch (activeTab) {
       case "chat":
         if (focusedWorkerSessionJobId) {
@@ -799,82 +865,12 @@ export function AppShell() {
         }
         return <ProjectDispatcherChatView />;
       case "global_home":
-        return isMobileViewport ? (
-          <MobileGlobalHomeView
-            projects={projects}
-            dispatchOverview={dispatchOverview}
-            inbox={inbox}
-            studioSkillsCount={studioSkillsCount}
-            globalBoardVersion={globalBoardVersion}
-            globalThreadBusy={globalThreadBusy}
-            onOpenDrawer={() => {
-              setMobileQuotaPopoverOpen(false);
-              setMobileTopAccountMenuOpen(false);
-              setMobileDrawerOpen(true);
-            }}
-            onSetActiveTab={(tab) => setActiveTab(tab, { navigationMode: "drill" })}
-            onOpenSettings={openSettings}
-            onOpenProjectView={(projectId, mode) =>
-              openProjectView(projectId, mode, { navigationMode: "drill" })
-            }
-            onInspectTask={(task) => {
-              markProjectOutcomeSeen?.(task.projectId);
-              openExecutionDrawer(
-                "report",
-                task.id,
-                null,
-                task.projectId,
-                "project",
-              );
-            }}
-            onBumpGlobalDispatchVersion={bumpGlobalDispatchVersion}
-            onMarkDecisionResolved={markDecisionResolved}
-            onRefreshRuntimeAndDispatch={refreshRuntimeAndDispatch}
-          />
-        ) : (
-          <GlobalOverviewView />
-        );
       case "global_board":
-        // P4 替换为移动端 v3 全局总览
-        return isMobileViewport ? (
-          <MobileGlobalHomeView
-            projects={projects}
-            dispatchOverview={dispatchOverview}
-            inbox={inbox}
-            studioSkillsCount={studioSkillsCount}
-            globalBoardVersion={globalBoardVersion}
-            globalThreadBusy={globalThreadBusy}
-            onOpenDrawer={() => {
-              setMobileQuotaPopoverOpen(false);
-              setMobileTopAccountMenuOpen(false);
-              setMobileDrawerOpen(true);
-            }}
-            onSetActiveTab={(tab) => setActiveTab(tab, { navigationMode: "drill" })}
-            onOpenSettings={openSettings}
-            onOpenProjectView={(projectId, mode) =>
-              openProjectView(projectId, mode, { navigationMode: "drill" })
-            }
-            onInspectTask={(task) => {
-              markProjectOutcomeSeen?.(task.projectId);
-              openExecutionDrawer(
-                "report",
-                task.id,
-                null,
-                task.projectId,
-                "project",
-              );
-            }}
-            onBumpGlobalDispatchVersion={bumpGlobalDispatchVersion}
-            onMarkDecisionResolved={markDecisionResolved}
-            onRefreshRuntimeAndDispatch={refreshRuntimeAndDispatch}
-          />
-        ) : (
-          <GlobalOverviewView />
-        );
+        return <GlobalOverviewView />;
       case "global_chat":
         return <StudioGlobalDispatcherChatView />;
       case "triage":
-        return <QuickTriageView />;
+        return isMobileViewport ? <MobileNeedsYouPage /> : <QuickTriageView />;
       case "settings":
         return <StudioSettingsView />;
       case "dashboard":
@@ -882,7 +878,7 @@ export function AppShell() {
       case "studio":
         return <GameCreatorStudioView />;
       case "inbox":
-        return <InboxView />;
+        return isMobileViewport ? <MobileNeedsYouPage /> : <InboxView />;
       case "discussions":
         return <DiscussionsView />;
       case "board":
@@ -979,15 +975,6 @@ export function AppShell() {
       ? orgMembersVersionByProject?.[effectiveProject.id]
       : 0,
   ]);
-  const globalChatSignal = resolveProjectDispatchSignal({
-    threadStatus: dispatchOverview.globalThread?.status,
-    pendingDecisionCount: dispatchOverview.globalThread?.pendingDecisionCount,
-    hasUnreadCompletion: isGlobalOutcomeUnread,
-  });
-  const globalThreadBusy =
-    globalChatSignal.kind === "in_progress" ||
-    globalChatSignal.kind === "attention" ||
-    globalChatSignal.kind === "blocked_error";
   const mobileConnectionLabel = formatMobileConnectionLabel(
     connectionChannel,
     wsStatus,
@@ -1068,11 +1055,54 @@ export function AppShell() {
   })();
 
   const isEdgeToEdgeMain =
+    (isMobileViewport && mobileMeOpen) ||
     activeTab === "global_home" ||
     activeTab === "global_board" ||
     activeTab === "chat" ||
     activeTab === "global_chat" ||
+    activeTab === "triage" ||
+    activeTab === "inbox" ||
     activeTab === "capabilities";
+
+  const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(activeTab, mobileMeOpen);
+  const handleSelectMobileRootTab = (next: MobileRootTab) => {
+    setMobileDrawerOpen(false);
+    setMobileTopAccountMenuOpen(false);
+    setMobileQuotaPopoverOpen(false);
+    if (next === "me") {
+      setMobileMeOpen(true);
+      return;
+    }
+    setMobileMeOpen(false);
+    if (next === "overview") {
+      setActiveTab("global_board", { navigationMode: "peer" });
+      clearNavigationBackTarget();
+      return;
+    }
+    if (next === "triage") {
+      setActiveTab("triage", { navigationMode: "peer" });
+      clearNavigationBackTarget();
+      return;
+    }
+    if (effectiveProject) {
+      openProjectView(effectiveProject.id, projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "overview", {
+        navigationMode: "peer",
+      });
+    } else {
+      setActiveTab("global_board", { navigationMode: "peer" });
+    }
+  };
+  const showMobileProjectHeader = Boolean(
+    isMobileViewport &&
+      !mobileMeOpen &&
+      activeTab === "chat" &&
+      (projectViewMode === "overview" || projectViewMode === "comm") &&
+      !inWorkerLiveSession &&
+      activeMobileSubPane !== "reader" &&
+      effectiveProject,
+  );
+  const mobileMode: "board" | "comm" =
+    projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
   return (
     <div
@@ -1166,7 +1196,39 @@ export function AppShell() {
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <MobileShellHeader
+            projectHeaderProps={
+              showMobileProjectHeader && effectiveProject
+                ? {
+                    projectName: effectiveProject.name,
+                    subtitle: outletMeta.subtitle,
+                    mode: mobileMode,
+                    onModeChange: (nextMode) => {
+                      if (nextMode === "comm") {
+                        v3?.enterProjectComm(effectiveProject.id, { navigationMode: "peer" });
+                        if (!v3) setProjectViewMode("comm");
+                      } else {
+                        v3?.enterProjectBoard(effectiveProject.id, { navigationMode: "peer" });
+                        if (!v3) setProjectViewMode("overview");
+                      }
+                    },
+                    onOpenDrawer: () => {
+                      if (executionDrawerOpen) closeExecutionDrawer();
+                      setMobileDrawerOpen(true);
+                    },
+                    onCreateWorkItem: () => requestBoardCreateWorkItem(effectiveProject.id),
+                    onToggleInspector: () =>
+                      toggleExecutionDrawer(undefined, "project"),
+                    mobileDrawerOpen,
+                    executionDrawerOpen,
+                    triageCount: v3?.needsYouCount ?? triageCount,
+                    activeWorkersCount: topbarRunningCount,
+                    wsStatus,
+                    showModeSwitcher: true,
+                  }
+                : null
+            }
             headerProps={{
+              mobileMeOpen,
               activeTab,
               projectViewMode,
               settingsSection,
@@ -1222,7 +1284,10 @@ export function AppShell() {
                 await api.clearQuotaCooldown(poolKey);
                 await refreshSubscriptionUsage(true);
               },
-              onOpenSettings: openSettings,
+              onOpenSettings: (section, anchorId) => {
+            setMobileMeOpen(false);
+            openSettings(section, anchorId);
+          },
               displayName: user?.displayName || user?.username || "制作人",
               displayInitial,
               avatarId: user?.avatarId,
@@ -1498,44 +1563,79 @@ export function AppShell() {
         <RightDockUtilityRail />
       </div>
 
-      <BottomStatusBar
-        studioPlugins={studioPlugins}
-        isMobileViewport={isMobileViewport}
-        wsStatus={wsStatus}
-        runningAgentsCount={mobileGlobalRunningCount}
-        serverVersion={healthz?.serverVersion ?? null}
-        needsYouCount={v3?.needsYouCount ?? triageCount}
-        onOpenNotifications={() => {
-          openRightDockPane?.({
-            kind: "needs_you_queue",
-            title: "待我拍板",
-            payload: {},
-          });
-        }}
-        usage={subscriptionUsage}
-        loading={subscriptionUsageLoading}
-        error={subscriptionUsageError}
-        open={quotaPopoverOpen}
-        suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
-        onOpenChange={(nextOpen) => {
-          if (nextOpen) {
-            setAccountMenuOpen(false);
-            setMobileTopAccountMenuOpen(false);
-            if (!subscriptionUsage && !subscriptionUsageLoading) {
-              void refreshSubscriptionUsage(false);
+      {isMobileViewport ? (
+        <MobileTabBar
+          activeTab={activeMobileRootTab}
+          needsYouCount={v3?.needsYouCount ?? triageCount}
+          runningAgentsCount={mobileGlobalRunningCount}
+          serverVersion={healthz?.serverVersion ?? null}
+          wsStatus={wsStatus}
+          onSelectTab={handleSelectMobileRootTab}
+          usage={subscriptionUsage}
+          usageLoading={subscriptionUsageLoading}
+          usageError={subscriptionUsageError}
+          quotaOpen={quotaPopoverOpen}
+          suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
+          onQuotaOpenChange={(nextOpen) => {
+            if (nextOpen) {
+              setAccountMenuOpen(false);
+              setMobileTopAccountMenuOpen(false);
+              if (!subscriptionUsage && !subscriptionUsageLoading) {
+                void refreshSubscriptionUsage(false);
+              }
             }
+            setQuotaPopoverOpen(nextOpen);
+          }}
+          onRefreshUsage={refreshSubscriptionUsage}
+          onClearCooldown={async (poolKey) => {
+            await api.clearQuotaCooldown(poolKey);
+            await refreshSubscriptionUsage(true);
+          }}
+          onOpenQuotaSettings={() => {
+            setMobileMeOpen(false);
+            openSettings("quotas", "subscription-quota-config");
+          }}
+        />
+      ) : (
+        <BottomStatusBar
+          studioPlugins={studioPlugins}
+          isMobileViewport={isMobileViewport}
+          wsStatus={wsStatus}
+          runningAgentsCount={mobileGlobalRunningCount}
+          serverVersion={healthz?.serverVersion ?? null}
+          needsYouCount={v3?.needsYouCount ?? triageCount}
+          onOpenNotifications={() => {
+            openRightDockPane?.({
+              kind: "needs_you_queue",
+              title: "待我拍板",
+              payload: {},
+            });
+          }}
+          usage={subscriptionUsage}
+          loading={subscriptionUsageLoading}
+          error={subscriptionUsageError}
+          open={quotaPopoverOpen}
+          suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) {
+              setAccountMenuOpen(false);
+              setMobileTopAccountMenuOpen(false);
+              if (!subscriptionUsage && !subscriptionUsageLoading) {
+                void refreshSubscriptionUsage(false);
+              }
+            }
+            setQuotaPopoverOpen(nextOpen);
+          }}
+          onRefresh={refreshSubscriptionUsage}
+          onClearCooldown={async (poolKey) => {
+            await api.clearQuotaCooldown(poolKey);
+            await refreshSubscriptionUsage(true);
+          }}
+          onOpenQuotaSettings={() =>
+            openSettings("quotas", "subscription-quota-config")
           }
-          setQuotaPopoverOpen(nextOpen);
-        }}
-        onRefresh={refreshSubscriptionUsage}
-        onClearCooldown={async (poolKey) => {
-          await api.clearQuotaCooldown(poolKey);
-          await refreshSubscriptionUsage(true);
-        }}
-        onOpenQuotaSettings={() =>
-          openSettings("quotas", "subscription-quota-config")
-        }
-      />
+        />
+      )}
 
       <CommandPalette
         open={commandPaletteOpen}
@@ -1619,10 +1719,12 @@ export function AppShell() {
           markProjectOutcomeSeen,
           markProjectSubviewSeen,
           onOpenGlobalHome: () => {
+            setMobileMeOpen(false);
             setActiveTab("global_home", { navigationMode: "peer" });
             clearNavigationBackTarget();
           },
           onSelectGlobalTab: (tab) => {
+            setMobileMeOpen(false);
             setActiveTab(tab, { navigationMode: "peer" });
             clearNavigationBackTarget();
           },
@@ -1630,13 +1732,18 @@ export function AppShell() {
           onOpenMemberTemplates:
             orgFeatureFlags?.org_member_templates_v1 !== false
               ? () => {
+                  setMobileMeOpen(false);
                   setActiveTab("member_templates", { navigationMode: "peer" });
                   clearNavigationBackTarget();
                 }
               : undefined,
           orgSummaryByProject: projectOrgSummaryByProject,
-          onSelectProjectChat: openProjectChat,
+          onSelectProjectChat: (projectId) => {
+            setMobileMeOpen(false);
+            openProjectChat(projectId);
+          },
           onOpenProjectView: (projectId, mode) => {
+            setMobileMeOpen(false);
             if (mode === "preview") {
               const targetProject = projects.find((item) => item.id === projectId);
               const href = buildGamePreviewHref(projectId);
@@ -1674,7 +1781,10 @@ export function AppShell() {
             await api.clearQuotaCooldown(poolKey);
             await refreshSubscriptionUsage(true);
           },
-          onOpenSettings: openSettings,
+          onOpenSettings: (section, anchorId) => {
+            setMobileMeOpen(false);
+            openSettings(section, anchorId);
+          },
           onOpenAccountModal: () => setAccountModalOpen(true),
           onRefreshAll: () => void refreshAll(),
           onReloadClientUi: handleReloadLatestWeb,

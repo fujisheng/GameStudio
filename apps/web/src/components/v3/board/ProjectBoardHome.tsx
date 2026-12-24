@@ -9,7 +9,19 @@ import {
   clearProjectOverviewCache,
   useBoardFilterState,
 } from "../../../lib/v3/use-project-overview-data";
+import type { BoardView } from "../../../lib/v3/workspace-state";
 import { EmptyState } from "../../ui/EmptyState";
+
+const MOBILE_BOARD_SUBTABS: ReadonlyArray<{
+  value: BoardView;
+  label: string;
+}> = [
+  { value: "overview", label: "概览" },
+  { value: "kanban", label: "看板" },
+  { value: "list", label: "列表" },
+  { value: "gantt", label: "甘特" },
+  { value: "dependency", label: "依赖" },
+];
 
 const ProjectOverviewHome = lazyWithRetry(() =>
   import("./ProjectOverviewHome").then((m) => ({
@@ -184,6 +196,41 @@ export function ProjectBoardHome() {
       data-testid="v3-project-board-home"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)]"
     >
+      {/* Mobile (<1024) 5-view board subtabs */}
+      <nav
+        aria-label="看板视图切换"
+        data-testid="mobile-board-subtabs"
+        className="gs-v3-no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-3 py-2 lg:hidden"
+      >
+        {MOBILE_BOARD_SUBTABS.map((tab) => {
+          const isActive = effectiveBoardView === tab.value;
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              data-testid={`mobile-board-tab-${tab.value}`}
+              data-active={isActive ? "true" : "false"}
+              aria-current={isActive ? "page" : undefined}
+              onClick={() => {
+                if (tab.value === "overview") {
+                  v3?.setBoardView("overview");
+                  studio.setProjectViewMode("overview");
+                } else {
+                  v3?.setBoardView(tab.value);
+                }
+              }}
+              className={`h-7 shrink-0 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                isActive
+                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                  : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+
       {effectiveBoardView === "overview" ? (
         <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
           <ProjectOverviewHome
@@ -193,7 +240,7 @@ export function ProjectBoardHome() {
           />
         </Suspense>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
+        <div className="flex min-h-0 flex-1 flex-col px-3 py-2.5 lg:px-4 lg:py-3">
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
             <ProjectTaskKanbanBoard
               projectId={project.id}

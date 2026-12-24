@@ -15,6 +15,7 @@ import {
 } from "@gamestudio/protocol";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { useScrollFeather } from "../lib/use-scroll-feather";
+import { Sheet, useIsCompactViewport } from "./ui/Sheet";
 import {
   formatCompactNumber,
   formatItemRemainingShort,
@@ -371,6 +372,7 @@ export function SubscriptionQuotaEntry({
   const [refreshing, setRefreshing] = useState(false);
   const [clearingPoolKey, setClearingPoolKey] = useState<string | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
+  const isCompact = useIsCompactViewport();
   const { scrollRef: quotaCardsScrollRef } = useScrollFeather<HTMLDivElement>();
 
   const clearCloseTimer = useCallback(() => {
@@ -563,66 +565,7 @@ export function SubscriptionQuotaEntry({
 
   const triggerLabel = `订阅额度与使用量：${summaryText}`;
 
-  const popoverNode = presence.mounted ? (
-    <div
-      ref={popoverRef}
-      id={POPOVER_ID}
-      data-testid={`${testIdPrefix}-popover`}
-      data-motion-state={presence.phase}
-      role="dialog"
-      aria-modal="false"
-      aria-label="订阅额度与使用量概览"
-      style={popoverStyle}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      className="gs-quota-popover z-50 overflow-hidden rounded-[10px] border text-xs"
-    >
-      {/* Flat Header */}
-      <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <QuotaCooldownDial
-            level={overallLevel}
-            remainingRatio={remainingRatio}
-            loading={loading && !usage}
-            size={15}
-          />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
-            订阅额度
-          </span>
-          {usage && (
-            <span className="shrink-0 text-[10.5px] gs-text-muted">
-              {usage.overall.label}
-            </span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            data-testid="quota-popover-refresh-button"
-            aria-label="刷新订阅额度"
-            title="刷新订阅额度与本地用量"
-            disabled={refreshing || loading}
-            onClick={() => void handleManualRefresh()}
-            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
-          >
-            <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
-          </button>
-          <button
-            type="button"
-            data-testid="quota-popover-close-button"
-            aria-label="关闭额度概览"
-            onClick={() => {
-              closeAll();
-              triggerRef.current?.focus();
-            }}
-            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="close" size="xs" />
-          </button>
-        </div>
-      </div>
-
-      {/* Flat Body */}
+  const quotaPanelBody = (
       <div>
         {loading && !usage ? (
           <div
@@ -788,8 +731,9 @@ export function SubscriptionQuotaEntry({
           </div>
         )}
       </div>
+  );
 
-      {/* Flat Footer */}
+  const quotaPanelFooter = (
       <div className="gs-quota-popover-footer px-3.5 py-2 flex items-center justify-between gap-2 min-w-0 text-[10.5px] gs-text-muted">
         <span className="truncate tabular-nums">
           {usage
@@ -809,6 +753,72 @@ export function SubscriptionQuotaEntry({
           <StudioIcon name="chevron-right" size="xs" tone="muted" />
         </button>
       </div>
+  );
+
+  const popoverNode = !isCompact && presence.mounted ? (
+    <div
+      ref={popoverRef}
+      id={POPOVER_ID}
+      data-testid={`${testIdPrefix}-popover`}
+      data-motion-state={presence.phase}
+      role="dialog"
+      aria-modal="false"
+      aria-label="订阅额度与使用量概览"
+      style={popoverStyle}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="gs-quota-popover z-50 overflow-hidden rounded-[10px] border text-xs"
+    >
+      {/* Flat Header */}
+      <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <QuotaCooldownDial
+            level={overallLevel}
+            remainingRatio={remainingRatio}
+            loading={loading && !usage}
+            size={15}
+          />
+          <span className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+            订阅额度
+          </span>
+          {usage && (
+            <span className="shrink-0 text-[10.5px] gs-text-muted">
+              {usage.overall.label}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="quota-popover-refresh-button"
+            aria-label="刷新订阅额度"
+            title="刷新订阅额度与本地用量"
+            disabled={refreshing || loading}
+            onClick={() => void handleManualRefresh()}
+            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
+          >
+            <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
+          </button>
+          <button
+            type="button"
+            data-testid="quota-popover-close-button"
+            aria-label="关闭额度概览"
+            onClick={() => {
+              closeAll();
+              triggerRef.current?.focus();
+            }}
+            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)]"
+          >
+            <StudioIcon name="close" size="xs" />
+          </button>
+        </div>
+      </div>
+
+      {/* Flat Body */}
+      {quotaPanelBody}
+
+      {/* Flat Footer */}
+      {quotaPanelFooter}
     </div>
   ) : null;
 
@@ -861,6 +871,45 @@ export function SubscriptionQuotaEntry({
       {popoverNode &&
         typeof document !== "undefined" &&
         createPortal(popoverNode, document.body)}
+
+      {isCompact ? (
+        <Sheet
+          open={effectiveOpen}
+          onClose={closeAll}
+          variant="bottom"
+          title={usage ? `订阅额度 · ${usage.overall.label}` : "订阅额度"}
+          testId={`${testIdPrefix}-popover`}
+          bodyClassName="px-0 pb-0"
+          footer={
+            <div className="flex w-full items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="quota-popover-refresh-button"
+                disabled={refreshing || loading}
+                onClick={() => void handleManualRefresh()}
+                className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-3 text-[12px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
+                <span>刷新</span>
+              </button>
+              <button
+                type="button"
+                data-testid="quota-popover-settings-button"
+                onClick={() => {
+                  closeAll();
+                  onOpenQuotaSettings();
+                }}
+                className="gs-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium"
+              >
+                <span>额度配置</span>
+                <StudioIcon name="chevron-right" size="xs" tone="on-accent" />
+              </button>
+            </div>
+          }
+        >
+          {quotaPanelBody}
+        </Sheet>
+      ) : null}
     </>
   );
 }

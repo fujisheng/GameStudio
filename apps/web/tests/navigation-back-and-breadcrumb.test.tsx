@@ -1053,8 +1053,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     const user = userEvent.setup();
     render(<App />);
 
-    // Mobile lands on global_home; no header back button initially
-    await screen.findByTestId("mobile-global-home");
+    // Mobile lands on global overview; no header back button initially
+    await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("mobile-header-back")).toBeNull();
 
     // Open Drawer -> enter StarRunner Chat -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
@@ -1107,7 +1107,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("dispatch-chat-input");
 
     backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
 
     // Root double-back hint then minimize
     backListeners[backListeners.length - 1]!();
@@ -1145,9 +1145,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     const user = userEvent.setup();
     render(<App />);
 
-    await screen.findByTestId("mobile-global-home");
-    const taskRow = await screen.findByTestId("global-live-task-tkt-alpha-1");
-    await user.click(taskRow);
+    await screen.findByTestId("global-overview-view");
+    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await screen.findByTestId("execution-inspector-drawer");
+    await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
     // Drawer opens in report tab; expand changed files then open diff inside drawer
     await screen.findByTestId("execution-inspector-drawer");
@@ -1171,20 +1172,24 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     });
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
-    // Next back closes drawer cleanly and stays on global_home
+    // Next back closes drawer cleanly and stays on global overview
     backListeners[backListeners.length - 1]!();
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
-    expect(screen.getByTestId("mobile-global-home")).toBeInTheDocument();
+    expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
 
-    // Reopen drawer -> click Enter Project -> back returns to global_home
-    await user.click(screen.getByTestId("global-live-task-tkt-alpha-1"));
+    // Reopen drawer -> click Enter Project -> back returns to global overview
+    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await screen.findByTestId("execution-inspector-drawer");
+    if (!screen.queryByTestId("drawer-enter-focused-project")) {
+      await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
+    }
     const enterProjBtn = await screen.findByTestId("drawer-enter-focused-project");
     await user.click(enterProjBtn);
     await screen.findByTestId("dispatch-chat-input");
 
     await user.click(await screen.findByTestId("mobile-header-back"));
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
   });
 });

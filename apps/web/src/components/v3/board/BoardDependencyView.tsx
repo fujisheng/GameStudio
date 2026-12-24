@@ -324,7 +324,77 @@ export function BoardDependencyView({
         </div>
       ) : null}
 
-      <div className="gs-v3-dep-canvas flex-1">
+      {/* Mobile (<768px) vertical dependency chain */}
+      <div
+        data-testid="board-dependency-mobile-list"
+        className="space-y-2 md:hidden"
+      >
+        {nodes.map(({ item, depth }) => {
+          const isCritical = criticalNodeSet.has(item.id);
+          const isBlocked = item.status === "blocked";
+          const dur = resolveWorkItemDurationHours(item);
+          const upstreamIds = visibleDeps
+            .filter((d) => d.itemId === item.id)
+            .map((d) => {
+              const found = visibleItems.find((wi) => wi.id === d.dependsOnItemId);
+              return found ? formatWorkItemKey(found) : null;
+            })
+            .filter((k): k is string => Boolean(k));
+          return (
+            <button
+              key={`m-${item.id}`}
+              type="button"
+              data-testid={`dependency-mobile-node-${item.id}`}
+              data-critical={isCritical ? "true" : "false"}
+              data-blocked={isBlocked ? "true" : "false"}
+              onClick={() => onOpenWorkItem(item.id)}
+              className={`flex w-full flex-col items-stretch gap-1.5 overflow-hidden rounded-[10px] border bg-[var(--gs-card,var(--gs-surface))] px-3 py-2.5 text-left transition-colors ${
+                isBlocked
+                  ? "border-[var(--gs-danger)]"
+                  : isCritical
+                    ? "border-[var(--gs-accent)]"
+                    : "border-[var(--gs-border)]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <StatusDot
+                    tone={STATUS_TONE[item.status] ?? "neutral"}
+                    size={6}
+                    pulse={item.status === "in_progress"}
+                  />
+                  {formatWorkItemKey(item)}
+                  <span className="text-[10px] text-[var(--gs-text-subtle)]">
+                    L{depth + 1}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span>{dur}h</span>
+                  {isCritical ? (
+                    <span className="text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+                      关键
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+              <div className="text-[13px] font-medium leading-5 text-[var(--gs-text-strong)]">
+                {item.title}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-[var(--gs-text-subtle)]">
+                <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                {upstreamIds.length > 0 ? (
+                  <span className="font-mono">前置: {upstreamIds.join(", ")}</span>
+                ) : (
+                  <span>起始节点</span>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Desktop horizontal DAG canvas */}
+      <div className="gs-v3-dep-canvas hidden flex-1 md:block">
         <div className="relative" style={{ width: `${width}px`, height: `${height}px` }}>
           <svg
             aria-hidden="true"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { GlobalOverviewFilter } from "../../../lib/v3/workspace-state";
@@ -7,9 +7,16 @@ import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { SegmentedControl } from "../../ui/SegmentedControl";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { ProjectPulseCard } from "./ProjectPulseCard";
+
+const LazyNeedsYouQueuePane = lazy(() =>
+  import("./NeedsYouQueuePane").then((m) => ({
+    default: m.NeedsYouQueuePane,
+  })),
+);
 
 const FILTER_OPTIONS: ReadonlyArray<{
   value: GlobalOverviewFilter;
@@ -28,6 +35,7 @@ const FILTER_OPTIONS: ReadonlyArray<{
 export function GlobalOverviewView() {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const isCompact = useIsCompactViewport();
   const autoOpenedDockRef = useRef(false);
 
   const filter: GlobalOverviewFilter = v3?.globalFilter ?? "all";
@@ -116,12 +124,12 @@ export function GlobalOverviewView() {
   return (
     <div
       data-testid="global-overview-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--gs-bg)] px-5 py-4"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)] px-4 py-3 lg:px-5 lg:py-4"
     >
-      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-3.5 lg:gap-4">
         {/* Filter bar + actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="w-[320px] max-w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 lg:gap-3">
+          <div className="w-full sm:w-[320px] max-w-full">
             <SegmentedControl<GlobalOverviewFilter>
               options={FILTER_OPTIONS.map((o) => ({
                 value: o.value,
@@ -221,7 +229,17 @@ export function GlobalOverviewView() {
         ) : null}
 
         {/* Content */}
-        {error && !overview ? (
+        {filter === "needs_you" && isCompact ? (
+          <Card padding="none" className="overflow-hidden">
+            <Suspense
+              fallback={
+                <div className="p-4 text-xs text-[var(--gs-text-muted)]">正在加载待我拍板…</div>
+              }
+            >
+              <LazyNeedsYouQueuePane />
+            </Suspense>
+          </Card>
+        ) : error && !overview ? (
           <ErrorState
             title="加载全局总览失败"
             message={error}

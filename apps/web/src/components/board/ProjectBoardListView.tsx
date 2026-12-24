@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type {
   OrgMemberSummary,
   ProjectOrgMember,
@@ -48,6 +49,15 @@ export function ProjectBoardListView({
   onStatusChange,
 }: ProjectBoardListViewProps) {
   const studio = useOptionalStudio();
+  const [isMobileList, setIsMobileList] = useState(
+    typeof window !== "undefined" ? window.innerWidth < 768 : false,
+  );
+  useEffect(() => {
+    const onResize = () => setIsMobileList(window.innerWidth < 768);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const effectiveCurrentMemberId = currentMemberId ?? studio?.currentMemberId ?? null;
   const memberMap = buildMemberDisplayMap(
     [
@@ -71,9 +81,85 @@ export function ProjectBoardListView({
 
   return (
     <div
-      className="overflow-x-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]"
       data-testid="board-list-view"
     >
+      {/* Mobile (<768px) compact card rows */}
+      {isMobileList ? (
+      <div
+        data-testid="board-list-mobile-cards"
+        className="divide-y divide-[var(--gs-border)] md:hidden"
+      >
+        {items.map((item) => {
+          const overdue = Boolean(item.healthFlags?.includes("overdue"));
+          const statusLabel =
+            STATUS_OPTIONS.find((opt) => opt.value === item.status)?.label ?? item.status;
+          const resolved = item.assigneeMemberId
+            ? resolveMemberDisplay(item.assigneeMemberId, memberMap, {
+                preferredName: item.assignee?.displayName,
+                kind: item.assignee?.kind,
+                currentMemberId: effectiveCurrentMemberId,
+              })
+            : null;
+          return (
+            <button
+              key={`m-${item.id}`}
+              type="button"
+              data-testid={`board-list-mobile-card-${item.id}`}
+              onClick={() => onOpen(item.id)}
+              className="flex w-full flex-col items-stretch gap-2 overflow-hidden px-3 py-2.5 text-left transition-colors active:bg-[var(--gs-surface-hover)]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--gs-text-muted)]">
+                    <span className="font-mono tabular-nums">{formatWorkItemKey(item)}</span>
+                    {item.phaseName ? (
+                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px]">
+                        {item.phaseName}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-0.5 text-[13px] font-medium leading-5 text-[var(--gs-text-strong)]">
+                    <HighlightedText text={item.title} query={searchQuery} />
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)]">
+                  {statusLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="uppercase font-medium text-[var(--gs-text-secondary)]">
+                    {item.priority}
+                  </span>
+                  <span className="truncate">
+                    {resolved && !resolved.isUnknown
+                      ? resolved.displayName
+                      : item.assignee?.displayName || "未指派"}
+                  </span>
+                </div>
+                <span
+                  className={`shrink-0 tabular-nums ${
+                    overdue ? "font-medium text-[var(--gs-danger)]" : ""
+                  }`}
+                >
+                  {fmtDate(item.dueAt)}
+                </span>
+              </div>
+              <ProgressBar
+                value={item.progressPct}
+                size="sm"
+                tone={item.status === "blocked" ? "danger" : item.status === "done" ? "success" : "accent"}
+                label={`${item.title} 进度`}
+                showValue
+              />
+            </button>
+          );
+        })}
+      </div>
+      ) : (
+      /* Desktop table */
+      <div className="hidden overflow-x-auto md:block">
       <table className="w-full min-w-[720px] border-collapse text-left text-xs">
         <thead>
           <tr className="border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-medium text-[var(--gs-text-muted)]">
@@ -189,6 +275,8 @@ export function ProjectBoardListView({
           })}
         </tbody>
       </table>
+      </div>
+      )}
     </div>
   );
 }

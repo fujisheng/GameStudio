@@ -17,6 +17,7 @@ import {
   resolveAvatarTone,
   type AvatarPresetDefinition,
 } from "../../../lib/v3/avatar-presets";
+import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { PresetAvatar } from "./PresetAvatar";
 
 export interface AvatarPickerValue {
@@ -65,6 +66,7 @@ export function AvatarPickerModal({
   const [toneTouched, setToneTouched] = useState(false);
   const [showCustomPreview, setShowCustomPreview] = useState(Boolean(value.imageUrl));
   const [localError, setLocalError] = useState<string | null>(null);
+  useBackOverlay(open && Boolean(onClose), () => onClose?.(), "avatar-picker-modal");
 
   useEffect(() => {
     if (!open) return;
@@ -202,7 +204,7 @@ export function AvatarPickerModal({
 
   const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 md:items-center md:p-4"
       style={{
         backgroundColor: "color-mix(in srgb, var(--gs-bg) 72%, transparent)",
       }}
@@ -217,10 +219,14 @@ export function AvatarPickerModal({
         aria-modal="true"
         aria-label={title}
         data-testid="avatar-picker-modal"
-        className="flex max-h-[calc(100vh-32px)] w-[min(820px,calc(100vw-32px))] flex-col overflow-hidden rounded-[12px] border border-[var(--gs-border-strong,var(--gs-border))] bg-[var(--gs-sidebar)] text-[var(--gs-text)]"
+        className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[20px] rounded-b-none border border-[var(--gs-border-strong,var(--gs-border))] bg-[var(--gs-sidebar)] pb-[env(safe-area-inset-bottom,0px)] text-[var(--gs-text)] md:max-h-[calc(100vh-32px)] md:w-[min(820px,calc(100vw-32px))] md:rounded-[12px] md:pb-0"
       >
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-[var(--gs-border-strong)] md:hidden"
+        />
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--gs-hairline,var(--gs-border))] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--gs-hairline,var(--gs-border))] px-4 py-3 md:px-6 md:py-4">
           <div className="min-w-0 space-y-1">
             <h2 className="text-[16.5px] font-semibold leading-snug text-[var(--gs-text)]">
               {title}
@@ -241,7 +247,7 @@ export function AvatarPickerModal({
         </div>
 
         {/* Body */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-y-auto p-6 md:grid-cols-[210px_minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-[210px_minmax(0,1fr)] md:gap-6 md:p-6">
           {/* Left preview column */}
           <div className="flex flex-col items-center rounded-[10px] border border-[var(--gs-hairline,var(--gs-border))] bg-[var(--gs-card,var(--gs-surface-elevated))] px-5 py-6 text-center">
             <div className="text-[10.6px] font-medium text-[var(--gs-text-muted)]">
@@ -355,7 +361,7 @@ export function AvatarPickerModal({
               </div>
               <div
                 data-testid="avatar-grid-bot"
-                className="grid grid-cols-3 gap-2.5 sm:grid-cols-6"
+                className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
               >
                 {V3_BOT_AVATAR_PRESETS.map(renderPresetTile)}
               </div>
@@ -369,7 +375,7 @@ export function AvatarPickerModal({
               </div>
               <div
                 data-testid="avatar-grid-human"
-                className="grid grid-cols-3 gap-2.5 sm:grid-cols-6"
+                className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
               >
                 {V3_HUMAN_AVATAR_PRESETS.map(renderPresetTile)}
               </div>
@@ -397,7 +403,7 @@ export function AvatarPickerModal({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--gs-hairline,var(--gs-border))] px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--gs-hairline,var(--gs-border))] px-4 py-3 md:gap-3 md:px-6 md:py-4">
           <div className="text-[10px] text-[var(--gs-text-muted)]">
             {previewImageUrl
               ? "已选中：自定义图片 · 切换后立即同步至侧栏、群聊、看板与移动端"

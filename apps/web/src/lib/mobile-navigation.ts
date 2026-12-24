@@ -7,6 +7,24 @@ import type { WsConnectionStatus } from "./ws";
 
 export const MOBILE_HOME_MIGRATION_KEY = "gamestudio_mobile_home_v4_init";
 
+export type MobileRootTab = "overview" | "project" | "triage" | "me";
+
+export function resolveMobileRootTab(
+  activeTab: StudioTab,
+  mobileMeOpen: boolean,
+): MobileRootTab {
+  if (mobileMeOpen || activeTab === "settings" || activeTab === "member_templates") {
+    return "me";
+  }
+  if (activeTab === "triage" || activeTab === "inbox") {
+    return "triage";
+  }
+  if (activeTab === "chat") {
+    return "project";
+  }
+  return "overview";
+}
+
 export interface MobileProjectSubviewSpec {
   id: ProjectViewMode;
   testIdSuffix: string;
@@ -171,6 +189,7 @@ export interface MobileHeaderContextInput {
   workerTaskTitle?: string | null;
   mobileSubPane?: "list" | "reader";
   activeDocumentTitle?: string | null;
+  mobileMeOpen?: boolean;
 }
 
 export interface MobileHeaderContext {
@@ -189,6 +208,17 @@ export function getMobileHeaderContext(
     input.connectionChannel,
     input.wsStatus,
   );
+
+  if (input.mobileMeOpen) {
+    return {
+      primary: "GameStudio",
+      secondary: "我的",
+      isGlobalHome: false,
+      showInspectorTrigger: false,
+      showTopAccountTrigger: false,
+      connectionLabel,
+    };
+  }
 
   if (input.activeTab === "settings") {
     return {
@@ -279,6 +309,8 @@ export interface MobileBackState {
   launchWorkflowModalOpen?: boolean;
   focusedWorkerSessionJobId?: string | null;
   activeMobileSubPane?: "list" | "reader";
+  mobileCommInDetail?: boolean;
+  mobileMeOpen?: boolean;
   canGoBackNavigation?: boolean;
   activeTab: StudioTab;
   projectViewMode: ProjectViewMode;
@@ -301,7 +333,9 @@ export type MobileBackAction =
   | "navigate_history_back"
   | "close_worker_live_session"
   | "exit_mobile_sub_pane"
+  | "exit_mobile_comm_detail"
   | "return_chat_view"
+  | "close_mobile_me"
   | "return_global_home"
   | "none";
 
@@ -324,6 +358,7 @@ export function resolveMobileBackAction(
   if (state.canGoBackNavigation) return "navigate_history_back";
   if (state.focusedWorkerSessionJobId) return "close_worker_live_session";
   if (state.activeMobileSubPane === "reader") return "exit_mobile_sub_pane";
+  if (state.mobileCommInDetail) return "exit_mobile_comm_detail";
   if (
     state.activeTab === "chat" &&
     state.projectViewMode !== "chat" &&
@@ -332,6 +367,7 @@ export function resolveMobileBackAction(
   ) {
     return "return_chat_view";
   }
+  if (state.mobileMeOpen) return "close_mobile_me";
   if (state.activeTab !== "global_home" && state.activeTab !== "global_board") {
     return "return_global_home";
   }

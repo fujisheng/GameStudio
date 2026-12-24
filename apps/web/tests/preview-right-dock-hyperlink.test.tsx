@@ -479,7 +479,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
-    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(railPreview).toHaveAttribute("data-active", "true");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
@@ -488,7 +488,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     const reportPreviewBtn = within(drawer).getByRole("button", { name: /试玩预览/ });
     await user.click(reportPreviewBtn);
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
-    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
   });
 
   it("detaches and reattaches native surface across keepAlive active switches and supports dock drag/wheel/keyboard input", async () => {
