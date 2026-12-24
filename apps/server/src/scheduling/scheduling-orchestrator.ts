@@ -8,6 +8,7 @@ import {
   DEPENDENCY_SCHEDULING_PROMPT_RULES,
   DEFAULT_MODEL_POOL_CONFIG,
   MANDATE_FIDELITY_PROMPT_RULES,
+  MATRIX_CORE_CAPABILITIES,
   MAX_HOOK_CHAIN_DEPTH,
   ManualHandoffRequestSchema,
   SchedulingInteractionKindSchema,
@@ -167,6 +168,7 @@ import {
 import {
   ImageGenCapabilityRegistry,
   buildImageGenExecutionContractPrompt,
+  buildVideoGenExecutionContractPrompt,
   type ImageGenCapabilityProvider,
 } from "./image-gen-providers.js";
 import {
@@ -2004,6 +2006,8 @@ export class SchedulingOrchestrator {
             });
           }
         },
+        onValidateDispatchTargetAndTags: (input) =>
+          this.validateDispatchTargetAndTags(input),
       },
     });
 
@@ -2904,6 +2908,48 @@ export class SchedulingOrchestrator {
     }
   }
 
+  validateDispatchTargetAndTags(input: {
+    providerId?: string | null;
+    modelId?: string | null;
+    requiredTags?: ReadonlyArray<ModelCapabilityId>;
+    requiredCapabilities?: ReadonlyArray<ModelCapabilityId>;
+  }): { ok: true } | { ok: false; code: string; message: string } {
+    const settings = this.readSettingsSnapshot();
+    const activeCustom = settings.modelPool.customTags.map((t) => t.id);
+    const activeCustomSet = new Set(activeCustom);
+    const allTags = [...(input.requiredTags ?? []), ...(input.requiredCapabilities ?? [])];
+    for (const tag of allTags) {
+      if (tag.startsWith("custom:") && !activeCustomSet.has(tag)) {
+        return {
+          ok: false,
+          code: "UNKNOWN_CUSTOM_TAG",
+          message: `未知自定义标签 '${tag}'。当前已定义自定义标签：${activeCustom.join(", ") || "(无)"}；核心能力列：${MATRIX_CORE_CAPABILITIES.join(", ")}`,
+        };
+      }
+    }
+    const prov = input.providerId?.trim() || "";
+    const model = input.modelId?.trim() || "";
+    if (settings.dispatchSchemaVersion === 3 && (prov || model)) {
+      const allowed = prov
+        ? isTargetAllowedByPool(settings.modelPool, prov, model)
+        : settings.modelPool.entries.some(
+            (e) => e.modelId.toLowerCase() === model.toLowerCase(),
+          );
+      if (!allowed) {
+        const selected = settings.modelPool.entries.map(
+          (e) => `${e.providerId}/${e.modelId}`,
+        );
+        const targetLabel = prov ? `${prov}${model ? `/${model}` : ""}` : model;
+        return {
+          ok: false,
+          code: "MODEL_NOT_SELECTED",
+          message: `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}；核心能力列：${MATRIX_CORE_CAPABILITIES.join(", ")}`,
+        };
+      }
+    }
+    return { ok: true };
+  }
+
   async getModelCatalogWithContext(forceRefresh = false): Promise<{
     catalog: EffectiveModelCatalogResult;
     augmentedProviders: DiscoveredProviderInfo[];
@@ -3180,6 +3226,8 @@ export class SchedulingOrchestrator {
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
+      dispatchSchemaVersion: ctx.settings.dispatchSchemaVersion,
+      modelPool: ctx.settings.modelPool,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
       policy: ctx.settings.modelFallbackPolicy,
@@ -3315,6 +3363,8 @@ export class SchedulingOrchestrator {
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
+      dispatchSchemaVersion: ctx.settings.dispatchSchemaVersion,
+      modelPool: ctx.settings.modelPool,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
       policy: ctx.settings.modelFallbackPolicy,
@@ -3485,6 +3535,8 @@ export class SchedulingOrchestrator {
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
+      dispatchSchemaVersion: ctx.settings.dispatchSchemaVersion,
+      modelPool: ctx.settings.modelPool,
       ticketModelTier: ticket.modelTier,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
@@ -7079,7 +7131,10 @@ export class SchedulingOrchestrator {
           `- 新建/导入项目：\`await tools.${mcpNs}.global_coord_create_project({ name, idea, engineType?, genre?, artStyle?, localPath?, autoStart?, requireConfirmation?, triggerId })\`（创建托管新项目后可紧接在同一轮调用 \`global_coord_route\` 为其派发首条工单；传入 \`localPath\` 或 \`requireConfirmation: true\` 时会自动弹确认卡）`,
           `- 调整项目状态（非破坏性）：\`await tools.${mcpNs}.global_coord_update_project_status({ projectId, status: "active"|"paused"|"archived", reason? })\``,
           `[跨项目调度与工单控制]`,
-          `- 派单/并入/改依赖/终止并一步回复：\`await tools.${mcpNs}.global_coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, projectId, title?, mandate?, roleLabel?, taskType?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })\``,
+          `- 派单/并入/改依赖/终止并一步回复：\`await tools.${mcpNs}.global_coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, projectId, title?, mandate?, roleLabel?, taskType?, requiredTags?, difficulty?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })\`${(() => {
+            const custom = this.readSettingsSnapshot().modelPool.customTags.map((t) => `${t.id}(${t.label})`);
+            return `（\`accept\` 可选 \`requiredTags\` 填写能力列：核心 ${MATRIX_CORE_CAPABILITIES.join(" / ")}${custom.length > 0 ? `；自定义 ${custom.join(" / ")}` : ""}，配合 \`difficulty: "low"|"medium"|"high"\` 自动选模；未指定则默认自动调度，严禁填写未选模型）`;
+          })()}`,
           `- 追加只读背景：\`await tools.${mcpNs}.global_coord_note({ projectId, ticketId, text })\``,
           `- 重试失败/停止工单：\`await tools.${mcpNs}.global_coord_retry_ticket({ projectId, ticketId })\``,
           `- 催报运行中工单进展：\`await tools.${mcpNs}.global_coord_request_status({ projectId, ticketId })\``,
@@ -7848,14 +7903,17 @@ export class SchedulingOrchestrator {
         ...DEPENDENCY_SCHEDULING_PROMPT_RULES.map((line) => `- [依赖] ${line}`),
         "",
         "OpenCode Code-Mode (`execute`) 直调速查（请直接调用，禁止先 `tools.search`）：",
-        '- 派单/并入/改依赖/终止并一步回复：`await tools["gs-coordinator"].coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, title?, mandate?, roleLabel?, taskType?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })`',
+        '- 派单/并入/改依赖/终止并一步回复：`await tools["gs-coordinator"].coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, title?, mandate?, roleLabel?, taskType?, requiredTags?, difficulty?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })`',
         '- 纯状态/说明回复：`await tools["gs-coordinator"].coord_reply({ text })`',
         '- 反问确认卡：`await tools["gs-coordinator"].coord_ask_user({ question, options? })`',
         '- 查工单明细：`await tools["gs-coordinator"].coord_list_tickets({})`',
         "",
         "调度准则：",
         "1. 若需求明确针对某个在跑工单的修改/补充/修复，使用 `coord_route` (`kind='attach'`)，note 仅转述制作人诉求与硬约束；",
-        "2. 禁止因话题同属一个大概领域就强行合并独立需求——独立功能请 `coord_route` (`kind='accept'`) 新开隔离工单；撰写 `mandate` 时仅复述制作人诉求、已拍板决定、硬约束与验收要求，并写明「具体技术方案由 Worker 自主设计」，严禁附带总控自己的技术解读、拓扑图或实现步骤；派单时可填写 `taskType`（`design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration`），除非制作人明确点名指定某个 CLI 或模型，否则请留空 `providerId`/`modelId`，交由工作室按任务类型路由配置自动调度；",
+        `2. 禁止因话题同属一个大概领域就强行合并独立需求——独立功能请 \`coord_route\` (\`kind='accept'\`) 新开隔离工单；撰写 \`mandate\` 时仅复述制作人诉求、已拍板决定、硬约束与验收要求，并写明「具体技术方案由 Worker 自主设计」，严禁附带总控自己的技术解读、拓扑图或实现步骤；派单时可填写 \`taskType\`（\`design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration\`）以及可选 \`requiredTags\`（核心能力列：\`${MATRIX_CORE_CAPABILITIES.join(" / ")}\`${(() => {
+          const custom = this.readSettingsSnapshot().modelPool.customTags.map((t) => `${t.id}(${t.label})`);
+          return custom.length > 0 ? `；自定义：${custom.join(" / ")}` : "";
+        })()}）与 \`difficulty\`（\`low / medium / high\`），除非制作人明确点名指定某个已选 CLI 或模型，否则请留空 \`providerId\`/\`modelId\`，交由工作室能力矩阵自动调度；`,
         "3. 若制作人诉求缺失关键信息或需拍板业务/硬约束，调用 `coord_ask_user`（禁止替 Worker 预拟技术方案选项）；",
         "4. 调用 `coord_route` 时可直接填写可选 `replyText` 一步回复制作人（省去额外一轮 `coord_reply`），否则仅在纯说明/进度转呈时调用 `coord_reply`，严禁夹带任何方案思路、架构概述或未经工单验证的方案预告；",
         "5. 调用带 `replyText` 的 `coord_route`、`coord_reply` 或 `coord_ask_user` 成功后，结果已立即送达制作人，请立即结束本回合，勿再输出多余文本；",
@@ -8782,6 +8840,9 @@ export class SchedulingOrchestrator {
       settings,
       request: {
         activity: "explore_decide",
+        ...(settings.dispatchSchemaVersion === 3
+          ? { requiredTags: ["reasoning"] as ModelCapabilityId[], difficulty: "high" as const }
+          : {}),
         phase: "initial",
         contextHints: {
           ...(promptImages.length > 0 ? { hasImages: true } : {}),
@@ -8789,13 +8850,20 @@ export class SchedulingOrchestrator {
       },
     });
     const t3Target = (() => {
-      if (settings.dispatchSchemaVersion === 2 && explorerTargetDecision.resolved && explorerTargetDecision.selected) {
+      if (
+        (settings.dispatchSchemaVersion === 2 || settings.dispatchSchemaVersion === 3) &&
+        explorerTargetDecision.resolved &&
+        explorerTargetDecision.selected
+      ) {
         return {
           providerId: explorerTargetDecision.selected.providerId,
           modelId: explorerTargetDecision.selected.modelId || null,
           modelEffort: explorerTargetDecision.selected.effort,
           decision: explorerTargetDecision,
         };
+      }
+      if (settings.dispatchSchemaVersion === 3) {
+        throw new Error(`方案探索无法启动：${explorerTargetDecision.reasonSummary}`);
       }
       const requestedModel = settings.tierT3Model.trim();
       if (requestedModel) {
@@ -9283,7 +9351,8 @@ export class SchedulingOrchestrator {
       hasProbedModels &&
       (hasPreLaunchImages ||
         Boolean(ticket.requiredCapabilities?.includes("vision")) ||
-        Boolean(ticket.requiredCapabilities?.includes("image_generation"))) ||
+        Boolean(ticket.requiredCapabilities?.includes("image_generation")) ||
+        Boolean(ticket.requiredCapabilities?.includes("video_generation"))) ||
       (rawPreLaunchProviders.length > 0 && ticket.activityId === "image_create");
     const preLaunchCapCheck = needsPreLaunchCapCheck
       ? await this.resolveCapabilityDispatch({
@@ -9551,6 +9620,15 @@ export class SchedulingOrchestrator {
           activeSources: activeImageGenSources,
           executionHints: imageGenHints,
         });
+        const videoGenContractSection = buildVideoGenExecutionContractPrompt({
+          requiredCapabilities: refreshedTicket.requiredCapabilities,
+          providerId: refreshedTicket.providerId,
+          providerDisplayName: workerProvInfo?.displayName,
+          modelId: effectiveTicketModel ?? refreshedTicket.modelId,
+          decision: preLaunchCapCheck?.resolved
+            ? preLaunchCapCheck
+            : refreshedTicket.dispatchDecision ?? null,
+        });
 
         let progressiveSkillsSection = "";
         if (this.deps.skillService) {
@@ -9717,6 +9795,7 @@ export class SchedulingOrchestrator {
           refreshedTicket.mandate,
           ...(sprintContractSection ? ["", sprintContractSection] : []),
           ...(imageGenContractSection ? ["", imageGenContractSection] : []),
+          ...(videoGenContractSection ? ["", videoGenContractSection] : []),
           ...(tastePromptBlock ? ["", tastePromptBlock] : []),
           ...(mergeResumeSection ? [mergeResumeSection] : []),
           "",
@@ -9812,6 +9891,9 @@ export class SchedulingOrchestrator {
       }
       if (imageGenContractSection) {
         resumeLines.push("", imageGenContractSection);
+      }
+      if (videoGenContractSection) {
+        resumeLines.push("", videoGenContractSection);
       }
       if (pendingInputs.length > 0) {
         resumeLines.push(
@@ -12989,6 +13071,9 @@ export class SchedulingOrchestrator {
     modelId?: string | null;
     ownerMemberId: string;
   }): { ticketId: string } {
+    if (input.providerId?.trim() || input.modelId?.trim()) {
+      this.assertSelectedModelOrThrow(input.providerId, input.modelId);
+    }
     const validTaskType = SchedulingTaskTypeSchema.safeParse(input.taskType);
     const created = this.engine.createDirectTicketForItem({
       projectId: input.projectId,

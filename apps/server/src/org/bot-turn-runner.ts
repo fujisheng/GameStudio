@@ -309,6 +309,21 @@ export interface BotTurnRunnerOptions {
   kickEffects: () => void;
   onTurnUpdated?: (turn: BotTurn) => void;
   onMemberUpdated?: (projectId: string, memberId: string) => void;
+  resolveBotModelTarget?: (input: {
+    preferredProviderId: string | null;
+    preferredModelId: string | null;
+    preferredEffort: string | null;
+  }) => Promise<
+    | {
+        ok: true;
+        providerId: string;
+        modelId: string | null;
+        modelEffort: string | null;
+        fallbackUsed?: boolean;
+        reason?: string;
+      }
+    | { ok: false; heldReason: string; detail: string }
+  >;
 }
 
 export class BotTurnRunner {
@@ -677,14 +692,70 @@ export class BotTurnRunner {
       });
       const mcpHttpUrl = this.mcpGateway.getPort() ? this.mcpGateway.getHttpMcpUrl(mcpToken) : null;
 
+      const resolvedModel = this.options.resolveBotModelTarget
+        ? await this.options.resolveBotModelTarget({
+            preferredProviderId: initial.provider_id,
+            preferredModelId: initial.model_id,
+            preferredEffort: initial.model_effort,
+          })
+        : null;
+      if (resolvedModel && !resolvedModel.ok) {
+        const endedAt = Date.now();
+        this.db
+          .prepare(
+            `UPDATE bot_turns
+             SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
+                 duration_ms = ?, ended_at = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            resolvedModel.heldReason,
+            resolvedModel.detail,
+            Math.max(0, endedAt - startedAt),
+            endedAt,
+            endedAt,
+            turnId,
+          );
+        if (initial.trigger_delivery_id) {
+          this.db
+            .prepare(
+              `UPDATE org_deliveries
+               SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(resolvedModel.heldReason, endedAt, initial.trigger_delivery_id);
+        }
+        this.orgGuardrailService.recordEvent({
+          projectId: initial.project_id,
+          memberId: initial.member_id,
+          turnId,
+          threadId: initial.thread_id,
+          messageId: initial.trigger_message_id,
+          workItemId: initial.trigger_item_id,
+          guardrailCode: resolvedModel.heldReason,
+          severity: "warning",
+          summary: `Bot 回合已挂起 (${resolvedModel.heldReason})`,
+          detail: { detail: resolvedModel.detail },
+        });
+        const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+        this.options.onTurnUpdated?.(heldTurn);
+        return heldTurn;
+      }
+
+      const effectiveProviderId = resolvedModel?.ok ? resolvedModel.providerId : initial.provider_id;
+      const effectiveModelId = resolvedModel?.ok ? resolvedModel.modelId : initial.model_id;
+      const effectiveModelEffort = resolvedModel?.ok
+        ? resolvedModel.modelEffort
+        : initial.model_effort;
+
       const result = await this.botDriver.executeTurn({
         turnId,
         projectId: initial.project_id,
         memberId: initial.member_id,
         prompt: assembled.prompt,
-        providerId: initial.provider_id,
-        modelId: initial.model_id,
-        modelEffort: initial.model_effort,
+        providerId: effectiveProviderId,
+        modelId: effectiveModelId,
+        modelEffort: effectiveModelEffort,
         readScopeTier: assembled.readScopeTier,
         mcpToken,
         mcpHttpUrl,
@@ -722,8 +793,8 @@ export class BotTurnRunner {
         .run(
           status,
           outcome,
-          result.providerId ?? initial.provider_id,
-          result.modelId ?? initial.model_id,
+          result.providerId ?? effectiveProviderId,
+          result.modelId ?? effectiveModelId,
           result.driverName,
           assembled.readScopeTier,
           stringifyJson(assembled.inputSnapshot),

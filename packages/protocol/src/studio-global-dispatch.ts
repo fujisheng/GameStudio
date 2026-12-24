@@ -278,6 +278,7 @@ export const GlobalRouteDecisionItemSchema = z.discriminatedUnion("kind", [
     activity: DispatchActivityIdSchema.optional(),
     difficulty: TaskDifficultySchema.optional(),
     requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+    requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
     localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),

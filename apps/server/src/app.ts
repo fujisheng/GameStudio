@@ -1273,6 +1273,9 @@ export async function buildServer(
       options?.botDriver ??
       new AcpBotDriver(schedulingOrchestrator.driver, () => {
         const s = dispatcherService.getSettings();
+        if (s.dispatchSchemaVersion === 3) {
+          return schedulingOrchestrator.resolveDynamicCoordinatorTarget();
+        }
         return {
           providerId: s.dispatcherAgent || "opencode2",
           modelId: s.dispatcherModel || null,
@@ -1321,6 +1324,7 @@ export async function buildServer(
             ts: Date.now(),
           });
         },
+        resolveBotModelTarget: (input) => schedulingOrchestrator.resolveBotTurnModelTarget(input),
       },
     );
     botTurnRunnerRef = botTurnRunner;

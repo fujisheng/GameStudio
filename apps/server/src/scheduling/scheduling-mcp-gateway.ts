@@ -109,6 +109,12 @@ export interface SchedulingMcpCallbacks {
     projectId: string;
     decisions: RouteDecisionItem[];
   }) => void;
+  onValidateDispatchTargetAndTags?: (input: {
+    providerId?: string | null;
+    modelId?: string | null;
+    requiredTags?: ReadonlyArray<ModelCapabilityId>;
+    requiredCapabilities?: ReadonlyArray<ModelCapabilityId>;
+  }) => { ok: true } | { ok: false; code: string; message: string };
   onGlobalCoordListProjects?: (input: {
     allowedProjectIds: Set<string> | null;
   }) => Array<{
@@ -367,6 +373,7 @@ const CoordRouteItemSchema = z.discriminatedUnion("kind", [
     activity: DispatchActivityIdSchema.optional(),
     difficulty: TaskDifficultySchema.optional(),
     requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+    requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
     localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),
@@ -851,6 +858,7 @@ const WorkerConsultPeerArgsSchema = z.object({
   targetTaskType: SchedulingTaskTypeSchema.optional(),
   targetActivity: DispatchActivityIdSchema.optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+  requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
   focusFiles: z.array(z.string().trim().min(1)).max(12).optional(),
   screenshotPaths: z.array(z.string().trim().min(1).max(400)).max(6).optional(),
   includeTicketImages: z.boolean().optional(),
@@ -862,6 +870,7 @@ const WorkerRequestReviewArgsSchema = z.object({
   targetProviderId: z.string().trim().max(120).optional(),
   targetModelId: z.string().trim().max(200).optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+  requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
   visualReview: z.boolean().optional(),
   screenshotPaths: z.array(z.string().trim().min(1).max(400)).max(6).optional(),
 });
@@ -873,6 +882,7 @@ const WorkerDelegateStageArgsSchema = z.object({
   targetActivity: DispatchActivityIdSchema.optional(),
   difficulty: TaskDifficultySchema.optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+  requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
   targetProviderId: z.string().trim().max(120).optional(),
   targetModelId: z.string().trim().max(200).optional(),
 });
@@ -992,6 +1002,11 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
                 type: "array",
                 items: { type: "string" },
                 description: "可选附加硬性模型能力需求（如 vision / image_generation / reasoning / long_context）",
+              },
+              requiredTags: {
+                type: "array",
+                items: { type: "string" },
+                description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
               },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
               localKey: {
@@ -1255,6 +1270,11 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
               activity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
               difficulty: { type: "string", enum: ["low", "medium", "high"] },
               requiredCapabilities: { type: "array", items: { type: "string" } },
+              requiredTags: {
+                type: "array",
+                items: { type: "string" },
+                description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
+              },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
               localKey: { type: "string", description: "可选：同项目同批临时键，供 dependsOnKeys 引用" },
               dependsOn: {
@@ -1732,6 +1752,11 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetTaskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
         targetActivity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
         requiredCapabilities: { type: "array", items: { type: "string" } },
+        requiredTags: {
+          type: "array",
+          items: { type: "string" },
+          description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
+        },
         focusFiles: { type: "array", items: { type: "string" } },
         screenshotPaths: { type: "array", items: { type: "string" } },
         includeTicketImages: { type: "boolean" },
@@ -1750,6 +1775,11 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetProviderId: { type: "string" },
         targetModelId: { type: "string" },
         requiredCapabilities: { type: "array", items: { type: "string" } },
+        requiredTags: {
+          type: "array",
+          items: { type: "string" },
+          description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
+        },
         visualReview: { type: "boolean" },
         screenshotPaths: { type: "array", items: { type: "string" } },
       },
@@ -1769,6 +1799,11 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetActivity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
         difficulty: { type: "string", enum: ["low", "medium", "high"] },
         requiredCapabilities: { type: "array", items: { type: "string" } },
+        requiredTags: {
+          type: "array",
+          items: { type: "string" },
+          description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
+        },
         targetProviderId: { type: "string" },
         targetModelId: { type: "string" },
       },
@@ -3233,14 +3268,66 @@ export class SchedulingMcpGateway {
             throw new Error(formatCoordinatorBoundaryRejection(replyAudit));
           }
         }
-        const results = this.deps.engine.routeBatch(
-          session.projectId,
-          parsed.decisions as RouteDecisionItem[],
-          trimmedReply ? { replyText: trimmedReply } : undefined,
+        const mergeRequiredCaps = (
+          caps?: ReadonlyArray<ModelCapabilityId>,
+          tags?: ReadonlyArray<ModelCapabilityId>,
+        ): ModelCapabilityId[] | undefined => {
+          const merged = Array.from(new Set([...(caps ?? []), ...(tags ?? [])]));
+          return merged.length > 0 ? merged : undefined;
+        };
+        const results: Array<{
+          kind: RouteDecisionItem["kind"];
+          triggerId: string;
+          accepted: boolean;
+          ticketId?: string;
+          reason?: string;
+          refusedReason?: string;
+        }> = new Array(parsed.decisions.length);
+        const validDecisions: RouteDecisionItem[] = [];
+        const validIndices: number[] = [];
+        for (let i = 0; i < parsed.decisions.length; i++) {
+          const d = parsed.decisions[i]!;
+          if (d.kind === "accept") {
+            const check = this.callbacks.onValidateDispatchTargetAndTags?.({
+              providerId: d.providerId,
+              modelId: d.modelId,
+              requiredTags: d.requiredTags,
+              requiredCapabilities: d.requiredCapabilities,
+            });
+            if (check && !check.ok) {
+              results[i] = {
+                kind: "accept",
+                triggerId: d.triggerId,
+                accepted: false,
+                refusedReason: `${check.code}: ${check.message}`,
+              };
+              continue;
+            }
+            const mergedCaps = mergeRequiredCaps(d.requiredCapabilities, d.requiredTags);
+            const { requiredTags: _tags, ...rest } = d;
+            validDecisions.push({
+              ...rest,
+              ...(mergedCaps ? { requiredCapabilities: mergedCaps } : {}),
+            } as RouteDecisionItem);
+            validIndices.push(i);
+          } else {
+            validDecisions.push(d as RouteDecisionItem);
+            validIndices.push(i);
+          }
+        }
+        if (validDecisions.length > 0) {
+          const batchResults = this.deps.engine.routeBatch(
+            session.projectId,
+            validDecisions,
+            trimmedReply ? { replyText: trimmedReply } : undefined,
+          );
+          for (let j = 0; j < validIndices.length; j++) {
+            results[validIndices[j]!] = batchResults[j]!;
+          }
+        }
+        const acceptedDecisions = validDecisions.filter(
+          (_, j) => results[validIndices[j]!]?.accepted,
         );
-        const acceptedDecisions = (
-          parsed.decisions as RouteDecisionItem[]
-        ).filter((_, idx) => results[idx]?.accepted);
         if (acceptedDecisions.length > 0) {
           this.callbacks.onCoordRoute?.({
             projectId: session.projectId,
@@ -3578,6 +3665,24 @@ export class SchedulingMcpGateway {
             };
             continue;
           }
+          if (item.kind === "accept") {
+            const check = this.callbacks.onValidateDispatchTargetAndTags?.({
+              providerId: item.providerId,
+              modelId: item.modelId,
+              requiredTags: item.requiredTags,
+              requiredCapabilities: item.requiredCapabilities,
+            });
+            if (check && !check.ok) {
+              results[i] = {
+                kind: "accept",
+                triggerId: item.triggerId,
+                projectId: targetProjectId,
+                accepted: false,
+                refusedReason: `${check.code}: ${check.message}`,
+              };
+              continue;
+            }
+          }
           const bucket = groupIndicesByProject.get(targetProjectId) ?? [];
           bucket.push(i);
           groupIndicesByProject.set(targetProjectId, bucket);
@@ -3624,7 +3729,15 @@ export class SchedulingMcpGateway {
                     taskType: item.taskType,
                     activity: item.activity,
                     difficulty: item.difficulty,
-                    requiredCapabilities: item.requiredCapabilities,
+                    requiredCapabilities: (() => {
+                      const merged = Array.from(
+                        new Set([
+                          ...(item.requiredCapabilities ?? []),
+                          ...(item.requiredTags ?? []),
+                        ]),
+                      );
+                      return merged.length > 0 ? merged : undefined;
+                    })(),
                     workspaceMode: item.workspaceMode,
                     localKey: item.localKey,
                     dependsOn: item.dependsOn,
@@ -4020,14 +4133,28 @@ export class SchedulingMcpGateway {
         const parsed = WorkerConsultPeerArgsSchema.parse(
           stripNullOptionalProps(rawArgs),
         );
+        const check = this.callbacks.onValidateDispatchTargetAndTags?.({
+          providerId: parsed.targetProviderId,
+          modelId: parsed.targetModelId,
+          requiredTags: parsed.requiredTags,
+          requiredCapabilities: parsed.requiredCapabilities,
+        });
+        if (check && !check.ok) {
+          throw new Error(`${check.code}: ${check.message}`);
+        }
         if (!this.callbacks.onWorkerConsultPeer) {
           throw new Error("Cross-CLI consultation is not configured");
         }
+        const { requiredTags, requiredCapabilities, ...rest } = parsed;
+        const mergedCaps = Array.from(
+          new Set([...(requiredCapabilities ?? []), ...(requiredTags ?? [])]),
+        );
         return this.callbacks.onWorkerConsultPeer({
           projectId: session.projectId,
           ticketId,
           assignmentId: session.assignmentId,
-          ...parsed,
+          ...rest,
+          ...(mergedCaps.length > 0 ? { requiredCapabilities: mergedCaps } : {}),
         });
       }
 
@@ -4036,14 +4163,28 @@ export class SchedulingMcpGateway {
         const parsed = WorkerRequestReviewArgsSchema.parse(
           stripNullOptionalProps(rawArgs),
         );
+        const check = this.callbacks.onValidateDispatchTargetAndTags?.({
+          providerId: parsed.targetProviderId,
+          modelId: parsed.targetModelId,
+          requiredTags: parsed.requiredTags,
+          requiredCapabilities: parsed.requiredCapabilities,
+        });
+        if (check && !check.ok) {
+          throw new Error(`${check.code}: ${check.message}`);
+        }
         if (!this.callbacks.onWorkerRequestReview) {
           throw new Error("Cross-CLI blind review is not configured");
         }
+        const { requiredTags, requiredCapabilities, ...rest } = parsed;
+        const mergedCaps = Array.from(
+          new Set([...(requiredCapabilities ?? []), ...(requiredTags ?? [])]),
+        );
         return this.callbacks.onWorkerRequestReview({
           projectId: session.projectId,
           ticketId,
           assignmentId: session.assignmentId,
-          ...parsed,
+          ...rest,
+          ...(mergedCaps.length > 0 ? { requiredCapabilities: mergedCaps } : {}),
         });
       }
 
@@ -4052,16 +4193,30 @@ export class SchedulingMcpGateway {
         const parsed = WorkerDelegateStageArgsSchema.parse(
           stripNullOptionalProps(rawArgs),
         );
+        const check = this.callbacks.onValidateDispatchTargetAndTags?.({
+          providerId: parsed.targetProviderId,
+          modelId: parsed.targetModelId,
+          requiredTags: parsed.requiredTags,
+          requiredCapabilities: parsed.requiredCapabilities,
+        });
+        if (check && !check.ok) {
+          throw new Error(`${check.code}: ${check.message}`);
+        }
         const blockedByPending = this.consumePendingInputsGuard(ticketId);
         if (blockedByPending) return blockedByPending;
         if (!this.callbacks.onWorkerDelegateStage) {
           throw new Error("Cross-CLI stage delegation is not configured");
         }
+        const { requiredTags, requiredCapabilities, ...rest } = parsed;
+        const mergedCaps = Array.from(
+          new Set([...(requiredCapabilities ?? []), ...(requiredTags ?? [])]),
+        );
         const out = await this.callbacks.onWorkerDelegateStage({
           projectId: session.projectId,
           ticketId,
           assignmentId: session.assignmentId,
-          ...parsed,
+          ...rest,
+          ...(mergedCaps.length > 0 ? { requiredCapabilities: mergedCaps } : {}),
         });
         return {
           ok: true,

@@ -48,8 +48,10 @@ import {
   WorkItemPrioritySchema,
   WorkItemStatusSchema,
   WorkItemTypeSchema,
+  isTargetAllowedByPool,
   type OrgBridgeScope,
 } from "@gamestudio/protocol";
+import { ServiceError } from "../../services/json-helpers.js";
 import {
   assertProjectVisible,
   assertUserPermission,
@@ -205,6 +207,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       "template_manage",
       body.projectId ?? undefined,
     );
+    assertOrgModelSelectionAllowed(ctx, body.turnModelPrefs);
     const template = ctx.memberTemplateService.createTemplate(body, req.authUser!.id);
     return reply.status(201).send({ template });
   });
@@ -218,6 +221,9 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       existing?.projectId ?? undefined,
     );
     const body = validateInput(UpdateMemberTemplateInputSchema, req.body);
+    if (body.turnModelPrefs !== undefined) {
+      assertOrgModelSelectionAllowed(ctx, body.turnModelPrefs, existing?.turnModelPrefs);
+    }
     return { template: ctx.memberTemplateService.updateTemplate(id, body, req.authUser!.id) };
   });
 
@@ -991,6 +997,9 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
         }),
         req.body ?? {},
       );
+      if (body.providerId?.trim() || body.modelId?.trim()) {
+        ctx.schedulingOrchestrator.assertSelectedModelOrThrow(body.providerId, body.modelId);
+      }
       const res = await ctx.workItemService.dispatchTicketFromWorkItem(
         projectId,
         itemId,
@@ -1305,6 +1314,37 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     return row?.org_role === "owner";
   };
 
+  const assertOrgModelSelectionAllowed = (
+    appCtx: AppContext,
+    nextPrefs: Record<string, unknown> | undefined,
+    prevPrefs?: Record<string, unknown> | undefined,
+  ): void => {
+    const settings = appCtx.dispatcherService.getSettings();
+    if (settings.dispatchSchemaVersion !== 3 || !nextPrefs) return;
+    const nextProv = typeof nextPrefs.providerId === "string" ? nextPrefs.providerId.trim() : "";
+    const nextModel = typeof nextPrefs.modelId === "string" ? nextPrefs.modelId.trim() : "";
+    if (!nextProv && !nextModel) return;
+    const prevProv = typeof prevPrefs?.providerId === "string" ? prevPrefs.providerId.trim() : "";
+    const prevModel = typeof prevPrefs?.modelId === "string" ? prevPrefs.modelId.trim() : "";
+    if (prevPrefs && nextProv === prevProv && nextModel === prevModel) return;
+    const allowed = nextProv
+      ? isTargetAllowedByPool(settings.modelPool, nextProv, nextModel)
+      : settings.modelPool.entries.some(
+          (e) => e.modelId.toLowerCase() === nextModel.toLowerCase(),
+        );
+    if (!allowed) {
+      const selected = settings.modelPool.entries.map((e) => `${e.providerId}/${e.modelId}`);
+      const targetLabel = nextProv
+        ? `${nextProv}${nextModel ? `/${nextModel}` : ""}`
+        : nextModel;
+      throw new ServiceError(
+        `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}`,
+        400,
+        "MODEL_NOT_SELECTED",
+      );
+    }
+  };
+
   app.get(
     "/api/projects/:projectId/members/:memberId/profile",
     { preHandler: bridgePersonaGuard },
@@ -1324,6 +1364,14 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_charter", projectId);
       const body = validateInput(UpdateBotProfileInputSchema, req.body ?? {});
+      if (body.turnModelPrefs !== undefined) {
+        const existingView = ctx.memberProfileService.getProfile(projectId, memberId);
+        assertOrgModelSelectionAllowed(
+          ctx,
+          body.turnModelPrefs,
+          existingView.profile?.turnModelPrefs,
+        );
+      }
       const actor = actorFromRequest(ctx, req);
       return ctx.memberProfileService.updateProfile(projectId, memberId, body, {
         userId: actor.userId,
