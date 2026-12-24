@@ -64,6 +64,7 @@ export interface MobileAppHeaderProps {
   showPreviewButton?: boolean;
   previewActive?: boolean;
   onOpenPreview?: () => void;
+  mobileMeOpen?: boolean;
 }
 
 export function MobileAppHeader({
@@ -115,6 +116,7 @@ export function MobileAppHeader({
   showPreviewButton = false,
   previewActive = false,
   onOpenPreview,
+  mobileMeOpen = false,
 }: MobileAppHeaderProps) {
   const ctx = getMobileHeaderContext({
     activeTab,
@@ -128,6 +130,7 @@ export function MobileAppHeader({
     workerTaskTitle,
     mobileSubPane,
     activeDocumentTitle,
+    mobileMeOpen,
   });
 
   const menuRef = useRef<HTMLDivElement | null>(null);

@@ -1031,7 +1031,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     const user = userEvent.setup();
     window.localStorage.clear();
     render(<App />);
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
 
     const drawerBtn = screen.getByTestId("mobile-drawer-trigger");
     await user.click(drawerBtn);

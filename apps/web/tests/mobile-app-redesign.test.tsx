@@ -822,23 +822,25 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     }) as typeof fetch;
   }
 
-  it("lands on global_board by default on mobile when no last project exists, renders zero bottom nav, and sets v4 migration key", async () => {
+  it("lands on global_board (GlobalOverviewView) by default on mobile when no last project exists, renders v3 4-tab bar with quota strip, and sets v4 migration key", async () => {
     window.localStorage.setItem("gamestudio.proMode", "true");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
     installMinimalAppFetchMock();
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Lands on global_board -> MobileGlobalHomeView on mobile viewport (Owner #1) with v4 migration key
-    const home = await screen.findByTestId("mobile-global-home");
+    // 1. Lands on global_board -> GlobalOverviewView on mobile viewport with v4 migration key
+    const home = await screen.findByTestId("global-overview-view");
     expect(home).toBeInTheDocument();
     expect(window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY)).toBe("1");
 
-    // 2. Bottom navigation bar & legacy project dropdown are completely gone
+    // 2. V3 bottom 4-tab bar replaces legacy mobile-bottom-nav & project dropdown
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
+    const mobileTabBar = screen.getByTestId("mobile-tab-bar");
+    expect(mobileTabBar).toBeInTheDocument();
 
-    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局任务总览 + top avatar (quota unified in bottom-status-bar)
+    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局任务总览 (quota unified in mobile-tab-bar)
     const mobileHeader = screen.getByTestId("mobile-app-header");
     expect(within(mobileHeader).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
     expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
@@ -848,9 +850,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
       within(mobileHeader).queryByTestId("mobile-subscription-quota-trigger"),
     ).toBeNull();
     expect(
-      within(screen.getByTestId("bottom-status-bar")).getByTestId(
-        "subscription-quota-trigger",
-      ),
+      within(mobileTabBar).getByTestId("subscription-quota-trigger"),
     ).toBeInTheDocument();
 
     // 4. Open top-left drawer -> expand FrostTD -> click 任务看板 -> closes drawer & loads Kanban
@@ -863,19 +863,28 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
       expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
     });
 
-    // Header updates to FrostTD / 任务看板 with inspector button
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
-    expect(within(mobileHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+    // Legacy board subview keeps MobileAppHeader with FrostTD / 任务看板 breadcrumb and inspector button
+    const boardHeader = await screen.findByTestId("mobile-app-header");
+    expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
+    expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
+    expect(within(boardHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
 
-    // 5. Return to Global Home via drawer and open 5-category Settings
-    await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));
+    // Switching to the 项目 tab (v3 overview mode) renders MobileProjectHeader with the P-B switcher
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-project"));
+    const projectHeader = await screen.findByTestId("mobile-project-header");
+    expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
+    expect(within(projectHeader).getByTestId("workspace-mode-switcher")).toBeInTheDocument();
+
+    // 5. Return to Global Overview via drawer and open Settings via Me tab (verify desktop ProMode stays hidden on mobile)
+    await user.click(within(projectHeader).getByTestId("mobile-drawer-trigger"));
     const reopenedDrawer = await screen.findByTestId("mobile-nav-drawer");
     await user.click(within(reopenedDrawer).getByTestId("drawer-global-home"));
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
 
-    await user.click(screen.getByTestId("global-home-settings"));
-    const settingsView = await screen.findByTestId("studio-settings-view");
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-me"));
+    await screen.findByTestId("mobile-me-page");
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
+    const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
     const proModeRow = within(settingsView).getByTestId("pro-mode-toggle").closest("div");
     expect(proModeRow?.className).toContain("hidden");
     expect(proModeRow?.className).toContain("lg:flex");

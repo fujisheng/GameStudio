@@ -9,7 +9,13 @@ import {
 } from "../../../lib/api-v3/threads";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
+const LazyMobileCommPage = lazy(() =>
+  import("../mobile/MobileCommPage").then((m) => ({
+    default: m.MobileCommPage,
+  })),
+);
 const LazyCreateGroupModal = lazy(() =>
   import("./CreateGroupModal").then((mod) => ({
     default: mod.CreateGroupModal,
@@ -57,6 +63,7 @@ export function CommunicationHome() {
   const [threads, setThreads] = useState<OrgThreadV3[]>([]);
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const isCompact = useIsCompactViewport();
 
   const membersVersion = activeProjectId
     ? studio?.orgMembersVersionByProject?.[activeProjectId] ?? 0
@@ -138,6 +145,50 @@ export function CommunicationHome() {
 
   if (!activeProjectId) {
     return <ProjectDispatcherChatView />;
+  }
+
+  if (isCompact) {
+    return (
+      <div
+        data-testid="v3-communication-home"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center text-xs text-[var(--gs-text-subtle)]">
+              正在加载沟通视图…
+            </div>
+          }
+        >
+          <LazyMobileCommPage
+            projectId={activeProjectId}
+            members={enabledMembers}
+            directorMember={directorMember}
+            threads={threads}
+            onThreadsChange={setThreads}
+            onReload={() => void loadData()}
+            onOpenCreateGroup={() => setCreateGroupOpen(true)}
+          />
+        </Suspense>
+        {createGroupOpen ? (
+          <Suspense fallback={null}>
+            <LazyCreateGroupModal
+              open={createGroupOpen}
+              projectId={activeProjectId}
+              members={enabledMembers}
+              onClose={() => setCreateGroupOpen(false)}
+              onCreated={(created) => {
+                setThreads((prev) => [
+                  created,
+                  ...prev.filter((t) => t.id !== created.id),
+                ]);
+                setCommSelection?.({ kind: "group", threadId: created.id });
+              }}
+            />
+          </Suspense>
+        ) : null}
+      </div>
+    );
   }
 
   let body: React.ReactNode;

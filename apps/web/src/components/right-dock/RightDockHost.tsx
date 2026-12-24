@@ -43,6 +43,21 @@ const LazyRightDockEmptyState = lazy(() =>
   })),
 );
 
+const LazyMobileWorkItemPage = lazy(() =>
+  import("../v3/mobile/MobileWorkItemPage").then((m) => ({
+    default: m.MobileWorkItemPage,
+  })),
+);
+
+const MOBILE_FULLSCREEN_PANE_KINDS = new Set([
+  "game_preview",
+  "browser",
+  "image_viewer",
+  "file_diff",
+  "worker_session",
+  "trace",
+]);
+
 /**
  * Slim fixed desktop utility rail driven by active plugin `rightDockUtility`
  * contributions plus the built-in 连接器 (connectors) utility.
@@ -624,6 +639,56 @@ export function RightDockHost() {
     return null;
   }
 
+  // Mobile (<1024): render work_item as dedicated full-screen page reusing WorkItemDetailBody (layout="page")
+  if (isMobileViewport && effectiveTab?.kind === "work_item") {
+    const p = effectiveTab.payload as { projectId?: string; itemId?: string };
+    if (p?.projectId && p?.itemId) {
+      return (
+        <aside
+          id="execution-inspector-drawer"
+          data-testid="execution-inspector-drawer"
+          data-right-dock="true"
+          data-active-pane-kind="work_item"
+          data-mobile-fullscreen="true"
+          data-motion-state={presence.phase}
+          aria-label="任务详情"
+          className="fixed inset-0 z-40 flex h-dvh w-full flex-col bg-[var(--gs-bg)]"
+        >
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-xs text-[var(--gs-text-muted)]">
+                正在加载任务详情…
+              </div>
+            }
+          >
+            <LazyMobileWorkItemPage
+              projectId={p.projectId}
+              itemId={p.itemId}
+              initialTitle={effectiveTab.title}
+              onClose={handleCloseDock}
+              onOpenTicket={(jobId) =>
+                handleOpenPane({
+                  kind: "worker_session",
+                  payload: { projectId: p.projectId!, jobId },
+                })
+              }
+              onOpenWorkItem={(nextItemId) =>
+                handleOpenPane({
+                  kind: "work_item",
+                  payload: { projectId: p.projectId!, itemId: nextItemId },
+                })
+              }
+            />
+          </Suspense>
+        </aside>
+      );
+    }
+  }
+
+  const isMobileFullscreen =
+    isMobileViewport &&
+    Boolean(effectiveTab && MOBILE_FULLSCREEN_PANE_KINDS.has(effectiveTab.kind));
+
   const inspectorScope = (() => {
     if (!effectiveTab) return "project";
     if (effectiveTab.kind === "global_queue") return "global_queue";
@@ -688,7 +753,11 @@ export function RightDockHost() {
               : {}),
           } as CSSProperties
         }
-        className={`gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto ${
+        className={`gs-execution-drawer fixed ${
+          isMobileFullscreen
+            ? "inset-0 z-40 h-dvh max-h-dvh rounded-none pt-safe"
+            : "inset-x-0 bottom-0 z-40 h-[86dvh] max-h-[86dvh] rounded-t-[24px]"
+        } flex w-full flex-col gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto ${
           isWindowsElectron
             ? "lg:mt-0 lg:mb-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset))]"
             : "lg:my-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)]"
@@ -714,6 +783,7 @@ export function RightDockHost() {
 
         <div className="flex h-full w-full min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
           {/* Mobile sheet drag handle */}
+          {!isMobileFullscreen && (
           <div
             data-testid="execution-drawer-sheet-handle"
             className="flex shrink-0 justify-center pt-2.5 pb-1 lg:hidden touch-none"
@@ -744,6 +814,7 @@ export function RightDockHost() {
           >
             <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
           </div>
+          )}
 
           {/* Browser-like top tab bar */}
           <div

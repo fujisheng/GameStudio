@@ -563,8 +563,8 @@
       "target": "apps/web/src/components/v3/global/GlobalOverviewView.tsx（mobile 布局，取代 MobileGlobalHomeView）",
       "gaps": "G-01",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-all.png"
     },
     {
       "id": "core-mobile-global-attention",
@@ -580,8 +580,8 @@
       "target": "apps/web/src/components/v3/global/GlobalOverviewView.tsx（mobile 布局，取代 MobileGlobalHomeView）",
       "gaps": "G-01",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-attention.png"
     },
     {
       "id": "core-mobile-global-running",
@@ -597,8 +597,8 @@
       "target": "apps/web/src/components/v3/global/GlobalOverviewView.tsx（mobile 布局，取代 MobileGlobalHomeView）",
       "gaps": "G-01",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-running.png"
     },
     {
       "id": "core-mobile-global-needs-you",
@@ -614,8 +614,8 @@
       "target": "apps/web/src/components/v3/global/NeedsYouQueuePane.tsx（移动『拍板』Tab 全屏）",
       "gaps": "G-02",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-needs-you.png"
     },
     {
       "id": "core-mobile-global-light",
@@ -631,8 +631,8 @@
       "target": "apps/web/src/components/v3/global/GlobalOverviewView.tsx（mobile 布局，取代 MobileGlobalHomeView）",
       "gaps": "G-01",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-light.png"
     },
     {
       "id": "core-mobile-board-overview",
@@ -648,8 +648,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-overview.png"
     },
     {
       "id": "core-mobile-board-overview-light",
@@ -665,8 +665,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-overview-light.png"
     },
     {
       "id": "core-mobile-board-kanban",
@@ -682,8 +682,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-kanban.png"
     },
     {
       "id": "core-mobile-board-list",
@@ -699,8 +699,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-list.png"
     },
     {
       "id": "core-mobile-board-gantt",
@@ -716,8 +716,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-gantt.png"
     },
     {
       "id": "core-mobile-board-dependency",
@@ -733,8 +733,8 @@
       "target": "apps/web/src/components/v3/board/*（同组件响应式）",
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-dependency.png"
     },
     {
       "id": "core-mobile-task-detail",
@@ -750,8 +750,8 @@
       "target": "apps/web/src/components/v3/mobile/MobileWorkItemPage.tsx（复用 WorkItemDetailBody）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-task-detail.png"
     },
     {
       "id": "core-mobile-create-work-item",
@@ -767,8 +767,8 @@
       "target": "apps/web/src/components/board/WorkItemCreateModal.tsx（ui/Sheet 变体）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-create-work-item.png"
     },
     {
       "id": "core-mobile-project-switcher",
@@ -784,8 +784,8 @@
       "target": "apps/web/src/components/MobileNavDrawer.tsx",
       "gaps": "—",
       "notes": "全局总览/项目列表/模板/设置",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-project-switcher.png"
     },
     {
       "id": "core-mobile-quota-popover",
@@ -801,8 +801,8 @@
       "target": "apps/web/src/components/SubscriptionQuotaEntry.tsx（ui/Sheet）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-quota-popover.png"
     },
     {
       "id": "core-mobile-comm-supervisor",
@@ -818,8 +818,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-supervisor.png"
     },
     {
       "id": "core-mobile-comm-supervisor-light",
@@ -835,8 +835,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-supervisor-light.png"
     },
     {
       "id": "core-mobile-comm-groups-empty",
@@ -852,8 +852,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-groups-empty.png"
     },
     {
       "id": "core-mobile-comm-create-group",
@@ -869,8 +869,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-create-group.png"
     },
     {
       "id": "core-mobile-comm-group-chat",
@@ -886,8 +886,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-group-chat.png"
     },
     {
       "id": "core-mobile-comm-group-thread",
@@ -903,8 +903,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-group-thread.png"
     },
     {
       "id": "core-mobile-comm-dm-sessions",
@@ -920,8 +920,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-sessions.png"
     },
     {
       "id": "core-mobile-comm-dm-dark",
@@ -937,8 +937,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-dark.png"
     },
     {
       "id": "core-mobile-comm-dm-light",
@@ -954,8 +954,8 @@
       "target": "apps/web/src/components/v3/comm/*（同组件移动布局）",
       "gaps": "G-06,G-07,G-08",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-light.png"
     },
     {
       "id": "core-mobile-bot-context-sheet",
@@ -971,8 +971,8 @@
       "target": "apps/web/src/components/ui/ActionSheet.tsx",
       "gaps": "G-10",
       "notes": "与桌面右键同构",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-bot-context-sheet.png"
     },
     {
       "id": "core-mobile-bot-profile-sheet",
@@ -988,8 +988,8 @@
       "target": "apps/web/src/components/right-dock/MemberProfileRightDockPane.tsx（移动全屏）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-bot-profile-sheet.png"
     },
     {
       "id": "core-mobile-avatar-picker",
@@ -1005,8 +1005,8 @@
       "target": "apps/web/src/components/v3/avatar/AvatarPickerModal.tsx（Sheet 变体）",
       "gaps": "G-05",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-avatar-picker.png"
     },
     {
       "id": "core-mobile-add-member",
@@ -1022,8 +1022,8 @@
       "target": "apps/web/src/components/team/AddMemberModal.tsx（Sheet 变体）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-add-member.png"
     },
     {
       "id": "core-mobile-state-empty",
@@ -1039,8 +1039,8 @@
       "target": "apps/web/src/components/ui/EmptyState.tsx / Skeleton.tsx / ErrorState.tsx + v3/shell/ConnectionBanner.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-empty.png"
     },
     {
       "id": "core-mobile-state-loading",
@@ -1056,8 +1056,8 @@
       "target": "apps/web/src/components/ui/EmptyState.tsx / Skeleton.tsx / ErrorState.tsx + v3/shell/ConnectionBanner.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-loading.png"
     },
     {
       "id": "core-mobile-state-error",
@@ -1073,8 +1073,8 @@
       "target": "apps/web/src/components/ui/EmptyState.tsx / Skeleton.tsx / ErrorState.tsx + v3/shell/ConnectionBanner.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-error.png"
     },
     {
       "id": "ext-auth-login-dark",
@@ -3283,8 +3283,8 @@
       "target": "apps/web/src/components/MobileNavDrawer.tsx",
       "gaps": "—",
       "notes": "P4 实现，P6 复核",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/ext-m-nav-drawer.png"
     },
     {
       "id": "ext-m-global-dispatch",
@@ -3487,8 +3487,8 @@
       "target": "apps/web/src/components/SubscriptionQuotaEntry.tsx（Sheet）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/ext-m-quota-sheet.png"
     },
     {
       "id": "ext-m-model-selector",
@@ -3572,8 +3572,8 @@
       "target": "apps/web/src/components/ui/ActionSheet.tsx",
       "gaps": "G-10",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/ext-m-member-actions.png"
     },
     {
       "id": "ext-m-confirm-delete",
@@ -3827,8 +3827,8 @@
       "target": "apps/web/src/components/MobileNavDrawer.tsx",
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；P4 实现，P6 复核",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P4/ext-m-nav-drawer-light.png"
     }
   ]
 }

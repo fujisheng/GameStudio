@@ -225,6 +225,10 @@ function isQaForcedEmpty(): boolean {
   return getQaBoardState() === "empty";
 }
 
+function isQaForcedError(): boolean {
+  return getQaBoardState() === "error";
+}
+
 async function fetchSnapshot(
   projectId: string,
   versionKey: string,
@@ -522,7 +526,7 @@ export function useProjectOverviewData(
   const [, setTick] = useState(0);
   const [loading, setLoading] = useState<boolean>(() => {
     if (!projectId) return false;
-    if (isQaForcedEmpty()) return false;
+    if (isQaForcedEmpty() || isQaForcedError()) return false;
     if (isQaForcedLoading()) return true;
     const cached = snapshotCache.get(projectId);
     return !cached || cached.key !== versionKey || (includeSecondary && !cached.hasSecondary);
@@ -539,7 +543,7 @@ export function useProjectOverviewData(
   const load = useCallback(
     async (force = false) => {
       if (!projectId) return;
-      if (isQaForcedEmpty()) {
+      if (isQaForcedEmpty() || isQaForcedError()) {
         setLoading(false);
         return;
       }
@@ -586,6 +590,12 @@ export function useProjectOverviewData(
 
   if (isQaForcedEmpty()) {
     return computeOverview(undefined, false, refresh);
+  }
+  if (isQaForcedError()) {
+    return {
+      ...computeOverview(undefined, false, refresh),
+      error: "网络连接超时，无法加载项目工作项",
+    };
   }
   const snapshot = projectId ? snapshotCache.get(projectId) : undefined;
   return computeOverview(snapshot, loading || isQaForcedLoading(), refresh);

@@ -1080,7 +1080,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(onSelectJob).toHaveBeenCalledTimes(1);
     });
 
-    it("surface 7: AppShell MobileGlobalHomeView onInspectTask opens report tab for running tasks", async () => {
+    it("surface 7: mobile GlobalOverviewView opens global queue drawer and routes running tasks to report tab", async () => {
       const originalInnerWidth = window.innerWidth;
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
@@ -1095,11 +1095,12 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         window.localStorage.setItem("gamestudio_active_tab", "global_home");
         render(<App />);
 
-        const home = await screen.findByTestId("mobile-global-home");
-        await user.click(
-          await within(home).findByTestId("global-live-task-tkt-release"),
-        );
+        await screen.findByTestId("global-overview-view");
+        await user.click(screen.getByTestId("mobile-open-inspector-button"));
         const drawer = await screen.findByTestId("execution-inspector-drawer");
+        await user.click(
+          await within(drawer).findByTestId("drawer-global-task-tkt-release"),
+        );
         expect(
           await within(drawer).findByTestId("drawer-task-report-view"),
         ).toBeInTheDocument();
