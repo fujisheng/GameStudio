@@ -2384,17 +2384,37 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await toggleProModeViaSettings(user);
 
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    const mobileDrawer = await screen.findByTestId("mobile-nav-drawer");
-    expect(within(mobileDrawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    expect(within(mobileDrawer).queryByText("游戏大厅")).toBeNull();
-    expect(within(mobileDrawer).queryByText("创作工作台")).toBeNull();
-    await user.click(within(mobileDrawer).getByTestId("mobile-drawer-close"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
-    });
+    const origWidth = window.innerWidth;
+    try {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: 390,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
+      const mobileDrawer = await screen.findByTestId("mobile-nav-drawer");
+      expect(within(mobileDrawer).getByTestId("drawer-global-home")).toBeInTheDocument();
+      expect(within(mobileDrawer).queryByText("游戏大厅")).toBeNull();
+      expect(within(mobileDrawer).queryByText("创作工作台")).toBeNull();
+      await user.click(within(mobileDrawer).getByTestId("mobile-drawer-close"));
+      await waitFor(() => {
+        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+      });
+    } finally {
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: origWidth,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
 
-    await user.click(within(rail).getByTestId("project-rail-global"));
+    await user.click(within(await screen.findByTestId("project-rail")).getByTestId("project-rail-global"));
     const globalSidebar = await screen.findByTestId("global-sidebar");
     expect(within(globalSidebar).getByText("全局调度")).toBeInTheDocument();
     expect(within(globalSidebar).getByText("方案讨论室")).toBeInTheDocument();
@@ -5606,28 +5626,22 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(drawer).toHaveAttribute("role", "dialog");
       expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
 
-      // Expand 3DBubble and switch to its board / wiki / chat views
-      await user.click(within(drawer).getByTestId("drawer-project-toggle-star-drifter"));
-      await user.click(within(drawer).getByTestId("drawer-project-star-drifter-board"));
+      // Switch to 3DBubble project via simplified v3 switcher drawer, then navigate to board & comm
+      await user.click(within(drawer).getByTestId("drawer-project-star-drifter"));
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
       });
-      expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
-      expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("3DBubble");
-      expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
+      expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+      const projectHeader = await screen.findByTestId("mobile-project-header");
+      expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("3DBubble");
 
-      await user.click(drawerTrigger);
+      await user.click(within(projectHeader).getByTestId("mobile-drawer-trigger"));
       const drawer2 = await screen.findByTestId("mobile-nav-drawer");
-      await user.click(within(drawer2).getByTestId("drawer-project-star-drifter-kb"));
-      expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
-
-      await user.click(drawerTrigger);
-      const drawer3 = await screen.findByTestId("mobile-nav-drawer");
-      await user.click(within(drawer3).getByTestId("drawer-project-star-drifter-chat"));
-      expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
+      await user.click(within(drawer2).getByTestId("drawer-project-star-drifter-comm"));
+      expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
       // Open mobile bottom-sheet execution inspector & dismiss via backdrop
-      await user.click(within(mobileHeader).getByTestId("mobile-open-inspector-button"));
+      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-open-inspector-button"));
       const inspector = await screen.findByTestId("execution-inspector-drawer");
       expect(inspector).toHaveAttribute("data-mobile-sheet", "true");
 
@@ -5637,7 +5651,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       });
 
       // Return to Global Overview via drawer
-      await user.click(drawerTrigger);
+      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-drawer-trigger"));
       const drawer4 = await screen.findByTestId("mobile-nav-drawer");
       await user.click(within(drawer4).getByTestId("drawer-global-home"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
@@ -5698,7 +5712,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
       },
     };
 
+    const origWidth = window.innerWidth;
     try {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 390,
+      });
       const state = createMockState(true);
       installFetchMock(state);
       const user = userEvent.setup();
@@ -5716,7 +5736,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const navDrawer = await screen.findByTestId("mobile-nav-drawer");
       expect(navDrawer).toBeInTheDocument();
       await user.click(
-        within(navDrawer).getByTestId("drawer-project-frost-td-board"),
+        within(navDrawer).getByTestId("drawer-project-frost-td"),
       );
       expect(hapticsSelectionChanged).toHaveBeenCalled();
 
@@ -5748,6 +5768,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
         expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
       });
     } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
       delete win.Capacitor;
       delete document.documentElement.dataset.keyboardOpen;
       delete document.documentElement.dataset.platform;

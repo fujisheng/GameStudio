@@ -496,9 +496,6 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
 
     const drawer = screen.getByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-home")).toHaveTextContent("3");
-    const toggle = within(drawer).getByTestId("drawer-project-toggle-frost-td");
-    expect(toggle.className).toContain("h-8");
-    expect(toggle.className).toContain("w-8");
 
     const projRow = within(drawer).getByTestId("drawer-project-frost-td");
     expect(projRow).toHaveTextContent("2");

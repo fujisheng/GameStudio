@@ -1,15 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
-import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { UserAvatar } from "./UserAvatar";
-import { MemberAvatar } from "./MemberAvatar";
 import type { Project, ProjectOrgMember, SubscriptionUsageSummary } from "@gamestudio/protocol";
 import type { DispatchProjectOverviewItem } from "../lib/api";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
-import { MOBILE_PROJECT_SUBVIEWS } from "../lib/mobile-navigation";
-import { buildProjectDrawerCompactMeta } from "../lib/mobile-home-presenter";
 import { triggerHapticFeedback } from "../lib/runtime";
-import { resolveProjectDispatchSignal } from "../lib/status-signals";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import type {
   ProjectDagState,
@@ -17,6 +12,14 @@ import type {
   SettingsSection,
   StudioTab,
 } from "../lib/store";
+
+const ENGINE_LABELS: Record<string, string> = {
+  unity: "Unity",
+  godot: "Godot",
+  unreal: "Unreal",
+  web: "Web",
+  custom: "自定义",
+};
 
 export interface MobileNavDrawerProps {
   open: boolean;
@@ -73,6 +76,10 @@ export interface MobileNavDrawerProps {
   onLogout: () => void;
 }
 
+/**
+ * UI v3 移动端精简项目切换抽屉（对齐 core-mobile-project-switcher.svg / ext-m-nav-drawer.svg）：
+ * 全局总览 + 项目切换（当前项目提供「项目看板 / 沟通」快捷入口）+ 成员模板 + 全局设置 + Codex 极简账户页脚。
+ */
 export function MobileNavDrawer({
   open,
   onClose,
@@ -82,28 +89,22 @@ export function MobileNavDrawer({
   projects,
   overviewByProjectId,
   dagByProject,
-  knowledgeCountByProject,
   triageCount,
   globalRunningCount = 0,
   connectionLabel,
   canManageProjects,
   refreshingRuntime,
-  isProjectOutcomeUnread,
-  isProjectSubviewUnread,
   markProjectOutcomeSeen,
   markProjectSubviewSeen,
   onOpenGlobalHome,
   onOpenMemberTemplates,
-  orgSummaryByProject,
   onSelectGlobalTab,
   showMemberTemplates = false,
-  teamVisibleByProject,
   onSelectProjectChat,
   onOpenProjectView,
   onRefreshRuntime,
   onCreateProject,
   displayName,
-  displayInitial: _displayInitial,
   avatarId,
   avatarUrl,
   username,
@@ -114,11 +115,6 @@ export function MobileNavDrawer({
   onAccountMenuOpenChange,
   quotaPopoverOpen = false,
   onQuotaPopoverOpenChange,
-  subscriptionUsage: _subscriptionUsage,
-  subscriptionUsageLoading: _subscriptionUsageLoading,
-  subscriptionUsageError: _subscriptionUsageError,
-  onRefreshSubscriptionUsage: _onRefreshSubscriptionUsage,
-  onClearQuotaCooldown: _onClearQuotaCooldown,
   onOpenSettings,
   onOpenAccountModal,
   onRefreshAll,
@@ -133,9 +129,6 @@ export function MobileNavDrawer({
     MOTION_DURATIONS.fast,
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedProjects, setExpandedProjects] = useState<
-    Record<string, boolean>
-  >({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const { scrollRef: drawerNavScrollRef } = useScrollFeather<HTMLElement>();
@@ -147,22 +140,7 @@ export function MobileNavDrawer({
   }, [open]);
 
   useEffect(() => {
-    const defaultId = effectiveProjectId ?? projects[0]?.id ?? null;
-    if (!defaultId) {
-      return;
-    }
-    setExpandedProjects((prev) => {
-      if (Object.keys(prev).length === 0) {
-        return { [defaultId]: true };
-      }
-      return prev;
-    });
-  }, [effectiveProjectId, projects]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !quotaPopoverOpen) {
         if (accountMenuOpen) {
@@ -174,23 +152,12 @@ export function MobileNavDrawer({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    open,
-    accountMenuOpen,
-    quotaPopoverOpen,
-    onAccountMenuOpenChange,
-    onClose,
-  ]);
+  }, [open, accountMenuOpen, quotaPopoverOpen, onAccountMenuOpenChange, onClose]);
 
   useEffect(() => {
-    if (!accountMenuOpen) {
-      return;
-    }
+    if (!accountMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (
-        footerRef.current &&
-        !footerRef.current.contains(event.target as Node)
-      ) {
+      if (footerRef.current && !footerRef.current.contains(event.target as Node)) {
         onAccountMenuOpenChange(false);
       }
     };
@@ -200,9 +167,7 @@ export function MobileNavDrawer({
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) {
-      return projects;
-    }
+    if (!q) return projects;
     return projects.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
@@ -215,9 +180,11 @@ export function MobileNavDrawer({
     return null;
   }
 
-  const inGlobalHome = activeTab === "global_home";
+  const inGlobalHome = activeTab === "global_home" || activeTab === "global_board";
   const inProjectScope = activeTab === "chat";
+  const isCommMode = projectViewMode === "comm" || projectViewMode === "chat";
   const showSearch = projects.length >= 6;
+  const hasTemplatesEntry = showMemberTemplates || Boolean(onOpenMemberTemplates);
 
   return (
     <div className="fixed inset-0 z-40 flex lg:hidden">
@@ -237,7 +204,7 @@ export function MobileNavDrawer({
         data-motion-state={presence.phase}
         role="dialog"
         aria-modal="true"
-        aria-label="项目维度导航抽屉"
+        aria-label="切换项目"
         onTouchStart={(e) => {
           const t = e.touches[0];
           if (t) {
@@ -260,17 +227,17 @@ export function MobileNavDrawer({
         className="gs-mobile-drawer-panel gs-sidebar relative z-10 flex h-full w-[304px] max-w-[84vw] flex-col overflow-hidden border-r border-[var(--gs-border)] pt-safe"
       >
         {/* Drawer Header */}
-        <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] pl-3.5 pr-2.5">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] pl-3.5 pr-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <span className="gs-brand-mark h-6 w-6 shrink-0" aria-hidden="true">
               <StudioIcon name="brand-mark" size="lg" weight="bold" />
             </span>
-            <span className="truncate text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
-              GameStudio
+            <span className="truncate text-[14px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+              切换项目
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5">
             <span
               data-testid="mobile-drawer-connection-pill"
               className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]"
@@ -294,13 +261,14 @@ export function MobileNavDrawer({
           </div>
         </div>
 
-        {/* Scrollable Nav: Global Home Link + Collapsible Project Tree */}
+        {/* Scrollable Content */}
         <nav
           ref={drawerNavScrollRef}
-          aria-label="项目与全局导航树"
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-2.5 space-y-2.5 text-[13px]"
+          aria-label="项目与全局导航"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3 py-3 space-y-3 text-[13px]"
         >
-          <div data-testid="drawer-global-section" className="space-y-0.5">
+          {/* Global Overview Entry */}
+          <div data-testid="drawer-global-section">
             <button
               type="button"
               data-testid="drawer-global-home"
@@ -311,416 +279,296 @@ export function MobileNavDrawer({
                 onAccountMenuOpenChange(false);
                 onClose();
               }}
-              className="gs-sidebar-leaf flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] transition"
+              className={`flex w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                inGlobalHome
+                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                  : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+              }`}
             >
-              <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                <StudioIcon
-                  name="home"
-                  size="md"
-                  weight={inGlobalHome ? "duotone" : "regular"}
-                  tone={inGlobalHome ? "primary" : "muted"}
-                />
-                <span className="truncate">全局中心</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                {globalRunningCount > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted tabular-nums">
-                    <span className="gs-dot gs-dot-success gs-dot-breathe h-1.5 w-1.5" />
-                    <span>{globalRunningCount}</span>
-                  </span>
-                )}
-                {triageCount > 0 && (
-                  <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px] font-semibold shrink-0 tabular-nums">
-                    {triageCount}
-                  </span>
-                )}
-              </span>
-            </button>
-            {onSelectGlobalTab ? (
-              <div className="pt-0.5 space-y-0.5">
-                {(
-                  [
-                    { tab: "global_board", label: "项目总览", icon: "layers" },
-                    { tab: "global_chat", label: "通用调度", icon: "sparkles" },
-                    { tab: "triage", label: "待我拍板", icon: "zap" },
-                    { tab: "capabilities", label: "通用能力库", icon: "blocks" },
-                    ...(showMemberTemplates || Boolean(onOpenMemberTemplates)
-                      ? ([{ tab: "member_templates", label: "机器人模板", icon: "users" }] as const)
-                      : []),
-                  ] as const
-                ).map((item) => {
-                  const isItemActive =
-                    item.tab === "triage"
-                      ? activeTab === "triage" || activeTab === "inbox"
-                      : activeTab === item.tab;
-                  return (
-                    <button
-                      key={item.tab}
-                      type="button"
-                      data-testid={`mobile-drawer-nav-${item.tab}`}
-                      data-active={isItemActive ? "true" : "false"}
-                      onClick={() => {
-                        void triggerHapticFeedback("selection");
-                        if (item.tab === "member_templates" && onOpenMemberTemplates) {
-                          onOpenMemberTemplates();
-                        } else {
-                          onSelectGlobalTab(item.tab);
-                        }
-                        onAccountMenuOpenChange(false);
-                        onClose();
-                      }}
-                      className="gs-sidebar-leaf flex min-h-[34px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] transition"
-                    >
-                      <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                        <StudioIcon
-                          name={item.icon}
-                          size="md"
-                          weight={isItemActive ? "duotone" : "regular"}
-                          tone={
-                            item.tab === "triage" && triageCount > 0
-                              ? "warning"
-                              : isItemActive
-                                ? "primary"
-                                : "muted"
-                          }
-                        />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {item.tab === "triage" && triageCount > 0 && (
-                        <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px] font-semibold shrink-0 tabular-nums">
-                          {triageCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : onOpenMemberTemplates ? (
-              <button
-                type="button"
-                data-testid="drawer-global-member-templates"
-                data-active={activeTab === "member_templates" ? "true" : "false"}
-                onClick={() => {
-                  void triggerHapticFeedback("selection");
-                  onOpenMemberTemplates();
-                  onAccountMenuOpenChange(false);
-                  onClose();
-                }}
-                className="gs-sidebar-leaf mt-0.5 flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] transition"
-              >
-                <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+              <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]">
                   <StudioIcon
-                    name="users"
+                    name="grid-overview"
                     size="md"
-                    weight={activeTab === "member_templates" ? "duotone" : "regular"}
-                    tone={activeTab === "member_templates" ? "primary" : "muted"}
+                    weight={inGlobalHome ? "duotone" : "regular"}
+                    tone={inGlobalHome ? "primary" : "muted"}
                   />
-                  <span className="truncate">机器人模板</span>
                 </span>
-              </button>
-            ) : null}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-semibold leading-tight">
+                    全局总览
+                  </span>
+                  <span className="block truncate text-[11px] gs-text-muted leading-tight mt-0.5 tabular-nums">
+                    {projects.length} 个项目
+                    {globalRunningCount > 0 ? ` · ${globalRunningCount} 运行中` : ""}
+                  </span>
+                </span>
+              </span>
+              {triageCount > 0 ? (
+                <span
+                  data-testid="drawer-global-needs-you-badge"
+                  className="gs-badge gs-badge-warning px-2 py-0.5 text-[10.5px] font-semibold shrink-0 tabular-nums"
+                >
+                  {triageCount}
+                </span>
+              ) : null}
+            </button>
           </div>
 
-          <div className="gs-sidebar-divider mx-1" aria-hidden="true" />
-
-          <div data-testid="drawer-projects-section" className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1 px-2">
-              <span className="gs-section-label">
-                我的项目 ({projects.length})
-              </span>
-              {canManageProjects && (
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    data-testid="drawer-refresh-runtime-button"
-                    title="刷新项目状态"
-                    aria-label="刷新项目状态"
-                    disabled={refreshingRuntime}
-                    onClick={() => {
-                      void triggerHapticFeedback("light");
-                      onRefreshRuntime();
-                    }}
-                    className="gs-icon-btn gs-nav-item inline-flex h-8 w-8 items-center justify-center rounded-lg gs-text-muted transition disabled:opacity-50"
-                  >
-                    <StudioIcon
-                      name="refresh"
-                      size="md"
-                      spin={refreshingRuntime}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="drawer-new-project-button"
-                    title="新建项目"
-                    aria-label="新建项目"
-                    onClick={() => {
-                      void triggerHapticFeedback("light");
-                      onClose();
-                      onCreateProject();
-                    }}
-                    className="gs-icon-btn gs-nav-item inline-flex h-8 w-8 items-center justify-center rounded-lg gs-text-muted transition"
-                  >
-                    <StudioIcon name="plus" size="md" />
-                  </button>
-                </div>
-              )}
+          {/* Projects Section */}
+          <div data-testid="drawer-projects-section" className="space-y-2">
+            <div className="flex items-center justify-between gap-1 px-1">
+              <span className="gs-section-label">我的项目 ({projects.length})</span>
+              {canManageProjects ? (
+                <button
+                  type="button"
+                  data-testid="drawer-refresh-runtime-button"
+                  title="刷新项目状态"
+                  aria-label="刷新项目状态"
+                  disabled={refreshingRuntime}
+                  onClick={() => {
+                    void triggerHapticFeedback("light");
+                    onRefreshRuntime();
+                  }}
+                  className="gs-icon-btn gs-nav-item inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted transition disabled:opacity-50"
+                >
+                  <StudioIcon name="refresh" size="md" spin={refreshingRuntime} />
+                </button>
+              ) : null}
             </div>
 
-            {showSearch && (
-              <div className="px-1">
-                <div className="gs-wiki-search-shell relative flex items-center rounded-lg px-2.5">
-                  <StudioIcon
-                    name="search"
-                    size="xs"
-                    tone="muted"
-                    className="shrink-0"
-                  />
-                  <input
-                    type="text"
-                    data-testid="mobile-drawer-project-search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="筛选项目…"
-                    className="w-full bg-transparent px-1.5 py-1.5 text-base sm:text-xs text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      aria-label="清空项目筛选"
-                      onClick={() => setSearchQuery("")}
-                      className="gs-text-muted hover:text-[var(--gs-text)]"
-                    >
-                      <StudioIcon name="close" size="xs" />
-                    </button>
-                  )}
-                </div>
+            {showSearch ? (
+              <div className="gs-wiki-search-shell relative flex items-center rounded-lg px-2.5">
+                <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+                <input
+                  type="text"
+                  data-testid="mobile-drawer-project-search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="筛选项目…"
+                  className="w-full bg-transparent px-1.5 py-1.5 text-base sm:text-xs text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label="清空项目筛选"
+                    onClick={() => setSearchQuery("")}
+                    className="gs-text-muted hover:text-[var(--gs-text)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                ) : null}
               </div>
-            )}
+            ) : null}
 
             {projects.length === 0 ? null : filteredProjects.length === 0 ? (
               <div className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-4 text-center text-xs gs-text-muted">
                 未找到匹配项目
               </div>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {filteredProjects.map((p) => {
-                  const isCurrentProject =
-                    inProjectScope && effectiveProjectId === p.id;
-                  const isExpanded = Boolean(expandedProjects[p.id]);
+                  const isCurrentProject = inProjectScope && effectiveProjectId === p.id;
                   const overview = overviewByProjectId.get(p.id);
                   const projectDags = dagByProject[p.id]?.tasks ?? [];
-                  const totalTasks =
-                    (overview?.totalJobsCount ?? 0) + projectDags.length;
-                  const doneTasks =
-                    (overview?.doneJobsCount ?? 0) +
-                    projectDags.filter(
-                      (t) => t.status === "done" || t.status === "cancelled",
-                    ).length;
-                  const activeCount =
-                    (overview?.activeWorkersCount ?? 0) +
-                    projectDags.filter(
-                      (t) => t.status === "in_progress" || t.status === "queued",
-                    ).length;
-                  const wikiCount = knowledgeCountByProject[p.id];
-                  const compactMeta = buildProjectDrawerCompactMeta({
-                    runningCount: overview?.runningCount ?? activeCount,
-                    pendingDecisionCount: overview?.pendingDecisionCount ?? 0,
-                    projectStatus: p.status,
-                  });
-                  const projSignal = resolveProjectDispatchSignal({
-                    threadStatus: overview?.status,
-                    projectStatus: p.status,
-                    pendingDecisionCount: overview?.pendingDecisionCount,
-                    hasUnreadCompletion: isProjectOutcomeUnread?.(p.id) ?? false,
-                  });
+                  const runningCount =
+                    (overview?.runningCount ?? overview?.activeWorkersCount ?? 0) +
+                    projectDags.filter((t) => t.status === "in_progress").length;
+                  const pendingCount = overview?.pendingDecisionCount ?? 0;
+                  const initial = (p.name.trim()[0] || p.slug[0] || "P").toUpperCase();
+                  const engineLabel = ENGINE_LABELS[p.engineType] ?? p.engineType;
+                  const statusText =
+                    p.status === "paused"
+                      ? "已暂停"
+                      : runningCount > 0
+                        ? `${runningCount} 运行中`
+                        : "进行中";
 
                   return (
                     <div
                       key={p.id}
                       data-testid={`drawer-project-group-${p.slug}`}
-                      className="space-y-0.5"
+                      className={`rounded-xl border transition ${
+                        isCurrentProject
+                          ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface)]"
+                          : "border-transparent hover:bg-[var(--gs-surface-hover)]"
+                      }`}
                     >
-                      <div
-                        className={`flex min-h-[38px] min-w-0 items-center gap-1 rounded-[9px] px-1 py-0.5 transition ${
-                          isCurrentProject
-                            ? "font-semibold text-[var(--gs-text)] hover:bg-[var(--gs-accent-soft)]"
-                            : "gs-nav-item"
-                        }`}
+                      <button
+                        type="button"
+                        data-testid={`drawer-project-${p.slug}`}
+                        data-active={isCurrentProject ? "true" : "false"}
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          markProjectOutcomeSeen?.(p.id);
+                          onSelectProjectChat(p.id);
+                          onAccountMenuOpenChange(false);
+                          onClose();
+                        }}
+                        className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left"
                       >
-                        <button
-                          type="button"
-                          data-testid={`drawer-project-toggle-${p.slug}`}
-                          aria-label={
-                            isExpanded ? `折叠 ${p.name}` : `展开 ${p.name}`
-                          }
-                          aria-expanded={isExpanded}
-                          onClick={() => {
-                            void triggerHapticFeedback("selection");
-                            setExpandedProjects((prev) => ({
-                              ...prev,
-                              [p.id]: !prev[p.id],
-                            }));
-                          }}
-                          className="gs-icon-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] transition"
-                        >
-                          <StudioIcon
-                            name="chevron-right"
-                            size="xs"
-                            className="gs-chevron"
-                            data-open={isExpanded ? "true" : "false"}
-                          />
-                        </button>
-
-                        <button
-                          type="button"
-                          data-testid={`drawer-project-${p.slug}`}
-                          title={p.name}
-                          onClick={() => {
-                            void triggerHapticFeedback("selection");
-                            setExpandedProjects((prev) => ({
-                              ...prev,
-                              [p.id]: true,
-                            }));
-                            markProjectOutcomeSeen?.(p.id);
-                            onSelectProjectChat(p.id);
-                            onAccountMenuOpenChange(false);
-                            onClose();
-                          }}
-                          className="flex flex-1 min-w-0 items-center justify-between gap-1.5 py-1 pr-1.5 text-left"
-                        >
-                          <span className="min-w-0 truncate text-[13px]">
+                        <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                          <span>{initial}</span>
+                          {pendingCount > 0 || runningCount > 0 ? (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--gs-sidebar)] ${
+                                pendingCount > 0 ? "gs-dot-warning" : "gs-dot-success gs-dot-breathe"
+                              }`}
+                            />
+                          ) : null}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
                             {p.name}
                           </span>
-                          <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums">
-                            {compactMeta && (
-                              <span
-                                className={
-                                  compactMeta.tone === "warning"
-                                    ? "gs-status-text-warning font-medium"
-                                    : "gs-text-muted font-medium"
-                                }
-                              >
-                                {compactMeta.count}
-                              </span>
-                            )}
-                            <StatusSignalIndicator signal={projSignal} />
-                            {p.status === "paused" && (
-                              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
-                                暂停
-                              </span>
-                            )}
+                          <span className="block truncate text-[11px] gs-text-muted">
+                            {engineLabel} · {statusText}
                           </span>
-                        </button>
-                      </div>
+                        </span>
+                        {p.status === "paused" ? (
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
+                            暂停
+                          </span>
+                        ) : null}
+                        {pendingCount > 0 ? (
+                          <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px] font-semibold shrink-0 tabular-nums">
+                            {pendingCount}
+                          </span>
+                        ) : null}
+                      </button>
 
-                      {isExpanded && (
-                        <div
-                          data-testid={`drawer-project-tree-${p.slug}`}
-                          className="ml-3.5 border-l border-[var(--gs-hairline)] pl-2.5 py-0.5 space-y-0.5"
-                        >
-                          {MOBILE_PROJECT_SUBVIEWS.filter(
-                            (sub) =>
-                              sub.id !== "team" ||
-                              teamVisibleByProject === undefined ||
-                              Boolean(teamVisibleByProject[p.id]),
-                          ).map((sub) => {
-                            const leafActive =
-                              isCurrentProject && projectViewMode === sub.id;
-                            const isUnread = isProjectSubviewUnread(
-                              p.id,
-                              sub.id,
-                            );
-                            const orgSummary = orgSummaryByProject?.[p.id];
-                            const director = sub.id === "chat" ? orgSummary?.director : null;
-                            const leafLabel =
-                              sub.id === "chat" && director?.displayName
-                                ? director.displayName
-                                : sub.label;
-
-                            return (
-                              <div key={sub.id}>
-                                <button
-                                  type="button"
-                                  data-testid={`drawer-project-${p.slug}-${sub.testIdSuffix}`}
-                                  data-active={leafActive ? "true" : "false"}
-                                  data-unread={isUnread ? "true" : "false"}
-                                  onClick={() => {
-                                    void triggerHapticFeedback("selection");
-                                    markProjectOutcomeSeen?.(p.id);
-                                    markProjectSubviewSeen(p.id, sub.id);
-                                    onOpenProjectView(p.id, sub.id);
-                                    onAccountMenuOpenChange(false);
-                                    onClose();
-                                  }}
-                                  className="gs-sidebar-leaf flex min-h-[38px] w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-[12.5px] transition"
-                                >
-                                  <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                                    {director ? (
-                                      <MemberAvatar
-                                        kind={director.kind}
-                                        avatar={director.avatar}
-                                        displayName={director.displayName}
-                                        size="xs"
-                                        className="!h-[18px] !w-[18px] shrink-0"
-                                      />
-                                    ) : (
-                                      <StudioIcon
-                                        name={sub.icon}
-                                        size="md"
-                                        weight={leafActive ? "duotone" : "regular"}
-                                        tone={leafActive ? "primary" : "muted"}
-                                      />
-                                    )}
-                                    <span className="truncate">{leafLabel}</span>
-                                  </span>
-
-                                  {sub.id === "board" && totalTasks > 0 ? (
-                                    <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
-                                      {doneTasks}/{totalTasks}
-                                    </span>
-                                  ) : sub.id === "team" && orgSummary && orgSummary.count > 0 ? (
-                                    <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
-                                      {orgSummary.count}
-                                    </span>
-                                  ) : sub.id === "knowledge" &&
-                                    typeof wikiCount === "number" &&
-                                    wikiCount > 0 ? (
-                                    <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
-                                      {wikiCount}
-                                    </span>
-                                  ) : isUnread ? (
-                                    <span
-                                      aria-label="有新动态"
-                                      className="gs-sidebar-unread-dot shrink-0"
-                                    />
-                                  ) : null}
-                                </button>
-                                {sub.dividerAfter && (
-                                  <div
-                                    className="my-1 border-t border-[var(--gs-hairline)] opacity-70"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
+                      {isCurrentProject ? (
+                        <div className="grid grid-cols-2 gap-1.5 px-2.5 pb-2.5 pt-0.5">
+                          <button
+                            type="button"
+                            data-testid={`drawer-project-${p.slug}-board`}
+                            data-active={!isCommMode ? "true" : "false"}
+                            onClick={() => {
+                              void triggerHapticFeedback("selection");
+                              markProjectOutcomeSeen?.(p.id);
+                              markProjectSubviewSeen(p.id, "overview");
+                              onOpenProjectView(p.id, "overview");
+                              onAccountMenuOpenChange(false);
+                              onClose();
+                            }}
+                            className={`flex h-8 items-center justify-center gap-1.5 rounded-lg border text-[12px] font-medium transition ${
+                              !isCommMode
+                                ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                                : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]"
+                            }`}
+                          >
+                            <StudioIcon name="kanban" size="xs" />
+                            <span>项目看板</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`drawer-project-${p.slug}-comm`}
+                            data-active={isCommMode ? "true" : "false"}
+                            onClick={() => {
+                              void triggerHapticFeedback("selection");
+                              markProjectOutcomeSeen?.(p.id);
+                              markProjectSubviewSeen(p.id, "comm");
+                              onOpenProjectView(p.id, "comm");
+                              onAccountMenuOpenChange(false);
+                              onClose();
+                            }}
+                            className={`flex h-8 items-center justify-center gap-1.5 rounded-lg border text-[12px] font-medium transition ${
+                              isCommMode
+                                ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                                : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]"
+                            }`}
+                          >
+                            <StudioIcon name="message" size="xs" />
+                            <span>沟通</span>
+                          </button>
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
               </div>
             )}
+
+            {canManageProjects ? (
+              <button
+                type="button"
+                data-testid="drawer-new-project-button"
+                title="新建或导入项目"
+                aria-label="新建或导入项目"
+                onClick={() => {
+                  void triggerHapticFeedback("light");
+                  onClose();
+                  onCreateProject();
+                }}
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-transparent text-[12.5px] font-medium text-[var(--gs-text-muted)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+              >
+                <StudioIcon name="plus" size="sm" />
+                <span>新建 / 导入项目</span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="gs-sidebar-divider mx-1" aria-hidden="true" />
+
+          {/* Secondary Links */}
+          <div className="space-y-1">
+            {hasTemplatesEntry ? (
+              <button
+                type="button"
+                data-testid="drawer-global-member-templates"
+                data-active={activeTab === "member_templates" ? "true" : "false"}
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  if (onOpenMemberTemplates) {
+                    onOpenMemberTemplates();
+                  } else if (onSelectGlobalTab) {
+                    onSelectGlobalTab("member_templates");
+                  }
+                  onAccountMenuOpenChange(false);
+                  onClose();
+                }}
+                className="gs-sidebar-leaf flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
+              >
+                <StudioIcon
+                  name="blocks"
+                  size="md"
+                  weight={activeTab === "member_templates" ? "duotone" : "regular"}
+                  tone={activeTab === "member_templates" ? "primary" : "muted"}
+                />
+                <span className="truncate">成员模板</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-testid="drawer-global-settings"
+              data-active={activeTab === "settings" ? "true" : "false"}
+              onClick={() => {
+                void triggerHapticFeedback("selection");
+                onAccountMenuOpenChange(false);
+                onClose();
+                onOpenSettings("general");
+              }}
+              className="gs-sidebar-leaf flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition"
+            >
+              <StudioIcon
+                name="settings"
+                size="md"
+                weight={activeTab === "settings" ? "duotone" : "regular"}
+                tone={activeTab === "settings" ? "primary" : "muted"}
+              />
+              <span className="truncate">全局设置</span>
+            </button>
           </div>
         </nav>
 
-        {/* Codex Minimalist Drawer Footer: ONLY Account Trigger + Subscription Quota Dial */}
+        {/* Codex Minimalist Drawer Footer: ONLY Account Trigger + Popover Menu */}
         <div
           ref={footerRef}
           data-testid="mobile-drawer-footer"
           className="relative shrink-0 border-t border-[var(--gs-hairline)] p-2 pb-safe bg-[var(--gs-sidebar)]"
         >
-          {accountMenuPresence.mounted && (
+          {accountMenuPresence.mounted ? (
             <div
               data-testid="mobile-drawer-account-popover"
               data-motion-state={accountMenuPresence.phase}
@@ -792,16 +640,11 @@ export function MobileNavDrawer({
                 }}
                 className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition disabled:opacity-50"
               >
-                <StudioIcon
-                  name="refresh"
-                  size="md"
-                  tone="muted"
-                  spin={loadingData}
-                />
+                <StudioIcon name="refresh" size="md" tone="muted" spin={loadingData} />
                 <span>刷新全部数据</span>
               </button>
 
-              {onReloadClientUi && (
+              {onReloadClientUi ? (
                 <button
                   type="button"
                   role="menuitem"
@@ -816,9 +659,9 @@ export function MobileNavDrawer({
                   <StudioIcon name="refresh" size="md" tone="muted" />
                   <span>刷新客户端界面</span>
                 </button>
-              )}
+              ) : null}
 
-              {onRestartServer && (
+              {onRestartServer ? (
                 <button
                   type="button"
                   role="menuitem"
@@ -831,15 +674,10 @@ export function MobileNavDrawer({
                   }}
                   className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition disabled:opacity-50"
                 >
-                  <StudioIcon
-                    name="refresh"
-                    size="md"
-                    tone="muted"
-                    spin={restartingServer}
-                  />
+                  <StudioIcon name="refresh" size="md" tone="muted" spin={restartingServer} />
                   <span>{restartingServer ? "正在重启服务端..." : "重启服务端"}</span>
                 </button>
-              )}
+              ) : null}
 
               <div className="my-1 border-t border-[var(--gs-hairline)]" />
 
@@ -858,7 +696,7 @@ export function MobileNavDrawer({
                 <span>退出登录</span>
               </button>
             </div>
-          )}
+          ) : null}
 
           <div className="flex items-center gap-1 min-w-0">
             <button
@@ -884,9 +722,9 @@ export function MobileNavDrawer({
                     size="md"
                     testId="mobile-drawer-user-avatar"
                   />
-                  {mustChangePassword && (
+                  {mustChangePassword ? (
                     <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot-warning ring-2 ring-[var(--gs-sidebar)]" />
-                  )}
+                  ) : null}
                 </span>
                 <span className="min-w-0 flex-1 overflow-hidden">
                   <span

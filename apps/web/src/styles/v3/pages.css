@@ -9,7 +9,7 @@
   min-height: 0;
   height: 100%;
   overflow-x: hidden;
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
   color: var(--gs-text);
 }
 
@@ -25,7 +25,7 @@
   gap: 10px;
   padding: 14px 20px;
   border-bottom: 1px solid var(--gs-border);
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
   min-width: 0;
 }
 
@@ -79,7 +79,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
 }
 
 .gs-v3-split-list {
@@ -101,7 +101,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
 }
 
 .gs-v3-card {

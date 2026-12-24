@@ -189,6 +189,7 @@ export function ProjectRail({
                 key={proj.id}
                 type="button"
                 data-testid={`project-rail-item-${proj.id}`}
+                data-status-signal={hasNeedsYou ? "waiting_for_user" : isRunning ? "running" : "idle"}
                 aria-label={proj.name}
                 title={proj.name}
                 aria-current={active ? "page" : undefined}
@@ -216,17 +217,19 @@ export function ProjectRail({
                   <span className="gs-v3-rail-active-bar" aria-hidden="true" />
                 ) : null}
                 <span>{initial}</span>
-                <span
-                  data-status-signal={hasNeedsYou ? "attention" : isRunning ? "in_progress" : "idle"}
-                  className="pointer-events-none absolute -right-0.5 -bottom-0.5 flex"
-                >
-                  <StatusDot
-                    tone={hasNeedsYou ? "warning" : isRunning ? "success" : "neutral"}
-                    size={7}
-                    pulse={isRunning}
-                    ring
-                  />
-                </span>
+                {hasNeedsYou || isRunning ? (
+                  <span
+                    data-status-signal={hasNeedsYou ? "attention" : "in_progress"}
+                    className="pointer-events-none absolute -top-0.5 -right-0.5 flex"
+                  >
+                    <StatusDot
+                      tone={hasNeedsYou ? "warning" : "success"}
+                      size={7}
+                      pulse={isRunning}
+                      ring
+                    />
+                  </span>
+                ) : null}
               </button>
             );
           })}

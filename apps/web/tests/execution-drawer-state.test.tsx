@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, User } from "@gamestudio/protocol";
@@ -554,11 +554,27 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Trace tab -> mobile inspector toggle button ONCE closes it
+    // Trace tab -> mobile inspector toggle button ONCE closes it (switch viewport to 390px)
     await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     await screen.findByTestId("execution-inspector-drawer");
-    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    act(() => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 390,
+      });
+      window.dispatchEvent(new Event("resize"));
+    });
+    await user.click(await screen.findByTestId("mobile-open-inspector-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    act(() => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1360,
+      });
+      window.dispatchEvent(new Event("resize"));
+    });
 
     // Preview CTA on outcome card opens game_preview in right dock without replacing center chat
     const previewLink = screen.getByRole("link", { name: /打开试玩预览/ });

@@ -33,7 +33,7 @@
 }
 
 .gs-v3-outlet {
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
 }
 
 .gs-v3-utility-rail {
@@ -56,4 +56,57 @@
   border-radius: 0 3px 3px 0;
   transform: translateY(-50%);
   background-color: var(--gs-accent);
+}
+
+/* GlobalOverview container-query responsiveness (1024px + right dock without vertical char wrapping) */
+.gs-v3-global-overview {
+  container-type: inline-size;
+  container-name: gs-global-overview;
+}
+
+.gs-v3-global-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@container gs-global-overview (min-width: 540px) {
+  .gs-v3-global-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container gs-global-overview (min-width: 740px) {
+  .gs-v3-global-kpi-grid[data-kpi-count="5"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.gs-v3-global-kpi-card {
+  min-width: 0;
+}
+
+.gs-v3-global-kpi-label,
+.gs-v3-global-kpi-value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gs-v3-global-project-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@container gs-global-overview (min-width: 580px) {
+  .gs-v3-global-project-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container gs-global-overview (min-width: 920px) {
+  .gs-v3-global-project-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }

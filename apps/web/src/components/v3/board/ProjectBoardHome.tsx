@@ -176,7 +176,7 @@ export function ProjectBoardHome() {
     return (
       <div
         data-testid="v3-project-board-empty"
-        className="flex h-full min-h-0 flex-1 items-center justify-center bg-[var(--gs-bg)]"
+        className="flex h-full min-h-0 flex-1 items-center justify-center bg-[var(--gs-surface)]"
       >
         <EmptyState
           icon="kanban"
@@ -194,13 +194,13 @@ export function ProjectBoardHome() {
   return (
     <div
       data-testid="v3-project-board-home"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-surface)]"
     >
       {/* Mobile (<1024) 5-view board subtabs */}
       <nav
         aria-label="看板视图切换"
         data-testid="mobile-board-subtabs"
-        className="gs-v3-no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-3 py-2 lg:hidden"
+        className="gs-v3-no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-2 lg:hidden"
       >
         {MOBILE_BOARD_SUBTABS.map((tab) => {
           const isActive = effectiveBoardView === tab.value;

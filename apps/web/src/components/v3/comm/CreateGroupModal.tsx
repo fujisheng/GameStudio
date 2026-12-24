@@ -47,6 +47,13 @@ export function CreateGroupModal({
   }, [open]);
 
   const selectableMembers = members.filter((m) => m.enabled);
+  const trimmedTitle = title.trim();
+  const titleTooLong = trimmedTitle.length > 120;
+  const canSubmit =
+    !submitting &&
+    trimmedTitle.length > 0 &&
+    !titleTooLong &&
+    selectedIds.length > 0;
 
   const toggleMember = (memberId: string) => {
     setError(null);
@@ -115,6 +122,7 @@ export function CreateGroupModal({
             variant="primary"
             size="lg"
             testId="create-group-submit-btn"
+            disabled={!canSubmit}
             loading={submitting}
             onClick={() => void handleSubmit()}
           >
@@ -239,6 +247,16 @@ export function CreateGroupModal({
             </div>
           </div>
         </label>
+
+        {titleTooLong ? (
+          <div
+            role="alert"
+            data-testid="create-group-title-limit-hint"
+            className="rounded-[7px] border border-[var(--gs-danger)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] text-[var(--gs-danger)]"
+          >
+            群聊名称不能超过 120 个字符
+          </div>
+        ) : null}
 
         {error ? (
           <div

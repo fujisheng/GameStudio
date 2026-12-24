@@ -1016,7 +1016,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("P2-1: exposes Preview, Task Reports, Project Capabilities, and Global Home in MobileNavDrawer", async () => {
+  it("P2-1: renders simplified v3 MobileNavDrawer with Global Home, project switcher, board/comm shortcuts, and Settings", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -1038,12 +1038,19 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     const drawer = await screen.findByTestId("mobile-nav-drawer");
 
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-preview")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-reports")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-skills")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-mob-game")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-global-settings")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-preview")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-reports")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-skills")).toBeNull();
 
-    await user.click(within(drawer).getByTestId("drawer-project-mob-game-preview"));
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
+    await user.click(within(drawer).getByTestId("drawer-project-mob-game"));
+    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("mobile-drawer-trigger"));
+    const reopened = await screen.findByTestId("mobile-nav-drawer");
+    expect(within(reopened).getByTestId("drawer-project-mob-game-board")).toBeInTheDocument();
+    expect(within(reopened).getByTestId("drawer-project-mob-game-comm")).toBeInTheDocument();
   });
 
   it("P2-2: removes noisy auto-refresh polling switch & clock on Kanban and compacts empty columns when all tasks are done", () => {

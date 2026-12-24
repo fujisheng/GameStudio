@@ -78,38 +78,40 @@ export function ProjectPulseCard({
       className="flex flex-col gap-3 transition-colors hover:border-[var(--gs-border-strong)]"
     >
       {/* Header */}
-      <div className="flex min-w-0 items-start justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <StatusDot
             tone={healthMeta.tone}
             size={8}
             pulse={healthMeta.pulse && pulse.runningCount > 0}
             label={healthMeta.label}
           />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
               {pulse.name || pulse.projectName}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
-              <span>{engineLabel}</span>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
+              <span className="whitespace-nowrap">{engineLabel}</span>
               {pulse.runningCount > 0 ? (
                 <>
                   <span>·</span>
-                  <span className="tabular-nums">{pulse.runningCount} 运行中</span>
+                  <span className="whitespace-nowrap tabular-nums">{pulse.runningCount} 运行中</span>
                 </>
               ) : null}
             </div>
           </div>
         </div>
-        {needsYouCount > 0 ? (
-          <Badge tone="warning" size="md" testId={`project-pulse-needs-${projectId}`}>
-            待拍板 {needsYouCount}
-          </Badge>
-        ) : (
-          <Badge tone="neutral" size="sm">
-            {healthMeta.label}
-          </Badge>
-        )}
+        <div className="shrink-0">
+          {needsYouCount > 0 ? (
+            <Badge tone="warning" size="md" testId={`project-pulse-needs-${projectId}`}>
+              <span className="whitespace-nowrap">待拍板 {needsYouCount}</span>
+            </Badge>
+          ) : (
+            <Badge tone="neutral" size="sm">
+              <span className="whitespace-nowrap">{healthMeta.label}</span>
+            </Badge>
+          )}
+        </div>
       </div>
 
       {/* Milestone progress */}

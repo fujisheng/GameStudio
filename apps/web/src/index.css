@@ -4125,7 +4125,7 @@ html[data-theme="dark"] {
   --gs-syntax-keyword: #c4b5fd;
   --gs-syntax-type: #7dd3fc;
   --gs-syntax-string: #86efac;
-  --gs-syntax-number: #fcd34d;
+  --gs-syntax-number: var(--gs-warning);
   --gs-syntax-comment: #8b8b98;
   --gs-syntax-variable: #fda4af;
   --gs-syntax-function: #93c5fd;

@@ -118,6 +118,9 @@ function writeBuildMetaPlugin(buildId: string, appVersion: string): Plugin {
 const webBuildId = generateWebBuildId();
 const webAppVersion = readWebAppVersion();
 
+const apiTarget = process.env.STUDIO_API_TARGET?.trim() || "http://127.0.0.1:3900";
+const wsTarget = apiTarget.replace(/^http/, "ws");
+
 export default defineConfig({
   define: {
     __GS_WEB_BUILD_ID__: JSON.stringify(webBuildId),
@@ -176,19 +179,19 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:3900",
+        target: apiTarget,
         changeOrigin: true,
       },
       "/sandbox": {
-        target: "http://127.0.0.1:3900",
+        target: apiTarget,
         changeOrigin: true,
       },
       "/healthz": {
-        target: "http://127.0.0.1:3900",
+        target: apiTarget,
         changeOrigin: true,
       },
       "/ws": {
-        target: "ws://127.0.0.1:3900",
+        target: wsTarget,
         ws: true,
       },
     },

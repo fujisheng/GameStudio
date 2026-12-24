@@ -5,6 +5,8 @@ export interface BoardHeaderProps {
   subtitle?: string;
   actions?: ReactNode;
   testId?: string;
+  /** 移动端已由 MobileProjectHeader 呈现标题与新建按钮时隐藏，避免重复头。 */
+  hideOnMobile?: boolean;
 }
 
 /**
@@ -16,12 +18,13 @@ export function BoardHeader({
   subtitle,
   actions,
   testId = "board-header",
+  hideOnMobile = false,
 }: BoardHeaderProps) {
   return (
     <header
       data-testid={testId}
       data-v3-title-row="true"
-      className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--gs-border)] pb-3"
+      className={`${hideOnMobile ? "hidden lg:flex" : "flex"} min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--gs-border)] pb-3`}
     >
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">

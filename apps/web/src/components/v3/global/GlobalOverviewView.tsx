@@ -99,7 +99,7 @@ export function GlobalOverviewView() {
     return (
       <div
         data-testid="global-overview-view"
-        className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--gs-bg)] px-6 py-8"
+        className="gs-v3-global-overview flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--gs-surface)] px-6 py-8"
       >
         <EmptyState
           testId="global-overview-empty"
@@ -121,15 +121,22 @@ export function GlobalOverviewView() {
     );
   }
 
+  const kpiCount =
+    totals &&
+    ((totals.todaySpendUsd !== null && totals.todaySpendUsd !== undefined) ||
+      (totals.budgetRemainingPct !== null && totals.budgetRemainingPct !== undefined))
+      ? 5
+      : 4;
+
   return (
     <div
       data-testid="global-overview-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)] px-4 py-3 lg:px-5 lg:py-4"
+      className="gs-v3-global-overview flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-surface)] px-4 py-3 lg:px-5 lg:py-4"
     >
       <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-3.5 lg:gap-4">
         {/* Filter bar + actions */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 lg:gap-3">
-          <div className="w-full sm:w-[320px] max-w-full">
+          <div className="w-full max-w-[320px] min-w-0">
             <SegmentedControl<GlobalOverviewFilter>
               options={FILTER_OPTIONS.map((o) => ({
                 value: o.value,
@@ -141,24 +148,18 @@ export function GlobalOverviewView() {
                     : undefined,
               }))}
               value={filter}
-              onChange={(next) => v3?.setGlobalFilter(next)}
+              onChange={(next) => {
+                v3?.setGlobalFilter(next);
+                if (next === "needs_you" && !isCompact) {
+                  handleOpenNeedsYou();
+                }
+              }}
               ariaLabel="项目筛选"
               size="md"
               testId="global-overview-filter"
             />
           </div>
           <div className="flex items-center gap-2">
-            {(v3?.needsYouCount ?? 0) > 0 ? (
-              <Button
-                variant="secondary"
-                size="md"
-                leadingIcon="inbox"
-                onClick={handleOpenNeedsYou}
-                testId="global-overview-open-needs-you"
-              >
-                待我拍板 {v3?.needsYouCount}
-              </Button>
-            ) : null}
             <Button
               variant="ghost"
               size="md"
@@ -175,52 +176,53 @@ export function GlobalOverviewView() {
         {totals ? (
           <div
             data-testid="global-overview-kpis"
-            className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-5"
+            data-kpi-count={String(kpiCount)}
+            className="gs-v3-global-kpi-grid"
           >
-            <Card padding="sm" variant="default" className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--gs-text-muted)]">全部项目</span>
-              <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+            <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+              <span className="gs-v3-global-kpi-label text-[11px] text-[var(--gs-text-muted)]">全部项目</span>
+              <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                 {totals.totalProjects}
               </span>
             </Card>
-            <Card padding="sm" variant="default" className="flex flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
+            <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+              <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
                 <StatusDot tone="success" size={6} />
                 运行中 Agent
               </span>
-              <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+              <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                 {totals.runningAgents}
               </span>
             </Card>
-            <Card padding="sm" variant="default" className="flex flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
+            <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+              <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
                 <StatusDot tone={totals.attentionProjects > 0 ? "warning" : "neutral"} size={6} />
                 需关注项目
               </span>
-              <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+              <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                 {totals.attentionProjects}
               </span>
             </Card>
-            <Card padding="sm" variant="default" className="flex flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
+            <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+              <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
                 <StatusDot tone={(v3?.needsYouCount ?? totals.needsYou) > 0 ? "warning" : "neutral"} size={6} />
                 待我拍板
               </span>
-              <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+              <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                 {v3?.needsYouCount ?? totals.needsYou}
               </span>
             </Card>
             {totals.todaySpendUsd !== null && totals.todaySpendUsd !== undefined ? (
-              <Card padding="sm" variant="default" className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--gs-text-muted)]">今日花费</span>
-                <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+              <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+                <span className="gs-v3-global-kpi-label text-[11px] text-[var(--gs-text-muted)]">今日花费</span>
+                <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                   ${totals.todaySpendUsd.toFixed(2)}
                 </span>
               </Card>
             ) : totals.budgetRemainingPct !== null && totals.budgetRemainingPct !== undefined ? (
-              <Card padding="sm" variant="default" className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--gs-text-muted)]">预算剩余</span>
-                <span className="text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
+              <Card padding="sm" variant="default" className="gs-v3-global-kpi-card flex flex-col gap-1">
+                <span className="gs-v3-global-kpi-label text-[11px] text-[var(--gs-text-muted)]">预算剩余</span>
+                <span className="gs-v3-global-kpi-value text-[20px] font-semibold leading-6 tabular-nums text-[var(--gs-text-strong)]">
                   {totals.budgetRemainingPct}%
                 </span>
               </Card>
@@ -248,7 +250,7 @@ export function GlobalOverviewView() {
         ) : loading && !overview ? (
           <SkeletonGroup
             label="正在加载全局总览"
-            className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+            className="gs-v3-global-project-grid"
           >
             <Card padding="md"><SkeletonText lines={4} /></Card>
             <Card padding="md"><SkeletonText lines={4} /></Card>
@@ -275,7 +277,7 @@ export function GlobalOverviewView() {
           />
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="gs-v3-global-project-grid">
               {visibleCards.map((card) => (
                 <ProjectPulseCard
                   key={card.pulse.projectId || card.pulse.id}

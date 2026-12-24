@@ -46,9 +46,9 @@ export function MobileProjectHeader({
   return (
     <header
       data-testid="mobile-project-header"
-      className="gs-v3-mobile-project-header shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] pt-safe lg:hidden"
+      className="gs-v3-mobile-project-header shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] pt-safe lg:hidden"
     >
-      <div className="flex h-[48px] items-center justify-between gap-2 px-2.5">
+      <div className="flex min-h-[52px] items-center justify-between gap-2 px-2.5 py-1">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <button
             type="button"
@@ -74,39 +74,33 @@ export function MobileProjectHeader({
 
           <div
             data-testid="mobile-header-context"
-            className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+            className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden"
           >
-            <span
-              title={projectName}
-              className="min-w-0 truncate text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]"
-            >
-              {projectName}
-            </span>
-            {subtitle ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-xs text-[var(--gs-border-strong)]"
-                >
-                  /
-                </span>
-                <span
-                  title={subtitle}
-                  className="min-w-0 truncate text-[12px] font-medium text-[var(--gs-text-muted)]"
-                >
-                  {subtitle}
-                </span>
-              </>
-            ) : null}
-            {showConnectionDot ? (
+            <div className="flex min-w-0 items-center gap-1.5">
               <span
-                data-testid="mobile-header-connection-dot"
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  wsStatus === "connecting"
-                    ? "gs-dot gs-dot-warning gs-dot-breathe"
-                    : "gs-dot gs-dot-danger"
-                }`}
-              />
+                title={projectName}
+                className="min-w-0 truncate text-[14.5px] font-semibold leading-tight tracking-[-0.02em] text-[var(--gs-text-strong)]"
+              >
+                {projectName}
+              </span>
+              {showConnectionDot ? (
+                <span
+                  data-testid="mobile-header-connection-dot"
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    wsStatus === "connecting"
+                      ? "gs-dot gs-dot-warning gs-dot-breathe"
+                      : "gs-dot gs-dot-danger"
+                  }`}
+                />
+              ) : null}
+            </div>
+            {subtitle ? (
+              <span
+                title={subtitle}
+                className="min-w-0 truncate text-[11px] font-medium leading-tight text-[var(--gs-text-muted)]"
+              >
+                {subtitle}
+              </span>
             ) : null}
           </div>
         </div>
@@ -165,7 +159,7 @@ export function MobileProjectHeader({
         <div className="gs-v3-mobile-mode-switcher-wrap">
           <SegmentedControl<WorkspaceMode>
             options={[
-              { value: "board", label: "看板", testId: "mode-switcher-board" },
+              { value: "board", label: "项目看板", testId: "mode-switcher-board" },
               {
                 value: "comm",
                 label: "沟通",

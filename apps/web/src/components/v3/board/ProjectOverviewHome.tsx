@@ -118,6 +118,7 @@ export function ProjectOverviewHome({
         title={`${project.name} · 概览`}
         subtitle={headerSubtitle}
         actions={headerActions}
+        hideOnMobile
       />
 
       {data.loading && data.workItems.length === 0 ? (

@@ -128,7 +128,12 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
     }
   };
 
+  const activeTeamSection = v3?.getProjectTeamSection?.(project.id) ?? "members";
+
   const openAssetSubview = (mode: "reports" | "knowledge" | "skills" | "team") => {
+    if (mode === "team") {
+      v3?.setProjectTeamSection?.(project.id, "members");
+    }
     studio?.openProjectView?.(project.id, mode, { navigationMode: "peer" });
   };
 
@@ -141,13 +146,9 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
     });
   };
 
-  const openTurnsCostDock = () => {
-    studio?.openRightDockPane?.({
-      kind: "project_overview",
-      singletonKey: `project_overview:${project.id}`,
-      title: project.name,
-      payload: { projectId: project.id },
-    });
+  const openTurnsCostView = () => {
+    v3?.setProjectTeamSection?.(project.id, "costs");
+    studio?.openProjectView?.(project.id, "team", { navigationMode: "peer" });
   };
 
   return (
@@ -343,10 +344,10 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
         <button
           type="button"
           data-testid="project-view-tab-team"
-          data-active={projectViewMode === "team" ? "true" : undefined}
+          data-active={projectViewMode === "team" && activeTeamSection !== "costs" ? "true" : undefined}
           onClick={() => openAssetSubview("team")}
           className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
-            projectViewMode === "team"
+            projectViewMode === "team" && activeTeamSection !== "costs"
               ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
               : "text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
           }`}
@@ -358,8 +359,13 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
         <button
           type="button"
           data-testid="board-sidebar-asset-turns-cost"
-          onClick={openTurnsCostDock}
-          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)]"
+          data-active={projectViewMode === "team" && activeTeamSection === "costs" ? "true" : undefined}
+          onClick={openTurnsCostView}
+          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
+            projectViewMode === "team" && activeTeamSection === "costs"
+              ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
+              : "text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+          }`}
         >
           <StudioIcon name="activity" size="sm" className="shrink-0 text-[var(--gs-text-muted)]" />
           <span className="min-w-0 flex-1 truncate">回合与成本</span>

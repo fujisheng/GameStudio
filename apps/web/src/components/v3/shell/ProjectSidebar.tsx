@@ -93,12 +93,19 @@ export function ProjectSidebar({
     isProjectSubviewUnread,
     can,
     refreshAll,
+    loadingData,
   } = studio;
 
   const activeProject =
     activeTab === "chat" && selectedProjectId !== "all"
       ? projects.find((p) => p.id === selectedProjectId) ?? null
       : null;
+
+  const isColdStartingProject =
+    activeTab === "chat" &&
+    selectedProjectId !== "all" &&
+    !activeProject &&
+    (loadingData || projects.length === 0);
 
   const workspaceMode = v3?.workspaceMode ?? (projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board");
   const isPinned = activeProject ? (v3?.pinnedProjectIds.includes(activeProject.id) ?? false) : false;
@@ -128,7 +135,33 @@ export function ProjectSidebar({
         leftSidebarCollapsed ? "w-0 overflow-hidden border-r-0" : "lg:w-[var(--gs-left-sidebar-w)]"
       } ${isResizing ? "select-none" : ""}`}
     >
-      {!activeProject ? (
+      {!activeProject && isColdStartingProject ? (
+        <div
+          data-testid="project-sidebar-loading"
+          className="flex h-full min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3"
+        >
+          <div className="flex min-w-0 items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="h-4 w-28 rounded bg-[var(--gs-surface-hover)]" />
+              <div className="h-3 w-20 rounded bg-[var(--gs-surface-subtle)]" />
+            </div>
+          </div>
+          <ModeSwitcher
+            value={workspaceMode}
+            onChange={handleModeChange}
+            commUnread={false}
+          />
+          {workspaceMode === "comm" ? (
+            <Suspense fallback={null}>
+              <LazyCommSidebar projectId={selectedProjectId} />
+            </Suspense>
+          ) : (
+            <div className="space-y-2 pt-2 text-[11.5px] text-[var(--gs-text-muted)]">
+              正在加载项目…
+            </div>
+          )}
+        </div>
+      ) : !activeProject ? (
         <GlobalSidebar />
       ) : (
         <div className="flex h-full min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">

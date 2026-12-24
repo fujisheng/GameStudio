@@ -44,6 +44,14 @@ import {
   type WorkspaceMode,
 } from "./workspace-state";
 
+export type TeamSectionTab =
+  | "members"
+  | "org_graph"
+  | "proposals"
+  | "costs"
+  | "automations"
+  | "channels";
+
 export interface WorkspaceV3ContextValue {
   startupPref: StartupPreference;
   setStartupPref: (pref: StartupPreference) => void;
@@ -51,6 +59,9 @@ export interface WorkspaceV3ContextValue {
   setWorkspaceMode: (mode: WorkspaceMode) => void;
   boardView: BoardView;
   setBoardView: (view: BoardView) => void;
+  teamSectionByProject: Record<string, TeamSectionTab>;
+  getProjectTeamSection: (projectId: string) => TeamSectionTab;
+  setProjectTeamSection: (projectId: string, section: TeamSectionTab) => void;
   commSelection: CommSelection;
   setCommSelection: (sel: CommSelection) => void;
   commMemberPrefs: Record<string, CommMemberPrefs>;
@@ -107,6 +118,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   );
   const [boardViewByProject, setBoardViewByProject] = useState<
     Record<string, BoardView>
+  >({});
+  const [teamSectionByProject, setTeamSectionByProject] = useState<
+    Record<string, TeamSectionTab>
   >({});
   const [commSelByProject, setCommSelByProject] = useState<
     Record<string, CommSelection>
@@ -167,6 +181,19 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setBoardViewByProject((prev) => ({ ...prev, [currentProjectId]: view }));
     },
     [currentProjectId],
+  );
+
+  const getProjectTeamSection = useCallback(
+    (projectId: string): TeamSectionTab => teamSectionByProject[projectId] ?? "members",
+    [teamSectionByProject],
+  );
+
+  const setProjectTeamSection = useCallback(
+    (projectId: string, section: TeamSectionTab) => {
+      if (!projectId) return;
+      setTeamSectionByProject((prev) => ({ ...prev, [projectId]: section }));
+    },
+    [],
   );
 
   const commSelection = useMemo<CommSelection>(() => {
@@ -483,6 +510,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setWorkspaceMode,
       boardView,
       setBoardView,
+      teamSectionByProject,
+      getProjectTeamSection,
+      setProjectTeamSection,
       commSelection,
       setCommSelection,
       commMemberPrefs,
@@ -507,6 +537,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     }),
     [
       boardView,
+      teamSectionByProject,
+      getProjectTeamSection,
+      setProjectTeamSection,
       commMemberPrefs,
       commSelection,
       commandPaletteOpen,

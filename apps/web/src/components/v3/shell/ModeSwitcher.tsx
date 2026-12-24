@@ -21,7 +21,7 @@ export function ModeSwitcher({ value, onChange, commUnread = false }: ModeSwitch
       options={[
         {
           value: "board",
-          label: "看板",
+          label: "项目看板",
           icon: "kanban",
           testId: "workspace-mode-tab-board",
         },

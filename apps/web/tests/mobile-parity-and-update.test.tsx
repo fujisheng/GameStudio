@@ -204,19 +204,21 @@ describe("Mobile Parity & Update UX", () => {
       />,
     );
 
-    expect(screen.getByTestId("drawer-global-home")).toBeTruthy();
-    expect(screen.getByTestId("mobile-drawer-nav-global_board")).toBeTruthy();
-    expect(screen.getByTestId("mobile-drawer-nav-global_chat")).toBeTruthy();
-    expect(screen.getByTestId("mobile-drawer-nav-triage")).toBeTruthy();
-    expect(screen.getByTestId("mobile-drawer-nav-capabilities")).toBeTruthy();
-    expect(screen.getByTestId("mobile-drawer-nav-member_templates")).toBeTruthy();
+    // P1-08 simplified drawer keeps global overview, member templates, global settings, and omits legacy global nav tree
+    expect(screen.getByTestId("drawer-global-home")).toHaveTextContent("全局总览");
+    expect(screen.queryByTestId("mobile-drawer-nav-global_board")).toBeNull();
+    expect(screen.queryByTestId("mobile-drawer-nav-global_chat")).toBeNull();
+    expect(screen.queryByTestId("mobile-drawer-nav-triage")).toBeNull();
+    expect(screen.queryByTestId("mobile-drawer-nav-capabilities")).toBeNull();
+    expect(screen.getByTestId("drawer-global-member-templates")).toBeTruthy();
+    expect(screen.getByTestId("drawer-global-settings")).toBeTruthy();
 
-    await userEvent.click(screen.getByTestId("mobile-drawer-nav-global_board"));
-    expect(onSelectGlobalTab).toHaveBeenCalledWith("global_board");
+    await userEvent.click(screen.getByTestId("drawer-global-member-templates"));
+    expect(onSelectGlobalTab).toHaveBeenCalledWith("member_templates");
 
-    const teamLeaf = screen.getByTestId("drawer-project-frost-td-team");
-    await userEvent.click(teamLeaf);
-    expect(onOpenProjectView).toHaveBeenCalledWith("p1", "team");
+    const commLeaf = screen.getByTestId("drawer-project-frost-td-comm");
+    await userEvent.click(commLeaf);
+    expect(onOpenProjectView).toHaveBeenCalledWith("p1", "comm");
 
     const footer = screen.getByTestId("mobile-drawer-footer");
     expect(within(footer).queryByTestId("mobile-drawer-nav-settings")).toBeNull();

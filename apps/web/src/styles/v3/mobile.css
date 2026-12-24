@@ -12,7 +12,7 @@ html[data-keyboard-open="true"] .gs-v3-mobile-tabbar {
 }
 
 .gs-v3-mobile-project-header {
-  background-color: var(--gs-bg);
+  background-color: var(--gs-surface);
   border-color: var(--gs-border);
 }
 

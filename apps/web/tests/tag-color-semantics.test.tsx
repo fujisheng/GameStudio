@@ -1297,7 +1297,11 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       expect(screen.getByTestId("mobile-drawer-connection-pill")).toHaveClass("gs-badge-neutral");
       expect(screen.getByText("暂停")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("2")).toHaveClass("gs-badge-warning");
+      const warningBadges = screen.getAllByText("2");
+      expect(warningBadges.length).toBeGreaterThanOrEqual(1);
+      for (const badge of warningBadges) {
+        expect(badge).toHaveClass("gs-badge-warning");
+      }
     });
   });
 });

@@ -240,27 +240,27 @@ describe("Group empty state, CreateGroupModal, GroupChatView, OrgMessageCard & T
     const mentionCheckbox = screen.getByTestId("create-group-mention-only") as HTMLInputElement;
     expect(mentionCheckbox.checked).toBe(true);
 
-    // Empty title rejected
-    fireEvent.click(screen.getByTestId("create-group-submit-btn"));
-    expect(await screen.findByTestId("create-group-error")).toHaveTextContent("请填写群聊名称");
+    // Empty title keeps submit button disabled (P1-07)
+    const submitBtn = screen.getByTestId("create-group-submit-btn");
+    expect(submitBtn).toBeDisabled();
 
-    // >120 chars rejected
+    // >120 chars shows inline alert hint and keeps submit disabled
     fireEvent.change(screen.getByTestId("create-group-title-input"), {
       target: { value: "群".repeat(121) },
     });
-    fireEvent.click(screen.getByTestId("create-group-submit-btn"));
-    expect(await screen.findByTestId("create-group-error")).toHaveTextContent("120");
+    expect(await screen.findByTestId("create-group-title-limit-hint")).toHaveTextContent("120");
+    expect(submitBtn).toBeDisabled();
 
-    // 0 participants rejected
+    // 0 participants keeps submit disabled
     fireEvent.change(screen.getByTestId("create-group-title-input"), {
       target: { value: "出包验收" },
     });
-    fireEvent.click(screen.getByTestId("create-group-submit-btn"));
-    expect(await screen.findByTestId("create-group-error")).toHaveTextContent("至少选择 1 名成员");
+    expect(submitBtn).toBeDisabled();
 
-    // Valid submit
+    // Valid title + participant enables submit
     fireEvent.click(screen.getByTestId("create-group-member-m-dev"));
-    fireEvent.click(screen.getByTestId("create-group-submit-btn"));
+    expect(submitBtn).not.toBeDisabled();
+    fireEvent.click(submitBtn);
     await waitFor(() => {
       expect(onCreated).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);

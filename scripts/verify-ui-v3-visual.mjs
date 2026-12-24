@@ -143,11 +143,37 @@ function boardRecipe(ctx, view, extra = {}) {
 }
 
 export const SCREEN_RECIPES = {
-  // P0：头像选择器（P0-B）
-  "core-comm-avatar-picker-modal": {
-    path: "/",
-    ready: '[data-testid="account-menu-trigger"]',
-    steps: [{ click: '[data-testid="account-menu-trigger"]' }, { sleep: 200 }],
+  // P0：头像选择器（P0-B）——真实打开沟通模式成员「更换头像」弹窗
+  "core-comm-avatar-picker-modal": (ctx) => {
+    const star = ctx.seed?.projects?.["uiv3-star-survivor"] ?? null;
+    const pid = star?.id ?? "";
+    const devId = star?.members?.dev ?? "";
+    return {
+      path: "/",
+      localStorage: {
+        gamestudio_v3_startup: "last_location",
+        gamestudio_active_tab: "chat",
+        gamestudio_project_view: "comm",
+        ...(pid
+          ? {
+              gamestudio_selected_project_id: pid,
+              [`gamestudio_v3_comm_sel:${pid}`]: JSON.stringify({ kind: "supervisor" }),
+            }
+          : {}),
+      },
+      ready: devId ? `[data-testid="comm-member-more-${devId}"]` : '[data-testid="comm-sidebar"]',
+      steps: devId
+        ? [
+            { click: `[data-testid="comm-member-more-${devId}"]` },
+            { waitFor: '[data-testid="member-menu-avatar"]' },
+            { click: '[data-testid="member-menu-avatar"]' },
+            { waitFor: '[data-testid="avatar-picker-modal"]' },
+            { sleep: 350 },
+          ]
+        : [{ sleep: 300 }],
+      geometry: false,
+      settleMs: 500,
+    };
   },
   // P1：全局总览 6 屏
   "core-global-overview-all": {
@@ -273,8 +299,12 @@ export const SCREEN_RECIPES = {
         ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
         : {}),
     },
-    ready: '[data-testid="wiki-v3-layout"]',
-    steps: [{ sleep: 400 }],
+    ready: '[data-testid="project-knowledge-base-view"]',
+    steps: [
+      { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="kb-doc-item"]' },
+      { sleep: 450 },
+    ],
     settleMs: 600,
   }),
   "ext-wiki-doc-light": (ctx) => ({
@@ -287,8 +317,12 @@ export const SCREEN_RECIPES = {
         ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
         : {}),
     },
-    ready: '[data-testid="wiki-v3-layout"]',
-    steps: [{ sleep: 400 }],
+    ready: '[data-testid="project-knowledge-base-view"]',
+    steps: [
+      { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="kb-doc-item"]' },
+      { sleep: 450 },
+    ],
     settleMs: 600,
   }),
   "ext-wiki-empty": (ctx) => ({
@@ -349,7 +383,12 @@ export const SCREEN_RECIPES = {
         : {}),
     },
     ready: '[data-testid="project-task-reports-view"]',
-    steps: [{ sleep: 400 }],
+    steps: [
+      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
+      { sleep: 400 },
+    ],
     settleMs: 600,
   }),
   "ext-report-detail-light": (ctx) => ({
@@ -363,7 +402,12 @@ export const SCREEN_RECIPES = {
         : {}),
     },
     ready: '[data-testid="project-task-reports-view"]',
-    steps: [{ sleep: 400 }],
+    steps: [
+      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
+      { sleep: 400 },
+    ],
     settleMs: 600,
   }),
   "ext-report-annotations": (ctx) => ({
@@ -377,7 +421,14 @@ export const SCREEN_RECIPES = {
         : {}),
     },
     ready: '[data-testid="project-task-reports-view"]',
-    steps: [{ sleep: 400 }],
+    steps: [
+      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-annotations-toggle"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-annotations-toggle"]' },
+      { waitFor: '[data-testid="task-report-annotations-sidebar"]', timeoutMs: 8000 },
+      { sleep: 400 },
+    ],
     settleMs: 600,
   }),
   "ext-reports-empty-error": (ctx) => ({
@@ -801,8 +852,8 @@ export const SCREEN_RECIPES = {
         ready: '[data-testid="right-dock-rail-browser"]',
         steps: [
           { click: '[data-testid="right-dock-rail-browser"]' },
-          { waitFor: '[data-testid="execution-inspector-drawer"]' },
-          { sleep: 350 },
+          { waitFor: '[data-testid="browser-toolbar"], [data-testid="browser-workspace"]', timeoutMs: 8000 },
+          { sleep: 400 },
         ],
         settleMs: 500,
       },
@@ -819,18 +870,22 @@ export const SCREEN_RECIPES = {
       "ext-dock-preview-start": (ctx) => ({
         path: "/",
         localStorage: {
-          gamestudio_v3_startup: "last_location",
+          gamestudio_v3_startup: "last_project_board",
           gamestudio_active_tab: "chat",
-          gamestudio_project_view: "knowledge",
+          gamestudio_project_view: "overview",
           ...(ctx.projectIdBySlug["uiv3-star-survivor"]
-            ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+            ? {
+                gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"],
+                [`gamestudio_v3_board_view:${ctx.projectIdBySlug["uiv3-star-survivor"]}`]: "overview",
+              }
             : {}),
         },
         ready: '[data-testid="right-dock-rail-preview"]',
         steps: [
           { click: '[data-testid="right-dock-rail-preview"]' },
-          { waitFor: '[data-testid="execution-inspector-drawer"]' },
-          { sleep: 350 },
+          { waitFor: '[data-testid="right-dock-game-preview-pane"]', timeoutMs: 8000 },
+          { waitFor: '[data-testid="preview-idle-start-screen"], [data-testid="project-preview-view"]', timeoutMs: 8000 },
+          { sleep: 400 },
         ],
         settleMs: 500,
       }),
@@ -1044,7 +1099,20 @@ export const SCREEN_RECIPES = {
       },
     };
   })(),
-  // P5-A：登录 / 首次引导 / 设置中心（32 实屏；ext-auth-server-error 与 ext-settings-error-loading 由单测证据覆盖）
+  // P5-A：登录 / 首次引导 / 设置中心（补齐 ext-auth-server-error 与 ext-settings-error-loading dev-only gallery recipe）
+  "ext-auth-server-error": {
+    path: "/?uiv3_p6a_gallery=ext-auth-server-error",
+    authenticated: false,
+    ready: '[data-testid="login-server-error-diagnostics"]',
+    geometry: false,
+    settleMs: 450,
+  },
+  "ext-settings-error-loading": {
+    path: "/?uiv3_p6a_gallery=ext-settings-error-loading",
+    ready: '[data-testid="settings-loading-skeleton"]',
+    geometry: false,
+    settleMs: 450,
+  },
   ...(() => {
     const patchOnboarding = async ({ baseUrl, sessionValue }, body) => {
       if (!sessionValue) return;
@@ -1436,15 +1504,17 @@ export const SCREEN_RECIPES = {
           ],
           geometry: false,
         }),
-      "core-mobile-project-switcher": (ctx) =>
-        mBoard(ctx, "overview", {
-          steps: [
-            { click: '[data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
-            { waitFor: '[data-testid="mobile-nav-drawer"]' },
-            { sleep: 300 },
-          ],
-          geometry: false,
-        }),
+      "core-mobile-project-switcher": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-drawer-trigger"]',
+        steps: [
+          { click: '[data-testid="mobile-drawer-trigger"]' },
+          { waitFor: '[data-testid="mobile-nav-drawer"]' },
+          { sleep: 300 },
+        ],
+        geometry: false,
+      },
       "core-mobile-quota-popover": (ctx) =>
         mBoard(ctx, "overview", {
           steps: [
@@ -1667,11 +1737,11 @@ export const SCREEN_RECIPES = {
       },
       "ext-m-member-actions": (ctx) => {
         const star = starInfo(ctx);
-        const artId = star?.members?.art ?? star?.members?.dev ?? "";
+        const devId = star?.members?.dev ?? star?.members?.art ?? "";
         return mComm(star, "members", {
           steps: [
-            { waitFor: `[data-testid="mobile-comm-page"] [data-testid="comm-member-more-${artId}"]` },
-            { click: `[data-testid="mobile-comm-page"] [data-testid="comm-member-more-${artId}"]` },
+            { waitFor: `[data-testid="mobile-comm-page"] [data-testid="comm-member-more-${devId}"]` },
+            { click: `[data-testid="mobile-comm-page"] [data-testid="comm-member-more-${devId}"]` },
             { waitFor: '[role="dialog"]' },
             { sleep: 300 },
           ],
@@ -1866,47 +1936,41 @@ export const SCREEN_RECIPES = {
         mProjectView(ctx, "knowledge", '[data-testid="project-knowledge-base-view"]'),
       "ext-m-wiki-doc": (ctx) =>
         mProjectView(ctx, "knowledge", '[data-testid="project-knowledge-base-view"]', [
-          {
-            eval: `(() => {
-              const btn = document.querySelector('[data-testid^="wiki-doc-item-"], [data-testid="project-knowledge-base-view"] button[aria-current], [data-testid="wiki-file-list"] button');
-              if (btn) btn.click();
-            })()`,
-          },
+          { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
+          { click: '[data-testid="kb-doc-item"]' },
           { sleep: 450 },
         ]),
       "ext-m-wiki-doc-light": (ctx) =>
         mProjectView(ctx, "knowledge", '[data-testid="project-knowledge-base-view"]', [
-          {
-            eval: `(() => {
-              const btn = document.querySelector('[data-testid^="wiki-doc-item-"], [data-testid="project-knowledge-base-view"] button[aria-current], [data-testid="wiki-file-list"] button');
-              if (btn) btn.click();
-            })()`,
-          },
+          { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
+          { click: '[data-testid="kb-doc-item"]' },
           { sleep: 450 },
         ]),
       "ext-m-reports-list": (ctx) =>
         mProjectView(ctx, "reports", '[data-testid="project-task-reports-view"]'),
       "ext-m-report-detail": (ctx) =>
         mProjectView(ctx, "reports", '[data-testid="project-task-reports-view"]', [
-          {
-            eval: `(() => {
-              const btn = document.querySelector('[data-testid^="task-report-row-"], [data-testid^="report-list-item-"]');
-              if (btn) btn.click();
-            })()`,
-          },
+          { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+          { click: '[data-testid="task-report-item"]' },
+          { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
           { sleep: 450 },
         ]),
       "ext-m-report-detail-light": (ctx) =>
         mProjectView(ctx, "reports", '[data-testid="project-task-reports-view"]', [
-          {
-            eval: `(() => {
-              const btn = document.querySelector('[data-testid^="task-report-row-"], [data-testid^="report-list-item-"]');
-              if (btn) btn.click();
-            })()`,
-          },
+          { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+          { click: '[data-testid="task-report-item"]' },
+          { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
           { sleep: 450 },
         ]),
-      "ext-m-report-annotation": mGallery("ext-m-report-annotation"),
+      "ext-m-report-annotation": (ctx) =>
+        mProjectView(ctx, "reports", '[data-testid="project-task-reports-view"]', [
+          { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
+          { click: '[data-testid="task-report-item"]' },
+          { waitFor: '[data-testid="reports-mobile-annotations-btn"]', timeoutMs: 8000 },
+          { click: '[data-testid="reports-mobile-annotations-btn"]' },
+          { waitFor: '[data-testid="report-annotations-panel"]', timeoutMs: 8000 },
+          { sleep: 400 },
+        ]),
       "ext-m-capabilities": (ctx) =>
         mProjectView(ctx, "skills", '[data-testid="project-capabilities-view"]'),
       "ext-m-team": (ctx) =>
@@ -3104,6 +3168,64 @@ export function selectScreens(coverage, { phase, screens, all }) {
   throw new Error("Specify --self-test, --phase P<N>, --screens <ids> or --all");
 }
 
+async function waitHttpOk(url, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(1500) });
+      if (res.status >= 200 && res.status < 500) return true;
+    } catch {
+      // retry
+    }
+    await sleep(250);
+  }
+  return false;
+}
+
+async function startDevGalleryServer({ apiBaseUrl, devPort }) {
+  const devUrl = `http://127.0.0.1:${devPort}`;
+  if (await waitHttpOk(devUrl, 800)) {
+    return { devUrl, close: async () => {} };
+  }
+  const viteBin = path.join(REPO_ROOT, "node_modules", ".bin", "vite");
+  const child = spawn(
+    viteBin,
+    ["--host", "127.0.0.1", "--port", String(devPort), "--strictPort"],
+    {
+      cwd: path.join(REPO_ROOT, "apps/web"),
+      env: {
+        ...process.env,
+        STUDIO_API_TARGET: apiBaseUrl,
+        TMPDIR: TEMP_BASE,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let logs = "";
+  child.stdout.on("data", (d) => {
+    logs += d.toString();
+  });
+  child.stderr.on("data", (d) => {
+    logs += d.toString();
+  });
+  const ok = await waitHttpOk(devUrl, 25_000);
+  if (!ok) {
+    if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+    throw new Error(`Vite dev gallery server failed to start at ${devUrl}:\n${logs}`);
+  }
+  return {
+    devUrl,
+    close: async () => {
+      if (child.exitCode === null && !child.killed) {
+        const exited = new Promise((r) => child.once("exit", r));
+        child.kill("SIGTERM");
+        await Promise.race([exited, sleep(3000)]);
+        if (child.exitCode === null) child.kill("SIGKILL");
+      }
+    },
+  };
+}
+
 async function runScreens(opts) {
   const coverage = loadCoverage();
   const selected = selectScreens(coverage, opts);
@@ -3130,11 +3252,25 @@ async function runScreens(opts) {
     }
   }
   let anyFail = false;
+  let devGallery = null;
   try {
     let seed = null;
-    if (opts.seed) seed = await seedUiV3Demo({ baseUrl: qa.baseUrl, username: opts.username, password: opts.password });
+    if (opts.seed) seed = await seedUiV3Demo({ baseUrl: qa.baseUrl, dataDir: opts.dataDir, username: opts.username, password: opts.password });
     const { sessionValue } = seed ?? (await loginQa(qa.baseUrl, opts.username, opts.password));
     const projectIdBySlug = seed ? Object.fromEntries(Object.entries(seed.projects).map(([k, v]) => [k, v.id])) : {};
+    const needsDevGallery = selected.some((s) => {
+      if (s.platform === "flow") return false;
+      const r = resolveRecipe(s, { screen: s, seed, projectIdBySlug, baseUrl: qa.baseUrl });
+      return /uiv3_p6[ab]_gallery=/.test(r.path ?? "");
+    });
+    if (needsDevGallery) {
+      if (opts.devUrl) {
+        devGallery = { devUrl: opts.devUrl, close: async () => {} };
+      } else {
+        devGallery = await startDevGalleryServer({ apiBaseUrl: qa.baseUrl, devPort: opts.port + 100 });
+      }
+      console.log(`verify-ui-v3-visual · dev gallery server at ${devGallery.devUrl} (HF-01: prod dist excludes galleries)`);
+    }
     console.log(`verify-ui-v3-visual · ${selected.length} screens · ${qa.baseUrl} · out=${outDir}`);
     for (const screen of selected) {
       if (screen.platform === "flow") {
@@ -3151,12 +3287,14 @@ async function runScreens(opts) {
         continue;
       }
       const recipe = resolveRecipe(screen, { screen, seed, projectIdBySlug, baseUrl: qa.baseUrl });
+      const isGalleryScreen = /uiv3_p6[ab]_gallery=/.test(recipe.path ?? "");
+      const targetOrigin = isGalleryScreen && devGallery ? devGallery.devUrl : qa.baseUrl;
       const theme = screen.theme === "light" ? "light" : "dark";
       const shot = path.join(outDir, `${screen.id}.png`);
-      const cookie = { name: "studio_session", value: sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
+      const cookie = { name: "studio_session", value: sessionValue, url: targetOrigin, httpOnly: true, path: "/" };
       const hookCtx = { baseUrl: qa.baseUrl, sessionValue, screen, seed, projectIdBySlug };
       const baseCapture = {
-        url: new URL(recipe.path, qa.baseUrl).href,
+        url: new URL(recipe.path, targetOrigin).href,
         viewport: recipe.viewport,
         platform: recipe.viewport,
         cookies: recipe.authenticated === false ? [] : [cookie],
@@ -3170,10 +3308,11 @@ async function runScreens(opts) {
       let checks;
       try {
         if (recipe.beforeCapture) await recipe.beforeCapture(hookCtx);
-        let r = await capturePage(browser, { ...baseCapture, localStorage: { ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
+        const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+        let r = await capturePage(browser, { ...baseCapture, localStorage: { ...qaLocalStorage, ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
         let themeNote = null;
         if (r.audit.theme && r.audit.theme !== theme) {
-          r = await capturePage(browser, { ...baseCapture, localStorage: { ...themeStorage(theme, true), ...(recipe.localStorage ?? {}) } });
+          r = await capturePage(browser, { ...baseCapture, localStorage: { ...qaLocalStorage, ...themeStorage(theme, true), ...(recipe.localStorage ?? {}) } });
           themeNote = `Quiet theme unavailable; fell back to legacy ${theme} theme`;
         }
         checks = evaluateAudit(r.audit, {
@@ -3202,6 +3341,7 @@ async function runScreens(opts) {
       });
     }
   } finally {
+    if (devGallery) await devGallery.close().catch(() => {});
     await browser.close();
     await qa.close();
   }
@@ -3256,6 +3396,7 @@ async function main() {
     merge: flags.has("merge"),
     outSubdir: values["out-subdir"],
     baseUrl: values["base-url"] ?? `http://127.0.0.1:${port}`,
+    devUrl: values["dev-url"],
     port,
     dataDir: values["data-dir"] ?? process.env.UIV3_QA_DATA_DIR,
     username,
