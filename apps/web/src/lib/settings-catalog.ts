@@ -1,18 +1,42 @@
 import type { StudioIconName } from "../components/icons";
 
-export type SettingsGroupId = "workspace" | "ai" | "system";
+/**
+ * UI v3 设置中心信息架构：4 组 12 分类（偏好 / 智能体 / 连接 / 工作室）。
+ * 旧 3 组 10 分类中的 `members`（成员与机器人）迁移为工作室组的 `templates`（成员模板），
+ * 旧深链 / 导航快照 / 搜索锚点通过 {@link normalizeSettingsSection} 与
+ * {@link resolveSettingsSectionForAnchor} 无损兼容。
+ */
+export type SettingsGroupId = "preferences" | "agents" | "connections" | "studio";
 
 export type SettingsSection =
   | "general"
   | "appearance"
+  | "account"
   | "models"
-  | "members"
   | "dispatch"
   | "quotas"
-  | "plugins"
   | "network"
   | "updates"
-  | "account";
+  | "plugins"
+  | "templates"
+  | "studio_members"
+  | "channels";
+
+/** 旧版（v0.7.0 及更早）分类 ID：仍可作为深链/快照输入，统一映射到 v3 分类。 */
+export type LegacySettingsSection = "members" | "efficiency";
+
+export const LEGACY_SETTINGS_SECTION_ALIASES: Readonly<
+  Record<string, SettingsSection>
+> = Object.freeze({
+  members: "templates",
+  member_templates: "templates",
+  efficiency: "quotas",
+  "studio-members": "studio_members",
+  studioMembers: "studio_members",
+  org_channels: "channels",
+  "org-channels": "channels",
+  external_channels: "channels",
+});
 
 export interface SettingsSectionMeta {
   id: SettingsSection;
@@ -40,91 +64,110 @@ export interface SettingsSearchEntry {
 export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
   {
     id: "general",
-    groupId: "workspace",
-    label: "常规",
+    groupId: "preferences",
+    label: "通用",
     icon: "sliders",
-    description: "回复语言、快捷键、桌面提醒与工程视图",
+    description: "语言、交互与启动行为",
   },
   {
     id: "appearance",
-    groupId: "workspace",
-    label: "外观与排版",
+    groupId: "preferences",
+    label: "外观与字体",
     icon: "palette",
-    description: "多套深浅主题、切换预览与三域字体排版",
-  },
-  {
-    id: "models",
-    groupId: "ai",
-    label: "CLI 与模型",
-    icon: "bot",
-    description: "策略预设、CLI 与模型能力目录、能力档位梯队与任务活动路由",
-  },
-  {
-    id: "members",
-    groupId: "ai",
-    label: "成员与机器人",
-    icon: "users",
-    description: "默认新建团队预设、机器人模板库入口、人数/层级/预算护栏与记忆策略",
-  },
-  {
-    id: "dispatch",
-    groupId: "ai",
-    label: "调度与自动化",
-    icon: "git-branch",
-    description: "执行并发与容错、跨 CLI 协作、代码合入与自进化",
-  },
-  {
-    id: "quotas",
-    groupId: "ai",
-    label: "额度与容灾",
-    icon: "activity",
-    description: "订阅额度监控、限额冷却池、每日预算与回退容灾策略",
-  },
-  {
-    id: "plugins",
-    groupId: "system",
-    label: "插件与扩展",
-    icon: "blocks",
-    description: "游戏预览插件商店、引擎适配与内容渲染增强",
-  },
-  {
-    id: "network",
-    groupId: "system",
-    label: "多端与连接",
-    icon: "smartphone",
-    description: "局域网设备配对、自建外网中转与客户端接入地址",
-  },
-  {
-    id: "updates",
-    groupId: "system",
-    label: "版本与更新",
-    icon: "download",
-    description: "版本指纹、更新通道、镜像源与回滚管理",
+    description: "主题、调色板、字体与排版",
   },
   {
     id: "account",
-    groupId: "system",
+    groupId: "preferences",
     label: "账户与安全",
     icon: "user-cog",
-    description: "当前登录身份、口令安全与会话控制",
+    description: "个人头像、登录口令与会话控制",
+  },
+  {
+    id: "models",
+    groupId: "agents",
+    label: "CLI 与模型",
+    icon: "bot",
+    description: "执行器、模型目录与路由",
+  },
+  {
+    id: "dispatch",
+    groupId: "agents",
+    label: "调度与自动化",
+    icon: "git-branch",
+    description: "总控如何拆解、并发与自我约束",
+  },
+  {
+    id: "quotas",
+    groupId: "agents",
+    label: "额度与订阅",
+    icon: "activity",
+    description: "订阅额度、冷却池、预算与回退容灾",
+  },
+  {
+    id: "network",
+    groupId: "connections",
+    label: "网络与中转",
+    icon: "smartphone",
+    description: "局域网直连、外网中转与设备配对",
+  },
+  {
+    id: "updates",
+    groupId: "connections",
+    label: "更新与分发",
+    icon: "download",
+    description: "版本、更新渠道与移动端分发",
+  },
+  {
+    id: "plugins",
+    groupId: "connections",
+    label: "插件与扩展",
+    icon: "blocks",
+    description: "扩展停靠栏、状态栏与内容渲染",
+  },
+  {
+    id: "templates",
+    groupId: "studio",
+    label: "成员模板",
+    icon: "users",
+    description: "新建机器人时可直接套用；默认团队、人设记忆与协作护栏",
+  },
+  {
+    id: "studio_members",
+    groupId: "studio",
+    label: "工作室成员",
+    icon: "network",
+    description: "跨项目成员、角色与权限",
+  },
+  {
+    id: "channels",
+    groupId: "studio",
+    label: "外部渠道与桥接",
+    icon: "link",
+    description: "把日报与拍板推送到外部 / 调度 Orca Worker",
   },
 ];
 
 export const SETTINGS_GROUPS: ReadonlyArray<SettingsGroupMeta> = [
   {
-    id: "workspace",
-    label: "工作台",
-    sectionIds: ["general", "appearance"],
+    id: "preferences",
+    label: "偏好",
+    sectionIds: ["general", "appearance", "account"],
   },
   {
-    id: "ai",
-    label: "AI 与调度",
-    sectionIds: ["models", "members", "dispatch", "quotas"],
+    id: "agents",
+    label: "智能体",
+    sectionIds: ["models", "dispatch", "quotas"],
   },
   {
-    id: "system",
-    label: "扩展与系统",
-    sectionIds: ["plugins", "network", "updates", "account"],
+    id: "connections",
+    label: "连接",
+    sectionIds: ["network", "updates", "plugins"],
+  },
+  {
+    id: "studio",
+    label: "工作室",
+    sectionIds: ["templates", "studio_members", "channels"],
   },
 ];
 
@@ -147,16 +190,18 @@ export const SETTINGS_SECTION_LABELS: Readonly<
 ) as Readonly<Record<SettingsSection, string>>;
 
 export const SERVER_CONFIG_SETTINGS_SECTIONS: ReadonlySet<SettingsSection> =
-  new Set<SettingsSection>(["models", "members", "dispatch", "quotas"]);
+  new Set<SettingsSection>(["models", "templates", "dispatch", "quotas"]);
 
 export function normalizeSettingsSection(raw: unknown): SettingsSection {
-  if (raw === "efficiency") {
-    return "quotas";
+  if (typeof raw !== "string") {
+    return "general";
   }
-  if (typeof raw === "string" && raw in SETTINGS_SECTION_BY_ID) {
-    return raw as SettingsSection;
+  const trimmed = raw.trim();
+  if (trimmed in SETTINGS_SECTION_BY_ID) {
+    return trimmed as SettingsSection;
   }
-  return "general";
+  const alias = LEGACY_SETTINGS_SECTION_ALIASES[trimmed];
+  return alias ?? "general";
 }
 
 export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
@@ -185,9 +230,17 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: ["启动引导", "引导", "向导", "初始化", "新手", "onboarding", "wizard", "setup"],
   },
   {
+    id: "startup-preference",
+    title: "启动时打开（启动偏好）",
+    description: "默认回到上次打开项目的「项目看板」，也可固定打开全局总览或上次离开的位置",
+    sectionId: "general",
+    anchorId: "settings-startup-section",
+    keywords: ["启动", "启动偏好", "启动时打开", "默认打开", "全局总览", "上次项目", "startup", "launch"],
+  },
+  {
     id: "appearance-theme",
     title: "主题与配色",
-    description: "深浅模式快速切换、32 套 Orca 灵感预设主题（VS Code / GitHub / Catppuccin / Tokyo Night 等）下拉选择与实时切换预览",
+    description: "浅色 / 深色 / 跟随系统、Quiet 等 6 套精选调色板，其余预设主题（VS Code / GitHub / Catppuccin / Tokyo Night 等）收在「更多主题」",
     sectionId: "appearance",
     anchorId: "settings-appearance-section",
     keywords: [
@@ -202,6 +255,11 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
       "配色",
       "preview",
       "预览",
+      "跟随系统",
+      "system",
+      "精选",
+      "更多主题",
+      "quiet",
       "vscode",
       "github",
       "catppuccin",
@@ -477,7 +535,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     id: "org-channels-bridge",
     title: "外部渠道与 Orca 桥接",
     description: "配置 Webhook / Slack / 飞书 / Telegram 适配器与 gs org 桥接令牌",
-    sectionId: "network",
+    sectionId: "channels",
     anchorId: "settings-org-channels-section",
     keywords: ["webhook", "slack", "feishu", "telegram", "orca", "bridge", "gs org", "渠道", "桥接", "飞书"],
   },
@@ -485,7 +543,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     id: "members-defaults",
     title: "默认配置与机器人模板库",
     description: "设置新建项目默认团队预设（单人起步或空白）并管理机器人角色模板库",
-    sectionId: "members",
+    sectionId: "templates",
     anchorId: "settings-members-templates-section",
     keywords: ["机器人", "成员", "模板", "团队", "默认", "bot", "member", "template", "总控"],
   },
@@ -493,7 +551,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     id: "members-memory",
     title: "人设记忆与总控日报",
     description: "配置总控每日日报推送、记忆自动整理周期与人设档案镜像导出",
-    sectionId: "members",
+    sectionId: "templates",
     anchorId: "settings-members-memory-section",
     keywords: ["记忆", "人设", "日报", "整理", "memory", "persona", "digest", "镜像"],
   },
@@ -501,7 +559,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     id: "members-guardrails",
     title: "协作规模、预算与安全护栏",
     description: "控制单项目机器人上限、汇报深度、预算护栏、跨项目共享与特性开关",
-    sectionId: "members",
+    sectionId: "templates",
     anchorId: "settings-members-guardrails-section",
     keywords: [
       "护栏",
@@ -516,6 +574,30 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
       "budget",
       "多机器人",
     ],
+  },
+  {
+    id: "member-templates-library",
+    title: "成员模板库（卡片 / 编辑器）",
+    description: "浏览内置与自定义成员模板，新建、编辑或删除机器人角色模板",
+    sectionId: "templates",
+    anchorId: "settings-member-templates-section",
+    keywords: ["成员模板", "模板库", "角色", "人设", "template", "archetype", "编辑模板", "新建模板"],
+  },
+  {
+    id: "studio-members",
+    title: "工作室成员（跨项目成员 / 角色权限）",
+    description: "管理跨项目共享的人类与机器人成员、角色与所属项目",
+    sectionId: "studio_members",
+    anchorId: "settings-studio-members-section",
+    keywords: ["工作室成员", "跨项目", "成员", "角色", "权限", "邀请", "studio member", "directory"],
+  },
+  {
+    id: "org-automations",
+    title: "自动化与成本护栏（组织级）",
+    description: "按项目管理定时 / 事件自动化与成本护栏告警（每日预算 / 每月预算）",
+    sectionId: "dispatch",
+    anchorId: "settings-org-automations-section",
+    keywords: ["自动化", "定时", "automation", "成本护栏", "每日预算", "每月预算", "告警", "预算", "guardrail"],
   },
 ];
 
@@ -555,4 +637,16 @@ export function searchSettingsCatalog(rawQuery: string): SettingsSearchMatch[] {
   }
 
   return matches;
+}
+
+/**
+ * 根据设置锚点反查其所属分类（用于旧深链：例如 `openSettings("members", "settings-members-memory-section")`
+ * 或 `openSettings("network", "settings-org-channels-section")` 在 v3 IA 下自动切换到正确分类）。
+ */
+export function resolveSettingsSectionForAnchor(
+  anchorId: string | null | undefined,
+): SettingsSection | null {
+  if (!anchorId) return null;
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.anchorId === anchorId);
+  return entry ? entry.sectionId : null;
 }

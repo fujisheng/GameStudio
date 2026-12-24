@@ -245,8 +245,8 @@ describe("LoginView mobile relay pairing & StudioSettingsView network relay conf
     );
 
     // Login with password -> sends POST to relay endpoint with X-Relay-Token header
-    await u.type(screen.getByLabelText("登录口令"), "gamestudio");
-    await u.click(screen.getByRole("button", { name: "进入创作台" }));
+    await u.type(screen.getByLabelText("登录密码"), "gamestudio");
+    await u.click(screen.getByRole("button", { name: "登录并进入工作台" }));
 
     await waitFor(() => {
       expect(capturedLoginUrl).toBe(

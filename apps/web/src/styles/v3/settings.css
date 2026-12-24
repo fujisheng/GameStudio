@@ -1,0 +1,268 @@
+/* UI v3 · 设置中心 / 登录 / 首次引导样式归属（P5-A）。仅使用 var(--gs-*)，零硬编码色值与渐变。 */
+
+.gs-v3-settings {
+  color: var(--gs-text);
+}
+
+.gs-v3-settings-back {
+  color: var(--gs-text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-v3-settings-back:hover {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text);
+}
+
+.gs-v3-settings-banner {
+  background-color: var(--gs-danger-soft);
+  border: 1px solid color-mix(in srgb, var(--gs-danger) 35%, var(--gs-border));
+  color: var(--gs-text);
+}
+
+.gs-v3-settings-banner-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--gs-danger);
+}
+
+.gs-v3-settings-embed {
+  min-width: 0;
+}
+
+/* Segmented control（主题模式：浅色 / 深色 / 跟随系统） */
+.gs-v3-settings-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--gs-border);
+  background-color: var(--gs-surface-subtle);
+}
+
+.gs-v3-settings-segment {
+  flex: 1 1 0%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--gs-text-muted);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gs-v3-settings-segment:hover {
+  color: var(--gs-text);
+}
+
+.gs-v3-settings-segment[data-selected="true"] {
+  background-color: var(--gs-surface);
+  color: var(--gs-text-strong);
+  border: 1px solid var(--gs-border);
+}
+
+/* 精选主题 6 卡网格 */
+.gs-v3-theme-curated-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .gs-v3-theme-curated-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gs-v3-theme-curated-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--gs-border);
+  background-color: var(--gs-surface);
+  text-align: left;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.gs-v3-theme-curated-card:hover {
+  border-color: var(--gs-border-strong);
+  background-color: var(--gs-surface-hover);
+}
+
+.gs-v3-theme-curated-card[data-selected="true"] {
+  border-color: var(--gs-accent);
+  background-color: var(--gs-surface-elevated);
+}
+
+.gs-v3-theme-curated-swatch-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--gs-border);
+}
+
+/* 登录页 */
+.gs-v3-login {
+  background-color: var(--gs-bg);
+  color: var(--gs-text);
+}
+
+.gs-v3-login-card {
+  background-color: var(--gs-surface);
+  border-color: var(--gs-border);
+}
+
+.gs-v3-login-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--gs-border);
+  background-color: var(--gs-surface-subtle);
+}
+
+.gs-v3-login-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--gs-text-muted);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gs-v3-login-tab:hover {
+  color: var(--gs-text);
+}
+
+.gs-v3-login-tab[data-selected="true"] {
+  background-color: var(--gs-surface);
+  color: var(--gs-text-strong);
+  border: 1px solid var(--gs-border);
+}
+
+.gs-v3-login-diagnostics {
+  background-color: var(--gs-danger-soft);
+  border: 1px solid color-mix(in srgb, var(--gs-danger) 35%, var(--gs-border));
+}
+
+.gs-v3-login-diagnostics-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--gs-danger);
+}
+
+.gs-v3-login-discovery {
+  background-color: var(--gs-surface-subtle);
+  border: 1px solid var(--gs-border);
+}
+
+/* 6 步首次引导（双栏 Quiet 外壳） */
+.gs-v3-onboarding-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--gs-border);
+  background-color: var(--gs-surface);
+}
+
+@media (min-width: 768px) {
+  .gs-v3-onboarding-shell {
+    flex-direction: row;
+    min-height: 540px;
+  }
+}
+
+.gs-v3-onboarding-rail {
+  background-color: var(--gs-sidebar);
+  border-bottom: 1px solid var(--gs-border);
+}
+
+@media (min-width: 768px) {
+  .gs-v3-onboarding-rail {
+    width: 248px;
+    flex-shrink: 0;
+    border-bottom: 0;
+    border-right: 1px solid var(--gs-border);
+  }
+}
+
+.gs-v3-onboarding-step {
+  color: var(--gs-text-muted);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gs-v3-onboarding-step:hover:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text);
+}
+
+.gs-v3-onboarding-step[data-current="true"] {
+  background-color: var(--gs-sidebar-active, var(--gs-surface-active));
+  color: var(--gs-text-strong);
+}
+
+.gs-v3-onboarding-step-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--gs-border);
+  background-color: var(--gs-surface);
+  color: var(--gs-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gs-v3-onboarding-step[data-current="true"] .gs-v3-onboarding-step-circle {
+  border-color: var(--gs-accent);
+  background-color: var(--gs-accent);
+  color: var(--gs-accent-fg);
+}
+
+.gs-v3-onboarding-step[data-completed="true"] .gs-v3-onboarding-step-circle {
+  border-color: var(--gs-accent);
+  background-color: var(--gs-surface);
+  color: var(--gs-accent);
+}
+
+.gs-v3-onboarding-main {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--gs-bg);
+}
+
+.gs-v3-onboarding-skip-dialog {
+  background-color: var(--gs-surface-elevated);
+  border: 1px solid var(--gs-border-strong, var(--gs-border));
+}

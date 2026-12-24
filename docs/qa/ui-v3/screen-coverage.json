@@ -1090,8 +1090,8 @@
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-dark.png"
     },
     {
       "id": "ext-auth-login-light",
@@ -1107,8 +1107,8 @@
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；配对/中转/错误诊断 既有；换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-light.png"
     },
     {
       "id": "ext-auth-login-pairing",
@@ -1124,8 +1124,8 @@
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-pairing.png"
     },
     {
       "id": "ext-auth-login-relay",
@@ -1141,8 +1141,8 @@
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-relay.png"
     },
     {
       "id": "ext-auth-server-error",
@@ -1158,8 +1158,8 @@
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "test:apps/web/tests/ui-v3-login-onboarding.test.tsx"
     },
     {
       "id": "ext-onboarding-1-welcome",
@@ -1175,8 +1175,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-1-welcome.png"
     },
     {
       "id": "ext-onboarding-2-account",
@@ -1192,8 +1192,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-2-account.png"
     },
     {
       "id": "ext-onboarding-3-runtime",
@@ -1209,8 +1209,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-3-runtime.png"
     },
     {
       "id": "ext-onboarding-4-appearance",
@@ -1226,8 +1226,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-4-appearance.png"
     },
     {
       "id": "ext-onboarding-5-project",
@@ -1243,8 +1243,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-5-project.png"
     },
     {
       "id": "ext-onboarding-6-finish",
@@ -1260,8 +1260,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-6-finish.png"
     },
     {
       "id": "ext-onboarding-skip-confirm",
@@ -1277,8 +1277,8 @@
       "target": "apps/web/src/components/onboarding/OnboardingWizard.tsx + steps/*",
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-skip-confirm.png"
     },
     {
       "id": "ext-settings-general",
@@ -1294,8 +1294,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-general.png"
     },
     {
       "id": "ext-settings-appearance-dark",
@@ -1311,8 +1311,8 @@
       "target": "apps/web/src/components/settings/ThemePickerSection.tsx",
       "gaps": "G-12",
       "notes": "深/浅/跟随系统(新) + 精选调色板 + 更多主题",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-appearance-dark.png"
     },
     {
       "id": "ext-settings-appearance-light",
@@ -1328,8 +1328,8 @@
       "target": "apps/web/src/components/settings/ThemePickerSection.tsx",
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）；深/浅/跟随系统(新) + 精选调色板 + 更多主题",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-appearance-light.png"
     },
     {
       "id": "ext-settings-fonts-picker",
@@ -1345,8 +1345,8 @@
       "target": "apps/web/src/components/settings/FontPickerSelect.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-fonts-picker.png"
     },
     {
       "id": "ext-settings-models",
@@ -1362,8 +1362,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-models.png"
     },
     {
       "id": "ext-settings-dispatch",
@@ -1379,8 +1379,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch.png"
     },
     {
       "id": "ext-settings-dispatch-advanced",
@@ -1396,8 +1396,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch-advanced.png"
     },
     {
       "id": "ext-settings-dispatch-simulator",
@@ -1413,8 +1413,8 @@
       "target": "apps/web/src/components/settings/DispatchSimulatorDialog.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch-simulator.png"
     },
     {
       "id": "ext-settings-automations",
@@ -1430,8 +1430,8 @@
       "target": "apps/web/src/components/team/OrgAutomationsPanel.tsx + OrgCostAndGuardrailsPanel.tsx",
       "gaps": "G-23",
       "notes": "后端为项目级 → 加项目选择器降级",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-automations.png"
     },
     {
       "id": "ext-settings-quotas",
@@ -1447,8 +1447,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-quotas.png"
     },
     {
       "id": "ext-settings-network",
@@ -1464,8 +1464,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-network.png"
     },
     {
       "id": "ext-settings-updates",
@@ -1481,8 +1481,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-updates.png"
     },
     {
       "id": "ext-settings-plugins",
@@ -1498,8 +1498,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-plugins.png"
     },
     {
       "id": "ext-settings-member-templates",
@@ -1515,8 +1515,8 @@
       "target": "apps/web/src/components/team/MemberTemplatesView.tsx（设置·工作室·成员模板）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-member-templates.png"
     },
     {
       "id": "ext-settings-template-editor",
@@ -1532,8 +1532,8 @@
       "target": "apps/web/src/components/team/MemberTemplateEditorModal.tsx",
       "gaps": "G-05",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-template-editor.png"
     },
     {
       "id": "ext-settings-account",
@@ -1549,8 +1549,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-account.png"
     },
     {
       "id": "ext-settings-security-modal",
@@ -1566,8 +1566,8 @@
       "target": "apps/web/src/components/AccountSecurityModal.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-security-modal.png"
     },
     {
       "id": "ext-settings-studio-members",
@@ -1583,8 +1583,8 @@
       "target": "apps/web/src/components/team/StudioMembersPanel.tsx + UsersRbacView.tsx",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-studio-members.png"
     },
     {
       "id": "ext-settings-external-channels",
@@ -1600,8 +1600,8 @@
       "target": "apps/web/src/components/team/OrgExternalChannelsPanel.tsx",
       "gaps": "G-12",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-external-channels.png"
     },
     {
       "id": "ext-settings-error-loading",
@@ -1617,8 +1617,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "test:apps/web/tests/ui-v3-settings-ia.test.tsx"
     },
     {
       "id": "ext-settings-search",
@@ -1634,8 +1634,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-search.png"
     },
     {
       "id": "ext-triage-needs-you",
@@ -3708,8 +3708,8 @@
       "target": "apps/web/src/components/StudioSettingsView.tsx（4 组 12 分类重组）",
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-models-light.png"
     },
     {
       "id": "ext-global-dispatch-light",

@@ -308,7 +308,8 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
       />,
     );
 
-    fireEvent.click(screen.getByTestId("tpl-editor-avatar-bot-4"));
+    fireEvent.click(screen.getByTestId("tpl-editor-avatar-b04"));
+    fireEvent.click(screen.getByTestId("tpl-editor-tone-sage"));
     fireEvent.change(screen.getByTestId("tpl-editor-name-input"), {
       target: { value: "关卡脚本脉冲" },
     });
@@ -317,14 +318,19 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     const payload = createSpy.mock.calls[0]![0];
     expect(payload.slug).toBeTruthy();
-    expect(payload.avatar).toEqual({ avatarId: "bot-4", icon: "bot" });
+    expect(payload.avatar).toEqual({
+      presetId: "b04",
+      avatarId: "b04",
+      tone: "sage",
+      icon: "bot",
+    });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
-  it("indexes new members settings section in searchSettingsCatalog", () => {
-    expect(searchSettingsCatalog("机器人").some((m) => m.sectionId === "members")).toBe(true);
-    expect(searchSettingsCatalog("护栏").some((m) => m.sectionId === "members")).toBe(true);
-    expect(searchSettingsCatalog("跨项目").some((m) => m.sectionId === "members")).toBe(true);
+  it("indexes members settings content (v3: templates section, legacy members alias) in searchSettingsCatalog", () => {
+    expect(searchSettingsCatalog("机器人").some((m) => m.sectionId === "templates")).toBe(true);
+    expect(searchSettingsCatalog("护栏").some((m) => m.sectionId === "templates")).toBe(true);
+    expect(searchSettingsCatalog("跨项目").some((m) => m.sectionId === "templates")).toBe(true);
   });
 
   it("renders MobileNavDrawer templates entry, team subview, and director avatar without duplicate quota", () => {

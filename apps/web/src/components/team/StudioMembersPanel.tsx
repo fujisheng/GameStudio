@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_BOT_AVATAR_PRESET_ID,
+  DEFAULT_V3_BOT_AVATAR_PRESET_ID,
   isBotMemberKind,
-  type BotAvatarPresetId,
   type StudioDirectoryMember,
+  type V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { BOT_AVATAR_PRESETS } from "../../lib/bot-avatars";
+import { V3_BOT_AVATAR_PRESETS } from "../../lib/v3/avatar-presets";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
@@ -14,8 +14,10 @@ import { StudioSelect } from "../ui/StudioSelect";
 export function StudioMembersPanel() {
   const [members, setMembers] = useState<StudioDirectoryMember[]>([]);
   const [sharedOnly, setSharedOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState<"all" | "human" | "bot">("all");
   const [newKind, setNewKind] = useState<"bot" | "human">("bot");
-  const [newAvatarId, setNewAvatarId] = useState<BotAvatarPresetId>(DEFAULT_BOT_AVATAR_PRESET_ID);
+  const [newAvatarId, setNewAvatarId] = useState<V3AvatarPresetId>(DEFAULT_V3_BOT_AVATAR_PRESET_ID);
   const [newName, setNewName] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newCharter, setNewCharter] = useState("");
@@ -44,7 +46,10 @@ export function StudioMembersPanel() {
       await api.createStudioMember({
         kind: newKind,
         displayName: newName.trim(),
-        avatar: newKind === "bot" ? { avatarId: newAvatarId, icon: "bot" } : { icon: "user" },
+        avatar:
+          newKind === "bot"
+            ? { presetId: newAvatarId, avatarId: newAvatarId, icon: "bot" }
+            : { icon: "user" },
         studioShared: true,
         studioMemberNote: newNote.trim(),
         charterMd: newKind === "bot" ? newCharter.trim() : undefined,
@@ -70,6 +75,25 @@ export function StudioMembersPanel() {
     }
   };
 
+  const filteredMembers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return members.filter((m) => {
+      const isBot = isBotMemberKind(m.kind);
+      if (kindFilter === "bot" && !isBot) return false;
+      if (kindFilter === "human" && isBot) return false;
+      if (!q) return true;
+      return (
+        m.displayName.toLowerCase().includes(q) ||
+        (m.studioMemberNote ?? "").toLowerCase().includes(q) ||
+        m.bindings.some(
+          (b) =>
+            (b.projectName || b.projectSlug || "").toLowerCase().includes(q) ||
+            (b.orgRole || "").toLowerCase().includes(q),
+        )
+      );
+    });
+  }, [kindFilter, members, search]);
+
   return (
     <div className="space-y-4" data-testid="studio-members-panel">
       <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
@@ -94,21 +118,24 @@ export function StudioMembersPanel() {
         </div>
 
         {newKind === "bot" && (
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-8">
-            {BOT_AVATAR_PRESETS.map((preset) => (
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+            {V3_BOT_AVATAR_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
+                data-testid={`studio-member-avatar-${preset.id}`}
                 onClick={() => setNewAvatarId(preset.id)}
-                title={`${preset.label} · ${preset.roleHint}`}
+                title={preset.name}
                 className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
                   newAvatarId === preset.id
                     ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
                     : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
                 }`}
               >
-                <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.label} size="md" />
-                <span className="text-[9.5px] text-[var(--gs-text-secondary)]">{preset.label}</span>
+                <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.name} size="md" />
+                <span className="text-[9.5px] text-[var(--gs-text-secondary)] truncate max-w-full">
+                  {preset.name}
+                </span>
               </button>
             ))}
           </div>
@@ -177,13 +204,54 @@ export function StudioMembersPanel() {
         </div>
       )}
 
+      {members.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            type="text"
+            data-testid="studio-members-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索成员名称、备注或所属项目…"
+            className="gs-input w-full rounded-lg px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
+          />
+          <div className="flex items-center gap-1">
+            {(
+              [
+                ["all", "全部"],
+                ["human", "人类"],
+                ["bot", "机器人"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`studio-members-filter-${id}`}
+                data-selected={kindFilter === id ? "true" : "false"}
+                onClick={() => setKindFilter(id)}
+                className={`min-h-[34px] shrink-0 rounded-full px-3 text-[11px] font-medium transition sm:min-h-[28px] ${
+                  kindFilter === id
+                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                    : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {members.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--gs-border)] py-8 text-center text-xs text-[var(--gs-text-muted)]">
           暂无工作室成员
         </div>
+      ) : filteredMembers.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[var(--gs-border)] py-8 text-center text-xs text-[var(--gs-text-muted)]">
+          无匹配的工作室成员
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {members.map((m) => {
+          {filteredMembers.map((m) => {
             const isBot = isBotMemberKind(m.kind);
             return (
               <div

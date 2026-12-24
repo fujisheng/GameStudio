@@ -24,8 +24,76 @@ import {
   type StudioThemeId,
   type StudioThemePreset,
 } from "../../lib/themes";
+import {
+  getSystemColorScheme,
+  resolveActiveThemeMode,
+  useThemeModePreference,
+  type ThemeModePreference,
+} from "../../lib/v3/theme-mode";
 import { StudioIcon } from "../icons";
 import { SettingsSection } from "./SettingsControls";
+
+/** 外观主区精选调色板（Quiet 默认 + 5 套），其余预设收在「更多主题」下拉。 */
+export interface CuratedThemeChoice {
+  id: string;
+  label: string;
+  hint: string;
+  dark?: StudioThemeId;
+  light?: StudioThemeId;
+  isDefault?: boolean;
+}
+
+export const CURATED_THEME_CHOICES: ReadonlyArray<CuratedThemeChoice> = [
+  {
+    id: "quiet",
+    label: "Quiet 静谧",
+    hint: "默认 · 深浅双版",
+    dark: "studio-quiet-dark",
+    light: "studio-quiet-light",
+    isDefault: true,
+  },
+  {
+    id: "neutral",
+    label: "Neutral 中性",
+    hint: "深浅双版",
+    dark: "studio-neutral-dark",
+    light: "studio-neutral-light",
+  },
+  { id: "github-dark-dimmed", label: "GitHub Dimmed", hint: "深色", dark: "github-dark-dimmed" },
+  { id: "nord", label: "Nord 北境", hint: "深色", dark: "nord" },
+  { id: "one-light", label: "One Light", hint: "浅色", light: "one-light" },
+  {
+    id: "github-light-default",
+    label: "GitHub Light",
+    hint: "浅色",
+    light: "github-light-default",
+  },
+];
+
+export const CURATED_THEME_IDS: ReadonlySet<StudioThemeId> = new Set(
+  CURATED_THEME_CHOICES.flatMap((choice) =>
+    [choice.dark, choice.light].filter((id): id is StudioThemeId => Boolean(id)),
+  ),
+);
+
+/** 纯函数：精选卡片在当前明暗下应用的主题 ID（双版按当前模式，单版直接使用）。 */
+export function resolveCuratedThemeId(
+  choice: CuratedThemeChoice,
+  mode: "dark" | "light",
+): StudioThemeId {
+  if (mode === "light") return choice.light ?? choice.dark!;
+  return choice.dark ?? choice.light!;
+}
+
+const THEME_MODE_OPTIONS: ReadonlyArray<{
+  id: ThemeModePreference;
+  label: string;
+  icon: "sun" | "moon" | "cpu";
+}> = [
+  { id: "light", label: "浅色", icon: "sun" },
+  { id: "dark", label: "深色", icon: "moon" },
+  { id: "system", label: "跟随系统", icon: "cpu" },
+];
 
 export interface ThemePickerSectionProps {
   studioThemeId: StudioThemeId;
@@ -66,6 +134,27 @@ export function ThemePickerSection({
     () => getStudioTheme(studioThemeId),
     [studioThemeId],
   );
+  const [modePreference, setModePreference] = useThemeModePreference();
+  const activeMode = resolveActiveThemeMode(modePreference, activeTheme.mode);
+
+  const handleSelectMode = (mode: ThemeModePreference) => {
+    setModePreference(mode);
+    const targetMode = mode === "system" ? getSystemColorScheme() : mode;
+    if (targetMode !== activeTheme.mode) {
+      onToggleMode();
+    }
+  };
+
+  /** 选择具体调色板：处于「跟随系统」且明暗与系统不一致时，退出跟随改为固定模式。 */
+  const applyThemeSelection = (themeId: StudioThemeId) => {
+    const nextMode = getStudioTheme(themeId).mode;
+    if (modePreference === "system") {
+      if (nextMode !== getSystemColorScheme()) setModePreference(nextMode);
+    } else if (modePreference && modePreference !== nextMode) {
+      setModePreference(nextMode);
+    }
+    onSelectTheme(themeId);
+  };
 
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -141,12 +230,14 @@ export function ThemePickerSection({
     [studioThemeId],
   );
 
+  const applyThemeSelectionRef = useRef(applyThemeSelection);
+  applyThemeSelectionRef.current = applyThemeSelection;
   const handleSelectTheme = useCallback(
     (theme: StudioThemePreset) => {
-      onSelectTheme(theme.id);
+      applyThemeSelectionRef.current(theme.id);
       closeMenu(true);
     },
-    [closeMenu, onSelectTheme],
+    [closeMenu],
   );
 
   useEffect(() => {
@@ -490,7 +581,12 @@ export function ThemePickerSection({
           <button
             type="button"
             data-testid="theme-toggle-button"
-            onClick={onToggleMode}
+            onClick={() => {
+              if (modePreference) {
+                setModePreference(activeTheme.mode === "light" ? "dark" : "light");
+              }
+              onToggleMode();
+            }}
             className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
           >
             {activeTheme.mode === "light" ? (
@@ -508,8 +604,16 @@ export function ThemePickerSection({
           <button
             type="button"
             data-testid="settings-theme-reset-button"
-            disabled={studioThemeId === DEFAULT_STUDIO_THEME_ID}
-            onClick={onResetTheme}
+            disabled={
+              studioThemeId === DEFAULT_STUDIO_THEME_ID &&
+              modePreference !== "system"
+            }
+            onClick={() => {
+              if (modePreference === "system") {
+                setModePreference("dark");
+              }
+              onResetTheme();
+            }}
             className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-40 transition"
           >
             <StudioIcon name="retry" size="xs" />
@@ -519,15 +623,116 @@ export function ThemePickerSection({
       }
     >
       <div className="space-y-3">
-        {/* Flat theme dropdown row */}
+        {/* 主题模式：浅色 / 深色 / 跟随系统 */}
+        <div className="gs-settings-list">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-4 py-3 text-xs min-w-0">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-[var(--gs-text)]">主题模式</div>
+              <div className="mt-0.5 text-[11px] gs-text-muted leading-snug">
+                {activeMode === "system"
+                  ? `跟随系统配色（当前为${activeTheme.mode === "light" ? "浅色" : "深色"}）`
+                  : "固定为所选明暗，或跟随操作系统自动切换"}
+              </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="主题模式"
+              data-testid="settings-theme-mode"
+              data-active-mode={activeMode}
+              className="gs-v3-settings-segmented w-full sm:w-auto"
+            >
+              {THEME_MODE_OPTIONS.map((option) => {
+                const selected = activeMode === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`settings-theme-mode-${option.id}`}
+                    data-selected={selected ? "true" : "false"}
+                    onClick={() => handleSelectMode(option.id)}
+                    className="gs-v3-settings-segment"
+                  >
+                    <StudioIcon name={option.icon} size="xs" />
+                    <span>{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 精选调色板（6 套） */}
+        <div
+          data-testid="settings-theme-curated"
+          role="radiogroup"
+          aria-label="精选调色板"
+          className="gs-v3-theme-curated-grid"
+        >
+          {CURATED_THEME_CHOICES.map((choice) => {
+            const themeId = resolveCuratedThemeId(choice, activeTheme.mode);
+            const preset = getStudioTheme(themeId);
+            const selected =
+              activeTheme.id === choice.dark || activeTheme.id === choice.light;
+            return (
+              <button
+                key={choice.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-testid={`settings-theme-curated-${choice.id}`}
+                data-theme-id={themeId}
+                data-selected={selected ? "true" : "false"}
+                onMouseEnter={() => setPreviewThemeId(themeId)}
+                onMouseLeave={() => setPreviewThemeId(null)}
+                onClick={() => applyThemeSelection(themeId)}
+                className="gs-v3-theme-curated-card"
+              >
+                <svg
+                  viewBox="0 0 112 48"
+                  aria-hidden="true"
+                  className="gs-v3-theme-curated-swatch-svg"
+                >
+                  <rect x="0" y="0" width="112" height="48" fill={preset.tokens.bg} />
+                  <rect x="0" y="0" width="28" height="48" fill={preset.tokens.sidebar} />
+                  <rect x="6" y="8" width="16" height="4" rx="2" fill={preset.tokens.accent} opacity="0.9" />
+                  <rect x="6" y="17" width="14" height="3" rx="1.5" fill={preset.tokens.textMuted} opacity="0.45" />
+                  <rect x="6" y="24" width="12" height="3" rx="1.5" fill={preset.tokens.textMuted} opacity="0.3" />
+                  <rect x="35" y="7" width="70" height="34" rx="5" fill={preset.tokens.surface} />
+                  <rect x="42" y="14" width="38" height="4" rx="2" fill={preset.tokens.textMuted} opacity="0.5" />
+                  <rect x="42" y="22" width="52" height="3" rx="1.5" fill={preset.tokens.textMuted} opacity="0.28" />
+                  <rect x="42" y="30" width="24" height="5" rx="2.5" fill={preset.tokens.accent} />
+                </svg>
+                <span className="flex min-w-0 items-center justify-between gap-1.5">
+                  <span className="truncate text-[12px] font-medium text-[var(--gs-text)]">
+                    {choice.label}
+                  </span>
+                  {selected ? (
+                    <StudioIcon name="check" size="xs" tone="primary" className="shrink-0" />
+                  ) : null}
+                </span>
+                <span className="truncate text-[10.5px] gs-text-muted">
+                  {choice.isDefault ? "默认 · " : ""}
+                  {choice.hint.replace(/^默认 · /, "")}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 更多主题：其余预设折叠在下拉中（含全部预设，支持搜索与悬停预览） */}
         <div className="gs-settings-list">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-4 py-3 text-xs min-w-0">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-[var(--gs-text)]">
-                界面主题
+                更多主题
               </div>
-              <div className="mt-0.5 text-[11px] gs-text-muted leading-snug">
-                共 {STUDIO_THEMES.length} 套深浅预设，悬停或方向键可实时预览，点击立即应用
+              <div
+                data-testid="settings-theme-more-hint"
+                className="mt-0.5 text-[11px] gs-text-muted leading-snug"
+              >
+                另有 {STUDIO_THEMES.length - CURATED_THEME_IDS.size} 套预设（共 {STUDIO_THEMES.length} 套深浅主题），悬停或方向键可实时预览，点击立即应用
               </div>
             </div>
             <div className="w-full sm:w-[290px] max-w-full min-w-0">
@@ -647,13 +852,13 @@ export function ThemePickerSection({
                     </span>
                   </div>
                   <div className="rounded-md px-1.5 py-1 text-[10px] font-medium bg-[var(--gs-sidebar-active)] text-[var(--gs-text)] truncate">
-                    总控对话
+                    项目看板
                   </div>
                   <div className="rounded-md px-1.5 py-1 text-[10px] text-[var(--gs-text-muted)] truncate">
-                    任务看板
+                    沟通
                   </div>
                   <div className="rounded-md px-1.5 py-1 text-[10px] text-[var(--gs-text-muted)] truncate">
-                    知识库
+                    项目 Wiki
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 px-1 pt-1">
@@ -674,7 +879,7 @@ export function ThemePickerSection({
                       <span className="text-[var(--gs-text-muted)]">StarRunner</span>
                       <span className="text-[var(--gs-text-subtle)]">/</span>
                       <span className="font-medium text-[var(--gs-text)] truncate">
-                        总控对话
+                        主管汇报
                       </span>
                     </div>
                     <span

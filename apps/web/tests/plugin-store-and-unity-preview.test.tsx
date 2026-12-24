@@ -375,14 +375,16 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     expect(navButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
       "settings-nav-general",
       "settings-nav-appearance",
+      "settings-nav-account",
       "settings-nav-models",
-      "settings-nav-members",
       "settings-nav-dispatch",
       "settings-nav-quotas",
-      "settings-nav-plugins",
       "settings-nav-network",
       "settings-nav-updates",
-      "settings-nav-account",
+      "settings-nav-plugins",
+      "settings-nav-templates",
+      "settings-nav-studio_members",
+      "settings-nav-channels",
     ]);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 

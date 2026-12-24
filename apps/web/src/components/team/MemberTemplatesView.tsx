@@ -19,7 +19,7 @@ import { StudioSelect } from "../ui/StudioSelect";
 import { MemberTemplateEditorModal } from "./MemberTemplateEditorModal";
 import { StudioMembersPanel } from "./StudioMembersPanel";
 
-export function MemberTemplatesView() {
+export function MemberTemplatesView({ embedded = false }: { embedded?: boolean } = {}) {
   const studio = useOptionalStudio();
   const projects = studio?.projects ?? [];
   const selectedProjectId = studio?.selectedProjectId ?? "all";
@@ -137,7 +137,11 @@ export function MemberTemplatesView() {
 
   return (
     <div
-      className="mx-auto w-full max-w-5xl p-3.5 sm:p-6 space-y-4 sm:space-y-5"
+      className={
+        embedded
+          ? "w-full min-w-0 space-y-4"
+          : "mx-auto w-full max-w-5xl p-3.5 sm:p-6 space-y-4 sm:space-y-5"
+      }
       data-testid="member-templates-view"
     >
       {/* Header */}
@@ -225,12 +229,18 @@ export function MemberTemplatesView() {
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--gs-hairline)] pb-1">
         <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
           {(
-            [
-              ["member", `角色模板 (${templates.length})`],
-              ["org", `团队预设 (${orgTemplates.length})`],
-              ["archetypes", `基础原型 (${archetypes.length})`],
-              ["studio-members", "跨项目成员"],
-            ] as const
+            embedded
+              ? ([
+                  ["member", `角色模板 (${templates.length})`],
+                  ["org", `团队预设 (${orgTemplates.length})`],
+                  ["archetypes", `基础原型 (${archetypes.length})`],
+                ] as const)
+              : ([
+                  ["member", `角色模板 (${templates.length})`],
+                  ["org", `团队预设 (${orgTemplates.length})`],
+                  ["archetypes", `基础原型 (${archetypes.length})`],
+                  ["studio-members", "跨项目成员"],
+                ] as const)
           ).map(([id, label]) => (
             <button
               key={id}
@@ -482,7 +492,7 @@ export function MemberTemplatesView() {
         </div>
       )}
 
-      {tab === "studio-members" && <StudioMembersPanel />}
+      {!embedded && tab === "studio-members" && <StudioMembersPanel />}
 
       {editorTarget.open && (
         <MemberTemplateEditorModal
