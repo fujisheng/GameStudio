@@ -1012,13 +1012,13 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       );
     });
 
-    it("configures Android 15 edge-to-edge and #1f1f1f StatusBar in capacitor.config.ts", () => {
+    it("configures Android 15 edge-to-edge and #141517 StatusBar in capacitor.config.ts", () => {
       const capCfg = fs.readFileSync(
         path.join(REPO_ROOT, "apps/mobile/capacitor.config.ts"),
         "utf8",
       );
       expect(capCfg).toContain('adjustMarginsForEdgeToEdge: "auto"');
-      expect(capCfg).toContain('backgroundColor: "#1f1f1f"');
+      expect(capCfg).toContain('backgroundColor: "#141517"');
     });
 
     it("wires MainViewController and LanDiscoveryPlugin in iOS project", () => {

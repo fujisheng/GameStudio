@@ -32,7 +32,7 @@ export function normalizeHexBackgroundColor(
   bgHex?: string | null,
 ): string {
   const isDark = theme !== "light";
-  const fallback = isDark ? "#161616" : "#fafafa";
+  const fallback = isDark ? "#141517" : "#f1f3f6";
   if (!bgHex) return fallback;
   const clean = bgHex.trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{6}$/.test(clean)) {
@@ -60,7 +60,7 @@ export function computeWindowsTitleBarOverlay(
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return {
     color,
-    symbolColor: luminance < 140 ? "#d4d4d4" : "#2c2c2c",
+    symbolColor: luminance < 140 ? "#eceef2" : "#171a1f",
     height,
   };
 }
@@ -99,7 +99,7 @@ export function createMainWindowOptions(opts: {
     minWidth: 960,
     minHeight: 640,
     title: "GameStudio",
-    backgroundColor: "#181818",
+    backgroundColor: "#141517",
     show: false,
   };
   if (opts.platform === "darwin") {
@@ -112,11 +112,11 @@ export function createMainWindowOptions(opts: {
   if (opts.platform === "win32") {
     return {
       ...base,
-      backgroundColor: "#1f1f1f",
+      backgroundColor: "#141517",
       titleBarStyle: "hidden",
       titleBarOverlay: computeWindowsTitleBarOverlay(
         opts.initialTheme ?? "dark",
-        opts.initialBgHex ?? "#1f1f1f",
+        opts.initialBgHex ?? "#141517",
       ),
       autoHideMenuBar: true,
       ...(opts.iconPath ? { icon: opts.iconPath } : {}),
@@ -273,7 +273,7 @@ export class WindowController {
         sandbox: true,
       },
     });
-    uiView.setBackgroundColor("#181818");
+    uiView.setBackgroundColor("#141517");
     win.contentView.addChildView(uiView);
 
     const syncBounds = () => {

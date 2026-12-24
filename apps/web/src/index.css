@@ -25,36 +25,42 @@
 :root,
 html[data-theme="light"] {
   color-scheme: light;
-  --gs-bg: #ffffff;
-  --gs-sidebar: #f8f8f8;
+  --gs-bg: #f1f3f6;
+  --gs-rail: #eceef2;
+  --gs-sidebar: #f6f7f9;
   --gs-shell-frame: var(--gs-sidebar);
   --gs-shell-inset: 6px;
   --gs-shell-radius: 8px;
   --gs-surface: #ffffff;
-  --gs-surface-subtle: #f2f2f2;
-  --gs-surface-hover: #e8e8e8;
-  --gs-sidebar-active: #eaeaea;
-  --gs-surface-elevated: #ffffff;
-  --gs-composer: #f9f9f9;
-  --gs-border-subtle: rgba(0, 0, 0, 0.025);
-  --gs-hairline: rgba(0, 0, 0, 0.045);
-  --gs-border: rgba(0, 0, 0, 0.065);
-  --gs-border-strong: rgba(0, 0, 0, 0.13);
-  --gs-text: #2c2c2c;
-  --gs-text-strong: #141414;
+  --gs-card: #ffffff;
+  --gs-surface-subtle: #f3f5f8;
+  --gs-surface-hover: #edeff4;
+  --gs-sidebar-active: #e6ebf2;
+  --gs-surface-elevated: #f3f5f8;
+  --gs-composer: #f5f7fa;
+  --gs-input: #f5f7fa;
+  --gs-segment-track: #e9ecf1;
+  --gs-segment-thumb: #ffffff;
+  --gs-border-subtle: rgba(0, 0, 0, 0.06);
+  --gs-hairline: rgba(0, 0, 0, 0.06);
+  --gs-border: rgba(0, 0, 0, 0.09);
+  --gs-border-strong: rgba(0, 0, 0, 0.15);
+  --gs-text: #171a1f;
+  --gs-text-strong: #171a1f;
   --gs-text-primary: var(--gs-text);
-  --gs-text-secondary: #4c4c4c;
-  --gs-text-muted: #666666;
-  --gs-text-subtle: #787878;
-  --gs-accent: #005fb8;
+  --gs-text-secondary: #3e4450;
+  --gs-text-muted: #6b7280;
+  --gs-text-subtle: #8b929e;
+  --gs-accent: #356396;
+  --gs-accent-text: #356396;
   --gs-accent-fg: #ffffff;
-  --gs-accent-soft: rgba(44, 44, 44, 0.055);
-  --gs-user-bubble: #f0f3f7;
-  --gs-user-bubble-text: #2c2c2c;
-  --gs-code-bg: rgba(0, 95, 184, 0.08);
-  --gs-code-border: rgba(0, 95, 184, 0.15);
-  --gs-code-text: #005fb8;
-  --gs-ring: #005fb8;
+  --gs-accent-soft: rgba(23, 26, 31, 0.055);
+  --gs-user-bubble: #edf1f7;
+  --gs-user-bubble-text: #171a1f;
+  --gs-code-bg: rgba(53, 99, 150, 0.08);
+  --gs-code-border: rgba(53, 99, 150, 0.15);
+  --gs-code-text: #356396;
+  --gs-ring: #356396;
   --gs-inner-highlight: transparent;
   --gs-glass-bg: var(--gs-surface);
   --gs-glass-popover: var(--gs-surface-elevated);
@@ -81,34 +87,54 @@ html[data-theme="light"] {
   --gs-sheet-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
   --gs-scrim: rgba(0, 0, 0, 0.36);
 
-  /* 语义状态令牌（浅色高对比低饱和） */
-  --gs-success: #147638;
-  --gs-success-soft: rgba(20, 118, 56, 0.09);
-  --gs-success-border: rgba(20, 118, 56, 0.22);
-  --gs-warning: #8a5204;
-  --gs-warning-soft: rgba(138, 82, 4, 0.09);
-  --gs-warning-border: rgba(138, 82, 4, 0.22);
-  --gs-danger: #dc2626;
-  --gs-danger-soft: rgba(220, 38, 38, 0.085);
-  --gs-danger-border: rgba(220, 38, 38, 0.22);
-  --gs-info: #005fb8;
-  --gs-info-soft: rgba(0, 95, 184, 0.085);
-  --gs-info-border: rgba(0, 95, 184, 0.22);
+  /* 语义状态令牌（Light Quiet 克制冷灰低饱和） */
+  --gs-success: #2c7a52;
+  --gs-success-soft: rgba(44, 122, 82, 0.09);
+  --gs-success-border: rgba(44, 122, 82, 0.22);
+  --gs-warning: #a16b17;
+  --gs-warning-soft: rgba(161, 107, 23, 0.09);
+  --gs-warning-border: rgba(161, 107, 23, 0.22);
+  --gs-danger: #b54545;
+  --gs-danger-soft: rgba(181, 69, 69, 0.085);
+  --gs-danger-border: rgba(181, 69, 69, 0.22);
+  --gs-info: #356396;
+  --gs-info-soft: rgba(53, 99, 150, 0.085);
+  --gs-info-border: rgba(53, 99, 150, 0.22);
+
+  /* 头像底色 6 套中性令牌（取自 core/_src/avatars.py light 三元组） */
+  --gs-avatar-slate-bg: #e5eaf1;
+  --gs-avatar-slate-fg: #355882;
+  --gs-avatar-slate-mid: #6989b0;
+  --gs-avatar-stone-bg: #e9ebef;
+  --gs-avatar-stone-fg: #3f4652;
+  --gs-avatar-stone-mid: #7d8490;
+  --gs-avatar-sage-bg: #e4ece7;
+  --gs-avatar-sage-fg: #2e6448;
+  --gs-avatar-sage-mid: #65917a;
+  --gs-avatar-sand-bg: #efeae2;
+  --gs-avatar-sand-fg: #735834;
+  --gs-avatar-sand-mid: #9c8260;
+  --gs-avatar-dusk-bg: #eae7ef;
+  --gs-avatar-dusk-fg: #574c6e;
+  --gs-avatar-dusk-mid: #877c9c;
+  --gs-avatar-iron-bg: #e2e5ea;
+  --gs-avatar-iron-fg: #2a2f38;
+  --gs-avatar-iron-mid: #6b7280;
 
   /* 任务报告 Diff 语义令牌（浅色高对比低饱和，全主题自适应） */
   --gs-diff-bg: var(--gs-surface);
   --gs-diff-gutter-bg: color-mix(in srgb, var(--gs-surface-subtle) 58%, var(--gs-surface));
   --gs-diff-hunk-bg: color-mix(in srgb, var(--gs-info) 8%, var(--gs-surface-subtle));
-  --gs-diff-add-bg: color-mix(in srgb, var(--gs-success) 9%, var(--gs-surface));
-  --gs-diff-add-gutter-bg: color-mix(in srgb, var(--gs-success) 15%, var(--gs-surface));
+  --gs-diff-add-bg: color-mix(in srgb, var(--gs-success) 12%, var(--gs-surface));
+  --gs-diff-add-gutter-bg: color-mix(in srgb, var(--gs-success) 18%, var(--gs-surface));
   --gs-diff-add-accent: color-mix(in srgb, var(--gs-success) 82%, var(--gs-text));
-  --gs-diff-del-bg: color-mix(in srgb, var(--gs-danger) 9%, var(--gs-surface));
-  --gs-diff-del-gutter-bg: color-mix(in srgb, var(--gs-danger) 15%, var(--gs-surface));
+  --gs-diff-del-bg: color-mix(in srgb, var(--gs-danger) 12%, var(--gs-surface));
+  --gs-diff-del-gutter-bg: color-mix(in srgb, var(--gs-danger) 18%, var(--gs-surface));
   --gs-diff-del-accent: color-mix(in srgb, var(--gs-danger) 84%, var(--gs-text));
 
   /* 代码块与终端暗色画布令牌 */
-  --gs-terminal-bg: #181818;
-  --gs-terminal-header: #222222;
+  --gs-terminal-bg: #18191c;
+  --gs-terminal-header: #24262b;
   --gs-terminal-border: rgba(255, 255, 255, 0.06);
   --gs-terminal-text: #f0f0f0;
   --gs-terminal-muted: #9c9c9c;
@@ -126,36 +152,42 @@ html[data-theme="light"] {
 
 html[data-theme="dark"] {
   color-scheme: dark;
-  --gs-bg: #1f1f1f;
-  --gs-sidebar: #181818;
+  --gs-bg: #141517;
+  --gs-rail: #141517;
+  --gs-sidebar: #18191c;
   --gs-shell-frame: var(--gs-sidebar);
   --gs-shell-inset: 6px;
   --gs-shell-radius: 8px;
-  --gs-surface: #242424;
-  --gs-surface-subtle: #2b2b2b;
-  --gs-surface-hover: #323232;
-  --gs-sidebar-active: #2d2d2d;
-  --gs-surface-elevated: #292929;
-  --gs-composer: #252526;
-  --gs-border-subtle: rgba(255, 255, 255, 0.025);
-  --gs-hairline: rgba(255, 255, 255, 0.04);
-  --gs-border: rgba(255, 255, 255, 0.055);
-  --gs-border-strong: rgba(255, 255, 255, 0.12);
-  --gs-text: #d4d4d4;
-  --gs-text-strong: #f3f3f3;
+  --gs-surface: #1e2024;
+  --gs-card: #24262b;
+  --gs-surface-subtle: #24262b;
+  --gs-surface-hover: #282b31;
+  --gs-sidebar-active: #2c313b;
+  --gs-surface-elevated: #2a2d33;
+  --gs-composer: #191b1f;
+  --gs-input: #191b1f;
+  --gs-segment-track: #24272e;
+  --gs-segment-thumb: #313640;
+  --gs-border-subtle: rgba(255, 255, 255, 0.05);
+  --gs-hairline: rgba(255, 255, 255, 0.05);
+  --gs-border: rgba(255, 255, 255, 0.08);
+  --gs-border-strong: rgba(255, 255, 255, 0.14);
+  --gs-text: #eceef2;
+  --gs-text-strong: #eceef2;
   --gs-text-primary: var(--gs-text);
-  --gs-text-secondary: #b4b4b4;
-  --gs-text-muted: #9c9c9c;
-  --gs-text-subtle: #808080;
-  --gs-accent: #0078d4;
-  --gs-accent-fg: #ffffff;
-  --gs-accent-soft: rgba(212, 212, 212, 0.075);
-  --gs-user-bubble: #2a2d32;
-  --gs-user-bubble-text: #d4d4d4;
-  --gs-code-bg: rgba(79, 193, 255, 0.12);
-  --gs-code-border: rgba(79, 193, 255, 0.2);
-  --gs-code-text: #4fc1ff;
-  --gs-ring: #3794ff;
+  --gs-text-secondary: #b7bcc6;
+  --gs-text-muted: #8a909b;
+  --gs-text-subtle: #686e7a;
+  --gs-accent: #4c7bb0;
+  --gs-accent-text: #8eb4de;
+  --gs-accent-fg: #f4f7fb;
+  --gs-accent-soft: rgba(236, 238, 242, 0.075);
+  --gs-user-bubble: #262930;
+  --gs-user-bubble-text: #eceef2;
+  --gs-code-bg: rgba(142, 180, 222, 0.12);
+  --gs-code-border: rgba(142, 180, 222, 0.2);
+  --gs-code-text: #8eb4de;
+  --gs-ring: #4c7bb0;
   --gs-inner-highlight: transparent;
   --gs-glass-bg: var(--gs-surface);
   --gs-glass-popover: var(--gs-surface-elevated);
@@ -180,19 +212,39 @@ html[data-theme="dark"] {
   --gs-sheet-shadow: 0 -10px 28px rgba(0, 0, 0, 0.46);
   --gs-scrim: rgba(0, 0, 0, 0.56);
 
-  /* 语义状态令牌（深色高对比清晰） */
-  --gs-success: #57e389;
-  --gs-success-soft: rgba(87, 227, 137, 0.12);
-  --gs-success-border: rgba(87, 227, 137, 0.24);
-  --gs-warning: #f2c94c;
-  --gs-warning-soft: rgba(242, 201, 76, 0.12);
-  --gs-warning-border: rgba(242, 201, 76, 0.24);
-  --gs-danger: #ff757a;
-  --gs-danger-soft: rgba(255, 117, 122, 0.13);
-  --gs-danger-border: rgba(255, 117, 122, 0.25);
-  --gs-info: #4fc1ff;
-  --gs-info-soft: rgba(79, 193, 255, 0.12);
-  --gs-info-border: rgba(79, 193, 255, 0.24);
+  /* 语义状态令牌（Dark Quiet 低饱和克制点缀） */
+  --gs-success: #52a878;
+  --gs-success-soft: rgba(82, 168, 120, 0.12);
+  --gs-success-border: rgba(82, 168, 120, 0.24);
+  --gs-warning: #cfa14a;
+  --gs-warning-soft: rgba(207, 161, 74, 0.12);
+  --gs-warning-border: rgba(207, 161, 74, 0.24);
+  --gs-danger: #c96767;
+  --gs-danger-soft: rgba(201, 103, 103, 0.13);
+  --gs-danger-border: rgba(201, 103, 103, 0.25);
+  --gs-info: #8eb4de;
+  --gs-info-soft: rgba(142, 180, 222, 0.12);
+  --gs-info-border: rgba(142, 180, 222, 0.24);
+
+  /* 头像底色 6 套中性令牌（取自 core/_src/avatars.py dark 三元组） */
+  --gs-avatar-slate-bg: #272d36;
+  --gs-avatar-slate-fg: #9ab5d4;
+  --gs-avatar-slate-mid: #5c7fa6;
+  --gs-avatar-stone-bg: #2a2c31;
+  --gs-avatar-stone-fg: #c5cad4;
+  --gs-avatar-stone-mid: #6e7582;
+  --gs-avatar-sage-bg: #242d2a;
+  --gs-avatar-sage-fg: #93baa6;
+  --gs-avatar-sage-mid: #58856e;
+  --gs-avatar-sand-bg: #2f2b25;
+  --gs-avatar-sand-fg: #cbb594;
+  --gs-avatar-sand-mid: #8f7958;
+  --gs-avatar-dusk-bg: #2c2932;
+  --gs-avatar-dusk-fg: #b7aec9;
+  --gs-avatar-dusk-mid: #786e8e;
+  --gs-avatar-iron-bg: #23252a;
+  --gs-avatar-iron-fg: #d2d6de;
+  --gs-avatar-iron-mid: #525864;
 
   /* 任务报告 Diff 语义令牌（深色高可读自适应） */
   --gs-diff-bg: var(--gs-surface);
@@ -205,8 +257,8 @@ html[data-theme="dark"] {
   --gs-diff-del-gutter-bg: color-mix(in srgb, var(--gs-danger) 20%, var(--gs-surface));
   --gs-diff-del-accent: color-mix(in srgb, var(--gs-danger) 82%, var(--gs-text));
 
-  --gs-terminal-bg: #181818;
-  --gs-terminal-header: #202020;
+  --gs-terminal-bg: #141517;
+  --gs-terminal-header: #18191c;
   --gs-terminal-border: rgba(255, 255, 255, 0.06);
   --gs-terminal-text: #f0f0f0;
   --gs-terminal-muted: #9c9c9c;
@@ -223,7 +275,7 @@ html[data-theme="dark"] {
   --gs-annotation-resolved-underline: color-mix(in srgb, var(--gs-border) 75%, transparent);
 }
 
-/* 32 套主题预设统一由 apps/web/src/lib/themes.ts 驱动并注入至根元素（见 applyStudioThemeAttributes）。 */
+/* 34 套主题预设统一由 apps/web/src/lib/themes.ts 驱动并注入至根元素（见 applyStudioThemeAttributes）。 */
 
 :root {
   --gs-safe-top: env(safe-area-inset-top, 0px);
@@ -793,6 +845,33 @@ html[data-theme="dark"] .gs-segmented-thumb {
   background-color: var(--gs-surface);
   border-color: var(--gs-ring);
   box-shadow: 0 0 0 2px var(--gs-accent-soft);
+}
+
+/* UI v3 Quiet 基础 token 消费类 */
+.gs-rail {
+  background-color: var(--gs-rail, var(--gs-bg));
+}
+
+.gs-surface-card {
+  background-color: var(--gs-card, var(--gs-surface-elevated));
+}
+
+.gs-surface-input {
+  background-color: var(--gs-input, var(--gs-composer));
+  color: var(--gs-text);
+}
+
+.gs-text-accent {
+  color: var(--gs-accent-text, var(--gs-accent));
+}
+
+.gs-segment-track {
+  background-color: var(--gs-segment-track, var(--gs-surface-subtle));
+}
+
+.gs-segment-thumb {
+  background-color: var(--gs-segment-thumb, var(--gs-surface-elevated));
+  color: var(--gs-text);
 }
 
 .gs-section-label {

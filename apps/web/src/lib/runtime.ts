@@ -1258,6 +1258,37 @@ export function syncDocumentThemeMeta(
   document.documentElement.dataset.platform = getAppPlatformLabel();
 }
 
+const DEFAULT_DARK_STATUS_BAR_BG = "#141517";
+const DEFAULT_LIGHT_STATUS_BAR_BG = "#eceef2";
+
+function isHexColor(value: string): boolean {
+  return /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(value);
+}
+
+export function resolveStatusBarBackgroundColor(
+  theme: "light" | "dark",
+  bgHex?: string,
+): string {
+  const trimmedBg = bgHex?.trim() ?? "";
+  if (typeof document !== "undefined") {
+    const root = document.documentElement;
+    const inlineRail = root.style.getPropertyValue("--gs-rail").trim();
+    const inlineBg = root.style.getPropertyValue("--gs-bg").trim();
+    const rootTheme = root.dataset.theme;
+    if (
+      isHexColor(inlineRail) &&
+      (!rootTheme || rootTheme === theme) &&
+      (!trimmedBg || (inlineBg && inlineBg.toLowerCase() === trimmedBg.toLowerCase()))
+    ) {
+      return inlineRail.toLowerCase();
+    }
+  }
+  if (isHexColor(trimmedBg)) {
+    return trimmedBg.toLowerCase();
+  }
+  return theme === "light" ? DEFAULT_LIGHT_STATUS_BAR_BG : DEFAULT_DARK_STATUS_BAR_BG;
+}
+
 export async function syncWindowAppearance(
   theme: "light" | "dark",
   bgHex?: string,
@@ -1274,12 +1305,11 @@ export async function syncWindowAppearance(
   if (isCapacitorRuntime()) {
     const plugins = getCapacitorGlobal()?.Plugins;
     const barStyle = theme === "dark" ? "DARK" : "LIGHT";
+    const statusBarBg = resolveStatusBarBackgroundColor(theme, bgHex);
     try {
       await plugins?.StatusBar?.setOverlaysWebView?.({ overlay: false });
       await plugins?.StatusBar?.setStyle?.({ style: barStyle });
-      if (bgHex) {
-        await plugins?.StatusBar?.setBackgroundColor?.({ color: bgHex });
-      }
+      await plugins?.StatusBar?.setBackgroundColor?.({ color: statusBarBg });
       await plugins?.Keyboard?.setStyle?.({ style: barStyle });
     } catch {
       // 忽略移动端原生状态栏/键盘插件不可用错误
