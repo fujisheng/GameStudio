@@ -29,6 +29,7 @@ import {
   formatSprintContractPromptSection,
   groupTasksForExpansion,
   hasSendableChatQuoteContent,
+  inferBuiltinModelProfile,
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
@@ -2821,13 +2822,19 @@ export class SchedulingOrchestrator {
                 : input.taskType === "art_audio"
                   ? "image_create"
                   : "code_build");
+    const currentIsFreeTier = Boolean(
+      input.currentModelId?.trim() &&
+        inferBuiltinModelProfile(input.currentModelId.trim()).defaultTier === "free",
+    );
     const difficulty: TaskDifficulty =
       input.difficulty ??
       (input.ticketModelTier === "t3"
         ? "high"
         : input.ticketModelTier === "t1"
           ? "low"
-          : "medium");
+          : input.activity === "dispatch_coordinate" && currentIsFreeTier
+            ? "low"
+            : "medium");
     const decision = await this.resolveCapabilityDispatch({
       settings: input.settings,
       request: {
