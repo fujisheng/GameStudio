@@ -191,6 +191,7 @@ import {
   reconcileSidebarSeenState,
   writeSidebarSeenState,
   type ActiveProjectSubviewTarget,
+  type ProjectSubviewKey,
   type ProjectSubviewSignalsMap,
   type SidebarSeenState,
   type SubviewChannelSignals,
@@ -221,6 +222,9 @@ import {
   clampRightPanelWidth,
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   DEFAULT_RIGHT_PANEL_WIDTH,
+  DESKTOP_FIXED_CHROME_WIDTH,
+  DESKTOP_PROJECT_RAIL_WIDTH,
+  DESKTOP_UTILITY_RAIL_WIDTH,
   LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
   MAX_LEFT_SIDEBAR_WIDTH,
   MAX_RIGHT_PANEL_WIDTH,
@@ -237,12 +241,21 @@ import {
   MOBILE_HOME_MIGRATION_KEY,
   resolveInitialStudioTab,
 } from "./mobile-navigation";
+import {
+  normalizeLegacyProjectViewMode,
+  readArchivedProjectIds,
+  readStartupPreference,
+  resolveStartupLocation,
+} from "./v3/workspace-state";
 
 export {
   clampLeftSidebarWidth,
   clampRightPanelWidth,
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   DEFAULT_RIGHT_PANEL_WIDTH,
+  DESKTOP_FIXED_CHROME_WIDTH,
+  DESKTOP_PROJECT_RAIL_WIDTH,
+  DESKTOP_UTILITY_RAIL_WIDTH,
   LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
   MAX_LEFT_SIDEBAR_WIDTH,
   MAX_RIGHT_PANEL_WIDTH,
@@ -273,6 +286,8 @@ export type StudioTab =
   | "nodes";
 export type { ExecutionDrawerTab };
 export type ProjectViewMode =
+  | "overview"
+  | "comm"
   | "chat"
   | "board"
   | "reports"
@@ -280,6 +295,12 @@ export type ProjectViewMode =
   | "skills"
   | "preview"
   | "team";
+
+function toProjectSubviewKey(mode: ProjectViewMode): ProjectSubviewKey {
+  if (mode === "overview") return "board";
+  if (mode === "comm") return "chat";
+  return mode;
+}
 export type StudioTheme = "light" | "dark";
 export type SendShortcutMode = "enter" | "mod_enter";
 export type GovernanceSection = "runners" | "projects" | "skills" | "roles";
@@ -385,7 +406,7 @@ function summarizeStreamEntrySnippet(entry: WorkerStreamEntry): string | null {
   return null;
 }
 
-interface StudioContextValue {
+export interface StudioContextValue {
   authStatus: AuthStatus;
   user: User | null;
   setUser: (user: User | null) => void;
@@ -812,7 +833,7 @@ export interface ActiveWorkerSessionHeaderContext {
   actionsRef: { current: ActiveWorkerSessionHeaderActions };
 }
 
-const StudioContext = createContext<StudioContextValue | null>(null);
+export const StudioContext = createContext<StudioContextValue | null>(null);
 
 export function StudioProvider({ children }: { children: ReactNode }) {
   const [authStatus, setAuthStatusState] = useState<AuthStatus>("loading");
@@ -1018,7 +1039,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const titleBarBgHex = isWindowsElectronRuntime()
       ? authStatus === "unauthenticated"
         ? studioTheme.tokens.bg
-        : studioTheme.tokens.sidebar
+        : studioTheme.tokens.rail ?? studioTheme.tokens.bg
       : undefined;
     void syncWindowAppearance(studioTheme.mode, bgHex, titleBarBgHex);
     try {
@@ -1160,12 +1181,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const isMobile = isMobileLandingContext();
     try {
       const saved = window.localStorage.getItem("gamestudio_active_tab");
+      const startupPref = readStartupPreference();
+      const savedProjectId = readPersistedSelectedProjectId();
       const migrated =
         window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY) === "1";
       const resolved = resolveInitialStudioTab({
         savedTab: saved,
         isMobile,
         mobileHomeMigrated: migrated,
+        startupPref,
+        hasSavedProject: savedProjectId !== "all",
       });
       if (isMobile && !migrated) {
         window.localStorage.setItem(MOBILE_HOME_MIGRATION_KEY, "1");
@@ -1173,7 +1198,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       return resolved;
     } catch {
-      return isMobile ? "global_home" : "chat";
+      return "global_board";
     }
   });
   const setActiveTabState = useCallback(
@@ -1674,21 +1699,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     () => {
       try {
         const saved = window.localStorage.getItem("gamestudio_project_view");
-        return saved === "board" ||
-          saved === "reports" ||
-          saved === "knowledge" ||
-          saved === "skills" ||
-          saved === "preview"
-          ? saved
-          : "chat";
+        if (saved) {
+          return normalizeLegacyProjectViewMode(saved);
+        }
+        return "overview";
       } catch {
-        return "chat";
+        return "overview";
       }
     },
   );
 
+  const startupResolvedRef = useRef(false);
+  const userNavigatedRef = useRef(false);
+
   const setProjectViewMode = useCallback(
     (mode: ProjectViewMode) => {
+      userNavigatedRef.current = true;
       clearWorkerSessionFocus();
       setProjectViewModeState(mode);
       try {
@@ -2075,6 +2101,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ) => {
       const resolved =
         typeof next === "function" ? next(activeTabRef.current) : next;
+      userNavigatedRef.current = true;
       const mode = options?.navigationMode ?? "peer";
       recordNavigationBeforeJump(
         { activeTab: resolved },
@@ -2474,15 +2501,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       options?: { navigationMode?: NavigationTrigger },
     ) => {
       const fromDrawer =
-        executionDrawerRef.current.open && mode !== "chat" && mode !== "board";
+        executionDrawerRef.current.open &&
+        mode !== "chat" &&
+        mode !== "comm" &&
+        mode !== "overview" &&
+        mode !== "board";
       const navMode =
         options?.navigationMode ?? (fromDrawer ? "drill" : "peer");
       recordNavigationBeforeJump(
         { activeTab: "chat", projectId, projectViewMode: mode },
         { navigationMode: navMode, preserveDrawerSnapshot: fromDrawer },
       );
+      userNavigatedRef.current = true;
       clearWorkerSessionFocus();
-      if (mode === "chat" || mode === "board" || mode === "reports") {
+      if (
+        mode === "overview" ||
+        mode === "comm" ||
+        mode === "chat" ||
+        mode === "board" ||
+        mode === "reports"
+      ) {
         markOutcomeKeySeenRef.current(projectId);
       }
       applySelectedProjectIdOnly(projectId);
@@ -2642,6 +2680,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         leftCollapsed: leftSidebarCollapsed,
         rightDesiredWidth: rightPanelWidth,
         rightOpen: rightDock.open,
+        fixedChromeWidth: DESKTOP_FIXED_CHROME_WIDTH,
       }),
     [
       viewportWidth,
@@ -3198,6 +3237,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearWorkspaceSnapshots();
       clearScheduledRefreshes();
       hasConnectedOnceRef.current = false;
+      startupResolvedRef.current = false;
+      userNavigatedRef.current = false;
       wsClientRef.current?.disconnect();
       userRef.current = null;
       setUser(null);
@@ -3430,19 +3471,45 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           setDispatchOverview(nextOverview);
         }
 
-        const defaultProjectId =
-          nextOverview.projects[0]?.projectId ?? nextProjects[0]?.id;
-        if (defaultProjectId) {
+        if (projectsRes.status === "fulfilled" && !startupResolvedRef.current) {
+          startupResolvedRef.current = true;
+          if (!userNavigatedRef.current) {
+            const startupLoc = resolveStartupLocation({
+              pref: readStartupPreference(),
+              lastProjectId:
+                selectedProjectIdRef.current !== "all"
+                  ? selectedProjectIdRef.current
+                  : readPersistedSelectedProjectId(),
+              projects: nextProjects,
+              archivedProjectIds: readArchivedProjectIds(),
+              savedTab:
+                typeof window !== "undefined"
+                  ? window.localStorage.getItem("gamestudio_active_tab")
+                  : null,
+              savedProjectView:
+                typeof window !== "undefined"
+                  ? window.localStorage.getItem("gamestudio_project_view")
+                  : null,
+              isMobile: isMobileLandingContext(),
+            });
+            nextSelectedProjectId = startupLoc.projectId;
+            selectedProjectIdRef.current = startupLoc.projectId;
+            setSelectedProjectIdState(startupLoc.projectId);
+            writePersistedSelectedProjectId(startupLoc.projectId);
+            setActiveTabState(startupLoc.activeTab);
+            setProjectViewModeState(startupLoc.viewMode);
+          }
+        } else if (projectsRes.status === "fulfilled") {
           const prevSelected = selectedProjectIdRef.current;
           const prevStillValid =
             prevSelected !== "all" &&
             nextProjects.some((p) => p.id === prevSelected);
-          if (
-            prevSelected === "all" ||
-            (nextProjects.length > 0 && !prevStillValid)
-          ) {
-            nextSelectedProjectId = defaultProjectId;
-            setSelectedProjectId(defaultProjectId);
+          if (prevSelected !== "all" && !prevStillValid) {
+            nextSelectedProjectId = "all";
+            selectedProjectIdRef.current = "all";
+            setSelectedProjectIdState("all");
+            writePersistedSelectedProjectId("all");
+            setActiveTabState("global_board");
           }
         }
 
@@ -4823,6 +4890,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setDispatchOverview(snapshot.dispatchOverview);
       }
       if (
+        readStartupPreference() !== "global_overview" &&
         selectedProjectIdRef.current === "all" &&
         snapshot.selectedProjectId !== "all"
       ) {
@@ -5564,6 +5632,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           .catch(() => undefined);
         scheduleRefreshDispatch();
       }
+      userNavigatedRef.current = true;
       recordNavigationBeforeJump(
         {
           activeTab: "chat",
@@ -5894,7 +5963,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         let nextProj = existingProj;
         for (const [modeKey, channels] of Object.entries(signals)) {
           if (!channels) continue;
-          const mode = modeKey as ProjectViewMode;
+          const mode = toProjectSubviewKey(modeKey as ProjectViewMode);
           const existingMode = existingProj?.[mode];
           let modeChanged = false;
           for (const [ch, fp] of Object.entries(channels)) {
@@ -5966,7 +6035,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!effectivePid) {
       return null;
     }
-    return { projectId: effectivePid, viewMode: projectViewMode };
+    return {
+      projectId: effectivePid,
+      viewMode: toProjectSubviewKey(projectViewMode),
+    };
   }, [authStatus, activeTab, selectedProjectId, projects, projectViewMode]);
 
   useEffect(() => {
@@ -6017,7 +6089,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           prev,
           currentSubviewSignals,
           projectId,
-          viewMode,
+          toProjectSubviewKey(viewMode),
         );
         if (next !== prev && uid) {
           writeSidebarSeenState(getSidebarSeenStorageKey(uid), next);
@@ -6041,7 +6113,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         sidebarSeenState,
         currentSubviewSignals,
         projectId,
-        viewMode,
+        toProjectSubviewKey(viewMode),
         activeSubviewTarget,
       );
     },

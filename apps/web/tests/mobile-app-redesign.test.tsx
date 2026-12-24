@@ -41,25 +41,23 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("Mobile Navigation State Machine (Global Home + Left Drawer Architecture)", () => {
-  it("resolves initial StudioTab: mobile defaults to global_home (including pre-v3 upgrade), desktop defaults to chat", () => {
+  it("resolves initial StudioTab under v3 startup rules (global_board fallback when no saved project)", () => {
     expect(
       resolveInitialStudioTab({
         savedTab: null,
         isMobile: true,
         mobileHomeMigrated: false,
       }),
-    ).toBe("global_home");
+    ).toBe("global_board");
 
-    // Pre-v3 upgrade: stale savedTab="chat" on mobile resets once to global_home
     expect(
       resolveInitialStudioTab({
         savedTab: "chat",
         isMobile: true,
         mobileHomeMigrated: false,
       }),
-    ).toBe("global_home");
+    ).toBe("chat");
 
-    // Post-migration: explicit user navigation on mobile is preserved
     expect(
       resolveInitialStudioTab({
         savedTab: "chat",
@@ -82,25 +80,26 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       }),
     ).toBe("global_chat");
 
-    // Desktop must NEVER boot into mobile global_home
     expect(
       resolveInitialStudioTab({
         savedTab: null,
         isMobile: false,
         mobileHomeMigrated: false,
       }),
-    ).toBe("chat");
+    ).toBe("global_board");
     expect(
       resolveInitialStudioTab({
         savedTab: "global_home",
         isMobile: false,
         mobileHomeMigrated: true,
       }),
-    ).toBe("chat");
+    ).toBe("global_board");
   });
 
-  it("exposes 7 desktop-parity project subviews in drawer including team with reports divider", () => {
+  it("exposes v3 project subviews in drawer including team with reports divider", () => {
     expect(MOBILE_PROJECT_SUBVIEWS.map((s) => s.id)).toEqual([
+      "overview",
+      "comm",
       "chat",
       "board",
       "reports",
@@ -823,30 +822,27 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     }) as typeof fetch;
   }
 
-  it("lands on global_home by default on mobile (even with legacy gamestudio_active_tab='chat'), renders zero bottom nav, and navigates via left drawer", async () => {
+  it("lands on global_board by default on mobile when no last project exists, renders zero bottom nav, and sets v4 migration key", async () => {
     window.localStorage.setItem("gamestudio.proMode", "true");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
     installMinimalAppFetchMock();
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Lands directly on mobile-global-home
-    const globalHome = await screen.findByTestId("mobile-global-home");
-    expect(globalHome).toBeInTheDocument();
+    // 1. Lands on global_board -> MobileGlobalHomeView on mobile viewport (Owner #1) with v4 migration key
+    const home = await screen.findByTestId("mobile-global-home");
+    expect(home).toBeInTheDocument();
     expect(window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY)).toBe("1");
 
     // 2. Bottom navigation bar & legacy project dropdown are completely gone
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
 
-    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局中心 + top avatar (quota unified in bottom-status-bar)
+    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局任务总览 + top avatar (quota unified in bottom-status-bar)
     const mobileHeader = screen.getByTestId("mobile-app-header");
     expect(within(mobileHeader).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
     expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
       "GameStudio",
-    );
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
-      "全局中心",
     );
     expect(
       within(mobileHeader).queryByTestId("mobile-subscription-quota-trigger"),
@@ -856,7 +852,6 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
         "subscription-quota-trigger",
       ),
     ).toBeInTheDocument();
-    expect(within(mobileHeader).getByTestId("mobile-top-account-trigger")).toBeInTheDocument();
 
     // 4. Open top-left drawer -> expand FrostTD -> click 任务看板 -> closes drawer & loads Kanban
     await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));

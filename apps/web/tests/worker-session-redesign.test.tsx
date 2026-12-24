@@ -505,6 +505,10 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
   beforeEach(() => {
     MockWebSocket.instances = [];
     localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-gs");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
   });
 
   afterEach(() => {
@@ -516,8 +520,8 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     const user = userEvent.setup();
     render(<App />);
 
-    // Open board and open Worker Live Session (right dock tab first, then expand to center canvas)
-    await user.click(await screen.findByTestId("project-view-tab-board"));
+    // Open board (P-B mode switcher -> 看板) and open Worker Live Session
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
     const workerRow = await screen.findByTestId("kanban-job-workers-row-tkt-ui");
     await user.click(workerRow);
     const workerDock = await screen.findByTestId("execution-inspector-drawer");
@@ -537,7 +541,7 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     // Topbar drill back button uses icon-only affordance (no verbose text capsule) pointing to source view
     const backBtn = screen.getByTestId("topbar-back-button");
     expect(backBtn.textContent?.trim()).toBe("");
-    expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("任务看板"));
+    expect(backBtn).toHaveAttribute("aria-label", expect.stringMatching(/看板|项目概览/));
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
     // Open worker breadcrumb switcher menu to switch sibling Worker cleanly

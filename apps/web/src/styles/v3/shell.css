@@ -1,1 +1,59 @@
 /* UI v3 · Shell 样式归属（P1）：TitleBar、ProjectRail、ProjectSidebar、ModeSwitcher、WorkspaceOutlet、ConnectionBanner、GlobalOverview。仅使用 var(--gs-*)。 */
+
+:root {
+  --gs-win-caption-h: 32px;
+  --gs-v3-titlebar-h: 32px;
+  --gs-v3-rail-w: 56px;
+  --gs-v3-utility-rail-w: 40px;
+  --gs-v3-statusbar-h: 26px;
+  --gs-v3-sidebar-default-w: 268px;
+}
+
+.gs-v3-titlebar {
+  height: var(--gs-v3-titlebar-h);
+  background-color: var(--gs-rail, var(--gs-sidebar));
+  border-bottom: 1px solid var(--gs-border);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.gs-v3-titlebar-nodrag {
+  -webkit-app-region: no-drag;
+}
+
+.gs-v3-rail {
+  width: var(--gs-v3-rail-w);
+  background-color: var(--gs-rail, var(--gs-sidebar));
+  border-right: 1px solid var(--gs-border);
+}
+
+.gs-v3-sidebar {
+  background-color: var(--gs-sidebar);
+  border-right: 1px solid var(--gs-border);
+}
+
+.gs-v3-outlet {
+  background-color: var(--gs-bg);
+}
+
+.gs-v3-utility-rail {
+  width: var(--gs-v3-utility-rail-w);
+  background-color: var(--gs-rail, var(--gs-sidebar));
+  border-left: 1px solid var(--gs-border);
+}
+
+.gs-v3-statusbar {
+  background-color: var(--gs-rail, var(--gs-sidebar));
+  border-top: 1px solid var(--gs-border);
+}
+
+.gs-v3-rail-active-bar {
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 3px;
+  height: 20px;
+  border-radius: 0 3px 3px 0;
+  transform: translateY(-50%);
+  background-color: var(--gs-accent);
+}

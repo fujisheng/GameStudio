@@ -431,6 +431,10 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-drawer");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -649,8 +653,9 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
       await screen.findByTestId("execution-inspector-drawer"),
     ).toBeInTheDocument();
 
-    // Navigate to triage while drawer is open
-    await user.click(screen.getByTestId("nav-triage"));
+    // Navigate to NeedsYouQueue via project rail global -> global-sidebar-needs-you
+    await user.click(screen.getByTestId("project-rail-global"));
+    await user.click(await screen.findByTestId("global-sidebar-needs-you"));
     const toggleBtn = screen.getByTestId("open-execution-drawer-button");
     expect(toggleBtn).toHaveAttribute("aria-label", "收起右侧详情栏");
 

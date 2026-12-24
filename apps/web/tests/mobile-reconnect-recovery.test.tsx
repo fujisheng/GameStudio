@@ -429,6 +429,10 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-mobile-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     window.sessionStorage.clear();
     window.localStorage.setItem("gamestudio_mobile_home_v3_init", "1");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
@@ -468,6 +472,10 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
     delete (window as unknown as { Capacitor?: unknown }).Capacitor;
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-mobile-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     window.sessionStorage.clear();
   });
 
@@ -492,8 +500,7 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
     // Switch to Triage view via left drawer -> global home -> triage pulse to observe pending decision card directly
     await user.click(screen.getByTestId("mobile-drawer-trigger"));
     await user.click(await screen.findByTestId("drawer-global-home"));
-    await user.click(await screen.findByTestId("global-pulse-triage"));
-    expect(await screen.findByText("选择战斗镜头风格")).toBeInTheDocument();
+    expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
     // Simulate transient network failures on reconnect (e.g. /api/dispatch/overview fails while waking up)
     controls.failEndpoints.add("/api/dispatch/overview");
@@ -765,8 +772,8 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
     ).toBeInTheDocument();
 
-    // Switch to second project
-    await user.click(screen.getByTestId(`sidebar-project-${TEST_PROJECT_2.slug}`));
+    // Switch to second project via v3 ProjectRail
+    await user.click(screen.getByTestId(`project-rail-item-${TEST_PROJECT_2.id}`));
     await waitFor(() => {
       expect(
         controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),

@@ -31,6 +31,7 @@ import {
   usePluginUtilityBadges,
   useStudioToolPlugins,
 } from "../../lib/plugins";
+import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { StudioIcon } from "../icons";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
@@ -41,6 +42,7 @@ import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
  */
 export function RightDockUtilityRail() {
   const isWindowsElectron = isWindowsElectronRuntime();
+  const v3 = useOptionalWorkspaceV3();
   const {
     projects,
     selectedProjectId,
@@ -49,6 +51,7 @@ export function RightDockUtilityRail() {
     rightDockOpen,
     activeRightDockTab,
     openRightDockPane,
+    toggleExecutionDrawer,
     closeRightDock,
   } = useStudio();
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
@@ -64,8 +67,19 @@ export function RightDockUtilityRail() {
   );
   const previewActive =
     rightDockOpen && activeRightDockTab?.kind === "game_preview";
+  const needsYouActive =
+    rightDockOpen && activeRightDockTab?.kind === "needs_you_queue";
+  const filesActive =
+    rightDockOpen && activeRightDockTab?.kind === "project_overview";
+  const traceActive =
+    rightDockOpen && activeRightDockTab?.kind === "trace";
   const connectorsActive =
     rightDockOpen && activeRightDockTab?.kind === "connectors";
+  const inGlobalView =
+    activeTab === "global_board" ||
+    activeTab === "global_home" ||
+    activeTab === "global_chat";
+  const needsYouCount = v3?.needsYouCount ?? 0;
 
   const handleTogglePreview = () => {
     if (previewActive) {
@@ -102,10 +116,38 @@ export function RightDockUtilityRail() {
     <aside
       data-testid="right-dock-utility-rail"
       aria-label="右侧常驻工具栏"
-      className={`hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] ${
-        isWindowsElectron ? "pt-0.5" : "pt-[var(--gs-shell-inset)]"
-      } pb-2 pr-0.5`}
+      className={`gs-v3-utility-rail hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 ${
+        isWindowsElectron ? "pt-1" : "pt-2"
+      } pb-2`}
     >
+      <button
+        type="button"
+        data-testid="right-dock-rail-needs-you"
+        aria-label="待我拍板"
+        aria-pressed={needsYouActive}
+        data-active={needsYouActive ? "true" : "false"}
+        title={needsYouCount > 0 ? `待我拍板（${needsYouCount}）` : "待我拍板"}
+        onClick={() => handleToggleUtility("needs_you_queue", "needs_you_queue")}
+        className={`gs-icon-btn relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+          needsYouActive
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+        }`}
+      >
+        <StudioIcon
+          name="inbox"
+          size="md"
+          weight={needsYouActive ? "bold" : "regular"}
+        />
+        {needsYouCount > 0 ? (
+          <span
+            data-testid="right-dock-rail-badge-needs-you"
+            aria-label={`${needsYouCount} 项待拍板`}
+            className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--gs-warning)]"
+          />
+        ) : null}
+      </button>
+
       {activeUtilities.map(({ plugin, utility }) => {
         const isActive =
           rightDockOpen && activeRightDockTab?.kind === utility.paneKind;
@@ -127,8 +169,8 @@ export function RightDockUtilityRail() {
             }
             className={`gs-icon-btn relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
               isActive
-                ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
-                : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+                ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+                : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
             }`}
           >
             <StudioIcon
@@ -158,14 +200,56 @@ export function RightDockUtilityRail() {
         onClick={handleTogglePreview}
         className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
           previewActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
         }`}
       >
         <StudioIcon
           name="gamepad"
           size="md"
           weight={previewActive ? "bold" : "regular"}
+        />
+      </button>
+
+      <button
+        type="button"
+        data-testid="right-dock-rail-files"
+        aria-label="文件与概览"
+        aria-pressed={filesActive}
+        data-active={filesActive ? "true" : "false"}
+        title="文件与概览"
+        onClick={() => handleToggleUtility("project_overview", "overview:current")}
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+          filesActive
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+        }`}
+      >
+        <StudioIcon
+          name="file-text"
+          size="md"
+          weight={filesActive ? "bold" : "regular"}
+        />
+      </button>
+
+      <button
+        type="button"
+        data-testid="right-dock-rail-trace"
+        aria-label="协作轨迹"
+        aria-pressed={traceActive}
+        data-active={traceActive ? "true" : "false"}
+        title="协作轨迹"
+        onClick={() => handleToggleUtility("trace", "trace:latest")}
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+          traceActive
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+        }`}
+      >
+        <StudioIcon
+          name="network"
+          size="md"
+          weight={traceActive ? "bold" : "regular"}
         />
       </button>
 
@@ -179,14 +263,46 @@ export function RightDockUtilityRail() {
         onClick={() => handleToggleUtility("connectors", "connectors")}
         className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
           connectorsActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
         }`}
       >
         <StudioIcon
           name="link"
           size="md"
           weight={connectorsActive ? "bold" : "regular"}
+        />
+      </button>
+
+      <button
+        type="button"
+        data-testid="open-execution-drawer-button"
+        aria-label={rightDockOpen ? "收起右侧详情栏" : "展开右侧详情栏"}
+        aria-expanded={rightDockOpen}
+        aria-controls="execution-inspector-drawer"
+        title={
+          rightDockOpen
+            ? "收起右侧详情栏 (⌘. / Esc)"
+            : inGlobalView
+              ? "展开全工作室执行队列 (⌘.)"
+              : "展开右侧详情栏 (⌘.)"
+        }
+        onClick={() =>
+          toggleExecutionDrawer(
+            undefined,
+            inGlobalView ? "global_queue" : "project",
+          )
+        }
+        className={`gs-icon-btn mt-auto inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+          rightDockOpen
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+        }`}
+      >
+        <StudioIcon
+          name={rightDockOpen ? "panel-right-close" : "panel-right-open"}
+          size="md"
+          weight={rightDockOpen ? "bold" : "regular"}
         />
       </button>
     </aside>

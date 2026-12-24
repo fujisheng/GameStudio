@@ -564,7 +564,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
     rerender(
       <MobileAppHeader
         {...baseProps}
-        activeTab="global_board"
+        activeTab="global_chat"
         wsStatus="connecting"
       />,
     );

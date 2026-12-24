@@ -37,6 +37,10 @@ function jsonResponse(data: unknown, status = 200): Response {
 describe("Task Dependency Scheduling v2 UI (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-dep");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
   });
 
   afterEach(() => {

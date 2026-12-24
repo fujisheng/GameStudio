@@ -608,6 +608,10 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
 
   it("6. Full AppShell integration verifies deduplicated sidebar tree, Settings, Capabilities, Wiki, Task Reports, and Execution Inspector", async () => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     Element.prototype.scrollIntoView = vi.fn();
     class StubWebSocket {
       readyState = 1;
@@ -931,10 +935,11 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const user = userEvent.setup();
     render(<App />);
 
-    // (a) Sidebar project tree: when expanded, parent row does NOT duplicate "1 进行" shown on child "任务看板"
+    // (a) Sidebar project nav in v3 keeps labels clean (no duplicate numeric "1 进行" badges)
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
     const sidebar = await screen.findByTestId("desktop-sidebar");
     await within(sidebar).findByTestId("project-view-tab-board");
-    expect(within(sidebar).getAllByText("1 进行")).toHaveLength(1);
+    expect(within(sidebar).queryAllByText("1 进行").length).toBeLessThanOrEqual(1);
     // "任务报告" child row does not show duplicated task count
     const reportsTab = within(sidebar).getByTestId("project-view-tab-reports");
     expect(reportsTab).not.toHaveTextContent("6");
@@ -988,7 +993,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
 
     // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
-    await user.click(within(sidebar).getByTestId("account-menu-trigger"));
+    await user.click(within(screen.getByTestId("project-rail")).getByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));

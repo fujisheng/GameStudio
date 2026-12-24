@@ -556,6 +556,10 @@ describe("Task report changed files -> right docked diff inspector", () => {
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-diff");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -591,6 +595,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     render(<App />);
 
     // Navigate to project Task Reports view
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     await user.click(await screen.findByTestId("task-report-item"));
 

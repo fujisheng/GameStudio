@@ -466,6 +466,10 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     );
 
     const user = userEvent.setup();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-link-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     render(<App />);
 
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();

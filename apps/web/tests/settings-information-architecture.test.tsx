@@ -386,9 +386,10 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // Sidebar footer keeps strict收口: only account-menu-trigger (quota unified in bottom-status-bar)
+    // v3 shell keeps strict收口: account-menu-trigger lives in project-rail footer (quota unified in bottom-status-bar)
+    const rail = await screen.findByTestId("project-rail");
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();

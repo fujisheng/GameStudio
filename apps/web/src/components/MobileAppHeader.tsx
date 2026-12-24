@@ -162,7 +162,10 @@ export function MobileAppHeader({
     ctx.showInspectorTrigger || executionDrawerOpen;
   const showBackButton = Boolean(
     (onNavigateBack && canGoBack) ||
-      (onReturnGlobalHome && !ctx.isGlobalHome && activeTab !== "chat"),
+      (onReturnGlobalHome &&
+        !ctx.isGlobalHome &&
+        activeTab !== "chat" &&
+        activeTab !== "global_board"),
   );
   const backButtonLabel =
     onNavigateBack && canGoBack

@@ -45,12 +45,12 @@ describe("Windows integrated titlebar & overlay helpers", () => {
       symbolColor: "#eceef2",
       height: WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
     });
-    expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(36);
+    expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(32);
 
     expect(computeWindowsTitleBarOverlay("light", "#ffffff")).toEqual({
       color: "#ffffff",
       symbolColor: "#171a1f",
-      height: 36,
+      height: 32,
     });
 
     // Bright custom bg under dark mode flips symbol color dark for contrast
@@ -63,7 +63,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     const macOpts = createMainWindowOptions({ platform: "darwin", iconPath: "C:\\icon.png" });
     expect(macOpts.backgroundColor).toBe("#141517");
     expect(macOpts.titleBarStyle).toBe("hiddenInset");
-    expect(macOpts.trafficLightPosition).toEqual({ x: 16, y: 14 });
+    expect(macOpts.trafficLightPosition).toEqual({ x: 14, y: 10 });
     expect(macOpts.titleBarOverlay).toBeUndefined();
     expect(macOpts.autoHideMenuBar).toBeUndefined();
 
@@ -73,7 +73,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     expect(winOpts.titleBarOverlay).toEqual({
       color: "#141517",
       symbolColor: "#eceef2",
-      height: 36,
+      height: 32,
     });
     expect(winOpts.autoHideMenuBar).toBe(true);
     expect(winOpts.icon).toBe("C:\\icon.ico");
@@ -107,7 +107,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
       color: "#18191c",
       symbolColor: "#eceef2",
-      height: 36,
+      height: 32,
     });
 
     winCtrl.setWindowAppearance("light", "#f1f3f6");
@@ -116,7 +116,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
       color: "#f1f3f6",
       symbolColor: "#171a1f",
-      height: 36,
+      height: 32,
     });
 
     const macCtrl = new WindowController({ unitySurface: fakeUnity, platform: "darwin" });

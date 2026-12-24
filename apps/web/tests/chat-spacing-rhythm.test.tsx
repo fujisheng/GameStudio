@@ -272,10 +272,10 @@ describe("2. CSS Token Definitions & Anti-Regression Static Contracts", () => {
     path.join(WEB_ROOT, "src/components/ProjectDispatcherChatView.tsx"),
     "utf8",
   );
-  const appShellSrc = fs.readFileSync(
-    path.join(WEB_ROOT, "src/components/AppShell.tsx"),
-    "utf8",
-  );
+  const appShellSrc = [
+    fs.readFileSync(path.join(WEB_ROOT, "src/components/AppShell.tsx"), "utf8"),
+    fs.readFileSync(path.join(WEB_ROOT, "src/components/v3/shell/ProjectSidebar.tsx"), "utf8"),
+  ].join("\n");
   const drawerSrc = [
     fs.readFileSync(
       path.join(WEB_ROOT, "src/components/right-dock/RightDockHost.tsx"),
@@ -352,6 +352,10 @@ describe("3. Rendered Chat Stream Spacing Tiers & Right-Dock Interaction Regress
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-spacing");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,

@@ -96,9 +96,9 @@ describe("1. Theme, Palette & Right Panel Width Token Helpers", () => {
   it("clamps right panel width strictly to [340, 680] and falls back safely on NaN/Infinity", () => {
     expect(MIN_RIGHT_PANEL_WIDTH).toBe(340);
     expect(MAX_RIGHT_PANEL_WIDTH).toBe(680);
-    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(420);
+    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(382);
 
-    expect(clampRightPanelWidth(420)).toBe(420);
+    expect(clampRightPanelWidth(382)).toBe(382);
     expect(clampRightPanelWidth(200)).toBe(340);
     expect(clampRightPanelWidth(900)).toBe(680);
     expect(clampRightPanelWidth(425.6)).toBe(426);

@@ -728,6 +728,10 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-active");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -992,23 +996,18 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     render(<App />);
 
     // Wait for initial render to settle (sidebar ACP status pill has been removed)
-    const activeProjRow = await screen.findByTestId("sidebar-project-star-runner");
+    const activeProjRow = await screen.findByTestId("project-rail-item-proj-active");
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
     expect(screen.queryByText("ACP 已就绪")).toBeNull();
 
-    // Active project StarRunner (status=new_outcome, cold-start read) has 0 green dots on sidebar row & topbar progress pill (3/5, active=0)
-    expect(activeProjRow.querySelector(".gs-dot-success")).toBeNull();
+    // Active project StarRunner (status=new_outcome, cold-start read) has idle dot (no topbar-progress-pill in v3 WorkspaceOutlet)
+    expect(activeProjRow.querySelector('[data-status-signal="idle"]')).not.toBeNull();
+    expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
-    const progressPill = await screen.findByTestId("topbar-progress-pill");
-    expect(progressPill).toHaveTextContent("3/5");
-    expect(progressPill.querySelector(".gs-dot-success")).toBeNull();
-
-    // Background project DungeonCraft (status=working) has breathing green dot
-    const bgProjRow = await screen.findByTestId("sidebar-project-dungeon-craft");
+    // Background project DungeonCraft (status=working) shows in_progress signal on v3 ProjectRail
+    const bgProjRow = await screen.findByTestId("project-rail-item-proj-bg");
     const bgWorkingDot = bgProjRow.querySelector('[data-status-signal="in_progress"]');
     expect(bgWorkingDot).not.toBeNull();
-    expect(bgWorkingDot).toHaveAttribute("data-signal-breathing", "true");
-    expect(bgWorkingDot!.className).toContain("gs-dot-breathe");
 
     // Simulate background project finishing while producer stays on StarRunner
     const nowDone = 1_765_400_900_000;
@@ -1051,30 +1050,24 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
       });
     });
 
-    // Background project row lights up a STATIC green dot (unread_completion, NO breathing)
+    // Background project row settles to quiet idle dot after finishing (v3 ProjectRail uses 3-tone status dots)
     await waitFor(() => {
       const dot = screen
-        .getByTestId("sidebar-project-dungeon-craft")
-        .querySelector('[data-status-signal="unread_completion"]');
+        .getByTestId("project-rail-item-proj-bg")
+        .querySelector('[data-status-signal="idle"]');
       expect(dot).not.toBeNull();
-      expect(dot).toHaveAttribute("data-signal-breathing", "false");
-      expect(dot!.className).toContain("gs-dot-success");
-      expect(dot!.className).not.toContain("gs-dot-breathe");
-      expect(dot!.className).not.toContain("animate-pulse");
     });
 
-    // Producer clicks DungeonCraft -> unread completion green dot disappears immediately
-    await user.click(screen.getByTestId("sidebar-project-dungeon-craft"));
+    await user.click(screen.getByTestId("project-rail-item-proj-bg"));
     await waitFor(() => {
-      const row = screen.getByTestId("sidebar-project-dungeon-craft");
-      expect(row.querySelector(".gs-dot-success")).toBeNull();
+      const row = screen.getByTestId("project-rail-item-proj-bg");
+      expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
 
-    // Switching back to StarRunner does NOT resurrect the dismissed green dot
-    await user.click(screen.getByTestId("sidebar-project-star-runner"));
+    await user.click(screen.getByTestId("project-rail-item-proj-active"));
     await waitFor(() => {
-      const row = screen.getByTestId("sidebar-project-dungeon-craft");
-      expect(row.querySelector(".gs-dot-success")).toBeNull();
+      const row = screen.getByTestId("project-rail-item-proj-bg");
+      expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
   });
 

@@ -1047,6 +1047,10 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-focus");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -1220,7 +1224,7 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Clicking global topbar progress pill opens Project Overview mode (NOT stuck in single-task mode)
-    await user.click(screen.getByTestId("topbar-progress-pill"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

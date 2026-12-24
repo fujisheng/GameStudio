@@ -587,7 +587,7 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
     expect(document.documentElement.dataset.reducedMotion).toBe("false");
 
     // Popover opens with data-motion-state and closes cleanly when sidebar collapses
@@ -597,12 +597,9 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
       expect(popover).toHaveAttribute("data-motion-state", "entered");
     });
 
-    const toggleBtn = screen.getByTestId("toggle-left-sidebar-button");
-    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
-    await user.click(toggleBtn);
-
+    // Cmd/Ctrl+B collapses desktop sidebar
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "true");
-    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
     await waitFor(() => {
       expect(screen.queryByTestId("account-menu-popover")).toBeNull();
     });
@@ -611,30 +608,18 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
 
-    // Project tree accordion toggles .gs-collapse & chevron data-open while hiding tree testid synchronously
-    const treeNode = await screen.findByTestId("sidebar-project-tree-frost-td");
-    const collapseWrapper = treeNode.closest(".gs-collapse");
-    expect(collapseWrapper).not.toBeNull();
-    expect(collapseWrapper).toHaveAttribute("data-open", "true");
-
-    const projectToggle = screen.getByTestId("sidebar-project-toggle-frost-td");
-    const chevron = projectToggle.querySelector(".gs-chevron");
-    expect(chevron).toHaveAttribute("data-open", "true");
-
-    await user.click(projectToggle);
-    expect(screen.queryByTestId("sidebar-project-tree-frost-td")).toBeNull();
-    expect(collapseWrapper).toHaveAttribute("data-open", "false");
-    expect(chevron).toHaveAttribute("data-open", "false");
-
-    await user.click(projectToggle);
-    expect(await screen.findByTestId("sidebar-project-tree-frost-td")).toBeInTheDocument();
-    expect(collapseWrapper).toHaveAttribute("data-open", "true");
-    expect(chevron).toHaveAttribute("data-open", "true");
+    // Project rail switches cleanly to proj-frosttd and renders mode switcher
+    await user.click(await screen.findByTestId("project-rail-item-proj-frosttd"));
+    expect(await screen.findByTestId("workspace-mode-switcher")).toBeInTheDocument();
   });
 
   it("animates right docked execution drawer, sliding tab thumb, main view stage, mobile segmented thumb & mobile project sheet", async () => {
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-frosttd");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     const mm = createMatchMediaController(false);
     window.matchMedia = vi.fn(() => mm.mql);
     installMinimalFetchMock();
@@ -646,7 +631,7 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     expect(stage).toHaveAttribute("data-view-key", "chat");
 
     // Open docked right execution drawer
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer).toHaveAttribute("data-resizing", "false");
@@ -665,17 +650,17 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
 
     // Close drawer via external collapse button (single click from any tab) -> exits then unmounts
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     expect(drawer).toHaveAttribute("data-motion-state", "exiting");
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
 
     // Main view stage updates key on tab switch
-    await user.click(screen.getByTestId("nav-triage"));
-    const triageStage = await screen.findByTestId("main-view-stage");
-    expect(triageStage).toHaveAttribute("data-view-key", "triage");
-    expect(triageStage.className).toContain("gs-view-enter");
+    // Switch to global overview and open NeedsYouQueue right dock
+    await user.click(screen.getByTestId("project-rail-global"));
+    await user.click(await screen.findByTestId("global-sidebar-needs-you"));
+    expect(await screen.findByTestId("needs-you-queue-pane")).toBeInTheDocument();
 
     // Zero legacy mobile bottom nav; mobile left nav drawer mount & animated unmount
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
@@ -706,10 +691,10 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     expect(document.documentElement.dataset.reducedMotion).toBe("true");
 
     // Open & immediately unmount drawer via external collapse button
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-motion-state", "entered");
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Open & immediately unmount mobile nav drawer

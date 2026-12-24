@@ -366,6 +366,10 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-live");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -585,6 +589,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     });
 
     const userEvt = userEvent.setup();
+    window.localStorage.setItem("gamestudio_selected_project_id", project.id);
     render(<App />);
 
     const openBtn = await screen.findByTestId("outcome-open-report-m-card-live");
@@ -854,6 +859,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     });
 
     const userEvt = userEvent.setup();
+    window.localStorage.setItem("gamestudio_selected_project_id", project.id);
     render(<App />);
 
     const openPlanBtn = await screen.findByTestId("open-active-explore-plan-btn");

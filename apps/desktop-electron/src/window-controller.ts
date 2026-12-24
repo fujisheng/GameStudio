@@ -25,7 +25,7 @@ import type { UnityNativeSurfaceController } from "./unity-surface.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DIR = path.resolve(__dirname, "..");
 
-export const WINDOWS_TITLEBAR_OVERLAY_HEIGHT = 36;
+export const WINDOWS_TITLEBAR_OVERLAY_HEIGHT = 32;
 
 export function normalizeHexBackgroundColor(
   theme: string,
@@ -106,7 +106,7 @@ export function createMainWindowOptions(opts: {
     return {
       ...base,
       titleBarStyle: "hiddenInset",
-      trafficLightPosition: { x: 16, y: 14 },
+      trafficLightPosition: { x: 14, y: 10 },
     };
   }
   if (opts.platform === "win32") {

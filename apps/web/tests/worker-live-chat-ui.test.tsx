@@ -556,6 +556,10 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
   beforeEach(() => {
     MockWebSocket.instances = [];
     localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-worker-chat");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
   });
 
   afterEach(() => {
@@ -567,9 +571,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Switch to Task Board via sidebar project tree
-    const boardTab = await screen.findByTestId("project-view-tab-board");
-    await user.click(boardTab);
+    // 1. Switch to Task Board via v3 P-B mode switcher
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
 
     const kanban = await screen.findByTestId("project-task-kanban-board");
 
@@ -822,7 +825,7 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     ).toBeInTheDocument();
 
     // 9. Switch back to Chat view -> TurnExecutionStatusCard task chip opens report drawer, chat button opens live canvas, AND progress capsule opens Worker (2)
-    await user.click(screen.getByTestId("project-view-tab-chat"));
+    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
     const turnWorkerChip = await screen.findByTestId(
       "turn-status-worker-chip-tkt-combat",
     );
@@ -852,8 +855,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     await user.click(screen.getByTestId("worker-breadcrumb-project"));
 
     expect(screen.queryByTestId("progress-capsule-cap-live-1")).toBeNull();
-    const topbarWorkersBtn = await screen.findByTestId("topbar-progress-pill");
-    await user.click(topbarWorkersBtn);
+    const rightDockOverviewBtn = await screen.findByTestId("right-dock-rail-files");
+    await user.click(rightDockOverviewBtn);
     const reopenedDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(reopenedDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(
