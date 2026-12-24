@@ -136,16 +136,24 @@ describe("Minisign Ed25519 updater & transport security", () => {
 
   it("verifies real production GameStudio artifact when present (read-only)", async () => {
     const latestPath = "/Volumes/FData/MacStorage/GameStudioData/releases/stable/latest.json";
-    const archivePath =
-      "/Volumes/FData/MacStorage/GameStudioData/releases/stable/artifacts/GameStudio_0.4.17_aarch64.app.tar.gz";
-    if (!fs.existsSync(latestPath) || !fs.existsSync(archivePath)) {
+    if (!fs.existsSync(latestPath)) {
       return;
     }
     const latest = JSON.parse(fs.readFileSync(latestPath, "utf8")) as {
-      platforms: Record<string, { signature: string }>;
+      platforms: Record<string, { url?: string; signature?: string }>;
     };
-    const sig = latest.platforms["darwin-aarch64"]?.signature;
-    if (!sig) return;
+    const entry = latest.platforms?.["darwin-aarch64"];
+    const sig = entry?.signature;
+    const urlPath = entry?.url?.split("?")[0];
+    if (!sig || !urlPath) return;
+    const archivePath = path.join(
+      path.dirname(latestPath),
+      "artifacts",
+      path.basename(urlPath),
+    );
+    if (!fs.existsSync(archivePath)) {
+      return;
+    }
     const res = await verifyMinisignSignature(archivePath, sig, DEFAULT_MINISIGN_PUBKEY_B64);
     expect(res.valid).toBe(true);
     expect(res.algo).toBe("ED");
