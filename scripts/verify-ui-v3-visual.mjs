@@ -301,8 +301,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-knowledge-base-view"]',
     steps: [
-      { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
-      { click: '[data-testid="kb-doc-item"]' },
+      { waitFor: '[data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]', timeoutMs: 8000 },
+      { click: '[data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]' },
       { sleep: 450 },
     ],
     settleMs: 600,
@@ -384,8 +384,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
       { sleep: 400 },
     ],
@@ -403,8 +403,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
       { sleep: 400 },
     ],
@@ -422,8 +422,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"]' },
+      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-annotations-toggle"]', timeoutMs: 8000 },
       { click: '[data-testid="task-report-annotations-toggle"]' },
       { waitFor: '[data-testid="task-report-annotations-sidebar"]', timeoutMs: 8000 },
@@ -1436,11 +1436,10 @@ export const SCREEN_RECIPES = {
       "core-mobile-global-running": mGlobal("running"),
       "core-mobile-global-needs-you": {
         path: "/",
-        localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "needs_you" },
+        ready: '[data-testid="global-overview-view"]',
         steps: [
-          { click: '[data-testid="mobile-tab-triage"]' },
-          { waitFor: '[data-testid="mobile-needs-you-page"]' },
+          { waitFor: '[data-testid="needs-you-queue-pane"]', timeoutMs: 8000 },
           { sleep: 350 },
         ],
         settleMs: 600,
@@ -1964,8 +1963,8 @@ export const SCREEN_RECIPES = {
         ]),
       "ext-m-report-annotation": (ctx) =>
         mProjectView(ctx, "reports", '[data-testid="project-task-reports-view"]', [
-          { waitFor: '[data-testid="task-report-item"]', timeoutMs: 8000 },
-          { click: '[data-testid="task-report-item"]' },
+          { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+          { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
           { waitFor: '[data-testid="reports-mobile-annotations-btn"]', timeoutMs: 8000 },
           { click: '[data-testid="reports-mobile-annotations-btn"]' },
           { waitFor: '[data-testid="report-annotations-panel"]', timeoutMs: 8000 },
@@ -2076,7 +2075,14 @@ export const SCREEN_RECIPES = {
       "ext-m-file-diff": mGallery("ext-m-file-diff"),
       "ext-m-worker-session": mGallery("ext-m-worker-session"),
       "ext-m-trace": mGallery("ext-m-trace"),
-      "ext-m-model-selector": mGallery("ext-m-model-selector"),
+      "ext-m-model-selector": {
+        ...mGallery("ext-m-model-selector"),
+        ready: '[data-testid="worker-model-switcher-trigger"]',
+        steps: [
+          { click: '[data-testid="worker-model-switcher-trigger"]' },
+          { sleep: 300 },
+        ],
+      },
       "ext-m-search": {
         path: "/",
         beforeCapture: closeOnboarding,
@@ -3255,6 +3261,61 @@ async function runScreens(opts) {
   let devGallery = null;
   try {
     let seed = null;
+    const preCapturedEntries = new Map();
+    const emptyOverviewScreen = opts.seed
+      ? selected.find((s) => s.id === "core-global-overview-empty")
+      : null;
+    if (emptyOverviewScreen) {
+      try {
+        const preAuth = await loginQa(qa.baseUrl, opts.username, opts.password);
+        const projRes = await fetch(new URL("/api/projects", qa.baseUrl).href, {
+          headers: { Cookie: `studio_session=${preAuth.sessionValue}` },
+        });
+        const projJson = projRes.ok ? await projRes.json() : null;
+        if (Array.isArray(projJson?.projects) && projJson.projects.length === 0) {
+          const recipe = resolveRecipe(emptyOverviewScreen, {
+            screen: emptyOverviewScreen,
+            seed: null,
+            projectIdBySlug: {},
+            baseUrl: qa.baseUrl,
+          });
+          const theme = emptyOverviewScreen.theme === "light" ? "light" : "dark";
+          const shot = path.join(outDir, `${emptyOverviewScreen.id}.png`);
+          const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+          const cookie = { name: "studio_session", value: preAuth.sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
+          const r = await capturePage(browser, {
+            url: new URL(recipe.path, qa.baseUrl).href,
+            viewport: recipe.viewport,
+            platform: recipe.viewport,
+            cookies: [cookie],
+            ready: recipe.ready,
+            steps: recipe.steps,
+            settleMs: recipe.settleMs,
+            screenshotPath: shot,
+            localStorage: { ...qaLocalStorage, ...themeStorage(theme), ...(recipe.localStorage ?? {}) },
+          });
+          const checks = evaluateAudit(r.audit, {
+            platform: recipe.viewport,
+            consoleErrors: r.consoleErrors,
+            exceptions: r.exceptions,
+            geometry: recipe.geometry !== false,
+          });
+          if (r.audit.theme !== theme) checks.push({ id: "theme", status: "FAIL", detail: `expected ${theme}, page is ${r.audit.theme}` });
+          printChecks(`${emptyOverviewScreen.id} (pre-seed empty workspace)`, checks);
+          if (checks.some((c) => c.status === "FAIL")) anyFail = true;
+          preCapturedEntries.set(emptyOverviewScreen.id, {
+            id: emptyOverviewScreen.id,
+            title: emptyOverviewScreen.title,
+            checks,
+            screenshotPath: fs.existsSync(shot) ? shot : null,
+            svgPath: designDir ? path.join(designDir, emptyOverviewScreen.file) : null,
+            width: VIEWPORTS[recipe.viewport].width,
+          });
+        }
+      } catch (err) {
+        console.log(`   WARN pre-seed capture for core-global-overview-empty skipped: ${err.message}`);
+      }
+    }
     if (opts.seed) seed = await seedUiV3Demo({ baseUrl: qa.baseUrl, dataDir: opts.dataDir, username: opts.username, password: opts.password });
     const { sessionValue } = seed ?? (await loginQa(qa.baseUrl, opts.username, opts.password));
     const projectIdBySlug = seed ? Object.fromEntries(Object.entries(seed.projects).map(([k, v]) => [k, v.id])) : {};
@@ -3273,6 +3334,10 @@ async function runScreens(opts) {
     }
     console.log(`verify-ui-v3-visual · ${selected.length} screens · ${qa.baseUrl} · out=${outDir}`);
     for (const screen of selected) {
+      if (preCapturedEntries.has(screen.id)) {
+        entries.push(preCapturedEntries.get(screen.id));
+        continue;
+      }
       if (screen.platform === "flow") {
         const checks = [{ id: "flow", status: "SKIP", detail: "IA flow diagram (covered by unit tests)" }];
         printChecks(screen.id, checks);

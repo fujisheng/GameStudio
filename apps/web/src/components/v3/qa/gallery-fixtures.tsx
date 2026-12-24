@@ -255,23 +255,75 @@ export const GALLERY_TASK_REPORT: TaskReportRecord = {
   },
   processArtifactPaths: [],
   wikiDocsUpdated: ["tech/ecs-performance-budget.md"],
+  completeness: {
+    score: 5,
+    total: 5,
+    missingSections: [],
+  },
   createdAt: GALLERY_NOW - 600_000,
   updatedAt: GALLERY_NOW - 30_000,
 } as unknown as TaskReportRecord;
 
 export const GALLERY_EXPLORE_PLAN: ExplorePlan = {
   id: "qa-plan-wave",
+  projectId: GALLERY_PROJECT.id,
   title: "第 1-3 关锯齿波浪节奏方案",
   summary: "每 90 秒安排一次高压精英潮，随后给予 20 秒拾取缓冲与升级窗口。",
+  proposalMd:
+    "### 核心节奏设计\n每 90 秒拉起一次精英波次，击杀后必掉经验磁核并提供 20 秒低压力升级窗口。\n\n- 0:00–1:30 教学清兵期\n- 1:30–2:00 精英潮压力峰\n- 2:00–2:20 拾取与三选一缓冲",
   lane: "L3_tech_explore",
-  status: "draft",
-  tasks: [
-    { id: "t1", title: "T1 · 配置 WaveSchedule 数值表", role: "design", selected: true, status: "pending" },
-    { id: "t2", title: "T2 · 实现精英怪前摇预告警示", role: "dev", selected: true, status: "pending" },
-    { id: "t3", title: "T3 · 运行 1000 局无头心流仿真", role: "qa", selected: true, status: "pending" },
-  ],
-  questions: [],
+  status: "ready",
+  revision: 1,
   revisions: [],
+  revising: false,
+  latestExplorerNote: "",
+  goals: ["保证 8 分钟单局心流落入 [0.85, 1.25] 通道", "精英潮前 5 秒提供清晰声画前摇"],
+  nonGoals: ["本阶段不修改 Boss 三阶段数值"],
+  lockedDecisions: ["单局时长锁定 8 分钟"],
+  defaultAssumptions: ["玩家平均每秒移动 4.8m"],
+  visualAnchorRefs: [],
+  acceptanceCriteria: ["1000 局无头仿真通关率落在 55%–68%"],
+  writeScopeWarnings: [],
+  expandedTicketIds: [],
+  tasks: [
+    {
+      key: "t1",
+      title: "T1 · 配置 WaveSchedule 数值表",
+      goal: "配置 0-8 分钟波次密度曲线",
+      roleLabel: "主策划",
+      taskType: "coding",
+      executionGranularity: "ticket",
+      targetFiles: ["Assets/Data/WaveSchedule.json"],
+      dependsOnKeys: [],
+      acceptanceCriteria: ["通过 Luban 主键与范围校验"],
+      selected: true,
+    },
+    {
+      key: "t2",
+      title: "T2 · 实现精英怪前摇预告警示",
+      goal: "红框警示与低频音效前摇",
+      roleLabel: "主程",
+      taskType: "coding",
+      executionGranularity: "ticket",
+      targetFiles: ["Assets/Scripts/UI/BossTelegraphView.cs"],
+      dependsOnKeys: ["t1"],
+      acceptanceCriteria: ["前摇时长 >= 800ms"],
+      selected: true,
+    },
+    {
+      key: "t3",
+      title: "T3 · 运行 1000 局无头心流仿真",
+      goal: "产出通关率与死亡热力图",
+      roleLabel: "QA",
+      taskType: "testing",
+      executionGranularity: "substep",
+      targetFiles: ["docs/qa/wave-sim-report.md"],
+      dependsOnKeys: ["t1", "t2"],
+      acceptanceCriteria: ["通关率落在 55%–68%"],
+      selected: true,
+    },
+  ],
+  openQuestions: [],
   createdAt: GALLERY_NOW - 300_000,
   updatedAt: GALLERY_NOW - 60_000,
 } as unknown as ExplorePlan;
@@ -367,6 +419,41 @@ export function GalleryStudioProvider({
 
   useEffect(() => {
     const origFetch = window.fetch.bind(window);
+    const OrigWebSocket = window.WebSocket;
+    class GalleryNoopWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = 1;
+      binaryType = "arraybuffer";
+      onopen: ((ev: Event) => void) | null = null;
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      onclose: ((ev: CloseEvent) => void) | null = null;
+      url: string;
+      constructor(url: string | URL) {
+        this.url = String(url);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+      addEventListener() {}
+      removeEventListener() {}
+    }
+    window.WebSocket = function (url: string | URL, protocols?: string | string[]) {
+      const s = String(url);
+      if (
+        s.includes("/ws/plugins/gs.unity-game-preview/live") ||
+        s.includes("/ws/plugins/gs.browser")
+      ) {
+        return new GalleryNoopWebSocket(s) as unknown as WebSocket;
+      }
+      return new OrigWebSocket(url, protocols);
+    } as unknown as typeof WebSocket;
+    Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.includes("/api/studio/overview")) {
@@ -396,6 +483,7 @@ export function GalleryStudioProvider({
           },
           runs: [],
           artifacts: [],
+          subtasks: [],
           gates: [
             {
               id: "g-1",
@@ -416,60 +504,171 @@ export function GalleryStudioProvider({
           ],
         });
       }
-      if (url.includes("/bot-turns/")) {
+      if (url.includes("/org/turns/") || url.includes("/bot-turns/")) {
         return jsonResponse({
           turn: {
             id: "qa-turn-1",
             projectId: GALLERY_PROJECT.id,
             memberId: "mem-design",
             memberDisplayName: "苏策划",
+            triggerKind: "mention",
+            triggerMessageId: null,
+            triggerDeliveryId: null,
+            triggerItemId: "wi-204",
+            triggerTicketId: null,
+            threadId: null,
+            onBehalfOfMemberId: null,
+            onBehalfOfUserId: null,
+            idempotencyKey: null,
+            hopCount: 1,
             status: "completed",
+            outcome: "replied",
+            heldReason: null,
+            providerId: "codex-cli",
+            modelId: "gpt-5",
+            modelEffort: "medium",
+            driverName: null,
+            readScopeTier: "R1",
             inputTokens: 1240,
             outputTokens: 480,
+            totalTokens: 1720,
+            estimatedCostUsd: 0.0124,
+            toolCallCount: 2,
             durationMs: 842,
+            outputText: "已完成 WI-204 武器合成公式平衡性评估，建议采用方案 B 保证中期续航曲线平滑。",
+            errorMessage: null,
+            startedAt: GALLERY_NOW - 45_000,
+            endedAt: GALLERY_NOW - 44_158,
             createdAt: GALLERY_NOW - 45_000,
-            finishedAt: GALLERY_NOW - 44_158,
+            updatedAt: GALLERY_NOW - 44_158,
             inputSnapshot: {
               personaPreferenceCount: 2,
               liveContextSources: ["ledger", "work_item"],
+              triggerSummary: "评估 WI-204 武器合成公式 A/B 差异",
             },
-            steps: [
-              { seq: 1, toolName: "gsorg_get_work_item", durationMs: 120, status: "ok", summary: "读取 WI-204" },
-              { seq: 2, toolName: "gsorg_post_message", durationMs: 84, status: "ok", summary: "提交数值建议" },
+            contextRefs: [
+              { kind: "work_item", id: "wi-204", label: "WI-204 武器合成公式" },
+            ],
+            actions: [
+              { seq: 1, toolName: "gsorg_get_work_item", ok: true, durationMs: 120, ts: GALLERY_NOW - 44_800 },
+              { seq: 2, toolName: "gsorg_post_message", ok: true, durationMs: 84, ts: GALLERY_NOW - 44_300 },
             ],
           },
         });
       }
-      if (url.includes("/browser/status") || url.includes("/plugins/browser/status")) {
-        if (browserMode === "error") {
-          return jsonResponse(
-            {
-              pluginEnabled: true,
-              runtimeInstalled: true,
-              running: false,
-              state: "error",
-              lastError: "ERR_CONNECTION_REFUSED: http://127.0.0.1:4173/preview 未响应",
-              tabs: [],
-              spaces: [],
+      if (url.includes("/plugins/gs.browser/status") || url.includes("/browser/status") || url.includes("/plugins/browser/status")) {
+        return jsonResponse(
+          {
+            pluginId: "gs.browser",
+            pluginInstalled: true,
+            pluginEnabled: true,
+            running: false,
+            status: browserMode === "error" ? "error" : "stopped",
+            error:
+              browserMode === "error"
+                ? "ERR_CONNECTION_REFUSED: http://127.0.0.1:4173/preview 未响应"
+                : null,
+            instanceId: null,
+            cdpWsUrl: null,
+            profileDir: "/demo/browser-profile",
+            runtime: {
+              installed: true,
+              installing: false,
+              executablePath: null,
+              version: "131.0",
+              sizeBytes: 0,
+              error: null,
             },
-            200,
-          );
-        }
+            activeTabId: null,
+            tabs: [],
+            spaces: [],
+            watchedSpaceId: null,
+            pendingHandoffCount: 0,
+            viewport: {
+              width: 1280,
+              height: 800,
+              deviceScaleFactor: 1,
+              mobile: false,
+            },
+            screencastActive: false,
+            connectedClients: 0,
+            consoleCount: 0,
+          },
+          200,
+        );
+      }
+      if (url.includes("/plugins/gs.browser/spaces") || url.includes("/browser/spaces") || url.includes("/plugins/browser/spaces")) {
+        return jsonResponse({ spaces: [], watchedSpaceId: "", pendingHandoffCount: 0 });
+      }
+      if (url.includes("/plugins/gs.browser/launch")) {
         return jsonResponse({
+          pluginId: "gs.browser",
+          pluginInstalled: true,
           pluginEnabled: true,
-          runtimeInstalled: true,
           running: false,
-          state: "stopped",
+          status: browserMode === "error" ? "error" : "stopped",
+          error:
+            browserMode === "error"
+              ? "ERR_CONNECTION_REFUSED: http://127.0.0.1:4173/preview 未响应"
+              : null,
+          instanceId: null,
+          cdpWsUrl: null,
+          profileDir: "/demo/browser-profile",
+          runtime: {
+            installed: true,
+            installing: false,
+            executablePath: null,
+            version: "131.0",
+            sizeBytes: 0,
+            error: null,
+          },
+          activeTabId: null,
           tabs: [],
           spaces: [],
+          watchedSpaceId: null,
+          pendingHandoffCount: 0,
+          viewport: {
+            width: 1280,
+            height: 800,
+            deviceScaleFactor: 1,
+            mobile: false,
+          },
+          screencastActive: false,
+          connectedClients: 0,
+          consoleCount: 0,
         });
       }
-      if (url.includes("/browser/spaces") || url.includes("/plugins/browser/spaces")) {
-        return jsonResponse({ spaces: [], watchedSpaceId: "", pendingHandoffCount: 0 });
+      if (url.includes("/plugins/gs.browser/console")) {
+        return jsonResponse({ entries: [] });
       }
       if (url.includes("/relay/config")) {
         return jsonResponse({
           config: { enabled: false, serverUrl: "", status: { state: "idle" } },
+        });
+      }
+      if (url.includes("/unity-preview/live/status")) {
+        return jsonResponse({
+          projectId: GALLERY_PROJECT.id,
+          state: "idle",
+          carrier: null,
+          codec: "jpeg",
+          supportedCodecs: ["jpeg"],
+          fps: 0,
+          targetFps: 24,
+          quality: 75,
+          width: 1280,
+          height: 720,
+          sceneName: "MainCombat",
+          isPlaying: false,
+          isPaused: false,
+          subscribers: 0,
+          bridgeConnected: false,
+          editorRunning: false,
+          standalonePlayerReady: false,
+          standalonePlayerPath: null,
+          bridgeInstalled: false,
+          lastFrameAt: null,
+          error: null,
         });
       }
       if (url.includes("/unity-preview/status")) {
@@ -483,6 +682,7 @@ export function GalleryStudioProvider({
     setReady(true);
     return () => {
       window.fetch = origFetch;
+      window.WebSocket = OrigWebSocket;
     };
   }, [browserMode]);
 

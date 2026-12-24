@@ -37,7 +37,7 @@
       "gaps": "G-01,G-02,G-16,G-24",
       "notes": "筛选 全部/需关注/运行中；KPI 4 卡；项目卡下钻 进入看板/进入沟通",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-all.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-all.png"
     },
     {
       "id": "core-global-overview-attention",
@@ -54,7 +54,7 @@
       "gaps": "G-01,G-02,G-16,G-24",
       "notes": "筛选 全部/需关注/运行中；KPI 4 卡；项目卡下钻 进入看板/进入沟通",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-attention.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-attention.png"
     },
     {
       "id": "core-global-overview-running",
@@ -71,7 +71,7 @@
       "gaps": "G-01,G-02,G-16,G-24",
       "notes": "筛选 全部/需关注/运行中；KPI 4 卡；项目卡下钻 进入看板/进入沟通",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-running.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-running.png"
     },
     {
       "id": "core-global-overview-cross-needs-you",
@@ -88,7 +88,7 @@
       "gaps": "G-02",
       "notes": "跨项目待拍板右栏，内联选项直接回复",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-cross-needs-you.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-cross-needs-you.png"
     },
     {
       "id": "core-global-overview-empty",
@@ -105,7 +105,7 @@
       "gaps": "G-01",
       "notes": "无项目空态：新建项目(Solo)/导入",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-empty.png"
     },
     {
       "id": "core-global-overview-light",
@@ -122,7 +122,7 @@
       "gaps": "G-01,G-02,G-16,G-24",
       "notes": "主题变体（Light Quiet token 自动覆盖）；筛选 全部/需关注/运行中；KPI 4 卡；项目卡下钻 进入看板/进入沟通",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P1/core-global-overview-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-global-overview-light.png"
     },
     {
       "id": "core-board-overview-default",
@@ -139,7 +139,7 @@
       "gaps": "G-03,G-04",
       "notes": "启动默认页：里程碑概览 + 5 列状态计数 + 重点任务 + 最近报告 + 快捷操作；右栏 项目动态/待拍板",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-overview-default.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-overview-default.png"
     },
     {
       "id": "core-board-overview-light",
@@ -156,7 +156,7 @@
       "gaps": "G-03,G-04",
       "notes": "主题变体（Light Quiet token 自动覆盖）；启动默认页：里程碑概览 + 5 列状态计数 + 重点任务 + 最近报告 + 快捷操作；右栏 项目动态/待拍板",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-overview-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-overview-light.png"
     },
     {
       "id": "core-board-kanban",
@@ -173,7 +173,7 @@
       "gaps": "—",
       "notes": "5 列：planned/in_progress/needs_you/waiting+blocked/done",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-kanban.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-kanban.png"
     },
     {
       "id": "core-board-list",
@@ -190,7 +190,7 @@
       "gaps": "—",
       "notes": "7 列 编号/标题/状态/优先级/执行人/截止/进度",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-list.png"
     },
     {
       "id": "core-board-gantt",
@@ -207,7 +207,7 @@
       "gaps": "—",
       "notes": "已有 日/周/月、分组、依赖线、未排期托盘；仅换皮",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-gantt.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-gantt.png"
     },
     {
       "id": "core-board-dependency",
@@ -224,7 +224,7 @@
       "gaps": "G-19",
       "notes": "新增关键路径高亮（客户端计算）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-dependency.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-dependency.png"
     },
     {
       "id": "core-board-filter-search",
@@ -241,7 +241,7 @@
       "gaps": "—",
       "notes": "关键词高亮 + 优先级/阶段/状态组合标签",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-filter-search.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-filter-search.png"
     },
     {
       "id": "core-board-empty",
@@ -258,7 +258,7 @@
       "gaps": "—",
       "notes": "空态含『让主管拆解 M1』入口",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-empty.png"
     },
     {
       "id": "core-board-loading",
@@ -275,7 +275,7 @@
       "gaps": "—",
       "notes": "空态含『让主管拆解 M1』入口",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-loading.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-loading.png"
     },
     {
       "id": "core-board-create-work-item-modal",
@@ -292,7 +292,7 @@
       "gaps": "—",
       "notes": "字段不变",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-create-work-item-modal.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-create-work-item-modal.png"
     },
     {
       "id": "core-board-task-detail-dock",
@@ -309,7 +309,7 @@
       "gaps": "—",
       "notes": "内联待拍板/属性/检查项/依赖/评论",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P2/core-board-task-detail-dock.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-board-task-detail-dock.png"
     },
     {
       "id": "core-comm-supervisor-report-dark",
@@ -326,7 +326,7 @@
       "gaps": "G-02",
       "notes": "置顶主管汇报：今日简报 KPI、风险、内联待拍板；主标题无芯片",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-supervisor-report-dark.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-supervisor-report-dark.png"
     },
     {
       "id": "core-comm-supervisor-report-light",
@@ -343,7 +343,7 @@
       "gaps": "G-02",
       "notes": "主题变体（Light Quiet token 自动覆盖）；置顶主管汇报：今日简报 KPI、风险、内联待拍板；主标题无芯片",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-supervisor-report-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-supervisor-report-light.png"
     },
     {
       "id": "core-comm-groups-empty",
@@ -360,7 +360,7 @@
       "gaps": "G-06",
       "notes": "默认不建群",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-groups-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-groups-empty.png"
     },
     {
       "id": "core-comm-create-group-modal",
@@ -377,7 +377,7 @@
       "gaps": "G-06",
       "notes": "名称/说明/成员(人+Bot)/仅@提及触发",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-create-group-modal.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-create-group-modal.png"
     },
     {
       "id": "core-comm-group-chat-active",
@@ -394,7 +394,7 @@
       "gaps": "G-06,G-08,G-09",
       "notes": "@提及、话题线程右栏、任务卡；Diff 审批卡按 payload 降级",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-group-chat-active.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-group-chat-active.png"
     },
     {
       "id": "core-comm-dm-list-sessions",
@@ -411,7 +411,7 @@
       "gaps": "G-07",
       "notes": "成员行展开多会话(dm/item threads)、未读、最后摘要、+新建会话",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-dm-list-sessions.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-dm-list-sessions.png"
     },
     {
       "id": "core-comm-dm-chat-light",
@@ -428,7 +428,7 @@
       "gaps": "G-07",
       "notes": "主题变体（Light Quiet token 自动覆盖）；成员行展开多会话(dm/item threads)、未读、最后摘要、+新建会话",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-dm-chat-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-dm-chat-light.png"
     },
     {
       "id": "core-comm-bot-context-menu",
@@ -445,7 +445,7 @@
       "gaps": "G-10",
       "notes": "右键/悬停⋯：资料/头像/记忆/模型预算/新会话/置顶/静音/移除",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-context-menu.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-bot-context-menu.png"
     },
     {
       "id": "core-comm-bot-profile-persona",
@@ -462,7 +462,7 @@
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-persona.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-bot-profile-persona.png"
     },
     {
       "id": "core-comm-bot-profile-memory",
@@ -479,7 +479,7 @@
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-memory.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-bot-profile-memory.png"
     },
     {
       "id": "core-comm-bot-profile-model-budget",
@@ -496,7 +496,7 @@
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-model-budget.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-bot-profile-model-budget.png"
     },
     {
       "id": "core-comm-avatar-picker-modal",
@@ -513,7 +513,7 @@
       "gaps": "G-05",
       "notes": "12 Bot + 12 人类 + 6 底色 + 上传/重置",
       "status": "implemented",
-      "evidence": "apps/web/tests/ui-v3-avatars.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-avatar-picker-modal.png; apps/web/tests/ui-v3-avatars.test.tsx"
     },
     {
       "id": "core-comm-add-member-modal",
@@ -530,7 +530,7 @@
       "gaps": "G-05",
       "notes": "初始头像改用 v3 预设",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P3/core-comm-add-member-modal.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-comm-add-member-modal.png"
     },
     {
       "id": "core-ia-navigation-flow",
@@ -564,7 +564,7 @@
       "gaps": "G-01",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-all.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-global-all.png"
     },
     {
       "id": "core-mobile-global-attention",
@@ -581,7 +581,7 @@
       "gaps": "G-01",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-attention.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-global-attention.png"
     },
     {
       "id": "core-mobile-global-running",
@@ -598,7 +598,7 @@
       "gaps": "G-01",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-running.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-global-running.png"
     },
     {
       "id": "core-mobile-global-needs-you",
@@ -615,7 +615,7 @@
       "gaps": "G-02",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-needs-you.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-global-needs-you.png"
     },
     {
       "id": "core-mobile-global-light",
@@ -632,7 +632,7 @@
       "gaps": "G-01",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-global-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-global-light.png"
     },
     {
       "id": "core-mobile-board-overview",
@@ -649,7 +649,7 @@
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-overview.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-overview.png"
     },
     {
       "id": "core-mobile-board-overview-light",
@@ -666,7 +666,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-overview-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-overview-light.png"
     },
     {
       "id": "core-mobile-board-kanban",
@@ -683,7 +683,7 @@
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-kanban.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-kanban.png"
     },
     {
       "id": "core-mobile-board-list",
@@ -700,7 +700,7 @@
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-list.png"
     },
     {
       "id": "core-mobile-board-gantt",
@@ -717,7 +717,7 @@
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-gantt.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-gantt.png"
     },
     {
       "id": "core-mobile-board-dependency",
@@ -734,7 +734,7 @@
       "gaps": "—",
       "notes": "单列状态切换看板/紧凑列表/简化周甘特/纵向 DAG",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-board-dependency.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-board-dependency.png"
     },
     {
       "id": "core-mobile-task-detail",
@@ -751,7 +751,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-task-detail.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-task-detail.png"
     },
     {
       "id": "core-mobile-create-work-item",
@@ -768,7 +768,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-create-work-item.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-create-work-item.png"
     },
     {
       "id": "core-mobile-project-switcher",
@@ -785,7 +785,7 @@
       "gaps": "—",
       "notes": "全局总览/项目列表/模板/设置",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-project-switcher.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-project-switcher.png"
     },
     {
       "id": "core-mobile-quota-popover",
@@ -802,7 +802,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-quota-popover.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-quota-popover.png"
     },
     {
       "id": "core-mobile-comm-supervisor",
@@ -819,7 +819,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-supervisor.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-supervisor.png"
     },
     {
       "id": "core-mobile-comm-supervisor-light",
@@ -836,7 +836,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-supervisor-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-supervisor-light.png"
     },
     {
       "id": "core-mobile-comm-groups-empty",
@@ -853,7 +853,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-groups-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-groups-empty.png"
     },
     {
       "id": "core-mobile-comm-create-group",
@@ -870,7 +870,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-create-group.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-create-group.png"
     },
     {
       "id": "core-mobile-comm-group-chat",
@@ -887,7 +887,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-group-chat.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-group-chat.png"
     },
     {
       "id": "core-mobile-comm-group-thread",
@@ -904,7 +904,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-group-thread.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-group-thread.png"
     },
     {
       "id": "core-mobile-comm-dm-sessions",
@@ -921,7 +921,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-sessions.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-dm-sessions.png"
     },
     {
       "id": "core-mobile-comm-dm-dark",
@@ -938,7 +938,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-dark.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-dm-dark.png"
     },
     {
       "id": "core-mobile-comm-dm-light",
@@ -955,7 +955,7 @@
       "gaps": "G-06,G-07,G-08",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-comm-dm-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-comm-dm-light.png"
     },
     {
       "id": "core-mobile-bot-context-sheet",
@@ -972,7 +972,7 @@
       "gaps": "G-10",
       "notes": "与桌面右键同构",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-bot-context-sheet.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-bot-context-sheet.png"
     },
     {
       "id": "core-mobile-bot-profile-sheet",
@@ -989,7 +989,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-bot-profile-sheet.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-bot-profile-sheet.png"
     },
     {
       "id": "core-mobile-avatar-picker",
@@ -1006,7 +1006,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-avatar-picker.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-avatar-picker.png"
     },
     {
       "id": "core-mobile-add-member",
@@ -1023,7 +1023,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-add-member.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-add-member.png"
     },
     {
       "id": "core-mobile-state-empty",
@@ -1040,7 +1040,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-state-empty.png"
     },
     {
       "id": "core-mobile-state-loading",
@@ -1057,7 +1057,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-loading.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-state-loading.png"
     },
     {
       "id": "core-mobile-state-error",
@@ -1074,7 +1074,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/core-mobile-state-error.png"
+      "evidence": "artifacts/ui-v3-qa/P7/core-mobile-state-error.png"
     },
     {
       "id": "ext-auth-login-dark",
@@ -1091,7 +1091,7 @@
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-dark.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-login-dark.png"
     },
     {
       "id": "ext-auth-login-light",
@@ -1108,7 +1108,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；配对/中转/错误诊断 既有；换皮",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-login-light.png"
     },
     {
       "id": "ext-auth-login-pairing",
@@ -1125,7 +1125,7 @@
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-pairing.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-login-pairing.png"
     },
     {
       "id": "ext-auth-login-relay",
@@ -1142,7 +1142,7 @@
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-auth-login-relay.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-login-relay.png"
     },
     {
       "id": "ext-auth-server-error",
@@ -1159,7 +1159,7 @@
       "gaps": "—",
       "notes": "配对/中转/错误诊断 既有；换皮",
       "status": "implemented",
-      "evidence": "test:apps/web/tests/ui-v3-login-onboarding.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-server-error.png; gallery/test: apps/web/tests/ui-v3-login-onboarding.test.tsx"
     },
     {
       "id": "ext-onboarding-1-welcome",
@@ -1176,7 +1176,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-1-welcome.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-1-welcome.png"
     },
     {
       "id": "ext-onboarding-2-account",
@@ -1193,7 +1193,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-2-account.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-2-account.png"
     },
     {
       "id": "ext-onboarding-3-runtime",
@@ -1210,7 +1210,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-3-runtime.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-3-runtime.png"
     },
     {
       "id": "ext-onboarding-4-appearance",
@@ -1227,7 +1227,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-4-appearance.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-4-appearance.png"
     },
     {
       "id": "ext-onboarding-5-project",
@@ -1244,7 +1244,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-5-project.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-5-project.png"
     },
     {
       "id": "ext-onboarding-6-finish",
@@ -1261,7 +1261,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-6-finish.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-6-finish.png"
     },
     {
       "id": "ext-onboarding-skip-confirm",
@@ -1278,7 +1278,7 @@
       "gaps": "G-05",
       "notes": "账户步换 AvatarPickerModal；外观步换 Quiet 预览",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-onboarding-skip-confirm.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-onboarding-skip-confirm.png"
     },
     {
       "id": "ext-settings-general",
@@ -1295,7 +1295,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-general.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-general.png"
     },
     {
       "id": "ext-settings-appearance-dark",
@@ -1312,7 +1312,7 @@
       "gaps": "G-12",
       "notes": "深/浅/跟随系统(新) + 精选调色板 + 更多主题",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-appearance-dark.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-appearance-dark.png"
     },
     {
       "id": "ext-settings-appearance-light",
@@ -1329,7 +1329,7 @@
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）；深/浅/跟随系统(新) + 精选调色板 + 更多主题",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-appearance-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-appearance-light.png"
     },
     {
       "id": "ext-settings-fonts-picker",
@@ -1346,7 +1346,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-fonts-picker.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-fonts-picker.png"
     },
     {
       "id": "ext-settings-models",
@@ -1363,7 +1363,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-models.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-models.png"
     },
     {
       "id": "ext-settings-dispatch",
@@ -1380,7 +1380,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-dispatch.png"
     },
     {
       "id": "ext-settings-dispatch-advanced",
@@ -1397,7 +1397,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch-advanced.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-dispatch-advanced.png"
     },
     {
       "id": "ext-settings-dispatch-simulator",
@@ -1414,7 +1414,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-dispatch-simulator.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-dispatch-simulator.png"
     },
     {
       "id": "ext-settings-automations",
@@ -1431,7 +1431,7 @@
       "gaps": "G-23",
       "notes": "后端为项目级 → 加项目选择器降级",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-automations.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-automations.png"
     },
     {
       "id": "ext-settings-quotas",
@@ -1448,7 +1448,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-quotas.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-quotas.png"
     },
     {
       "id": "ext-settings-network",
@@ -1465,7 +1465,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-network.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-network.png"
     },
     {
       "id": "ext-settings-updates",
@@ -1482,7 +1482,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-updates.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-updates.png"
     },
     {
       "id": "ext-settings-plugins",
@@ -1499,7 +1499,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-plugins.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-plugins.png"
     },
     {
       "id": "ext-settings-member-templates",
@@ -1516,7 +1516,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-member-templates.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-member-templates.png"
     },
     {
       "id": "ext-settings-template-editor",
@@ -1533,7 +1533,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-template-editor.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-template-editor.png"
     },
     {
       "id": "ext-settings-account",
@@ -1550,7 +1550,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-account.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-account.png"
     },
     {
       "id": "ext-settings-security-modal",
@@ -1567,7 +1567,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-security-modal.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-security-modal.png"
     },
     {
       "id": "ext-settings-studio-members",
@@ -1584,7 +1584,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-studio-members.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-studio-members.png"
     },
     {
       "id": "ext-settings-external-channels",
@@ -1601,7 +1601,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-external-channels.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-external-channels.png"
     },
     {
       "id": "ext-settings-error-loading",
@@ -1618,7 +1618,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "test:apps/web/tests/ui-v3-settings-ia.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-error-loading.png; gallery/test: apps/web/tests/ui-v3-settings-ia.test.tsx"
     },
     {
       "id": "ext-settings-search",
@@ -1635,7 +1635,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-search.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-search.png"
     },
     {
       "id": "ext-triage-needs-you",
@@ -1652,7 +1652,7 @@
       "gaps": "G-02",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-triage-needs-you.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-triage-needs-you.png"
     },
     {
       "id": "ext-triage-empty",
@@ -1669,7 +1669,7 @@
       "gaps": "G-02",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-triage-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-triage-empty.png"
     },
     {
       "id": "ext-wiki-list",
@@ -1686,7 +1686,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-wiki-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-wiki-list.png"
     },
     {
       "id": "ext-wiki-doc",
@@ -1703,7 +1703,7 @@
       "gaps": "—",
       "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-wiki-doc.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-wiki-doc.png"
     },
     {
       "id": "ext-wiki-doc-light",
@@ -1720,7 +1720,7 @@
       "gaps": "—",
       "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-wiki-doc-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-wiki-doc-light.png"
     },
     {
       "id": "ext-wiki-empty",
@@ -1737,7 +1737,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-wiki-empty.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-wiki-empty.png"
     },
     {
       "id": "ext-reports-list",
@@ -1754,7 +1754,7 @@
       "gaps": "G-21",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-reports-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-reports-list.png"
     },
     {
       "id": "ext-report-detail",
@@ -1771,7 +1771,7 @@
       "gaps": "G-21",
       "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-report-detail.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-report-detail.png"
     },
     {
       "id": "ext-report-detail-light",
@@ -1788,7 +1788,7 @@
       "gaps": "G-21",
       "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-report-detail-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-report-detail-light.png"
     },
     {
       "id": "ext-report-annotations",
@@ -1805,7 +1805,7 @@
       "gaps": "G-21",
       "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-report-annotations.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-report-annotations.png"
     },
     {
       "id": "ext-reports-empty-error",
@@ -1822,7 +1822,7 @@
       "gaps": "G-21",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-reports-empty-error.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-reports-empty-error.png"
     },
     {
       "id": "ext-project-capabilities",
@@ -1839,7 +1839,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-capabilities.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-capabilities.png"
     },
     {
       "id": "ext-project-team",
@@ -1856,7 +1856,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-team.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-team.png"
     },
     {
       "id": "ext-project-org-graph",
@@ -1873,7 +1873,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-org-graph.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-org-graph.png"
     },
     {
       "id": "ext-project-turns-cost",
@@ -1890,7 +1890,7 @@
       "gaps": "G-22",
       "notes": "客户端按 createdAt 聚合 7/14/30 日趋势柱状图与 CSV 导出（G-22），保留 P5-A OrgCostAndGuardrailsPanel 原样；live QA PASS",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-turns-cost.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-turns-cost.png"
     },
     {
       "id": "ext-wiki-structure-check",
@@ -1907,7 +1907,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-wiki-structure-check.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-wiki-structure-check.png"
     },
     {
       "id": "ext-project-create-new",
@@ -1924,7 +1924,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-create-new.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-create-new.png"
     },
     {
       "id": "ext-project-import-error",
@@ -1941,7 +1941,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-project-import-error.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-project-import-error.png"
     },
     {
       "id": "ext-global-dispatch",
@@ -1958,7 +1958,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-dispatch.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-dispatch.png"
     },
     {
       "id": "ext-global-inbox",
@@ -1975,7 +1975,7 @@
       "gaps": "G-02",
       "notes": "旧收件箱已合并为待我拍板消息页签并保留 inbox tab 别名入口；live QA 截图 + apps/web/tests/ui-v3-secondary-pages.test.tsx",
       "status": "merged",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-inbox.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-inbox.png; apps/web/tests/ui-v3-secondary-pages.test.tsx"
     },
     {
       "id": "ext-global-discussions",
@@ -1992,7 +1992,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-discussions.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-discussions.png"
     },
     {
       "id": "ext-global-workflows",
@@ -2009,7 +2009,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-workflows.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-workflows.png"
     },
     {
       "id": "ext-global-workflow-launch",
@@ -2026,7 +2026,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-workflow-launch.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-workflow-launch.png"
     },
     {
       "id": "ext-global-creator-studio",
@@ -2043,7 +2043,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-creator-studio.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-creator-studio.png"
     },
     {
       "id": "ext-global-nodes",
@@ -2060,7 +2060,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-nodes.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-nodes.png"
     },
     {
       "id": "ext-dock-browser",
@@ -2077,7 +2077,7 @@
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-browser.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-browser.png"
     },
     {
       "id": "ext-dock-browser-import",
@@ -2094,7 +2094,7 @@
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-browser-import.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-browser-import.png; gallery/test"
     },
     {
       "id": "ext-dock-browser-error",
@@ -2111,7 +2111,7 @@
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-browser-error.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-browser-error.png; gallery/test"
     },
     {
       "id": "ext-dock-preview-start",
@@ -2128,7 +2128,7 @@
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-preview-start.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-preview-start.png"
     },
     {
       "id": "ext-dock-preview-live",
@@ -2145,7 +2145,7 @@
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-live.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-preview-live.png; gallery/test"
     },
     {
       "id": "ext-preview-fullscreen-device",
@@ -2162,7 +2162,7 @@
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-preview-fullscreen-device.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-preview-fullscreen-device.png; gallery/test"
     },
     {
       "id": "ext-dock-preview-error",
@@ -2179,7 +2179,7 @@
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-error.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-preview-error.png; gallery/test"
     },
     {
       "id": "ext-dock-image-viewer",
@@ -2196,7 +2196,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-image-viewer.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-image-viewer.png; gallery/test"
     },
     {
       "id": "ext-dock-file-diff",
@@ -2213,7 +2213,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-file-diff.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-file-diff.png; gallery/test"
     },
     {
       "id": "ext-dock-worker-session",
@@ -2230,7 +2230,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-worker-session.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-worker-session.png; gallery/test"
     },
     {
       "id": "ext-dock-trace",
@@ -2247,7 +2247,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-trace.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-trace.png"
     },
     {
       "id": "ext-dock-task-report",
@@ -2264,7 +2264,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-task-report.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-task-report.png; gallery/test"
     },
     {
       "id": "ext-dock-dag-task",
@@ -2281,7 +2281,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-dag-task.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-dag-task.png; gallery/test"
     },
     {
       "id": "ext-dock-bot-turn-replay",
@@ -2298,7 +2298,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-bot-turn-replay.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-bot-turn-replay.png; gallery/test"
     },
     {
       "id": "ext-dock-capability-run",
@@ -2315,7 +2315,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-capability-run.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-capability-run.png; gallery/test"
     },
     {
       "id": "ext-dock-project-overview",
@@ -2332,7 +2332,7 @@
       "gaps": "G-03",
       "notes": "",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-project-overview.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-project-overview.png"
     },
     {
       "id": "ext-dock-connectors",
@@ -2349,7 +2349,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-connectors.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-connectors.png"
     },
     {
       "id": "ext-dock-creative-plan",
@@ -2366,7 +2366,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-creative-plan.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-creative-plan.png; gallery/test"
     },
     {
       "id": "ext-dock-multitab-wide",
@@ -2383,7 +2383,7 @@
       "gaps": "—",
       "notes": "340..680 不遮挡",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-multitab-wide.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-multitab-wide.png"
     },
     {
       "id": "ext-dock-empty",
@@ -2400,7 +2400,7 @@
       "gaps": "—",
       "notes": "340..680 不遮挡",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-empty.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-empty.png"
     },
     {
       "id": "ext-popover-quota",
@@ -2417,7 +2417,7 @@
       "gaps": "—",
       "notes": "布局 P1 已迁至状态栏右侧",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-popover-quota.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-popover-quota.png"
     },
     {
       "id": "ext-popover-model-selector",
@@ -2434,7 +2434,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-popover-model-selector.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-popover-model-selector.png; gallery/test"
     },
     {
       "id": "ext-command-palette",
@@ -2451,7 +2451,7 @@
       "gaps": "G-13",
       "notes": "",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-command-palette.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-command-palette.png"
     },
     {
       "id": "ext-toasts-notifications",
@@ -2468,7 +2468,7 @@
       "gaps": "G-14",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-toasts-notifications.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-toasts-notifications.png; gallery/test"
     },
     {
       "id": "ext-confirm-delete",
@@ -2485,7 +2485,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-confirm-delete.png + test: ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-confirm-delete.png"
     },
     {
       "id": "ext-recovery-stale-server",
@@ -2502,7 +2502,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-recovery-stale-server.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-recovery-stale-server.png; gallery/test"
     },
     {
       "id": "ext-media-lightbox",
@@ -2519,7 +2519,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-media-lightbox.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-media-lightbox.png; gallery/test"
     },
     {
       "id": "ext-slash-capability-palette",
@@ -2536,7 +2536,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-slash-capability-palette.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-slash-capability-palette.png; gallery/test"
     },
     {
       "id": "ext-quote-context-menu",
@@ -2553,7 +2553,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-quote-context-menu.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-quote-context-menu.png; gallery/test"
     },
     {
       "id": "ext-m-login-dark",
@@ -2570,7 +2570,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-login-dark.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-login-dark.png"
     },
     {
       "id": "ext-m-login-light",
@@ -2587,7 +2587,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-login-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-login-light.png"
     },
     {
       "id": "ext-m-login-pairing",
@@ -2604,7 +2604,7 @@
       "gaps": "G-15",
       "notes": "移动扫码配对降级为粘贴配置串（gsrelay://pair?...）+ 局域网自动发现（不引入原生相机插件，保持 minNativeVersion=0.5.0）",
       "status": "degraded",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-login-pairing.png; apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-login-pairing.png; apps/web/tests/ui-v3-mobile-extended.test.tsx"
     },
     {
       "id": "ext-m-server-error",
@@ -2621,7 +2621,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-server-error.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-server-error.png; gallery/test"
     },
     {
       "id": "ext-m-onboarding-welcome",
@@ -2638,7 +2638,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-welcome.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-welcome.png"
     },
     {
       "id": "ext-m-onboarding-account",
@@ -2655,7 +2655,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-account.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-account.png"
     },
     {
       "id": "ext-m-onboarding-runtime",
@@ -2672,7 +2672,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-runtime.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-runtime.png"
     },
     {
       "id": "ext-m-onboarding-appearance",
@@ -2689,7 +2689,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-appearance.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-appearance.png"
     },
     {
       "id": "ext-m-onboarding-project",
@@ -2706,7 +2706,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-project.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-project.png"
     },
     {
       "id": "ext-m-onboarding-finish",
@@ -2723,7 +2723,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-finish.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-finish.png"
     },
     {
       "id": "ext-m-onboarding-skip",
@@ -2740,7 +2740,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-onboarding-skip.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-onboarding-skip.png"
     },
     {
       "id": "ext-m-settings-home",
@@ -2757,7 +2757,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-home.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-home.png"
     },
     {
       "id": "ext-m-settings-home-light",
@@ -2774,7 +2774,7 @@
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-home-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-home-light.png"
     },
     {
       "id": "ext-m-settings-general",
@@ -2791,7 +2791,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-general.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-general.png"
     },
     {
       "id": "ext-m-settings-appearance",
@@ -2808,7 +2808,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-appearance.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-appearance.png"
     },
     {
       "id": "ext-m-settings-appearance-light",
@@ -2825,7 +2825,7 @@
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-appearance-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-appearance-light.png"
     },
     {
       "id": "ext-m-settings-fonts",
@@ -2842,7 +2842,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-fonts.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-fonts.png"
     },
     {
       "id": "ext-m-settings-models",
@@ -2859,7 +2859,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-models.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-models.png"
     },
     {
       "id": "ext-m-settings-dispatch",
@@ -2876,7 +2876,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-dispatch.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-dispatch.png"
     },
     {
       "id": "ext-m-settings-quotas",
@@ -2893,7 +2893,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-quotas.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-quotas.png"
     },
     {
       "id": "ext-m-settings-network",
@@ -2910,7 +2910,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-network.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-network.png"
     },
     {
       "id": "ext-m-settings-updates",
@@ -2927,7 +2927,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-updates.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-updates.png"
     },
     {
       "id": "ext-m-settings-plugins",
@@ -2944,7 +2944,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-plugins.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-plugins.png"
     },
     {
       "id": "ext-m-settings-account-avatar",
@@ -2961,7 +2961,7 @@
       "gaps": "G-05",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-account-avatar.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-account-avatar.png"
     },
     {
       "id": "ext-m-settings-studio-members",
@@ -2978,7 +2978,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-studio-members.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-studio-members.png"
     },
     {
       "id": "ext-m-settings-external-channels",
@@ -2995,7 +2995,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-external-channels.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-external-channels.png"
     },
     {
       "id": "ext-m-settings-templates",
@@ -3012,7 +3012,7 @@
       "gaps": "G-12",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-templates.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-templates.png"
     },
     {
       "id": "ext-m-triage",
@@ -3029,7 +3029,7 @@
       "gaps": "G-02",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-triage.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-triage.png"
     },
     {
       "id": "ext-m-triage-empty",
@@ -3046,7 +3046,7 @@
       "gaps": "G-02",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-triage-empty.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-triage-empty.png; gallery/test"
     },
     {
       "id": "ext-m-wiki-list",
@@ -3063,7 +3063,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-wiki-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-wiki-list.png"
     },
     {
       "id": "ext-m-wiki-doc",
@@ -3080,7 +3080,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-wiki-doc.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-wiki-doc.png"
     },
     {
       "id": "ext-m-reports-list",
@@ -3097,7 +3097,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-reports-list.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-reports-list.png"
     },
     {
       "id": "ext-m-report-detail",
@@ -3114,7 +3114,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-report-detail.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-report-detail.png"
     },
     {
       "id": "ext-m-report-detail-light",
@@ -3131,7 +3131,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-report-detail-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-report-detail-light.png"
     },
     {
       "id": "ext-m-report-annotation",
@@ -3148,7 +3148,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-report-annotation.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-report-annotation.png"
     },
     {
       "id": "ext-m-capabilities",
@@ -3165,7 +3165,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-capabilities.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-capabilities.png"
     },
     {
       "id": "ext-m-team",
@@ -3182,7 +3182,7 @@
       "gaps": "G-22",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-team.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-team.png"
     },
     {
       "id": "ext-m-member-proposals",
@@ -3199,7 +3199,7 @@
       "gaps": "G-22",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-member-proposals.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-member-proposals.png"
     },
     {
       "id": "ext-m-org-graph",
@@ -3216,7 +3216,7 @@
       "gaps": "G-22",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-org-graph.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-org-graph.png"
     },
     {
       "id": "ext-m-turns-cost",
@@ -3233,7 +3233,7 @@
       "gaps": "G-22",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-turns-cost.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-turns-cost.png"
     },
     {
       "id": "ext-m-create-project",
@@ -3250,7 +3250,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-create-project.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-create-project.png"
     },
     {
       "id": "ext-m-import-project-error",
@@ -3267,7 +3267,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-import-project-error.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-import-project-error.png"
     },
     {
       "id": "ext-m-nav-drawer",
@@ -3284,7 +3284,7 @@
       "gaps": "—",
       "notes": "P4 实现，P6 复核",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/ext-m-nav-drawer.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-nav-drawer.png"
     },
     {
       "id": "ext-m-global-dispatch",
@@ -3301,7 +3301,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-global-dispatch.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-global-dispatch.png"
     },
     {
       "id": "ext-m-global-workspace",
@@ -3318,7 +3318,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-global-workspace.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-global-workspace.png"
     },
     {
       "id": "ext-m-empty-error-states",
@@ -3335,7 +3335,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-empty-error-states.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-empty-error-states.png; gallery/test"
     },
     {
       "id": "ext-m-browser",
@@ -3352,7 +3352,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-browser.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-browser.png; gallery/test"
     },
     {
       "id": "ext-m-preview-start",
@@ -3369,7 +3369,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-preview-start.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-preview-start.png; gallery/test"
     },
     {
       "id": "ext-m-preview-live",
@@ -3386,7 +3386,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-preview-live.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-preview-live.png; gallery/test"
     },
     {
       "id": "ext-m-preview-error",
@@ -3403,7 +3403,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-preview-error.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-preview-error.png; gallery/test"
     },
     {
       "id": "ext-m-image-viewer",
@@ -3420,7 +3420,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-image-viewer.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-image-viewer.png; gallery/test"
     },
     {
       "id": "ext-m-file-diff",
@@ -3437,7 +3437,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-file-diff.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-file-diff.png; gallery/test"
     },
     {
       "id": "ext-m-worker-session",
@@ -3454,7 +3454,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-worker-session.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-worker-session.png; gallery/test"
     },
     {
       "id": "ext-m-trace",
@@ -3471,7 +3471,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-trace.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-trace.png; gallery/test"
     },
     {
       "id": "ext-m-quota-sheet",
@@ -3488,7 +3488,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/ext-m-quota-sheet.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-quota-sheet.png"
     },
     {
       "id": "ext-m-model-selector",
@@ -3505,7 +3505,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-model-selector.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-model-selector.png; gallery/test"
     },
     {
       "id": "ext-m-search",
@@ -3522,7 +3522,7 @@
       "gaps": "G-13",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-search.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-search.png"
     },
     {
       "id": "ext-m-update-toast",
@@ -3539,7 +3539,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-update-toast.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-update-toast.png; gallery/test"
     },
     {
       "id": "ext-m-notifications",
@@ -3556,7 +3556,7 @@
       "gaps": "G-14",
       "notes": "前端本地应用内通知横幅 + 通知中心 Sheet，未接入 APNs/FCM（G-14）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-notifications.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-notifications.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
     },
     {
       "id": "ext-m-member-actions",
@@ -3573,7 +3573,7 @@
       "gaps": "G-10",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/ext-m-member-actions.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-member-actions.png"
     },
     {
       "id": "ext-m-confirm-delete",
@@ -3590,7 +3590,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-confirm-delete.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-confirm-delete.png; gallery/test"
     },
     {
       "id": "ext-m-connection-lost",
@@ -3607,7 +3607,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-connection-lost.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-connection-lost.png; gallery/test"
     },
     {
       "id": "ext-m-slash-palette",
@@ -3624,7 +3624,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-slash-palette.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-slash-palette.png; gallery/test"
     },
     {
       "id": "ext-m-creative-plan",
@@ -3641,7 +3641,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-creative-plan.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-creative-plan.png; gallery/test"
     },
     {
       "id": "ext-m-connectors",
@@ -3658,7 +3658,7 @@
       "gaps": "—",
       "notes": "",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-connectors.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-connectors.png; gallery/test"
     },
     {
       "id": "ext-dock-preview-live-light",
@@ -3675,7 +3675,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；保留 Unity 预览/gs preview",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-live-light.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-dock-preview-live-light.png; gallery/test"
     },
     {
       "id": "ext-triage-needs-you-light",
@@ -3692,7 +3692,7 @@
       "gaps": "G-02",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-triage-needs-you-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-triage-needs-you-light.png"
     },
     {
       "id": "ext-settings-models-light",
@@ -3709,7 +3709,7 @@
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5A/ext-settings-models-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-models-light.png"
     },
     {
       "id": "ext-global-dispatch-light",
@@ -3726,7 +3726,7 @@
       "gaps": "—",
       "notes": "P5-B live QA PASS (artifacts/ui-v3-qa/P5B/report.json)",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P5B/ext-global-dispatch-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-global-dispatch-light.png"
     },
     {
       "id": "ext-toasts-notifications-light",
@@ -3743,7 +3743,7 @@
       "gaps": "G-14",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-toasts-notifications-light.png + ui-v3-dock-panes/ui-v3-overlays"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-toasts-notifications-light.png; gallery/test"
     },
     {
       "id": "ext-m-triage-light",
@@ -3760,7 +3760,7 @@
       "gaps": "G-02",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-triage-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-triage-light.png"
     },
     {
       "id": "ext-m-wiki-doc-light",
@@ -3777,7 +3777,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-wiki-doc-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-wiki-doc-light.png"
     },
     {
       "id": "ext-m-preview-live-light",
@@ -3794,7 +3794,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-preview-live-light.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-preview-live-light.png; gallery/test"
     },
     {
       "id": "ext-m-settings-network-light",
@@ -3811,7 +3811,7 @@
       "gaps": "G-12",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P6B/ext-m-settings-network-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-settings-network-light.png"
     },
     {
       "id": "ext-m-nav-drawer-light",
@@ -3828,7 +3828,7 @@
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；P4 实现，P6 复核",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P4/ext-m-nav-drawer-light.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-m-nav-drawer-light.png"
     }
   ]
 }
