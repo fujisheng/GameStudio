@@ -1,1 +1,117 @@
 /* UI v3 · 通用原语与弹层样式归属（P0-C / P6-A）：Dialog、Sheet、Menu、CommandPalette、Toast、NotificationCenter、RightDock 覆盖层。仅使用 var(--gs-*)。 */
+
+.gs-v3-dock-empty {
+  background: var(--gs-surface);
+  color: var(--gs-text);
+}
+
+.gs-v3-dock-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  border-radius: 10px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface-subtle);
+  padding: 0.625rem 0.75rem;
+  text-align: left;
+  color: var(--gs-text);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.gs-v3-dock-empty-card:hover {
+  border-color: var(--gs-border-strong);
+  background: var(--gs-surface-hover);
+}
+
+.gs-v3-dock-empty-card:focus-visible {
+  outline: 2px solid var(--gs-ring);
+  outline-offset: 1px;
+}
+
+.gs-v3-dock-tab-overflow {
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface-subtle);
+  color: var(--gs-text-muted);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.gs-v3-dock-tab-overflow:hover,
+.gs-v3-dock-tab-overflow[aria-expanded="true"] {
+  border-color: var(--gs-border-strong);
+  background: var(--gs-surface-hover);
+  color: var(--gs-text-strong);
+}
+
+.gs-v3-palette-mark {
+  background: var(--gs-accent-soft);
+  color: var(--gs-text-strong);
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 600;
+}
+
+.gs-v3-notif-popover {
+  position: fixed;
+  right: 12px;
+  bottom: 36px;
+  z-index: 88;
+  width: min(384px, calc(100vw - 24px));
+  max-height: min(520px, calc(100dvh - 80px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--gs-border-strong);
+  background: var(--gs-card, var(--gs-surface-elevated));
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-floating);
+}
+
+.gs-v3-toast-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.gs-v3-toast-card {
+  border: 1px solid var(--gs-border-strong);
+  background: var(--gs-card, var(--gs-surface-elevated));
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-floating);
+}
+
+.gs-v3-recovery-banner {
+  border-bottom: 1px solid var(--gs-border);
+  background: var(--gs-warning-soft);
+  color: var(--gs-text-strong);
+}
+
+.gs-v3-recovery-banner[data-reconnected="true"] {
+  background: var(--gs-success-soft);
+}
+
+.gs-v3-lightbox-stage {
+  background: var(--gs-scrim);
+}
+
+.gs-v3-lightbox-bar {
+  border-color: var(--gs-border);
+  background: var(--gs-surface-elevated);
+  color: var(--gs-text);
+}
+
+.gs-v3-slash-palette {
+  border: 1px solid var(--gs-border-strong);
+  background: var(--gs-card, var(--gs-surface-elevated));
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-floating);
+}
+
+.gs-v3-quote-toolbar {
+  border: 1px solid var(--gs-border-strong);
+  background: var(--gs-card, var(--gs-surface-elevated));
+  color: var(--gs-text);
+  box-shadow: var(--gs-shadow-floating);
+}

@@ -175,7 +175,7 @@ export function BrowserVaultDialog({
 
   const node = (
     <div
-      className="fixed inset-0 z-[94] flex items-center justify-center bg-black/45 p-3"
+      className="gs-modal-scrim fixed inset-0 z-[94] flex items-center justify-center p-3"
       onMouseDown={(ev) => {
         if (ev.target === ev.currentTarget) onClose();
       }}

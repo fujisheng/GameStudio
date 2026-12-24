@@ -60,6 +60,30 @@ export interface ToastApi {
 export type ToastPlacement = "auto" | "bottom-right" | "bottom-center" | "top-center";
 
 const ToastContext = createContext<ToastApi | null>(null);
+const ToastSlotContext = createContext<HTMLDivElement | null>(null);
+
+export function useToastStackSlot(): HTMLDivElement | null {
+  return useContext(ToastSlotContext);
+}
+
+/**
+ * 将专用通知卡片（更新提示、局域网配对审批、前端构建刷新）汇入统一的右下角 Toast 堆叠槽位。
+ * 当组件在独立单测或未挂载 ToastProvider 的上下文中渲染时，自动回退为右下角固定定位浮层。
+ */
+export function ToastStackPortal({ children }: { children: ReactNode }) {
+  const slot = useToastStackSlot();
+  if (slot) {
+    return createPortal(
+      <div className="pointer-events-auto flex flex-col items-end gap-2">{children}</div>,
+      slot,
+    );
+  }
+  return (
+    <div className="pointer-events-none fixed bottom-9 right-4 z-[85] flex flex-col items-end gap-2">
+      <div className="pointer-events-auto flex flex-col items-end gap-2">{children}</div>
+    </div>
+  );
+}
 
 let fallbackWarned = false;
 const FALLBACK_API: ToastApi = (() => {
@@ -100,7 +124,9 @@ export function ToastProvider({
   defaultDurationMs = 4000,
   placement = "auto",
 }: ToastProviderProps) {
+  const parentApi = useContext(ToastContext);
   const [toasts, setToasts] = useState<ToastRecord[]>([]);
+  const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
   const limit = Math.max(1, Math.floor(maxVisible));
 
   const dismiss = useCallback((id: string) => {
@@ -145,10 +171,22 @@ export function ToastProvider({
     [clear, dismiss, show],
   );
 
+  if (parentApi) {
+    return <>{children}</>;
+  }
+
   return (
     <ToastContext.Provider value={api}>
-      {children}
-      <ToastViewport toasts={toasts} onDismiss={dismiss} maxVisible={limit} placement={placement} />
+      <ToastSlotContext.Provider value={slotEl}>
+        {children}
+      </ToastSlotContext.Provider>
+      <ToastViewport
+        toasts={toasts}
+        onDismiss={dismiss}
+        maxVisible={limit}
+        placement={placement}
+        onSlotRef={setSlotEl}
+      />
     </ToastContext.Provider>
   );
 }
@@ -164,11 +202,13 @@ function ToastViewport({
   onDismiss,
   maxVisible,
   placement,
+  onSlotRef,
 }: {
   toasts: ToastRecord[];
   onDismiss: (id: string) => void;
   maxVisible: number;
   placement: ToastPlacement;
+  onSlotRef: (el: HTMLDivElement | null) => void;
 }) {
   const compact = useIsCompactViewport();
   if (typeof document === "undefined") return null;
@@ -182,6 +222,11 @@ function ToastViewport({
       aria-live="polite"
       className={`pointer-events-none fixed z-[90] flex flex-col gap-2 ${PLACEMENT_CLASS[resolved]}`}
     >
+      <div
+        ref={onSlotRef}
+        data-testid="ui-toast-stack-slot"
+        className="gs-v3-toast-slot pointer-events-none"
+      />
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} onDismiss={onDismiss} />
       ))}

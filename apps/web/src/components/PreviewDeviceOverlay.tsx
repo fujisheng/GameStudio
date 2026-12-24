@@ -100,7 +100,7 @@ export function PreviewDeviceOverlay({
           className={
             nativeLayerHandlesCutout
               ? "absolute opacity-0"
-              : "absolute bg-black ring-1 ring-white/15"
+              : "absolute bg-[var(--gs-terminal-bg)] ring-1 ring-[var(--gs-terminal-border)]"
           }
           style={{
             left: `${ov.cutoutX}px`,
@@ -117,7 +117,7 @@ export function PreviewDeviceOverlay({
         >
           {!nativeLayerHandlesCutout && ov.cutoutType === "dynamic_island" && (
             <span
-              className="absolute rounded-full bg-white/12 ring-1 ring-white/20"
+              className="absolute rounded-full bg-[var(--gs-terminal-border)] ring-1 ring-[var(--gs-border-strong)]"
               style={{
                 width: `${Math.max(4, Math.min(ov.cutoutW, ov.cutoutH) * 0.36)}px`,
                 height: `${Math.max(4, Math.min(ov.cutoutW, ov.cutoutH) * 0.36)}px`,
@@ -141,7 +141,7 @@ export function PreviewDeviceOverlay({
       {/* Home Indicator Bar */}
       {ov.hasHomeIndicator && !nativeLayerHandlesCutout && (
         <div
-          className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-white/55"
+          className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-[var(--gs-border-strong)]"
           style={{
             width: `${Math.max(40, Math.min(134, width * 0.34))}px`,
             height: `${Math.max(2.5, Math.min(5, height * 0.006))}px`,

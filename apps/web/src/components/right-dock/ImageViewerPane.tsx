@@ -189,6 +189,25 @@ export function ImageViewerPane({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {payload.onSendToChat && (
+              <button
+                type="button"
+                data-testid="image-viewer-send-to-chat"
+                title="发送到当前对话"
+                aria-label="发送到当前对话"
+                onClick={() =>
+                  payload.onSendToChat?.({
+                    src: resolvedSrc,
+                    title: displayName,
+                    sourcePath: displaySourcePath || payload.sourcePath,
+                  })
+                }
+                className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 text-[11px] font-medium"
+              >
+                <StudioIcon name="send" size="xs" />
+                <span>发送到对话</span>
+              </button>
+            )}
             <a
               href={resolvedSrc}
               download={extractResourceFileName(payload.sourcePath || resolvedSrc)}
@@ -381,7 +400,39 @@ export function ImageViewerPane({
         )}
       </div>
 
-      {/* Footer path & optional gallery navigation */}
+      {/* Thumbnail strip & footer path */}
+      {gallery.length > 1 && (
+        <div
+          data-testid="image-viewer-thumbs"
+          className="shrink-0 flex items-center gap-1.5 overflow-x-auto gs-scroll-pane border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-2"
+        >
+          {gallery.map((item, idx) => {
+            const isSelected = idx === activeGalleryIdx;
+            return (
+              <button
+                key={`${item.src}-${idx}`}
+                type="button"
+                data-testid={`image-viewer-thumb-${idx}`}
+                aria-current={isSelected ? "true" : undefined}
+                title={item.title || item.alt || `图片 ${idx + 1}`}
+                onClick={() => handleSelectGalleryItem(idx)}
+                className={`h-10 w-10 shrink-0 overflow-hidden rounded-md border transition ${
+                  isSelected
+                    ? "border-[var(--gs-border-strong)] ring-1 ring-[var(--gs-accent)]"
+                    : "border-[var(--gs-border)] opacity-75 hover:opacity-100"
+                }`}
+              >
+                <img
+                  src={resolveImageSrc(item.thumbnailSrc ?? item.src)}
+                  alt={item.alt || item.title || `缩略图 ${idx + 1}`}
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {(displaySourcePath || gallery.length > 1) && (
         <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[10.5px] gs-text-muted">
           <span

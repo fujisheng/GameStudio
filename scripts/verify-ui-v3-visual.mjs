@@ -769,6 +769,254 @@ export const SCREEN_RECIPES = {
           settleMs: 600,
         };
       },
+      // P6-A：Extended 桌面右侧查看器 + 弹层/通知/确认/恢复/灯箱（31 屏）
+      "ext-dock-browser": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="right-dock-rail-browser"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-browser"]' },
+          { waitFor: '[data-testid="execution-inspector-drawer"]' },
+          { sleep: 350 },
+        ],
+        settleMs: 500,
+      },
+      "ext-dock-browser-import": {
+        path: "/?uiv3_p6a_gallery=ext-dock-browser-import",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-browser-error": {
+        path: "/?uiv3_p6a_gallery=ext-dock-browser-error",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-preview-start": (ctx) => ({
+        path: "/",
+        localStorage: {
+          gamestudio_v3_startup: "last_location",
+          gamestudio_active_tab: "chat",
+          gamestudio_project_view: "knowledge",
+          ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+            ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+            : {}),
+        },
+        ready: '[data-testid="right-dock-rail-preview"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-preview"]' },
+          { waitFor: '[data-testid="execution-inspector-drawer"]' },
+          { sleep: 350 },
+        ],
+        settleMs: 500,
+      }),
+      "ext-dock-preview-live": {
+        path: "/?uiv3_p6a_gallery=ext-dock-preview-live",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-preview-live-light": {
+        path: "/?uiv3_p6a_gallery=ext-dock-preview-live-light",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-preview-fullscreen-device": {
+        path: "/?uiv3_p6a_gallery=ext-preview-fullscreen-device",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-preview-error": {
+        path: "/?uiv3_p6a_gallery=ext-dock-preview-error",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-image-viewer": {
+        path: "/?uiv3_p6a_gallery=ext-dock-image-viewer",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-file-diff": {
+        path: "/?uiv3_p6a_gallery=ext-dock-file-diff",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-worker-session": {
+        path: "/?uiv3_p6a_gallery=ext-dock-worker-session",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-trace": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="right-dock-rail-trace"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-trace"]' },
+          { waitFor: '[data-testid="execution-inspector-drawer"]' },
+          { sleep: 350 },
+        ],
+        settleMs: 500,
+      },
+      "ext-dock-task-report": {
+        path: "/?uiv3_p6a_gallery=ext-dock-task-report",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-dag-task": {
+        path: "/?uiv3_p6a_gallery=ext-dock-dag-task",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-bot-turn-replay": {
+        path: "/?uiv3_p6a_gallery=ext-dock-bot-turn-replay",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-capability-run": {
+        path: "/?uiv3_p6a_gallery=ext-dock-capability-run",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-project-overview": (ctx) => ({
+        path: "/",
+        localStorage: {
+          gamestudio_v3_startup: "last_location",
+          gamestudio_active_tab: "chat",
+          gamestudio_project_view: "knowledge",
+          ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+            ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+            : {}),
+        },
+        ready: '[data-testid="right-dock-rail-files"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-files"]' },
+          { waitFor: '[data-testid="execution-inspector-drawer"]' },
+          { sleep: 350 },
+        ],
+        settleMs: 500,
+      }),
+      "ext-dock-connectors": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="right-dock-rail-connectors"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-connectors"]' },
+          { waitFor: '[data-testid="right-dock-connectors-pane"]' },
+          { sleep: 350 },
+        ],
+        settleMs: 500,
+      },
+      "ext-dock-creative-plan": {
+        path: "/?uiv3_p6a_gallery=ext-dock-creative-plan",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-dock-multitab-wide": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="right-dock-rail-needs-you"]',
+        steps: [
+          { click: '[data-testid="right-dock-rail-needs-you"]' },
+          { click: '[data-testid="right-dock-rail-files"]' },
+          { click: '[data-testid="right-dock-rail-trace"]' },
+          { click: '[data-testid="right-dock-rail-connectors"]' },
+          { click: '[data-testid="right-dock-rail-preview"]' },
+          { waitFor: '[data-testid="right-dock-tab-overflow-trigger"]' },
+          { click: '[data-testid="right-dock-tab-overflow-trigger"]' },
+          { sleep: 250 },
+        ],
+        settleMs: 500,
+      },
+      "ext-dock-empty": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="global-overview-kpis"]',
+        steps: [
+          { sleep: 250 },
+          { eval: 'window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"))' },
+          { waitFor: '[data-testid="right-dock-empty"]' },
+          { sleep: 250 },
+        ],
+        settleMs: 500,
+      },
+      "ext-popover-quota": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="subscription-quota-trigger"]',
+        steps: [
+          { click: '[data-testid="subscription-quota-trigger"]' },
+          { sleep: 300 },
+        ],
+        settleMs: 500,
+      },
+      "ext-popover-model-selector": {
+        path: "/?uiv3_p6a_gallery=ext-popover-model-selector",
+        geometry: false,
+        ready: '[data-testid="worker-model-switcher-trigger"]',
+        steps: [
+          { click: '[data-testid="worker-model-switcher-trigger"]' },
+          { sleep: 250 },
+        ],
+        settleMs: 400,
+      },
+      "ext-command-palette": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="titlebar-command-trigger"]',
+        steps: [
+          { click: '[data-testid="titlebar-command-trigger"]' },
+          { waitFor: '[data-testid="command-palette-dialog"]' },
+          { sleep: 300 },
+        ],
+        settleMs: 500,
+      },
+      "ext-toasts-notifications": {
+        path: "/?uiv3_p6a_gallery=ext-toasts-notifications",
+        geometry: false,
+        settleMs: 450,
+      },
+      "ext-toasts-notifications-light": {
+        path: "/?uiv3_p6a_gallery=ext-toasts-notifications-light",
+        geometry: false,
+        settleMs: 450,
+      },
+      "ext-confirm-delete": (ctx) => ({
+        path: "/",
+        localStorage: {
+          gamestudio_v3_startup: "last_location",
+          gamestudio_active_tab: "chat",
+          gamestudio_project_view: "knowledge",
+          ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+            ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+            : {}),
+        },
+        ready: '[data-testid="project-sidebar-menu-trigger"]',
+        steps: [
+          { click: '[data-testid="project-sidebar-menu-trigger"]' },
+          { click: '[data-testid="project-sidebar-delete-action"]' },
+          { waitFor: '[data-testid="confirm-delete-project-dialog"]' },
+          { sleep: 250 },
+        ],
+        settleMs: 500,
+      }),
+      "ext-recovery-stale-server": {
+        path: "/?uiv3_p6a_gallery=ext-recovery-stale-server",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-media-lightbox": {
+        path: "/?uiv3_p6a_gallery=ext-media-lightbox",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-slash-capability-palette": {
+        path: "/?uiv3_p6a_gallery=ext-slash-capability-palette",
+        geometry: false,
+        settleMs: 400,
+      },
+      "ext-quote-context-menu": {
+        path: "/?uiv3_p6a_gallery=ext-quote-context-menu",
+        geometry: false,
+        settleMs: 400,
+      },
     };
   })(),
 };

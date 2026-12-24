@@ -406,7 +406,7 @@ export function ProjectOverviewRightDockPane({
                           job.status === "starting") && (
                           <span
                             data-testid={`job-live-phase-${job.id}`}
-                            className="gs-badge gs-badge-success px-1.5 py-0.5 truncate max-w-[260px]"
+                            className="gs-badge gs-badge-neutral px-1.5 py-0.5 truncate max-w-[260px]"
                           >
                             {formatLivePhaseLabel(ticket.liveActivity)}
                             {ticket.liveActivity.toolCallCount > 0

@@ -1,5 +1,6 @@
 import {
   Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -70,8 +71,24 @@ import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import { ProjectBoardHome } from "./v3/board";
 import { CommunicationHome } from "./v3/comm";
 import { GlobalOverviewView } from "./v3/global/GlobalOverviewView";
-import { CommandPalette } from "./v3/overlays/CommandPalette";
 import { ConnectionBanner } from "./v3/shell/ConnectionBanner";
+import { ToastStackPortal } from "./ui/Toast";
+
+const CommandPalette = lazy(() =>
+  import("./v3/overlays/CommandPalette").then((m) => ({
+    default: m.CommandPalette,
+  })),
+);
+const NotificationCenter = lazy(() =>
+  import("./v3/overlays/NotificationCenter").then((m) => ({
+    default: m.NotificationCenter,
+  })),
+);
+const StaleServerRecoveryDialog = lazy(() =>
+  import("./v3/overlays/StaleServerRecoveryDialog").then((m) => ({
+    default: m.StaleServerRecoveryDialog,
+  })),
+);
 import { MobileShellHeader, MobileShellOverlays } from "./v3/shell/MobileShell";
 import { ProjectRail } from "./v3/shell/ProjectRail";
 import { ProjectSidebar } from "./v3/shell/ProjectSidebar";
@@ -250,6 +267,8 @@ export function AppShell() {
   const [isLeftResizing, setIsLeftResizing] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = useState(false);
+  const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
+  const [recoveryDialogOpen, setRecoveryDialogOpen] = useState(false);
   const [mobileQuotaPopoverOpen, setMobileQuotaPopoverOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [mobileDrawerAccountMenuOpen, setMobileDrawerAccountMenuOpen] = useState(false);
@@ -1286,6 +1305,12 @@ export function AppShell() {
             wsStatus={wsStatus}
             syncStatus={syncStatus}
             syncError={syncError}
+            staleVersionMessage={
+              frontendFreshness.clientBundleStale
+                ? "检测到新版界面资源，建议刷新同步以保持状态一致"
+                : null
+            }
+            onOpenRecoveryDialog={() => setRecoveryDialogOpen(true)}
             onRetry={() => void retrySyncNow()}
           />
 
@@ -1506,11 +1531,9 @@ export function AppShell() {
         serverVersion={healthz?.serverVersion ?? null}
         needsYouCount={v3?.needsYouCount ?? triageCount}
         onOpenNotifications={() => {
-          openRightDockPane?.({
-            kind: "needs_you_queue",
-            title: "待我拍板",
-            payload: {},
-          });
+          setQuotaPopoverOpen(false);
+          setAccountMenuOpen(false);
+          setNotificationCenterOpen((prev) => !prev);
         }}
         usage={subscriptionUsage}
         loading={subscriptionUsageLoading}
@@ -1537,10 +1560,64 @@ export function AppShell() {
         }
       />
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-      />
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {notificationCenterOpen && (
+        <Suspense fallback={null}>
+          <NotificationCenter
+            open={notificationCenterOpen}
+            onClose={() => setNotificationCenterOpen(false)}
+            onOpenNeedsYouDock={() => {
+              openRightDockPane?.({
+                kind: "needs_you_queue",
+                title: "待我拍板",
+                payload: {},
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {recoveryDialogOpen && (
+        <Suspense fallback={null}>
+          <StaleServerRecoveryDialog
+            open={recoveryDialogOpen}
+            mode={
+              frontendFreshness.clientBundleStale || desktopServerVersionLagging
+                ? "stale_server"
+                : "disconnected"
+            }
+            clientBuild={getClientWebBuildId()}
+            serverBuild={frontendFreshness.latestWebBuildId ?? null}
+            clientVersion={desktopAppVersion}
+            serverVersion={healthz?.serverVersion ?? null}
+            reason={syncError || serverRestartState.message || null}
+            activeTasksCount={serverRestartState.activeTasksCount}
+            canRestartServer={isLocalDesktopServer || can("governance_manage")}
+            busy={reloadingLatestWeb || restartingBackendServer}
+            onPrimaryAction={() => {
+              if (frontendFreshness.clientBundleStale || desktopServerVersionLagging) {
+                handleReloadLatestWeb();
+              } else {
+                void retrySyncNow();
+                setRecoveryDialogOpen(false);
+              }
+            }}
+            onRestartServer={() => {
+              void handleRestartServerFromMenu();
+              setRecoveryDialogOpen(false);
+            }}
+            onDismiss={() => setRecoveryDialogOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {onboardingOpen && (
         <Suspense fallback={null}>
@@ -1564,33 +1641,35 @@ export function AppShell() {
       <LanPairingApprovalToast />
       <NativeUpdateToast serverVersion={healthz?.serverVersion ?? null} />
       {showFrontendUpdateToast && (
-        <div
-          data-testid="frontend-update-toast"
-          role="status"
-          aria-live="polite"
-          className="gs-floating fixed bottom-9 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] px-3 py-2 text-xs"
-        >
-          <StudioIcon name="sparkles" size="sm" tone="muted" />
-          <span className="text-[var(--gs-text)]">检测到新版界面与图标资源，刷新即可生效</span>
-          <button
-            type="button"
-            data-testid="frontend-update-reload-btn"
-            disabled={reloadingLatestWeb}
-            onClick={handleReloadLatestWeb}
-            className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60"
+        <ToastStackPortal>
+          <div
+            data-testid="frontend-update-toast"
+            role="status"
+            aria-live="polite"
+            className="gs-v3-toast-card gs-floating flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs"
           >
-            <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
-            <span>立即刷新</span>
-          </button>
-          <button
-            type="button"
-            aria-label="稍后提醒"
-            onClick={() => setDismissedUpdateBuildId(frontendFreshness.latestWebBuildId)}
-            className="gs-icon-btn rounded-md p-1 text-[var(--gs-text-muted)]"
-          >
-            <StudioIcon name="close" size="xs" />
-          </button>
-        </div>
+            <StudioIcon name="sparkles" size="sm" tone="muted" />
+            <span className="text-[var(--gs-text)]">检测到新版界面与图标资源，刷新即可生效</span>
+            <button
+              type="button"
+              data-testid="frontend-update-reload-btn"
+              disabled={reloadingLatestWeb}
+              onClick={handleReloadLatestWeb}
+              className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60"
+            >
+              <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
+              <span>立即刷新</span>
+            </button>
+            <button
+              type="button"
+              aria-label="稍后提醒"
+              onClick={() => setDismissedUpdateBuildId(frontendFreshness.latestWebBuildId)}
+              className="gs-icon-btn rounded-md p-1 text-[var(--gs-text-muted)]"
+            >
+              <StudioIcon name="close" size="xs" />
+            </button>
+          </div>
+        </ToastStackPortal>
       )}
 
       <MobileShellOverlays
