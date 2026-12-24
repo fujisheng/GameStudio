@@ -23,6 +23,7 @@ import {
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
   DecideOrgMemberProposalInputSchema,
+  ListOrgThreadsQuerySchema,
   OrgAutomationStatusSchema,
   OrgBridgeAckInputSchema,
   OrgBridgePollQuerySchema,
@@ -38,6 +39,7 @@ import {
   UpdateOrgAutomationInputSchema,
   UpdateOrgDeliveryInputSchema,
   UpdateOrgTemplateInputSchema,
+  UpdateOrgThreadInputSchema,
   UpdateProjectMemberBindingInputSchema,
   UpdateStudioMemberInputSchema,
   UpdateWorkItemChecklistInputSchema,
@@ -1724,12 +1726,21 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId } = req.params as { projectId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(
+        ListOrgThreadsQuerySchema,
+        req.query ?? {},
+        "INVALID_THREADS_QUERY",
+      );
       const actor = actorFromRequest(ctx, req);
       return {
-        threads: ctx.orgMessageBus.listThreads(projectId, {
-          ...actor,
-          user: req.authUser!,
-        }),
+        threads: ctx.orgMessageBus.listThreads(
+          projectId,
+          {
+            ...actor,
+            user: req.authUser!,
+          },
+          query,
+        ),
       };
     },
   );
@@ -1748,6 +1759,55 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
         user: req.authUser!,
       });
       return reply.status(201).send({ thread });
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/org/threads/:threadId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(UpdateOrgThreadInputSchema, req.body ?? {});
+      const actor = actorFromRequest(ctx, req);
+      const thread = ctx.orgMessageBus.updateThread(projectId, threadId, body, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return { thread };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads/:threadId/archive",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const actor = actorFromRequest(ctx, req);
+      const thread = ctx.orgMessageBus.archiveThread(projectId, threadId, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return { thread };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads/:threadId/restore",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const actor = actorFromRequest(ctx, req);
+      const thread = ctx.orgMessageBus.restoreThread(projectId, threadId, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return { thread };
     },
   );
 

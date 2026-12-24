@@ -1,4 +1,20 @@
 import { z } from "zod";
+import type { BotTurnStatus } from "./org-phase2.js";
+
+/**
+ * 镜像 `BotTurnStatusSchema`（`org-phase2.ts`）。
+ * 不直接 runtime import `org-phase2.js`，避免独立导入 `org-bus.js` 时触发
+ * `org-phase2.ts <-> org.ts` 循环依赖导致 `OrgGuardrailConfigSchema` 尚未初始化。
+ */
+const ThreadActiveTurnStatusSchema: z.ZodType<BotTurnStatus> = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "held",
+  "failed",
+  "canceled",
+  "noop",
+]);
 
 export const OrgThreadKindSchema = z.enum(["home", "channel", "dm", "item"]);
 export type OrgThreadKind = z.infer<typeof OrgThreadKindSchema>;
@@ -38,17 +54,35 @@ export const OrgDeliveryStatusSchema = z.enum([
 ]);
 export type OrgDeliveryStatus = z.infer<typeof OrgDeliveryStatusSchema>;
 
+/**
+ * 群聊线程设置。
+ * - `mentionOnly`: 为 true 时，群聊（channel）中未被显式 @ 提及的 Bot 不会产生投递（delivery）或被唤醒。
+ *   向后兼容默认值为 `false`（旧线程及未传 settings 的创建请求保持原有行为）；
+ *   UI v3 新建群聊弹窗默认显式传入 `{ mentionOnly: true }`。
+ */
+export const OrgThreadSettingsSchema = z.object({
+  mentionOnly: z.boolean().default(false),
+});
+export type OrgThreadSettings = z.infer<typeof OrgThreadSettingsSchema>;
+
+export const DEFAULT_ORG_THREAD_SETTINGS: OrgThreadSettings =
+  OrgThreadSettingsSchema.parse({});
+
 export const OrgThreadSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
   kind: OrgThreadKindSchema,
   title: z.string().default(""),
+  description: z.string().optional(),
+  settings: OrgThreadSettingsSchema.optional(),
   ownerMemberId: z.string().nullable().default(null),
   workItemId: z.string().nullable().default(null),
   isPrivate: z.boolean().default(false),
   participants: z.array(z.string()).default([]),
   version: z.number().int().positive().default(1),
   createdByMemberId: z.string().nullable().default(null),
+  archivedAt: z.number().int().nonnegative().nullable().optional(),
+  activeTurnStatus: ThreadActiveTurnStatusSchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   lastMessagePreview: z.string().nullable().optional(),
@@ -119,12 +153,60 @@ export type OrgInboxMessageItem = z.infer<typeof OrgInboxMessageItemSchema>;
 export const CreateOrgThreadInputSchema = z.object({
   kind: OrgThreadKindSchema,
   title: z.string().trim().max(120).default(""),
+  description: z.string().trim().max(1000).optional(),
   ownerMemberId: z.string().trim().min(1).nullable().optional(),
   workItemId: z.string().trim().min(1).nullable().optional(),
   isPrivate: z.boolean().optional(),
   participants: z.array(z.string().trim().min(1)).max(50).default([]),
+  settings: OrgThreadSettingsSchema.partial().optional(),
 });
 export type CreateOrgThreadInput = z.infer<typeof CreateOrgThreadInputSchema>;
+
+export const UpdateOrgThreadInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(1000).optional(),
+    participants: z.array(z.string().trim().min(1)).max(50).optional(),
+    addParticipants: z.array(z.string().trim().min(1)).max(50).optional(),
+    removeParticipants: z.array(z.string().trim().min(1)).max(50).optional(),
+    settings: OrgThreadSettingsSchema.partial().optional(),
+    expectedVersion: z.number().int().positive().optional(),
+  })
+  .refine(
+    (v) =>
+      !(
+        v.participants !== undefined &&
+        (v.addParticipants !== undefined || v.removeParticipants !== undefined)
+      ),
+    { message: "Cannot combine participants with addParticipants or removeParticipants" },
+  );
+export type UpdateOrgThreadInput = z.infer<typeof UpdateOrgThreadInputSchema>;
+
+export const ListOrgThreadsQuerySchema = z.object({
+  memberId: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().min(1).optional(),
+  ),
+  kinds: z.preprocess((v) => {
+    if (v === undefined || v === null) return undefined;
+    const rawItems = Array.isArray(v) ? v : typeof v === "string" ? [v] : null;
+    if (!rawItems) return v;
+    const parsed: string[] = [];
+    for (const item of rawItems) {
+      if (typeof item !== "string") return v;
+      for (const part of item.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) parsed.push(trimmed);
+      }
+    }
+    return parsed.length > 0 ? parsed : undefined;
+  }, z.array(OrgThreadKindSchema).optional()),
+  includeArchived: z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+    .optional()
+    .transform((v) => v === true || v === "true" || v === "1"),
+});
+export type ListOrgThreadsQuery = z.infer<typeof ListOrgThreadsQuerySchema>;
 
 export const PostOrgMessageInputSchema = z.object({
   msgType: OrgMessageTypeSchema.default("chat"),
@@ -311,6 +393,18 @@ export function evaluateOrgMessageWake(
     return {
       shouldDeliver: true,
       shouldWake: wakeHuman,
+      heldReason: null,
+    };
+  }
+
+  if (
+    input.deliveryReason === "thread_participant" &&
+    isRecipientBot &&
+    input.threadKind === "channel"
+  ) {
+    return {
+      shouldDeliver: true,
+      shouldWake: false,
       heldReason: null,
     };
   }
