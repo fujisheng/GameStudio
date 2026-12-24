@@ -32,6 +32,7 @@ import { registerProjectRoutes } from "./http/routes/projects.routes.js";
 import { registerPluginRoutes } from "./http/routes/plugins.routes.js";
 import { registerOnboardingRoutes } from "./http/routes/onboarding.routes.js";
 import { registerOrgRoutes } from "./http/routes/org.routes.js";
+import { registerStudioRoutes } from "./http/routes/studio.routes.js";
 import { registerTaskRoutes } from "./http/routes/tasks.routes.js";
 import { registerUserRoutes } from "./http/routes/users.routes.js";
 import { registerWorkflowRoutes } from "./http/routes/workflows.routes.js";
@@ -1917,6 +1918,7 @@ export async function buildServer(
     await registerPluginRoutes(app, ctx);
     await registerOnboardingRoutes(app, ctx);
     await registerOrgRoutes(app, ctx);
+    await registerStudioRoutes(app, ctx);
     registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);
