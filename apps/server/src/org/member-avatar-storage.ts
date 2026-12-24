@@ -6,6 +6,7 @@ import {
   DEFAULT_BOT_AVATAR_PRESET_ID,
   USER_AVATAR_MAX_BYTES,
   isValidBotAvatarPresetId,
+  validateMemberAvatarConfig,
   type BotAvatarPresetId,
   type UserAvatarMimeType,
 } from "@gamestudio/protocol";
@@ -31,15 +32,47 @@ export function sanitizeMemberAvatarForClient(
   return cleaned;
 }
 
+const LEGACY_SEMANTIC_AVATAR_TONES = new Set([
+  "accent",
+  "neutral",
+  "success",
+  "warning",
+  "danger",
+  "info",
+]);
+
 export function sanitizeMemberAvatarPatch(
   avatar: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
   if (!avatar || typeof avatar !== "object") return {};
+  const hasLegacySemanticTone =
+    typeof avatar.tone === "string" &&
+    LEGACY_SEMANTIC_AVATAR_TONES.has(avatar.tone) &&
+    avatar.presetId === undefined &&
+    avatar.avatarId === undefined;
+  const validation = validateMemberAvatarConfig(
+    hasLegacySemanticTone ? { ...avatar, tone: undefined } : avatar,
+  );
+  if (!validation.valid) {
+    throw new ServiceError(
+      validation.error ?? "Invalid member avatar",
+      400,
+      "INVALID_MEMBER_AVATAR",
+    );
+  }
   const cleaned: Record<string, unknown> = { ...avatar };
+  if (hasLegacySemanticTone) {
+    delete cleaned.tone;
+  }
   delete cleaned.customFile;
   delete cleaned.customMime;
   delete cleaned.customUrl;
   delete cleaned.customUpdatedAt;
+  if (typeof cleaned.presetId === "string" && cleaned.avatarId === undefined) {
+    cleaned.avatarId = cleaned.presetId;
+  } else if (typeof cleaned.avatarId === "string" && cleaned.presetId === undefined) {
+    cleaned.presetId = cleaned.avatarId;
+  }
   return cleaned;
 }
 
@@ -81,13 +114,25 @@ export function ensureBotAvatarPreset(
   slugOrNameHint?: string | null,
 ): Record<string, unknown> {
   const base = sanitizeMemberAvatarForClient(avatar);
-  if (isValidBotAvatarPresetId(base.avatarId)) {
-    return { ...base, icon: typeof base.icon === "string" ? base.icon : "bot" };
+  const existingPresetId = isValidBotAvatarPresetId(base.presetId)
+    ? base.presetId
+    : isValidBotAvatarPresetId(base.avatarId)
+      ? base.avatarId
+      : null;
+  if (existingPresetId) {
+    return {
+      ...base,
+      presetId: existingPresetId,
+      avatarId: existingPresetId,
+      icon: typeof base.icon === "string" ? base.icon : "bot",
+    };
   }
+  const fallback = pickDefaultBotAvatarPreset(behaviorProfile, slugOrNameHint);
   return {
     ...base,
     icon: typeof base.icon === "string" ? base.icon : "bot",
-    avatarId: pickDefaultBotAvatarPreset(behaviorProfile, slugOrNameHint),
+    presetId: fallback,
+    avatarId: fallback,
   };
 }
 
