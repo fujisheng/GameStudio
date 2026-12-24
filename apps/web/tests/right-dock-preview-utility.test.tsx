@@ -63,6 +63,10 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "p-alpha");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
     vi.stubGlobal("WebSocket", NoopWebSocket as unknown as typeof WebSocket);
     Object.defineProperty(window, "matchMedia", {
@@ -248,7 +252,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     render(<App />);
 
     // 1. Wait until AlphaUnity project view is loaded; desktop left tree has NO duplicate preview leaf
-    await screen.findByTestId("project-view-tab-chat");
+    await user.click(await screen.findByTestId("workspace-mode-tab-comm"));
     const rail = await screen.findByTestId("right-dock-utility-rail");
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
     const railPreview = within(rail).getByTestId("right-dock-rail-preview");
@@ -276,8 +280,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     // 3. Switch to Connectors tab (game_preview stays mounted as keepAlive), then switch project A -> B
     await user.click(within(rail).getByTestId("right-dock-rail-connectors"));
     await within(reopened).findByTestId("right-dock-connectors-pane");
-    await user.click(screen.getByTestId("sidebar-project-toggle-beta-web"));
-    await user.click(await screen.findByTestId("project-tree-beta-web-chat"));
+    await user.click(screen.getByTestId("project-rail-item-p-beta"));
 
     // Old AlphaUnity live stream MUST be stopped cleanly; new BetaWeb does NOT auto-start
     await waitFor(() => expect(stopUnitySpy).toHaveBeenCalledWith(pA.id));
@@ -292,7 +295,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     expect(within(reopened).getByTestId("preview-start-btn")).toBeInTheDocument();
 
     // 4. Switch to global_board -> empty select-project prompt shown cleanly
-    await user.click(screen.getByTestId("nav-global-board"));
+    await user.click(screen.getByTestId("project-rail-global"));
     expect(await within(reopened).findByTestId("game-preview-select-project-empty")).toBeInTheDocument();
     expect(within(reopened).getByText("请选择项目进行预览")).toBeInTheDocument();
 

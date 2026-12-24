@@ -1,5 +1,6 @@
 import type { ExecutionDrawerScope, ExecutionDrawerTab } from "./execution-drawer-state";
 import type { ProjectViewMode, SettingsSection, StudioTab } from "./store";
+import type { BoardView, CommSelection } from "./v3/workspace-state";
 
 export type NavigationTrigger = "peer" | "drill";
 export type MobileSubPane = "list" | "reader";
@@ -19,6 +20,8 @@ export interface NavigationSnapshot {
   activeTab: StudioTab;
   projectId: "all" | string;
   projectViewMode: ProjectViewMode;
+  boardView?: BoardView;
+  commSelection?: CommSelection;
   focusedWorkerSessionJobId?: string | null;
   workerSessionReturnView?: ProjectViewMode | null;
   selectedKnowledgePath?: string | null;
@@ -65,13 +68,15 @@ export function createInitialNavigationHistoryState(): NavigationHistoryState {
 }
 
 const SUBVIEW_SHORT_LABEL: Readonly<Record<ProjectViewMode, string>> = {
+  overview: "项目概览",
+  comm: "沟通",
   chat: "总控对话",
   board: "任务看板",
   reports: "任务报告",
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
-  team: "团队",
+  team: "成员与权限",
 };
 
 const TAB_SHORT_LABEL: Readonly<Record<StudioTab, string>> = {
@@ -135,6 +140,8 @@ export function isSameNavigationSnapshot(
     | "activeTab"
     | "projectId"
     | "projectViewMode"
+    | "boardView"
+    | "commSelection"
     | "focusedWorkerSessionJobId"
     | "selectedKnowledgePath"
     | "knowledgeMobilePane"
@@ -148,6 +155,8 @@ export function isSameNavigationSnapshot(
     | "activeTab"
     | "projectId"
     | "projectViewMode"
+    | "boardView"
+    | "commSelection"
     | "focusedWorkerSessionJobId"
     | "selectedKnowledgePath"
     | "knowledgeMobilePane"
@@ -174,6 +183,10 @@ export function isSameNavigationSnapshot(
     return true;
   }
   if (a.projectViewMode !== b.projectViewMode) return false;
+  if (a.boardView !== b.boardView) return false;
+  if (JSON.stringify(a.commSelection ?? null) !== JSON.stringify(b.commSelection ?? null)) {
+    return false;
+  }
   if (a.projectViewMode === "knowledge") {
     return (
       (a.selectedKnowledgePath ?? null) === (b.selectedKnowledgePath ?? null) &&

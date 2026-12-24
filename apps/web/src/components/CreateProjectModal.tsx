@@ -468,13 +468,15 @@ export function CreateProjectModal() {
         aria-label="新建游戏项目向导"
         data-testid="create-project-modal"
         data-motion-state={presence.phase}
-        className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+        className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
       >
         <div
           data-motion-state={presence.phase}
-          className="gs-surface-elevated gs-modal-panel w-full max-w-2xl max-h-[92vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-xl border"
+          data-presentation="sheet"
+          className="gs-surface-elevated gs-modal-panel w-full lg:max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-t-2xl lg:rounded-xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0"
         >
-          <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-6 py-4">
+          <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
+          <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 sm:px-6 py-3.5 sm:py-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)]">
                 <StudioIcon name="folder-plus" size="lg" />
@@ -805,8 +807,22 @@ export function CreateProjectModal() {
                 </div>
 
                 {inspectError && (
-                  <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
-                    {inspectError}
+                  <div
+                    role="alert"
+                    data-testid="import-path-error-state"
+                    className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs space-y-1.5"
+                  >
+                    <div className="font-medium">{inspectError}</div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] gs-text-muted">
+                      <span>请检查目录路径是否存在、具有读取权限，或点击「选择工作区」重新浏览。</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleInspectPath()}
+                        className="gs-btn-ghost rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10.5px] font-medium"
+                      >
+                        重试探测
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -837,8 +853,15 @@ export function CreateProjectModal() {
                     className="gs-card rounded-xl border p-3 space-y-2.5"
                   >
                     {!inspection.exists || !inspection.isDirectory ? (
-                      <div className="gs-status-text-danger">
-                        目录不存在或不是有效文件夹：{inspection.localPath}
+                      <div
+                        role="alert"
+                        data-testid="import-path-error-state"
+                        className="gs-status-text-danger space-y-1"
+                      >
+                        <div>目录不存在或不是有效文件夹：{inspection.localPath}</div>
+                        <div className="text-[11px] gs-text-muted">
+                          请确认路径存在后重试，或点击「选择工作区」浏览本地目录。
+                        </div>
                       </div>
                     ) : (
                       <>

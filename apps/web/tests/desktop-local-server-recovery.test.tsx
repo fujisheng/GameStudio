@@ -301,6 +301,10 @@ function installTauriInvokeMock(
 describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-desktop-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     RecoveryMockWebSocket.instances = [];
     RecoveryMockWebSocket.autoOpen = true;
     vi.stubGlobal("WebSocket", RecoveryMockWebSocket);
@@ -642,9 +646,9 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const pwdInput = await screen.findByLabelText("登录口令");
+    const pwdInput = await screen.findByLabelText("登录密码");
     await user.type(pwdInput, "gamestudio");
-    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+    await user.click(screen.getByRole("button", { name: /进入工作台/ }));
 
     expect(await screen.findByText("桌面控制面已就绪。")).toBeInTheDocument();
     expect(ensureCalls).toBe(2);
@@ -784,9 +788,9 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     expect(diagBox).toHaveTextContent("BOOM_WINDOWS_LOG");
     expect(diagBox).toHaveTextContent("C:\\Users\\Alice\\.gamestudio\\server-daemon.log");
 
-    const pwdInput = await screen.findByLabelText("登录口令");
+    const pwdInput = await screen.findByLabelText("登录密码");
     await user.type(pwdInput, "gamestudio");
-    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+    await user.click(screen.getByRole("button", { name: /进入工作台/ }));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("BOOM_WINDOWS_LOG");
@@ -866,10 +870,10 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const pwdInput = await screen.findByLabelText("登录口令");
+    const pwdInput = await screen.findByLabelText("登录密码");
     expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
     await user.type(pwdInput, "gamestudio");
-    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+    await user.click(screen.getByRole("button", { name: /进入工作台/ }));
 
     await waitFor(() => {
       expect(ensureCalls).toBe(2);
@@ -968,9 +972,9 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     });
     render(<App />);
 
-    const pwdInput = await screen.findByLabelText("登录口令");
+    const pwdInput = await screen.findByLabelText("登录密码");
     await user.type(pwdInput, "gamestudio");
-    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+    await user.click(screen.getByRole("button", { name: /进入工作台/ }));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("PROXY 127.0.0.1:7890");
@@ -1251,7 +1255,7 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByLabelText("登录口令")).toBeInTheDocument();
+      expect(screen.getByLabelText("登录密码")).toBeInTheDocument();
       expect(screen.queryByTestId("desktop-local-server-status")).not.toBeInTheDocument();
       expect(screen.queryByTestId("desktop-local-server-error")).not.toBeInTheDocument();
       expect(screen.queryByTestId("desktop-stop-stale-server-retry")).not.toBeInTheDocument();

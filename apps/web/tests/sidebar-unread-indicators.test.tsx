@@ -826,6 +826,10 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-alpha");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     MockWebSocket.instances = [];
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -857,29 +861,30 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
 
   it("removes all permanent number/static badges from project sub-items and shows no false unread dots on initial load", async () => {
     installMutableMockBackend();
+    const user = userEvent.setup();
     render(<App />);
 
-    const tree = await screen.findByTestId("sidebar-project-tree-star-runner");
+    const sidebar = await screen.findByTestId("desktop-sidebar");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-chat")).toBeInTheDocument();
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
 
     // Wait for initial dispatch state (knowledgeCount=7, jobs=1, screenshots=1) to settle
     await waitFor(() => {
-      expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
+      expect(screen.getByTestId("project-view-tab-reports")).toBeInTheDocument();
     });
 
     const tabExpectations: Array<{ testId: string; exactLabel: string; mode: string }> = [
-      { testId: "project-view-tab-chat", exactLabel: "总控对话", mode: "chat" },
-      { testId: "project-view-tab-board", exactLabel: "任务看板", mode: "board" },
+      { testId: "project-view-tab-board", exactLabel: "看板", mode: "overview" },
       { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
-      { testId: "project-view-tab-kb", exactLabel: "Wiki", mode: "knowledge" },
-      { testId: "project-view-tab-skills", exactLabel: "项目能力", mode: "skills" },
+      { testId: "project-view-tab-kb", exactLabel: "项目 Wiki", mode: "knowledge" },
+      { testId: "project-view-tab-skills", exactLabel: "能力与插件", mode: "skills" },
     ];
-    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
+    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     for (const item of tabExpectations) {
-      const btn = within(tree).getByTestId(item.testId);
+      const btn = within(sidebar).getByTestId(item.testId);
       // Pure label only — NO permanent counts ("3/5", "1 进行", "7", "1") and NO trailing "Web" tag
       expect(btn.textContent?.trim()).toBe(item.exactLabel);
       expect(btn).toHaveAttribute("data-unread", "false");
@@ -892,16 +897,19 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     const user = userEvent.setup();
     render(<App />);
 
-    const tree = await screen.findByTestId("sidebar-project-tree-star-runner");
+    const sidebar = await screen.findByTestId("desktop-sidebar");
     await waitFor(() => {
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    // Switch to unchanged subview so board/reports/knowledge are all inactive while remaining visible in sidebar
+    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
 
     // Confirm initially clean (no unread dots)
-    expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
+    expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
+    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
+    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
+    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     // Simulate backend producing new content across board, reports, Wiki, and preview
     const now = 1_765_300_500_000;
@@ -952,52 +960,52 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
 
     // Inactive subviews with new changes light up subtle unread dots — still NO numbers!
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
-      expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
-      expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
     });
 
-    expect(within(tree).getByTestId("project-view-unread-board")).toBeInTheDocument();
-    expect(within(tree).getByTestId("project-view-unread-reports")).toBeInTheDocument();
-    expect(within(tree).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("project-view-unread-overview")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("project-view-unread-reports")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
 
     // Still zero permanent numbers on every sub-item
-    expect(within(tree).getByTestId("project-view-tab-board").textContent?.trim()).toBe("任务看板");
-    expect(within(tree).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告");
-    expect(within(tree).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("Wiki");
+    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("看板");
+    expect(within(sidebar).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告");
+    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("项目 Wiki");
 
-    // Currently active "总控对话" must NOT show unread on itself, and unchanged "项目能力" stays clean
-    expect(within(tree).getByTestId("project-view-tab-chat")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
+    // Unchanged "项目能力" stays clean
+    expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
 
-    // Click「任务看板」-> board unread clears immediately, others remain unread
-    await user.click(within(tree).getByTestId("project-view-tab-board"));
+    // Click「概览与看板」-> board unread clears immediately, others remain unread
+    await user.click(within(sidebar).getByTestId("project-view-tab-board"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
     });
-    expect(within(tree).queryByTestId("project-view-unread-board")).toBeNull();
-    expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
-    expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
+    expect(within(sidebar).queryByTestId("project-view-unread-overview")).toBeNull();
+    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
+    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
 
     // Click「任务报告」-> reports unread clears immediately
-    await user.click(within(tree).getByTestId("project-view-tab-reports"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-reports"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
     });
-    expect(within(tree).queryByTestId("project-view-unread-reports")).toBeNull();
+    expect(within(sidebar).queryByTestId("project-view-unread-reports")).toBeNull();
 
     // Click「Wiki」-> Wiki unread clears immediately
-    await user.click(within(tree).getByTestId("project-view-tab-kb"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
     });
-    expect(within(tree).queryByTestId("project-view-unread-knowledge")).toBeNull();
+    expect(within(sidebar).queryByTestId("project-view-unread-knowledge")).toBeNull();
 
-    // Switching back to「总控对话」does NOT resurrect any cleared dots
-    await user.click(within(tree).getByTestId("project-view-tab-chat"));
-    expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
-    expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
+    // Switching to「沟通」mode does NOT resurrect any cleared dots
+    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
+    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
+    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
   });
 
   it("shows unread indicator for newly added project skill and clears after visiting 项目能力", async () => {
@@ -1005,11 +1013,12 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     const user = userEvent.setup();
     render(<App />);
 
-    const tree = await screen.findByTestId("sidebar-project-tree-star-runner");
+    const sidebar = await screen.findByTestId("desktop-sidebar");
     await waitFor(() => {
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
-    expect(within(tree).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
 
     // Add a new project-scoped skill and trigger global refresh via account menu
     backend.skills = [
@@ -1017,23 +1026,25 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       makeProjectSkill("skill-boss-balance", "Boss 数值平衡校验", 1_765_300_900_000),
     ];
 
-    await user.click(screen.getByTestId("sidebar-refresh-runtime-button"));
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    await user.click(await screen.findByTestId("menu-refresh-all-button"));
 
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "true");
     });
-    expect(within(tree).getByTestId("project-view-unread-skills")).toBeInTheDocument();
-    expect(within(tree).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("项目能力");
+    expect(within(sidebar).getByTestId("project-view-unread-skills")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("能力与插件");
 
-    await user.click(within(tree).getByTestId("project-view-tab-skills"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
     });
-    expect(within(tree).queryByTestId("project-view-unread-skills")).toBeNull();
+    expect(within(sidebar).queryByTestId("project-view-unread-skills")).toBeNull();
   });
 
   it("detects offline updates on reload when persisted seen state predates current backend data", async () => {
     installMutableMockBackend();
+    window.localStorage.setItem("gamestudio_project_view", "skills");
     const key = getSidebarSeenStorageKey("user-producer-unread");
     writeSidebarSeenState(key, {
       "proj-alpha": {
@@ -1046,16 +1057,17 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     const user = userEvent.setup();
     render(<App />);
 
-    const tree = await screen.findByTestId("sidebar-project-tree-star-runner");
+    const sidebar = await screen.findByTestId("desktop-sidebar");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
-      expect(within(tree).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
-      expect(within(tree).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
     });
 
-    await user.click(within(tree).getByTestId("project-view-tab-board"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-board"));
     await waitFor(() => {
-      expect(within(tree).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
     });
   });
 

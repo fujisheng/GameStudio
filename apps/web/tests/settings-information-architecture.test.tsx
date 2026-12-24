@@ -20,28 +20,31 @@ function createJsonRes(body: unknown, status = 200) {
 }
 
 describe("1. Settings Catalog Metadata & Search Unit Tests (TDD)", () => {
-  it("defines 3 coherent groups covering all 10 settings sections with valid StudioIcons", () => {
+  it("defines 4 coherent groups covering all 12 settings sections with valid StudioIcons", () => {
     expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual([
-      "workspace",
-      "ai",
-      "system",
+      "preferences",
+      "agents",
+      "connections",
+      "studio",
     ]);
     expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
       "general",
       "appearance",
+      "account",
       "models",
-      "members",
       "dispatch",
       "quotas",
-      "plugins",
       "network",
       "updates",
-      "account",
+      "plugins",
+      "templates",
+      "studio_members",
+      "channels",
     ]);
 
     const groupedIds = SETTINGS_GROUPS.flatMap((g) => g.sectionIds);
     expect(groupedIds).toEqual(SETTINGS_SECTIONS.map((s) => s.id));
-    expect(new Set(groupedIds).size).toBe(10);
+    expect(new Set(groupedIds).size).toBe(12);
 
     for (const group of SETTINGS_GROUPS) {
       expect(group.label.trim().length).toBeGreaterThan(0);
@@ -55,8 +58,9 @@ describe("1. Settings Catalog Metadata & Search Unit Tests (TDD)", () => {
     }
   });
 
-  it("normalizes legacy 'efficiency' section ID to 'quotas' and falls back unknown values to 'general'", () => {
+  it("normalizes legacy 'efficiency' -> 'quotas' and 'members' -> 'templates', falling back unknown values to 'general'", () => {
     expect(normalizeSettingsSection("efficiency")).toBe("quotas");
+    expect(normalizeSettingsSection("members")).toBe("templates");
     expect(normalizeSettingsSection("updates")).toBe("updates");
     expect(normalizeSettingsSection("plugins")).toBe("plugins");
     expect(normalizeSettingsSection("models")).toBe("models");
@@ -386,9 +390,10 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // Sidebar footer keeps strict收口: only account-menu-trigger (quota unified in bottom-status-bar)
+    // v3 shell keeps strict收口: account-menu-trigger lives in project-rail footer (quota unified in bottom-status-bar)
+    const rail = await screen.findByTestId("project-rail");
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
@@ -397,27 +402,30 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
 
     const settingsView = await openSettings(user);
 
-    // 3 groups + 10 single-line nav buttons (including members)
-    expect(within(settingsView).getByTestId("settings-nav-group-workspace")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-group-ai")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-group-system")).toBeInTheDocument();
+    // 4 groups + 12 single-line nav buttons (v3 IA)
+    expect(within(settingsView).getByTestId("settings-nav-group-preferences")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-group-agents")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-group-connections")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-group-studio")).toBeInTheDocument();
 
     const navButtons = within(settingsView).getAllByTestId(/^settings-nav-(?!group-)/);
     expect(navButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
       "settings-nav-general",
       "settings-nav-appearance",
+      "settings-nav-account",
       "settings-nav-models",
-      "settings-nav-members",
       "settings-nav-dispatch",
       "settings-nav-quotas",
-      "settings-nav-plugins",
       "settings-nav-network",
       "settings-nav-updates",
-      "settings-nav-account",
+      "settings-nav-plugins",
+      "settings-nav-templates",
+      "settings-nav-studio_members",
+      "settings-nav-channels",
     ]);
 
     // 1. general
-    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("常规");
+    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("通用");
     expect(within(settingsView).getByTestId("settings-language-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-output-language")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-workspace-card")).toBeInTheDocument();
@@ -431,7 +439,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
 
     // 2. appearance
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
-    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("外观与排版");
+    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("外观与字体");
     expect(within(settingsView).getByTestId("settings-appearance-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-typography-card")).toBeInTheDocument();
     expect(within(settingsView).queryByTestId("settings-layout-card")).toBeNull();
@@ -471,7 +479,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
 
     // 5. quotas
     await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
-    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("额度与容灾");
+    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("额度与订阅");
     expect(within(settingsView).getByTestId("settings-subscription-quotas-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-budget-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-daily-budget-input")).toBeInTheDocument();
@@ -489,7 +497,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
 
     // 7. network
     await user.click(within(settingsView).getByTestId("settings-nav-network"));
-    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("多端与连接");
+    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("网络与中转");
     expect(within(settingsView).getByTestId("lan-discovery-settings-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("relay-settings-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("app-connect-info-card")).toBeInTheDocument();
@@ -498,7 +506,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
 
     // 8. updates
     await user.click(within(settingsView).getByTestId("settings-nav-updates"));
-    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("版本与更新");
+    expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("更新与分发");
     expect(within(settingsView).getByTestId("update-settings-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("update-check-button")).toBeInTheDocument();
     expect(within(settingsView).queryByTestId("relay-settings-card")).toBeNull();

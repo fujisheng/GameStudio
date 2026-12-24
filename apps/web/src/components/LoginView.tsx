@@ -29,8 +29,15 @@ import {
   type DesktopDiagnosticsInfo,
 } from "../lib/runtime";
 import { useStudio } from "../lib/store";
+import {
+  readThemeModePreference,
+  writeThemeModePreference,
+} from "../lib/v3/theme-mode";
+import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
 
 type LoginConnectionMode = "direct" | "relay";
+/** v3 登录页顶部三段：局域网直连 / 外网中转 / 配对（局域网发现 + 等待批准 / 配对串）。 */
+type LoginTab = LoginConnectionMode | "pairing";
 
 interface ActiveLanPairingState {
   server: DiscoveredLanServer;
@@ -41,7 +48,13 @@ interface ActiveLanPairingState {
   status: "pending" | "rejected" | "expired";
 }
 
-export function LoginView() {
+export interface LoginViewProps {
+  initialServerErrorDiagnostics?: string | null;
+}
+
+export function LoginView({
+  initialServerErrorDiagnostics = null,
+}: LoginViewProps = {}) {
   const {
     login,
     loginWithSessionToken,
@@ -123,6 +136,8 @@ export function LoginView() {
   const [lanPairingError, setLanPairingError] = useState<string | null>(null);
   const autoScanStartedRef = useRef(false);
   const serverUrlEditedRef = useRef(false);
+  const [pairingTabActive, setPairingTabActive] = useState(false);
+  const activeLoginTab: LoginTab = pairingTabActive ? "pairing" : connectionMode;
 
   const startLanPairingForServer = useCallback(
     async (
@@ -342,6 +357,11 @@ export function LoginView() {
     setRelayToken(parsed.bundle.relayToken);
     setRelayNodeName(parsed.bundle.nodeName ?? "");
     setRelayAllowLan(Boolean(parsed.bundle.allowInsecureLan));
+    if (pairingTabActive) {
+      setPairingTabActive(false);
+      setConnectionMode("relay");
+      setShowServerUrl(true);
+    }
     setPairNotice(
       `已解析配对配置：${parsed.bundle.nodeName || parsed.bundle.nodeId}，输入登录口令即可进入。`,
     );
@@ -495,7 +515,11 @@ export function LoginView() {
   };
 
   return (
-    <div className="gs-page gs-login-stage relative h-dvh w-full overflow-y-auto overscroll-contain gs-scroll-pane pt-safe pb-safe flex items-center justify-center px-4 py-10">
+    <div
+      data-testid="login-view"
+      className="gs-page gs-login-stage gs-v3-login relative h-dvh w-full overflow-y-auto overscroll-contain gs-scroll-pane pt-safe pb-safe flex items-center justify-center px-4 py-10"
+    >
+      <SystemThemeSync />
       <div
         data-testid="login-drag-region"
         data-tauri-drag-region
@@ -507,7 +531,12 @@ export function LoginView() {
         type="button"
         data-testid="login-theme-toggle"
         data-tauri-drag-region="false"
-        onClick={toggleTheme}
+        onClick={() => {
+          if (readThemeModePreference() === "system") {
+            writeThemeModePreference(theme === "light" ? "dark" : "light");
+          }
+          toggleTheme();
+        }}
         aria-label="切换浅色或深色主题"
         className={`gs-surface fixed ${
           isWindowsElectron ? "top-[44px]" : "top-[max(1rem,env(safe-area-inset-top))]"
@@ -527,26 +556,64 @@ export function LoginView() {
       </button>
 
       <div
-        className="gs-card gs-view-enter w-full max-w-[440px] rounded-[24px] border p-7 sm:p-9 my-auto"
+        data-testid="login-card"
+        className="gs-card gs-v3-login-card gs-view-enter w-full max-w-[440px] rounded-[14px] border p-5 sm:p-8 my-auto"
       >
         <div className="flex items-center gap-3 mb-5">
           <div className="gs-brand-mark h-10 w-10 shrink-0">
             <StudioIcon name="brand-mark" size="2xl" weight="bold" />
           </div>
           <div>
-            <div className="inline-flex items-center gap-1 text-[11px] font-medium tracking-wide gs-text-muted">
-              <StudioIcon name="sparkles" size="xs" />
-              <span>AI 游戏协同创作台</span>
-            </div>
             <h1 className="text-[20px] font-semibold tracking-[-0.025em] text-[var(--gs-text)]">
               GameStudio
             </h1>
+            <div className="text-[12px] gs-text-muted">AI 游戏协同创作台</div>
           </div>
         </div>
 
-        <p className="gs-text-secondary text-[12.5px] leading-relaxed mb-6">
-          输入创意即可启动协作研发与实时预览。
-        </p>
+        <div
+          role="tablist"
+          aria-label="服务端接入方式"
+          data-testid="login-connection-tabs"
+          className="gs-v3-login-tabs mb-5"
+        >
+          {(
+            [
+              { id: "direct", label: "局域网直连", icon: "globe" },
+              { id: "relay", label: "外网中转", icon: "radio" },
+              { id: "pairing", label: "配对", icon: "key" },
+            ] as const
+          ).map((tab) => {
+            const selected = activeLoginTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid={`login-mode-${tab.id}`}
+                data-selected={selected ? "true" : "false"}
+                onClick={() => {
+                  setErrorMsg(null);
+                  if (tab.id === "pairing") {
+                    setPairingTabActive(true);
+                    if (!lanScanning && !activeLanPairing && discoveredServers.length === 0) {
+                      void runLanAutoDiscovery(true);
+                    }
+                    return;
+                  }
+                  setPairingTabActive(false);
+                  setConnectionMode(tab.id);
+                  setShowServerUrl(true);
+                }}
+                className="gs-v3-login-tab"
+              >
+                <StudioIcon name={tab.icon} size="xs" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
         {authNotice && (
           <div
@@ -576,9 +643,16 @@ export function LoginView() {
           <div
             data-testid="desktop-local-server-error"
             role="status"
-            className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs space-y-2"
+            className="gs-v3-login-diagnostics mb-4 rounded-xl px-3.5 py-3 text-xs space-y-2"
           >
-            <div className="leading-relaxed">{desktopServerError}</div>
+            <div
+              data-testid="login-server-error-title"
+              className="flex items-center gap-2 text-[13px] font-semibold text-[var(--gs-text-strong)]"
+            >
+              <span aria-hidden="true" className="gs-v3-login-diagnostics-dot" />
+              <span>无法连接到 GameStudio 服务端</span>
+            </div>
+            <div className="leading-relaxed gs-text-secondary">{desktopServerError}</div>
             {activeStaleServer &&
               (activeStaleServer.pid ||
                 activeStaleServer.serverVersion ||
@@ -668,15 +742,74 @@ export function LoginView() {
           </div>
         )}
 
+        {!isDesktopRuntime() &&
+          connectionMode === "direct" &&
+          (initialServerErrorDiagnostics ||
+            (errorMsg &&
+              /无法连接|连接失败|网络错误|fetch|timeout|ECONNREFUSED|unreachable/i.test(
+                errorMsg,
+              ))) && (
+            <div
+              data-testid="login-server-error-diagnostics"
+              role="status"
+              className="gs-v3-login-diagnostics mb-4 rounded-xl px-3.5 py-3 text-xs space-y-2.5"
+            >
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                <span aria-hidden="true" className="gs-v3-login-diagnostics-dot" />
+                <span>无法连接到 GameStudio 服务端</span>
+              </div>
+              <div className="leading-relaxed gs-text-secondary break-words">
+                {initialServerErrorDiagnostics || errorMsg}
+              </div>
+              <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-2 text-[11px] font-mono gs-text-muted break-all">
+                目标地址：{serverUrl.trim() || (typeof window !== "undefined" ? window.location.origin : "当前源")}
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-[11px] gs-text-muted leading-relaxed">
+                <li>确认桌面端或控制面服务已启动并监听端口</li>
+                <li>确认手机与服务端处于同一局域网，未被防火墙拦截</li>
+                <li>不在同一局域网时，可切换至「外网中转」接入</li>
+              </ul>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="login-server-error-retry"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    void runLanAutoDiscovery(true);
+                  }}
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-medium"
+                >
+                  <StudioIcon name="refresh" size="xs" />
+                  <span>重新检测连接</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="login-server-error-switch-relay"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setPairingTabActive(false);
+                    setConnectionMode("relay");
+                    setShowServerUrl(true);
+                  }}
+                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[11.5px] font-medium"
+                >
+                  <StudioIcon name="radio" size="xs" />
+                  <span>切换外网中转</span>
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* 局域网自发现直连卡片（手机 App 启动自动触发；无需手动输入地址端口，手动配置折叠为兜底） */}
         {(isMobileNative ||
+          pairingTabActive ||
           lanScanning ||
           activeLanPairing ||
           discoveredServers.length > 0 ||
           lanDiagnostics !== null) && (
           <div
             data-testid="lan-auto-discovery-card"
-            className="mb-5 rounded-2xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] p-4 text-xs space-y-3"
+            className="gs-v3-login-discovery mb-5 rounded-xl p-4 text-xs space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -803,6 +936,55 @@ export function LoginView() {
               </div>
             )}
 
+            {pairingTabActive && (
+              <div
+                data-testid="login-pairing-qr-degraded-notice"
+                role="note"
+                className="gs-callout gs-callout-neutral rounded-xl px-3 py-2 text-[11px] leading-relaxed"
+              >
+                <span className="font-semibold text-[var(--gs-text)]">扫码配对已降级（G-15）：</span>
+                <span>
+                  当前版本未内置原生相机扫码插件，已改用局域网自动发现与粘贴{" "}
+                  <code className="font-mono">gsrelay://pair?...</code> 配对串连接（无需升级原生壳）。
+                </span>
+              </div>
+            )}
+
+            {pairingTabActive &&
+              !lanScanning &&
+              !activeLanPairing &&
+              discoveredServers.length === 0 &&
+              !lanDiagnostics?.hint && (
+                <div
+                  data-testid="login-pairing-empty"
+                  className="py-1 text-[11px] gs-text-muted leading-relaxed"
+                >
+                  未在当前局域网发现 GameStudio 服务端。可重新扫描，或粘贴桌面端设置中心复制的配对配置串。
+                </div>
+              )}
+
+            {pairingTabActive && !activeLanPairing && (
+              <div className="space-y-1 border-t border-[var(--gs-border)] pt-3">
+                <label
+                  htmlFor="login-pairing-manual-str"
+                  className="block text-[11px] font-medium gs-text-secondary"
+                >
+                  手动配对 · 或粘贴配对配置串（gsrelay://pair?...）
+                </label>
+                <input
+                  id="login-pairing-manual-str"
+                  type="text"
+                  data-testid="login-pairing-manual-string-input"
+                  value={pairingString}
+                  onChange={(e) => {
+                    handleApplyPairingString(e.target.value);
+                  }}
+                  placeholder="gsrelay://pair?..."
+                  className="gs-input w-full rounded-lg border px-3 py-2 text-base sm:text-xs font-mono"
+                />
+              </div>
+            )}
+
             {!lanScanning &&
               !activeLanPairing &&
               discoveredServers.length === 0 &&
@@ -838,13 +1020,18 @@ export function LoginView() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          data-testid="login-credentials-form"
+          hidden={pairingTabActive}
+          className="space-y-4"
+        >
           <div>
             <label
               htmlFor="login-username"
               className="block text-xs font-medium mb-1.5"
             >
-              账号（默认 admin，可留空）
+              用户名
             </label>
             <div className="relative">
               <StudioIcon name="user" size="md" tone="muted" className="pointer-events-none absolute left-3.5 top-2.5" />
@@ -865,7 +1052,7 @@ export function LoginView() {
               htmlFor="login-password"
               className="block text-xs font-medium mb-1.5"
             >
-              登录口令
+              登录密码
             </label>
             <div className="relative">
               <StudioIcon name="lock" size="md" tone="muted" className="pointer-events-none absolute left-3.5 top-2.5" />
@@ -877,6 +1064,7 @@ export function LoginView() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="初次默认 gamestudio"
+                aria-describedby="login-password-hint"
                 className="gs-input w-full rounded-xl border pl-10 pr-3.5 py-2.5 text-base sm:text-sm"
               />
             </div>
@@ -1010,52 +1198,9 @@ export function LoginView() {
             >
               <div className="gs-collapse-inner">
                 <div className="mt-2.5 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-3">
-                  {/* 接入方式切换：局域网直连 vs 自建外网中转 */}
-                  <div
-                    role="tablist"
-                    aria-label="服务端接入方式"
-                    className="gs-segmented grid grid-cols-2 rounded-xl p-1 text-xs"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={connectionMode === "direct"}
-                      data-testid="login-mode-direct"
-                      tabIndex={showServerUrl ? 0 : -1}
-                      onClick={() => {
-                        setConnectionMode("direct");
-                        setErrorMsg(null);
-                      }}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
-                        connectionMode === "direct"
-                          ? "gs-segmented-item-active"
-                          : "gs-text-muted hover:text-[var(--gs-text)]"
-                      }`}
-                    >
-                      <StudioIcon name="globe" size="sm" />
-                      <span>局域网直连</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={connectionMode === "relay"}
-                      data-testid="login-mode-relay"
-                      tabIndex={showServerUrl ? 0 : -1}
-                      onClick={() => {
-                        setConnectionMode("relay");
-                        setErrorMsg(null);
-                      }}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
-                        connectionMode === "relay"
-                          ? "gs-segmented-item-active"
-                          : "gs-text-muted hover:text-[var(--gs-text)]"
-                      }`}
-                    >
-                      <StudioIcon name="radio" size="sm" />
-                      <span>外网中转</span>
-                    </button>
+                  <div className="text-[11px] font-medium gs-text-secondary">
+                    {connectionMode === "direct" ? "服务端地址" : "中转端点与访问令牌"}
                   </div>
-
                   {connectionMode === "direct" ? (
                     <div className="space-y-1.5">
                       <input
@@ -1218,9 +1363,38 @@ export function LoginView() {
             disabled={submitting}
             className="gs-btn-primary w-full rounded-xl px-4 py-3 text-sm font-semibold transition disabled:opacity-50"
           >
-            {submitting ? "正在进入..." : "进入创作台"}
+            {submitting ? "正在进入..." : "登录并进入工作台"}
           </button>
+          <p id="login-password-hint" className="sr-only">
+            初次登录默认口令为 gamestudio，登录后请在「设置 → 账户与安全」修改
+          </p>
         </form>
+
+        <div
+          data-testid="login-footer"
+          className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-3.5 text-[11px] gs-text-muted"
+        >
+          <span>
+            {connectionMode === "relay" && !pairingTabActive
+              ? "端到端加密 · 中转不保存会话内容"
+              : isDesktopRuntime()
+                ? "本机服务端由桌面端在后台自动启动"
+                : pairingTabActive
+                  ? "批准后自动记住本机并进入工作台"
+                  : "同一局域网内可直接连接桌面端服务"}
+          </span>
+          {isDesktopRuntime() && (
+            <button
+              type="button"
+              data-testid="login-footer-open-logs"
+              onClick={() => void handleOpenLogs()}
+              className="inline-flex items-center gap-1 hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="folder-open" size="xs" />
+              <span>打开日志目录</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

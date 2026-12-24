@@ -577,7 +577,7 @@ export function FocusedTaskHeaderBanner({
             return (
               <span
                 data-testid={`job-live-phase-${taskId}`}
-                className="gs-badge gs-badge-success px-1.5 py-0.5 text-[10px] truncate max-w-[200px]"
+                className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] truncate max-w-[200px]"
               >
                 {formatLivePhaseLabel(bannerLiveActivity)}
                 {bannerLiveActivity.toolCallCount > 0

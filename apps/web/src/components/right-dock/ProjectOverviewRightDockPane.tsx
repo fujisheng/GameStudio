@@ -17,6 +17,9 @@ import type {
 import { resolveWorkerJobSignal } from "../../lib/status-signals";
 import { StatusSignalIndicator } from "../ui/StatusSignalIndicator";
 import { useStudio } from "../../lib/store";
+import { useProjectOverviewData } from "../../lib/v3/use-project-overview-data";
+import { ProgressBar } from "../ui/ProgressBar";
+import { StatusDot } from "../ui/StatusDot";
 import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { UI_HELP_COPY } from "../../lib/ui-help-copy";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
@@ -58,6 +61,7 @@ export function ProjectOverviewRightDockPane({
     mergeByTicketId,
     loadState,
   } = useProjectTaskData(projectId);
+  const overviewData = useProjectOverviewData(projectId);
   const { scrollRef } = useScrollFeather<HTMLDivElement>();
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
@@ -209,6 +213,41 @@ export function ProjectOverviewRightDockPane({
           {actionError}
         </div>
       )}
+
+      {/* Shared v3 milestone summary synced with ProjectOverviewHome */}
+      {!overviewData.loading || overviewData.workItems.length > 0 ? (
+        <div
+          data-testid="dock-overview-milestone-summary"
+          className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-3 space-y-2 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--gs-text-strong)]">
+              <StatusDot
+                tone={overviewData.milestone.isFallback ? "neutral" : "accent"}
+                size={6}
+              />
+              <span className="truncate">{overviewData.milestone.title}</span>
+            </span>
+            <span className="shrink-0 tabular-nums font-semibold text-[var(--gs-text-strong)]">
+              {overviewData.milestone.progressPct}%
+            </span>
+          </div>
+          <ProgressBar
+            value={overviewData.milestone.progressPct}
+            size="sm"
+            tone="accent"
+            label={overviewData.milestone.title}
+          />
+          <div className="flex items-center justify-between text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+            <span>
+              {overviewData.milestone.doneCount} 项已完成 · 共 {overviewData.milestone.totalCount} 项
+            </span>
+            <span>
+              待拍板 {overviewData.statusCounts.needs_you} · 阻塞/等待 {overviewData.statusCounts.waiting_blocked}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {/* Project progress & memory strip */}
       <div
@@ -406,7 +445,7 @@ export function ProjectOverviewRightDockPane({
                           job.status === "starting") && (
                           <span
                             data-testid={`job-live-phase-${job.id}`}
-                            className="gs-badge gs-badge-success px-1.5 py-0.5 truncate max-w-[260px]"
+                            className="gs-badge gs-badge-neutral px-1.5 py-0.5 truncate max-w-[260px]"
                           >
                             {formatLivePhaseLabel(ticket.liveActivity)}
                             {ticket.liveActivity.toolCallCount > 0

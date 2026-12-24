@@ -82,7 +82,7 @@ export function ProjectStep({
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] gs-text-muted">
-                已就绪，点击「进入工作台」后将自动打开该项目总控对话
+                已就绪，点击「进入工作台」后将打开该项目看板
               </div>
             </div>
           </div>

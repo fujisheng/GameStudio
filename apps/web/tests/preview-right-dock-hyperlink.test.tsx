@@ -466,6 +466,10 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     );
 
     const user = userEvent.setup();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-link-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     render(<App />);
 
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
@@ -475,7 +479,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
-    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(railPreview).toHaveAttribute("data-active", "true");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
@@ -484,7 +488,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     const reportPreviewBtn = within(drawer).getByRole("button", { name: /试玩预览/ });
     await user.click(reportPreviewBtn);
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
-    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
   });
 
   it("detaches and reattaches native surface across keepAlive active switches and supports dock drag/wheel/keyboard input", async () => {

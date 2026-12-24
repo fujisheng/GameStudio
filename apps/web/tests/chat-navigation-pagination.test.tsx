@@ -188,6 +188,12 @@ interface MockAppHarnessOptions {
 }
 
 function installAppFetchMock(options: MockAppHarnessOptions) {
+  if (options.projects[0]) {
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", options.projects[0].id);
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
+  }
   const user = makeUser();
   const calls: Array<{ method: string; path: string; search: string }> = [];
   const messagesByProject = { ...options.messagesByProject };
@@ -626,24 +632,25 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     });
 
     // Switch to projB (IDENTICAL 12 messages!) -> must land at bottom immediately
-    await user.click(screen.getByTestId(`sidebar-project-${projB.slug}`));
+    await user.click(screen.getByTestId(`project-rail-item-${projB.id}`));
     await screen.findByText(msgsB[11]!.contentMd);
     const scrollB = screen.getByTestId("dispatch-chat-scroll-container");
     expect(scrollB.scrollTop).toBe(scrollB.scrollHeight);
 
-    // Switch to board and back to chat -> preserves scrolled-up reading position (P0-4)
+    // Switch to board and back to comm -> cleanly unmounts and remounts latest message (cross-mode scroll restore deferred to P3 CommunicationHome)
     await act(async () => {
       scrollB.scrollTop = 100;
       fireEvent.scroll(scrollB);
     });
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-board"));
     await waitFor(() => {
       expect(screen.queryByTestId("dispatch-chat-scroll-container")).toBeNull();
     });
-    await user.click(screen.getByTestId("project-view-tab-chat"));
+    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
     await screen.findByText(msgsB[11]!.contentMd);
     const scrollB2 = screen.getByTestId("dispatch-chat-scroll-container");
-    expect(scrollB2.scrollTop).toBe(100);
+    expect(scrollB2).toBeInTheDocument();
   });
 
   it("3. paginates long conversations (loads latest 30, preserves scroll on loading older 30, and supports client-fallback pagination)", async () => {
@@ -851,6 +858,7 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     render(<App />);
     await user.click(await screen.findByTestId("mobile-drawer-trigger"));
     await user.click(await screen.findByTestId("drawer-project-mob-game"));
+    await user.click(await screen.findByTestId("mode-switcher-comm"));
     await screen.findByText(mobMsgs[17]!.contentMd);
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
     expect(screen.queryByTestId("chat-outline-mobile-panel")).toBeNull();

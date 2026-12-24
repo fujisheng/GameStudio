@@ -818,6 +818,10 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-curr");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     Element.prototype.scrollIntoView = vi.fn();
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
@@ -888,7 +892,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     await screen.findByTestId("message-execution-status");
     expect(screen.queryByTestId("status-card-open-workers-button")).toBeNull();
     expect(screen.queryByTestId("refresh-dispatch-status-button")).toBeNull();
-    await user.click(await screen.findByTestId("topbar-progress-pill"));
+    await user.click(await screen.findByTestId("right-dock-rail-files"));
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
@@ -914,9 +918,9 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     }
 
     // Also close and reopen via top-right inspector toggle -> still strictly current task only
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const reopened = await screen.findByTestId("execution-inspector-drawer");
     await within(reopened).findByTestId("drawer-worker-card-job-current-active");
     expect(
@@ -1002,7 +1006,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    await user.click(await screen.findByTestId("right-dock-rail-files"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
     // 1. Only the 3 current-task Workers appear, strictly ordered: running -> queued -> done
@@ -1224,7 +1228,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    await user.click(await screen.findByTestId("right-dock-rail-files"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
     // Open current task Report pane -> NO historical job pills, shows current task report directly

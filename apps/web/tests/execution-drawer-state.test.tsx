@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, User } from "@gamestudio/protocol";
@@ -431,6 +431,10 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-drawer");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -550,11 +554,27 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Trace tab -> mobile inspector toggle button ONCE closes it
+    // Trace tab -> mobile inspector toggle button ONCE closes it (switch viewport to 390px)
     await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     await screen.findByTestId("execution-inspector-drawer");
-    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    act(() => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 390,
+      });
+      window.dispatchEvent(new Event("resize"));
+    });
+    await user.click(await screen.findByTestId("mobile-open-inspector-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    act(() => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1360,
+      });
+      window.dispatchEvent(new Event("resize"));
+    });
 
     // Preview CTA on outcome card opens game_preview in right dock without replacing center chat
     const previewLink = screen.getByRole("link", { name: /打开试玩预览/ });
@@ -649,8 +669,9 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
       await screen.findByTestId("execution-inspector-drawer"),
     ).toBeInTheDocument();
 
-    // Navigate to triage while drawer is open
-    await user.click(screen.getByTestId("nav-triage"));
+    // Navigate to NeedsYouQueue via project rail global -> global-sidebar-needs-you
+    await user.click(screen.getByTestId("project-rail-global"));
+    await user.click(await screen.findByTestId("global-sidebar-needs-you"));
     const toggleBtn = screen.getByTestId("open-execution-drawer-button");
     expect(toggleBtn).toHaveAttribute("aria-label", "收起右侧详情栏");
 

@@ -258,9 +258,9 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     fireEvent.click(screen.getByTestId("add-member-confirm-template-btn"));
     await waitFor(() => expect(instantiateSpy).toHaveBeenCalledTimes(1));
 
-    // Switch to blank tab and create a bot with avatar bot-6
+    // Switch to blank tab and create a bot with v3 avatar b06
     fireEvent.click(screen.getByTestId("add-member-tab-blank"));
-    fireEvent.click(screen.getByTestId("add-member-avatar-bot-6"));
+    fireEvent.click(screen.getByTestId("add-member-avatar-b06"));
     fireEvent.change(screen.getByTestId("add-member-blank-name"), {
       target: { value: "音效师谐波" },
     });
@@ -271,7 +271,7 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
         expect.objectContaining({
           kind: "bot",
           displayName: "音效师谐波",
-          avatar: { avatarId: "bot-6", icon: "bot" },
+          avatar: expect.objectContaining({ presetId: "b06", avatarId: "b06", icon: "bot" }),
         }),
       ),
     );
@@ -308,7 +308,8 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
       />,
     );
 
-    fireEvent.click(screen.getByTestId("tpl-editor-avatar-bot-4"));
+    fireEvent.click(screen.getByTestId("tpl-editor-avatar-b04"));
+    fireEvent.click(screen.getByTestId("tpl-editor-tone-sage"));
     fireEvent.change(screen.getByTestId("tpl-editor-name-input"), {
       target: { value: "关卡脚本脉冲" },
     });
@@ -317,14 +318,19 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     const payload = createSpy.mock.calls[0]![0];
     expect(payload.slug).toBeTruthy();
-    expect(payload.avatar).toEqual({ avatarId: "bot-4", icon: "bot" });
+    expect(payload.avatar).toEqual({
+      presetId: "b04",
+      avatarId: "b04",
+      tone: "sage",
+      icon: "bot",
+    });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
-  it("indexes new members settings section in searchSettingsCatalog", () => {
-    expect(searchSettingsCatalog("机器人").some((m) => m.sectionId === "members")).toBe(true);
-    expect(searchSettingsCatalog("护栏").some((m) => m.sectionId === "members")).toBe(true);
-    expect(searchSettingsCatalog("跨项目").some((m) => m.sectionId === "members")).toBe(true);
+  it("indexes members settings content (v3: templates section, legacy members alias) in searchSettingsCatalog", () => {
+    expect(searchSettingsCatalog("机器人").some((m) => m.sectionId === "templates")).toBe(true);
+    expect(searchSettingsCatalog("护栏").some((m) => m.sectionId === "templates")).toBe(true);
+    expect(searchSettingsCatalog("跨项目").some((m) => m.sectionId === "templates")).toBe(true);
   });
 
   it("renders MobileNavDrawer templates entry, team subview, and director avatar without duplicate quota", () => {
@@ -386,8 +392,8 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
 
     const drawer = screen.getByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-member-templates")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-demo-game-team")).toBeInTheDocument();
-    expect(within(drawer).getByText("总控")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-demo-game-board")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-demo-game-comm")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("mobile-drawer-subscription-quota-trigger")).toBeNull();
   });
 

@@ -4,13 +4,17 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { USER_AVATAR_PRESET_IDS, type User } from "@gamestudio/protocol";
+import {
+  USER_AVATAR_PRESET_IDS,
+  V3_HUMAN_AVATAR_PRESET_IDS,
+  type User,
+} from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { UserAvatar } from "../src/components/UserAvatar";
 import { AvatarPicker } from "../src/components/AvatarPicker";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
 import { api } from "../src/lib/api";
-import { USER_AVATAR_PRESETS } from "../src/lib/user-avatars";
+import { V3_HUMAN_AVATAR_PRESETS } from "../src/lib/v3/avatar-presets";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 
@@ -85,11 +89,17 @@ function installEmptyAppFetchMock(initialUser: User) {
       return jsonResponse({ user: currentUser, producerMemberId: "m-1" });
     }
     if (pathname === "/api/auth/me" && method === "PATCH") {
-      const patch = (parsedBody ?? {}) as { avatarId?: string | null };
+      const patch = (parsedBody ?? {}) as {
+        avatarId?: string | null;
+        avatarTone?: User["avatarTone"];
+      };
       currentUser = {
         ...currentUser,
         ...(patch.avatarId
           ? { avatarId: patch.avatarId as User["avatarId"], avatarUrl: null }
+          : {}),
+        ...(patch.avatarTone !== undefined
+          ? { avatarTone: patch.avatarTone }
           : {}),
       };
       return jsonResponse({ user: currentUser, producerMemberId: "m-1" });
@@ -175,7 +185,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(indexCss).not.toContain(".gs-sidebar-runtime-pill");
 
     for (const rel of [
-      "src/components/AppShell.tsx",
+      "src/components/v3/shell/TitleBar.tsx",
       "src/components/LoginView.tsx",
       "src/components/MobileNavDrawer.tsx",
       "src/components/ProjectDispatcherChatView.tsx",
@@ -192,16 +202,19 @@ describe("Owner UI polish & avatar system", () => {
     }
   });
 
-  it("2. UserAvatar renders 8 distinct presets, defaults to preset-1, displays custom image, and falls back on error", () => {
-    expect(USER_AVATAR_PRESETS.map((p) => p.id)).toEqual([...USER_AVATAR_PRESET_IDS]);
-    expect(new Set(USER_AVATAR_PRESETS.map((p) => p.bg)).size).toBe(8);
+  it("2. UserAvatar renders 12 v3 geometric presets (20 total protocol IDs), defaults to h01, displays custom image, and falls back on error", () => {
+    expect(V3_HUMAN_AVATAR_PRESETS.map((p) => p.id)).toEqual([
+      ...V3_HUMAN_AVATAR_PRESET_IDS,
+    ]);
+    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(12);
+    expect(USER_AVATAR_PRESET_IDS).toHaveLength(20);
 
     const { rerender } = render(
       <UserAvatar displayName="测试" testId="test-avatar" />,
     );
     const el = screen.getByTestId("test-avatar");
     expect(el).toHaveAttribute("data-avatar-kind", "preset");
-    expect(el).toHaveAttribute("data-avatar-preset", "preset-1");
+    expect(el).toHaveAttribute("data-avatar-preset", "h01");
     expect(el.querySelector("svg")).not.toBeNull();
 
     rerender(
@@ -217,18 +230,23 @@ describe("Owner UI polish & avatar system", () => {
     expect(img).not.toBeNull();
     expect(img!.getAttribute("src")).toContain("/api/users/u1/avatar?v=99");
 
-    // Simulate broken custom image -> falls back to preset-4 SVG
+    // Simulate broken custom image -> falls back to mapped h04 SVG
     fireEvent.error(img!);
     expect(el).toHaveAttribute("data-avatar-kind", "preset");
-    expect(el).toHaveAttribute("data-avatar-preset", "preset-4");
+    expect(el).toHaveAttribute("data-avatar-preset", "h04");
     expect(el.querySelector("svg")).not.toBeNull();
   });
 
   it("3. AvatarPicker auto-saves presets immediately, uploads custom PNG, and resets to default", async () => {
     const user = userEvent.setup();
-    let current = makeUser({ avatarId: "preset-1", avatarUrl: null });
+    let current = makeUser({ avatarId: "preset-1", avatarTone: null, avatarUrl: null });
     const updateSpy = vi.spyOn(api, "updateMe").mockImplementation(async (patch) => {
-      current = { ...current, avatarId: patch.avatarId ?? "preset-1", avatarUrl: null };
+      current = {
+        ...current,
+        avatarId: patch.avatarId ?? "preset-1",
+        avatarTone: patch.avatarTone !== undefined ? patch.avatarTone : current.avatarTone,
+        avatarUrl: null,
+      };
       return { user: current, producerMemberId: "m-1" };
     });
     const uploadSpy = vi.spyOn(api, "uploadMyAvatar").mockImplementation(async () => {
@@ -236,7 +254,7 @@ describe("Owner UI polish & avatar system", () => {
       return { user: current, producerMemberId: "m-1" };
     });
     const resetSpy = vi.spyOn(api, "resetMyAvatar").mockImplementation(async () => {
-      current = { ...current, avatarId: "preset-1", avatarUrl: null };
+      current = { ...current, avatarId: "preset-1", avatarTone: null, avatarUrl: null };
       return { user: current, producerMemberId: "m-1" };
     });
 
@@ -246,16 +264,16 @@ describe("Owner UI polish & avatar system", () => {
     }
     render(<Wrapper />);
 
-    expect(screen.getByTestId("avatar-preset-grid").querySelectorAll("button")).toHaveLength(8);
+    expect(screen.getByTestId("avatar-preset-grid").querySelectorAll("button")).toHaveLength(12);
     expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
-    await user.click(screen.getByTestId("avatar-preset-preset-6"));
+    await user.click(screen.getByTestId("avatar-preset-h06"));
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith({ avatarId: "preset-6" });
+      expect(updateSpy).toHaveBeenCalledWith({ avatarId: "h06", avatarTone: "iron" });
     });
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-6",
+      "h06",
     );
 
     const fileInput = screen.getByTestId("avatar-upload-input") as HTMLInputElement;
@@ -277,7 +295,7 @@ describe("Owner UI polish & avatar system", () => {
     });
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-1",
+      "h01",
     );
   });
 
@@ -288,8 +306,9 @@ describe("Owner UI polish & avatar system", () => {
 
     render(<App />);
 
-    // Sidebar header: 我的项目 (0), no empty onboarding placeholder, + button preserved
-    expect(await screen.findByText("我的项目 (0)")).toBeInTheDocument();
+    // Global overview empty state (v3): no legacy 我的项目 (0) / 我的游戏 / onboarding box
+    const empty = await screen.findByTestId("global-overview-empty");
+    expect(within(empty).getByText("暂无项目")).toBeInTheDocument();
     expect(screen.queryByText(/我的游戏/)).toBeNull();
     expect(screen.queryByTestId("sidebar-empty-onboarding")).toBeNull();
     expect(screen.getByTestId("sidebar-new-project-button")).toBeInTheDocument();
@@ -303,7 +322,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(trigger.querySelector('[data-studio-icon="chevrons-up-down"]')).toBeNull();
     expect(within(trigger).getByTestId("sidebar-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-1",
+      "h01",
     );
 
     // Open account menu -> navigate to Settings -> 账户与安全
@@ -312,18 +331,18 @@ describe("Owner UI polish & avatar system", () => {
     await user.click(await screen.findByRole("button", { name: /账户与安全/ }));
 
     expect(await screen.findByTestId("settings-avatar-card")).toBeInTheDocument();
-    await user.click(screen.getByTestId("avatar-preset-preset-4"));
+    await user.click(screen.getByTestId("avatar-preset-h04"));
 
     await waitFor(() => {
       expect(mock.calls.some((c) => c.method === "PATCH" && c.path === "/api/auth/me")).toBe(true);
     });
     expect(screen.getByTestId("sidebar-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-4",
+      "h04",
     );
     expect(screen.getByTestId("settings-account-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-4",
+      "h04",
     );
   });
 
@@ -381,7 +400,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(trigger.querySelector('[data-studio-icon="chevrons-up-down"]')).toBeNull();
     expect(within(trigger).getByTestId("mobile-drawer-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "preset-3",
+      "h03",
     );
   });
 });

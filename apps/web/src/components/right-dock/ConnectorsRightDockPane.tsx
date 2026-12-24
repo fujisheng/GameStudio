@@ -7,6 +7,7 @@ import {
 import { api } from "../../lib/api";
 import { useStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 
 export function ConnectorsRightDockPane() {
   const {
@@ -25,6 +26,7 @@ export function ConnectorsRightDockPane() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [relayConfig, setRelayConfig] = useState<RelayPublicConfig | null>(null);
   const [unityStatus, setUnityStatus] = useState<UnityPreviewStatusResponse | null>(
     null,
@@ -111,12 +113,31 @@ export function ConnectorsRightDockPane() {
         ? "远程中继"
         : "本地连接";
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchesQuery = (...fields: Array<string | null | undefined>) =>
+    !normalizedQuery ||
+    fields.some((f) => typeof f === "string" && f.toLowerCase().includes(normalizedQuery));
+
+  const filteredPlugins = studioPlugins.filter((plugin) =>
+    matchesQuery(
+      plugin.manifest.name,
+      plugin.manifest.id,
+      plugin.manifest.contributes?.mcpServerName,
+    ),
+  );
+  const filteredProviders = providers.filter((p) =>
+    matchesQuery(p.displayName, p.id, p.version),
+  );
+  const filteredAgents = agents.filter((a) => matchesQuery(a.name, a.id));
+  const showUnitySection = matchesQuery("unity", "webgl", "编辑器", "桥接", activeProject?.name);
+  const showNetworkSection = matchesQuery("局域网", "中继", "lan", "relay", "websocket", channelLabel);
+
   const wsBadge =
     wsStatus === "connected"
-      ? { label: "在线", cls: "gs-badge gs-badge-neutral" }
+      ? { label: "在线", tone: "success" as const, cls: "gs-badge gs-badge-neutral" }
       : wsStatus === "connecting"
-        ? { label: "重连中", cls: "gs-badge gs-badge-warning" }
-        : { label: "离线", cls: "gs-badge gs-badge-danger" };
+        ? { label: "重连中", tone: "warning" as const, cls: "gs-badge gs-badge-warning" }
+        : { label: "离线", tone: "danger" as const, cls: "gs-badge gs-badge-danger" };
 
   return (
     <div
@@ -157,7 +178,32 @@ export function ConnectorsRightDockPane() {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather p-3.5 space-y-3.5 text-xs">
+      <div className="shrink-0 px-3.5 pb-2">
+        <div className="flex h-8 items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5">
+          <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+          <input
+            type="text"
+            data-testid="connectors-search-input"
+            value={searchQuery}
+            onChange={(ev) => setSearchQuery(ev.target.value)}
+            placeholder="搜索连接器、MCP 服务或 CLI…"
+            aria-label="搜索连接器"
+            className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--gs-text-strong)] placeholder:text-[var(--gs-text-muted)] outline-none"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => setSearchQuery("")}
+              className="gs-icon-btn rounded p-0.5 text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="close" size="xs" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather p-3.5 pt-1 space-y-3.5 text-xs">
         {error && (
           <div
             data-testid="connectors-error"
@@ -200,16 +246,16 @@ export function ConnectorsRightDockPane() {
                   插件商店
                 </button>
               </div>
-              {studioPlugins.length === 0 ? (
+              {filteredPlugins.length === 0 ? (
                 <p
                   data-testid="connectors-empty-plugins"
                   className="text-[11px] gs-text-muted"
                 >
-                  暂无已发现的插件或 MCP 服务。
+                  {normalizedQuery ? "未匹配到相关插件或 MCP 服务。" : "暂无已发现的插件或 MCP 服务。"}
                 </p>
               ) : (
                 <div className="space-y-1.5">
-                  {studioPlugins.map((plugin) => {
+                  {filteredPlugins.map((plugin) => {
                     const active = plugin.installed && plugin.enabled;
                     const mcpName = plugin.manifest.contributes?.mcpServerName;
                     return (
@@ -217,15 +263,21 @@ export function ConnectorsRightDockPane() {
                         key={plugin.manifest.id}
                         className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-[var(--gs-text)]">
-                            {plugin.manifest.name}
-                          </div>
-                          {mcpName && (
-                            <div className="truncate font-mono text-[10px] gs-text-muted">
-                              MCP: {mcpName}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <StatusDot
+                            tone={active ? "success" : plugin.installed ? "neutral" : "warning"}
+                            size={6}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-[var(--gs-text)]">
+                              {plugin.manifest.name}
                             </div>
-                          )}
+                            {mcpName && (
+                              <div className="truncate font-mono text-[10px] gs-text-muted">
+                                MCP: {mcpName}
+                              </div>
+                            )}
+                          </div>
                         </div>
                         <span
                           className={`shrink-0 px-1.5 py-0 text-[10px] ${
@@ -264,42 +316,39 @@ export function ConnectorsRightDockPane() {
                   模型设置
                 </button>
               </div>
-              {providers.length === 0 && agents.length === 0 ? (
+              {filteredProviders.length === 0 && filteredAgents.length === 0 ? (
                 <p
                   data-testid="connectors-empty-acp"
                   className="text-[11px] gs-text-muted"
                 >
-                  尚未探测到可用的 ACP CLI 或代理。
+                  {normalizedQuery ? "未匹配到相关 ACP CLI 或代理。" : "尚未探测到可用的 ACP CLI 或代理。"}
                 </p>
               ) : (
                 <div className="space-y-1.5">
-                  {providers.map((provider) => (
+                  {filteredProviders.map((provider) => (
                     <div
                       key={provider.id}
                       className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-[var(--gs-text)]">
-                          {provider.displayName}
-                        </div>
-                        <div className="truncate font-mono text-[10px] gs-text-muted">
-                          {provider.id}
-                          {provider.version ? ` · v${provider.version}` : ""}
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <StatusDot tone={provider.available ? "success" : "neutral"} size={6} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-[var(--gs-text)]">
+                            {provider.displayName}
+                          </div>
+                          <div className="truncate font-mono text-[10px] gs-text-muted">
+                            {provider.id}
+                            {provider.version ? ` · v${provider.version}` : ""}
+                          </div>
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 px-1.5 py-0 text-[10px] ${
-                          provider.available
-                            ? "gs-badge gs-badge-neutral"
-                            : "gs-badge gs-badge-neutral"
-                        }`}
-                      >
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
                         {provider.available ? "可用" : "不可用"}
                       </span>
                     </div>
                   ))}
-                  {providers.length === 0 &&
-                    agents.map((agent) => (
+                  {filteredProviders.length === 0 &&
+                    filteredAgents.map((agent) => (
                       <div
                         key={agent.id}
                         className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
@@ -317,6 +366,7 @@ export function ConnectorsRightDockPane() {
             </section>
 
             {/* 3. Unity Bridge */}
+            {showUnitySection && (
             <section
               data-testid="connectors-section-unity"
               className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
@@ -324,20 +374,14 @@ export function ConnectorsRightDockPane() {
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">Unity 桥接</h4>
                 {unityPlugin && (
-                  <span
-                    className={`px-1.5 py-0 text-[10px] ${
-                      unityPlugin.installed && unityPlugin.enabled
-                        ? "gs-badge gs-badge-neutral"
-                        : "gs-badge gs-badge-neutral"
-                    }`}
-                  >
+                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
                     {unityPlugin.installed && unityPlugin.enabled
                       ? "插件已启用"
                       : "未启用"}
                   </span>
                 )}
               </div>
-              {unityStatus ? (
+              {unityStatus?.inspection ? (
                 <div className="space-y-1 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="gs-text-muted">当前项目</span>
@@ -362,7 +406,7 @@ export function ConnectorsRightDockPane() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="gs-text-muted">Unity Editor</span>
                     <span className="font-mono text-[10.5px] text-[var(--gs-text)]">
-                      {unityStatus.inspection.discoveredEditors.length} 个
+                      {unityStatus.inspection.discoveredEditors?.length ?? 0} 个
                     </span>
                   </div>
                 </div>
@@ -377,8 +421,10 @@ export function ConnectorsRightDockPane() {
                 </p>
               )}
             </section>
+            )}
 
             {/* 4. LAN & Relay */}
+            {showNetworkSection && (
             <section
               data-testid="connectors-section-network"
               className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
@@ -449,6 +495,7 @@ export function ConnectorsRightDockPane() {
                 </div>
               )}
             </section>
+            )}
           </>
         )}
       </div>

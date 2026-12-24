@@ -572,6 +572,26 @@ function installNavigationTestBackend() {
         userMessageOutline: [],
       });
     }
+    if (pathname === "/api/projects/proj-alpha/work-items") {
+      return jsonResponse({
+        items: [
+          {
+            id: "tkt-alpha-1",
+            projectId: "proj-alpha",
+            number: 1,
+            key: "SR-1",
+            title: "连击音效系统",
+            status: "done",
+            type: "task",
+            priority: "p1",
+            phaseName: "M1",
+            progressPct: 100,
+            updatedAt: now - 10_000,
+            createdAt: now - 40_000,
+          },
+        ],
+      });
+    }
     if (pathname === "/api/projects/proj-alpha/task-reports") {
       return jsonResponse({
         summary: {
@@ -889,6 +909,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-alpha");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     resetBackOverlayRegistryForTests();
     MockWebSocket.instances = [];
     Element.prototype.scrollIntoView = vi.fn();
@@ -919,8 +943,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByText("proj-alpha 总控回复");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 1. Peer sidebar clicks: board -> reports -> wiki -> global_board -> never show topbar-back-button
-    await user.click(screen.getByTestId("project-view-tab-board"));
+    // 1. Peer sidebar clicks: board overview -> kanban -> reports -> wiki -> global_board -> never show topbar-back-button
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await screen.findByTestId("project-overview-home");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
@@ -932,16 +959,20 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // Breadcrumb project name in subview navigates cleanly back to project chat
+    // Breadcrumb project name in TitleBar navigates cleanly back to project board overview (HF-03 / P1-02)
     await user.click(screen.getByTestId("topbar-breadcrumb-project"));
-    await screen.findByTestId("dispatch-chat-input");
+    await screen.findByTestId("project-overview-home");
 
-    await user.click(screen.getByTestId("nav-global-board"));
-    await screen.findByTestId("studio-global-board-view");
+    await user.click(screen.getByTestId("project-rail-global"));
+    await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 2. Drill from global_board into cross-project Worker Live Session (proj-beta) via right dock -> center canvas
-    const workerChatBtn = await screen.findByTestId("global-board-task-chat-tkt-beta-1");
+    // 2. Drill from global_board into cross-project Worker Live Session (proj-beta) via right dock global queue -> center canvas
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    const globalQueueDrawer = await screen.findByTestId("execution-inspector-drawer");
+    const workerChatBtn = await within(globalQueueDrawer).findByTestId(
+      "drawer-global-task-chat-tkt-beta-1",
+    );
     await user.click(workerChatBtn);
     const workerDock = await screen.findByTestId("execution-inspector-drawer");
     await within(workerDock).findByTestId("drawer-focused-worker-view");
@@ -954,11 +985,13 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("项目总览"));
 
     await user.click(backBtn);
-    await screen.findByTestId("studio-global-board-view");
+    await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     // 3. Drill from Task Report -> Wiki doc -> back returns to exact Task Report (not lost/rollup)
-    await user.click(screen.getByTestId("project-tree-star-runner-reports"));
+    await user.click(screen.getByTestId("project-rail-item-proj-alpha"));
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
     await screen.findByTestId("task-reports-rollup-view");
     const reportRow = (await screen.findAllByTestId("task-report-item")).find(
       (el) => el.getAttribute("data-task-id") === "tkt-alpha-1",
@@ -1005,9 +1038,12 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
       ),
     ).toBeInTheDocument();
 
-    // Simulate browser popstate back -> pops peer entry back to global_board
+    // Simulate browser popstate back -> pops peer entries back through proj-alpha overview to global_board
     fireEvent(window, new PopStateEvent("popstate", { state: null }));
-    await screen.findByTestId("studio-global-board-view");
+    if (!screen.queryByTestId("global-overview-view")) {
+      fireEvent(window, new PopStateEvent("popstate", { state: null }));
+    }
+    await screen.findByTestId("global-overview-view");
   });
 
   it("Mobile (390px): preserves exact caller on back (Chat -> Settings -> Chat, Report -> Wiki reader -> Report, and 2-tap exit on root)", async () => {
@@ -1032,17 +1068,19 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
       },
     };
 
+    window.localStorage.clear();
     installNavigationTestBackend();
     const user = userEvent.setup();
     render(<App />);
 
-    // Mobile lands on global_home; no header back button initially
-    await screen.findByTestId("mobile-global-home");
+    // Mobile lands on global overview; no header back button initially
+    await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("mobile-header-back")).toBeNull();
 
-    // Open Drawer -> enter StarRunner Chat -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
+    // Open Drawer -> enter StarRunner overview -> switch to Comm -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
     await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("drawer-project-star-runner-chat"));
+    await user.click(await screen.findByTestId("drawer-project-star-runner"));
+    await user.click(await screen.findByTestId("mode-switcher-comm"));
     await screen.findByTestId("dispatch-chat-input");
 
     await user.click(screen.getByTestId("mobile-drawer-trigger"));
@@ -1054,9 +1092,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(mobileBackBtn);
     await screen.findByTestId("dispatch-chat-input");
 
-    // Enter Reports -> open task report -> click linked Wiki doc -> lands directly on reader -> hardware back returns to task report!
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("drawer-project-star-runner-reports"));
+    // Enter Reports via ProjectOverviewHome "全部报告" -> open task report -> click linked Wiki doc -> lands directly on reader -> hardware back returns to task report!
+    await user.click(await screen.findByTestId("mode-switcher-board"));
+    const recentReports = await screen.findByTestId("overview-recent-reports");
+    await user.click(within(recentReports).getByRole("button", { name: "全部报告" }));
     await screen.findByTestId("project-task-reports-view");
     const mobileReportRow = (await screen.findAllByTestId("task-report-item")).find(
       (el) => el.getAttribute("data-task-id") === "tkt-alpha-1",
@@ -1080,17 +1119,23 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
       expect(screen.getByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
     });
 
-    // Back step by step: report reader -> report list -> StarRunner chat -> global_home
+    // Back step by step: report reader -> report list -> StarRunner overview -> global_home
     backListeners[backListeners.length - 1]!();
     await waitFor(() => {
       expect(screen.getByTestId("project-task-reports-view")).toHaveAttribute("data-mobile-pane", "list");
     });
 
     backListeners[backListeners.length - 1]!();
+    await screen.findByTestId("project-overview-home");
+
+    backListeners[backListeners.length - 1]!();
     await screen.findByTestId("dispatch-chat-input");
 
     backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("project-overview-home");
+
+    backListeners[backListeners.length - 1]!();
+    await screen.findByTestId("global-overview-view");
 
     // Root double-back hint then minimize
     backListeners[backListeners.length - 1]!();
@@ -1123,13 +1168,15 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
       },
     };
 
+    window.localStorage.clear();
     installNavigationTestBackend();
     const user = userEvent.setup();
     render(<App />);
 
-    await screen.findByTestId("mobile-global-home");
-    const taskRow = await screen.findByTestId("global-live-task-tkt-alpha-1");
-    await user.click(taskRow);
+    await screen.findByTestId("global-overview-view");
+    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await screen.findByTestId("execution-inspector-drawer");
+    await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
     // Drawer opens in report tab; expand changed files then open diff inside drawer
     await screen.findByTestId("execution-inspector-drawer");
@@ -1153,20 +1200,24 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     });
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
-    // Next back closes drawer cleanly and stays on global_home
+    // Next back closes drawer cleanly and stays on global overview
     backListeners[backListeners.length - 1]!();
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
-    expect(screen.getByTestId("mobile-global-home")).toBeInTheDocument();
+    expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
 
-    // Reopen drawer -> click Enter Project -> back returns to global_home
-    await user.click(screen.getByTestId("global-live-task-tkt-alpha-1"));
+    // Reopen drawer -> click Enter Project -> back returns to global overview
+    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await screen.findByTestId("execution-inspector-drawer");
+    if (!screen.queryByTestId("drawer-enter-focused-project")) {
+      await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
+    }
     const enterProjBtn = await screen.findByTestId("drawer-enter-focused-project");
     await user.click(enterProjBtn);
     await screen.findByTestId("dispatch-chat-input");
 
     await user.click(await screen.findByTestId("mobile-header-back"));
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
   });
 });

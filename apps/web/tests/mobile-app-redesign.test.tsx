@@ -12,10 +12,8 @@ import {
 } from "../src/lib/mobile-navigation";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
-import { MobileGlobalHomeView } from "../src/components/MobileGlobalHomeView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { App } from "../src/App";
-import { api } from "../src/lib/api";
 import type { Project } from "@gamestudio/protocol";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
@@ -41,25 +39,23 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("Mobile Navigation State Machine (Global Home + Left Drawer Architecture)", () => {
-  it("resolves initial StudioTab: mobile defaults to global_home (including pre-v3 upgrade), desktop defaults to chat", () => {
+  it("resolves initial StudioTab under v3 startup rules (global_board fallback when no saved project)", () => {
     expect(
       resolveInitialStudioTab({
         savedTab: null,
         isMobile: true,
         mobileHomeMigrated: false,
       }),
-    ).toBe("global_home");
+    ).toBe("global_board");
 
-    // Pre-v3 upgrade: stale savedTab="chat" on mobile resets once to global_home
     expect(
       resolveInitialStudioTab({
         savedTab: "chat",
         isMobile: true,
         mobileHomeMigrated: false,
       }),
-    ).toBe("global_home");
+    ).toBe("chat");
 
-    // Post-migration: explicit user navigation on mobile is preserved
     expect(
       resolveInitialStudioTab({
         savedTab: "chat",
@@ -82,25 +78,26 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       }),
     ).toBe("global_chat");
 
-    // Desktop must NEVER boot into mobile global_home
     expect(
       resolveInitialStudioTab({
         savedTab: null,
         isMobile: false,
         mobileHomeMigrated: false,
       }),
-    ).toBe("chat");
+    ).toBe("global_board");
     expect(
       resolveInitialStudioTab({
         savedTab: "global_home",
         isMobile: false,
         mobileHomeMigrated: true,
       }),
-    ).toBe("chat");
+    ).toBe("global_board");
   });
 
-  it("exposes 7 desktop-parity project subviews in drawer including team with reports divider", () => {
+  it("exposes v3 project subviews in drawer including team with reports divider", () => {
     expect(MOBILE_PROJECT_SUBVIEWS.map((s) => s.id)).toEqual([
+      "overview",
+      "comm",
       "chat",
       "board",
       "reports",
@@ -152,7 +149,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       wsStatus: "connecting",
     });
     expect(settingsCtx.primary).toBe("设置中心");
-    expect(settingsCtx.secondary).toBe("额度与容灾");
+    expect(settingsCtx.secondary).toBe("额度与订阅");
     expect(settingsCtx.showTopAccountTrigger).toBe(true);
     expect(settingsCtx.showInspectorTrigger).toBe(false);
     expect(settingsCtx.connectionLabel).toBe("重连中");
@@ -176,7 +173,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
         connectionChannel: "local",
         wsStatus: "connected",
       }).secondary,
-    ).toBe("版本与更新");
+    ).toBe("更新与分发");
   });
 
   it("unwinds Android hardware back button strictly by overlay/drawer/view priority back to global_home", () => {
@@ -223,7 +220,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
   });
 });
 
-describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
+describe("MobileNavDrawer & Mobile Components", () => {
   it("renders MobileNavDrawer with global home leaf, collapsible project tree (all 6 subviews), and Codex minimalist footer", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -239,7 +236,7 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
       <MobileNavDrawer
         open={true}
         onClose={onClose}
-        activeTab="global_home"
+        activeTab="chat"
         projectViewMode="chat"
         effectiveProjectId="p1"
         projects={projects}
@@ -284,18 +281,14 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
     expect(drawer).toHaveAttribute("role", "dialog");
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
 
-    // First project expanded by default or expandable via toggle
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-chat")).toBeInTheDocument();
+    // Active project shows simplified v3 mode shortcuts (项目看板 / 沟通) instead of legacy 9-item tree (P1-08)
     expect(within(drawer).getByTestId("drawer-project-gamestudio-board")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-reports")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-kb")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-skills")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-gamestudio-preview")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-gamestudio-comm")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("drawer-project-gamestudio-kb")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-gamestudio-preview")).toBeNull();
 
-    // Toggle second project tree open and click its Wiki leaf
-    await user.click(within(drawer).getByTestId("drawer-project-toggle-frost-td"));
-    await user.click(within(drawer).getByTestId("drawer-project-frost-td-kb"));
-    expect(onOpenProjectView).toHaveBeenCalledWith("p2", "knowledge");
+    // Clicking the second project switches directly to it and closes the drawer
+    await user.click(within(drawer).getByTestId("drawer-project-frost-td"));
     expect(onClose).toHaveBeenCalled();
 
     // Codex minimalist footer: only account trigger (quota unified in bottom-status-bar)
@@ -400,166 +393,6 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
     });
   });
 
-  it("renders MobileGlobalHomeView with pulse tiles, triage card, live tasks, global entries, and floating global composer", async () => {
-    const user = userEvent.setup();
-    const openDrawer = vi.fn();
-    const setActiveTab = vi.fn();
-    const openSettings = vi.fn();
-    const openProjectView = vi.fn();
-    const bumpGlobalDispatchVersion = vi.fn();
-
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
-      generatedAt: 1_765_000_000_000,
-      capacity: { used: 1, max: 3, queued: 0 },
-      projects: [],
-      tasks: [
-        {
-          id: "job-1",
-          projectId: "proj-2",
-          projectName: "FrostTD",
-          projectSlug: "frost-td",
-          title: "冰冻减速叠加曲线仿真调优",
-          roleLabel: "Gameplay",
-          status: "running",
-          originScope: "project",
-          agentId: "codex",
-          modelId: null,
-          hasReport: false,
-          isStale: false,
-          createdAt: 1_765_000_000_000,
-          updatedAt: 1_765_000_010_000,
-          finishedAt: null,
-        },
-      ],
-      recentReports: [],
-      totals: {
-        projectCount: 2,
-        activeProjectCount: 1,
-        runningCount: 1,
-        queuedCount: 0,
-        attentionCount: 1,
-        doneTodayCount: 2,
-        reportCount: 1,
-      },
-    });
-    const sendSpy = vi.spyOn(api, "sendGlobalDispatchMessage").mockResolvedValue({
-      userMessage: {
-        id: "gmsg-1",
-        role: "user",
-        kind: "text",
-        contentMd: "检查所有项目测试状态",
-        payload: {},
-        targetProjectIds: [],
-        linkedProjectId: null,
-        linkedProjectMessageId: null,
-        status: "sent",
-        decisionChoice: null,
-        createdAt: 1_765_000_020_000,
-        resolvedAt: null,
-      },
-      thread: {
-        id: "global",
-        dispatcherAgent: "claude",
-        dispatcherModel: "claude-sonnet-4-6",
-        status: "working",
-        activeGoal: "检查所有项目测试状态",
-        latestDigest: "",
-        lastError: null,
-        createdAt: 1_765_000_000_000,
-        updatedAt: 1_765_000_020_000,
-      },
-    });
-
-    render(
-      <MobileGlobalHomeView
-        projects={[
-          makeProject({ id: "proj-1", name: "GameStudio", slug: "gamestudio" }),
-          makeProject({ id: "proj-2", name: "FrostTD", slug: "frost-td" }),
-        ]}
-        dispatchOverview={{
-          projects: [],
-          pendingDecisions: [
-            {
-              projectId: "proj-2",
-              projectName: "FrostTD",
-              messageId: "dec-1",
-              title: "第 6 波精英怪抗性是否锁定 35%？",
-              question: "仿真通过率稳定在心流区间",
-              options: [
-                { id: "lock", label: "批准锁定" },
-                { id: "tune", label: "退回微调" },
-              ],
-              createdAt: 1_765_000_000_000,
-            },
-          ],
-          pendingEvolutionCount: 0,
-          pendingEvolutions: [],
-        }}
-        inbox={{ blockers: [], gates: [] }}
-        studioSkillsCount={18}
-        globalBoardVersion={0}
-        onOpenDrawer={openDrawer}
-        onSetActiveTab={setActiveTab}
-        onOpenSettings={openSettings}
-        onOpenProjectView={openProjectView}
-        onBumpGlobalDispatchVersion={bumpGlobalDispatchVersion}
-        onMarkDecisionResolved={vi.fn()}
-        onRefreshRuntimeAndDispatch={vi.fn(async () => undefined)}
-      />,
-    );
-
-    const home = await screen.findByTestId("mobile-global-home");
-    expect(within(home).getByTestId("global-pulse-running")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-pulse-triage")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-pulse-projects")).toBeInTheDocument();
-    expect(within(home).getByTestId("global-home-triage-card")).toHaveTextContent(
-      "第 6 波精英怪抗性是否锁定 35%？",
-    );
-    expect(await within(home).findByText("冰冻减速叠加曲线仿真调优")).toBeInTheDocument();
-
-    // P1 regression guards: dots must have explicit non-zero size & badges must carry padding/font size
-    const dots = home.querySelectorAll(".gs-dot");
-    expect(dots.length).toBeGreaterThanOrEqual(3);
-    for (const dot of Array.from(dots)) {
-      expect(dot.className).toContain("h-1.5");
-      expect(dot.className).toContain("w-1.5");
-    }
-    const badges = home.querySelectorAll(".gs-badge");
-    expect(badges.length).toBeGreaterThanOrEqual(3);
-    for (const badge of Array.from(badges)) {
-      expect(badge.className).toContain("px-2");
-      expect(badge.className).toContain("py-0.5");
-      expect(badge.className).toContain("text-[11px]");
-    }
-
-    // Global entries open settings & capabilities
-    await user.click(within(home).getByTestId("global-home-settings"));
-    expect(openSettings).toHaveBeenCalledWith("general");
-
-    await user.click(within(home).getByTestId("global-home-capabilities"));
-    expect(setActiveTab).toHaveBeenCalledWith("capabilities");
-
-    // Clicking "我的项目" pulse tile opens left drawer
-    await user.click(within(home).getByTestId("global-pulse-projects"));
-    expect(openDrawer).toHaveBeenCalledTimes(1);
-
-    // Floating global dispatch composer sends global prompt and routes to global_chat
-    const composerInput = within(home).getByTestId("mobile-global-composer-input");
-    await user.type(composerInput, "检查所有项目测试状态");
-    await user.click(within(home).getByTestId("mobile-global-send-btn"));
-    await waitFor(() => {
-      expect(sendSpy).toHaveBeenCalledWith({
-        text: "检查所有项目测试状态",
-        targetProjectIds: [],
-        attachmentIds: [],
-      });
-    });
-    expect(bumpGlobalDispatchVersion).toHaveBeenCalledTimes(1);
-    expect(setActiveTab).toHaveBeenCalledWith("global_chat");
-
-    vi.restoreAllMocks();
-  });
-
   it("renders mobile lane filter strip in ProjectTaskKanbanBoard and collapses empty lanes cleanly", async () => {
     const user = userEvent.setup();
     render(
@@ -630,8 +463,8 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
 
     const mobileFilter = screen.getByTestId("kanban-mobile-lane-filter");
     expect(mobileFilter.className).toContain("md:hidden");
-    await user.click(within(mobileFilter).getByTestId("kanban-mobile-lane-running"));
-    expect(screen.getByTestId("kanban-column-running").className).not.toContain("hidden md:block");
+    await user.click(within(mobileFilter).getByTestId("kanban-mobile-lane-in_progress"));
+    expect(screen.getByTestId("kanban-column-in_progress").className).not.toContain("hidden md:block");
     expect(screen.getByTestId("kanban-column-done").className).toContain("hidden md:block");
   });
 });
@@ -823,64 +656,69 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     }) as typeof fetch;
   }
 
-  it("lands on global_home by default on mobile (even with legacy gamestudio_active_tab='chat'), renders zero bottom nav, and navigates via left drawer", async () => {
+  it("lands on global_board (GlobalOverviewView) by default on mobile when no last project exists, renders v3 4-tab bar with quota strip, and sets v4 migration key", async () => {
     window.localStorage.setItem("gamestudio.proMode", "true");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
     installMinimalAppFetchMock();
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Lands directly on mobile-global-home
-    const globalHome = await screen.findByTestId("mobile-global-home");
-    expect(globalHome).toBeInTheDocument();
+    // 1. Lands on global_board -> GlobalOverviewView on mobile viewport with v4 migration key
+    const home = await screen.findByTestId("global-overview-view");
+    expect(home).toBeInTheDocument();
     expect(window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY)).toBe("1");
 
-    // 2. Bottom navigation bar & legacy project dropdown are completely gone
+    // 2. V3 bottom 4-tab bar replaces legacy mobile-bottom-nav & project dropdown
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
+    const mobileTabBar = screen.getByTestId("mobile-tab-bar");
+    expect(mobileTabBar).toBeInTheDocument();
 
-    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局中心 + top avatar (quota unified in bottom-status-bar)
+    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局任务总览 (quota unified in mobile-tab-bar)
     const mobileHeader = screen.getByTestId("mobile-app-header");
     expect(within(mobileHeader).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
     expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
       "GameStudio",
     );
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
-      "全局中心",
-    );
     expect(
       within(mobileHeader).queryByTestId("mobile-subscription-quota-trigger"),
     ).toBeNull();
     expect(
-      within(screen.getByTestId("bottom-status-bar")).getByTestId(
-        "subscription-quota-trigger",
-      ),
+      within(mobileTabBar).getByTestId("subscription-quota-trigger"),
     ).toBeInTheDocument();
-    expect(within(mobileHeader).getByTestId("mobile-top-account-trigger")).toBeInTheDocument();
 
-    // 4. Open top-left drawer -> expand FrostTD -> click 任务看板 -> closes drawer & loads Kanban
+    // 4. Open top-left drawer -> click FrostTD 项目看板 -> closes drawer & loads overview
     await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));
     const drawer = await screen.findByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-project-frost-td-board"));
-    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    await user.click(within(drawer).getByTestId("drawer-project-frost-td"));
+    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
     });
 
-    // Header updates to FrostTD / 任务看板 with inspector button
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
-    expect(within(mobileHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+    // Mobile v3 overview renders MobileProjectHeader with FrostTD and P-B switcher (single instance in DOM)
+    const boardHeader = await screen.findByTestId("mobile-project-header");
+    expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
+    expect(within(boardHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+    expect(screen.getAllByTestId("workspace-mode-switcher")).toHaveLength(1);
 
-    // 5. Return to Global Home via drawer and open 5-category Settings
-    await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));
+    // Switching to the 项目 tab (v3 overview mode) renders MobileProjectHeader with the P-B switcher
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-project"));
+    const projectHeader = await screen.findByTestId("mobile-project-header");
+    expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
+    expect(within(projectHeader).getByTestId("workspace-mode-switcher")).toBeInTheDocument();
+
+    // 5. Return to Global Overview via drawer and open Settings via Me tab (verify desktop ProMode stays hidden on mobile)
+    await user.click(within(projectHeader).getByTestId("mobile-drawer-trigger"));
     const reopenedDrawer = await screen.findByTestId("mobile-nav-drawer");
     await user.click(within(reopenedDrawer).getByTestId("drawer-global-home"));
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
 
-    await user.click(screen.getByTestId("global-home-settings"));
-    const settingsView = await screen.findByTestId("studio-settings-view");
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-me"));
+    await screen.findByTestId("mobile-me-page");
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
+    const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
     const proModeRow = within(settingsView).getByTestId("pro-mode-toggle").closest("div");
     expect(proModeRow?.className).toContain("hidden");
     expect(proModeRow?.className).toContain("lg:flex");

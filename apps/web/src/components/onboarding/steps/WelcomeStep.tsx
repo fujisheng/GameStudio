@@ -3,19 +3,19 @@ import type { OnboardingStepProps } from "../types";
 
 const OVERVIEW_ITEMS = [
   {
-    icon: "user" as const,
-    title: "账户与安全",
-    desc: "确认显示昵称，按需更新初始默认密码。",
+    icon: "kanban" as const,
+    title: "看板驱动",
+    desc: "以项目看板为主视界，需求、进行中与验收状态一眼看清。",
   },
   {
-    icon: "cpu" as const,
-    title: "AI 环境与外观",
-    desc: "探测本机 ACP CLI 与模型，挑选喜欢的主题和语言。",
+    icon: "users" as const,
+    title: "AI 团队",
+    desc: "总控与各专业 Bot 分工协作，独立沟通频道随时查看进度。",
   },
   {
-    icon: "folder-plus" as const,
-    title: "首个项目",
-    desc: "创建新游戏或导入本地工作区，默认独立创作体验。",
+    icon: "check-circle" as const,
+    title: "你只拍板",
+    desc: "关键决策与发布审批交由你确认，其余执行自动推进。",
   },
 ];
 
@@ -63,7 +63,7 @@ export function WelcomeStep(_props: OnboardingStepProps) {
 
       <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--gs-surface-subtle)] px-3.5 py-1.5 text-[11px] gs-text-muted">
         <StudioIcon name="info" size="xs" tone="muted" className="shrink-0" />
-        <span>所有配置均已预设默认值，随时可跳过或稍后在「设置 → 常规」重新运行。</span>
+        <span>所有配置均已预设默认值，随时可跳过或稍后在「设置 → 通用」重新运行。</span>
       </div>
     </div>
   );

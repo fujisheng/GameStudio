@@ -15,10 +15,13 @@ export type { StudioThemeMode, StudioThemeId };
 
 export const DEFAULT_STUDIO_THEME: StudioThemeMode = "dark";
 export const STUDIO_THEME_VERSION_KEY = "gamestudio_theme_version";
-export const STUDIO_THEME_VERSION = "3";
+export const STUDIO_THEME_VERSION = "4";
 export const STUDIO_THEME_ID_KEY = "gamestudio_studio_theme_id";
 export const STUDIO_LAST_DARK_THEME_KEY = "gamestudio_last_dark_theme_id";
 export const STUDIO_LAST_LIGHT_THEME_KEY = "gamestudio_last_light_theme_id";
+
+const LEGACY_V3_DEFAULT_DARK_THEME_ID: StudioThemeId = "vs-code-dark-modern";
+const LEGACY_V3_DEFAULT_LIGHT_THEME_ID: StudioThemeId = "vs-code-light-modern";
 
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";
 
@@ -64,6 +67,24 @@ export function readInitialStudioThemeId(
     }
     return DEFAULT_STUDIO_THEME_ID;
   }
+  if (version === "3") {
+    const savedId = (
+      storage.getItem(STUDIO_THEME_ID_KEY) ??
+      storage.getItem("gamestudio_palette")
+    )?.trim();
+    if (!savedId) {
+      return storage.getItem("gamestudio_theme") === "light"
+        ? DEFAULT_LIGHT_THEME_ID
+        : DEFAULT_DARK_THEME_ID;
+    }
+    if (savedId === LEGACY_V3_DEFAULT_DARK_THEME_ID) {
+      return DEFAULT_DARK_THEME_ID;
+    }
+    if (savedId === LEGACY_V3_DEFAULT_LIGHT_THEME_ID) {
+      return DEFAULT_LIGHT_THEME_ID;
+    }
+    return resolveStudioThemeId(savedId, DEFAULT_STUDIO_THEME);
+  }
   if (version === "2") {
     const legacyMode = resolveStudioTheme(storage.getItem("gamestudio_theme"));
     const legacyPalette = storage.getItem("gamestudio_palette");
@@ -81,10 +102,19 @@ export function readInitialLastThemeByMode(
   if (!storage) {
     return fallback;
   }
+  const version = storage.getItem(STUDIO_THEME_VERSION_KEY);
   const key =
     mode === "light" ? STUDIO_LAST_LIGHT_THEME_KEY : STUDIO_LAST_DARK_THEME_KEY;
-  const saved = storage.getItem(key);
+  const saved = storage.getItem(key)?.trim();
   if (saved && isStudioThemeId(saved) && getStudioTheme(saved).mode === mode) {
+    if (version === "3") {
+      if (mode === "dark" && saved === LEGACY_V3_DEFAULT_DARK_THEME_ID) {
+        return DEFAULT_DARK_THEME_ID;
+      }
+      if (mode === "light" && saved === LEGACY_V3_DEFAULT_LIGHT_THEME_ID) {
+        return DEFAULT_LIGHT_THEME_ID;
+      }
+    }
     return saved;
   }
   const currentId = readInitialStudioThemeId(storage);

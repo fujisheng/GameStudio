@@ -24,6 +24,7 @@ import {
   type FontDomain,
 } from "../../lib/typography";
 import { StudioIcon } from "../icons";
+import { useIsCompactViewport } from "../ui/Sheet";
 
 const INITIAL_GROUP_RENDER_LIMIT = 60;
 const SEARCH_GROUP_RENDER_LIMIT = 120;
@@ -60,6 +61,7 @@ export function FontPickerSelect({
   className = "",
 }: FontPickerSelectProps) {
   const listboxId = useId();
+  const isCompact = useIsCompactViewport();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listboxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -215,7 +217,7 @@ export function FontPickerSelect({
   }, [flatOptions.length, visibleGroups.length]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || isCompact) return;
     updatePosition();
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
@@ -223,7 +225,7 @@ export function FontPickerSelect({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open, updatePosition]);
+  }, [isCompact, open, updatePosition]);
 
   useEffect(() => {
     if (!open || highlightedIndex < 0) return;
@@ -363,21 +365,8 @@ export function FontPickerSelect({
       ? `${listboxId}-opt-${highlightedIndex}`
       : undefined;
 
-  const listboxPortal =
-    open && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            ref={listboxRef}
-            id={listboxId}
-            role="listbox"
-            data-testid={`${testId}-listbox`}
-            aria-label={ariaLabel}
-            data-placement={popoverPos?.placement ?? "bottom"}
-            style={menuStyle}
-            onClick={(e) => e.stopPropagation()}
-            onScroll={handleListboxScroll}
-            className="gs-select-popover gs-glass-popover z-[70] overflow-y-auto overscroll-contain gs-scroll-pane"
-          >
+  const listboxContent = (
+    <>
             <div className="gs-select-search">
               <StudioIcon
                 name="search"
@@ -410,6 +399,7 @@ export function FontPickerSelect({
               )}
             </div>
 
+            <div className={isCompact ? "min-h-0 flex-1 overflow-y-auto overscroll-contain gs-scroll-pane px-1 pb-2" : undefined}>
             {loadingSystemFonts && systemFonts.length === 0 && (
               <div className="px-2.5 py-1.5 text-[11px] gs-text-muted">
                 正在读取系统已安装字体…
@@ -461,7 +451,7 @@ export function FontPickerSelect({
                           e.stopPropagation();
                           handleSelectFont(item.family);
                         }}
-                        className="gs-select-option gs-no-press"
+                        className={`gs-select-option gs-no-press ${isCompact ? "min-h-[44px]" : ""}`}
                       >
                         <span
                           title={item.family}
@@ -513,7 +503,63 @@ export function FontPickerSelect({
                 </div>
               ))
             )}
-          </div>,
+            </div>
+    </>
+  );
+
+  const listboxPortal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          isCompact ? (
+            <div
+              data-testid={`${testId}-sheet-backdrop`}
+              className="gs-modal-scrim fixed inset-0 z-[80] flex items-end justify-center"
+              onClick={() => closeMenu(false)}
+            >
+              <div
+                ref={listboxRef}
+                id={listboxId}
+                role="listbox"
+                data-testid={`${testId}-listbox`}
+                data-presentation="sheet"
+                aria-label={ariaLabel}
+                onClick={(e) => e.stopPropagation()}
+                onScroll={handleListboxScroll}
+                className="gs-surface-elevated flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--gs-border)] pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+8px)]"
+              >
+                <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2" />
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3.5 pb-2">
+                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                    选择{ariaLabel}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="关闭字体选择"
+                    onClick={() => closeMenu(true)}
+                    className="gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--gs-text-muted)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                </div>
+                {listboxContent}
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={listboxRef}
+              id={listboxId}
+              role="listbox"
+              data-testid={`${testId}-listbox`}
+              aria-label={ariaLabel}
+              data-placement={popoverPos?.placement ?? "bottom"}
+              style={menuStyle}
+              onClick={(e) => e.stopPropagation()}
+              onScroll={handleListboxScroll}
+              className="gs-select-popover gs-glass-popover z-[70] overflow-y-auto overscroll-contain gs-scroll-pane"
+            >
+              {listboxContent}
+            </div>
+          ),
           document.body,
         )
       : null;

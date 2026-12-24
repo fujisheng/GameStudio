@@ -1,22 +1,30 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  BotTurnStatusSchema,
   CreateOrgThreadInputSchema,
+  ListOrgThreadsQuerySchema,
   OrgDeliveryReasonSchema,
   OrgDeliveryStatusSchema,
   OrgMessageTypeSchema,
   OrgThreadKindSchema,
+  OrgThreadSettingsSchema,
   PostOrgMessageInputSchema,
+  UpdateOrgThreadInputSchema,
   auditCoordinatorBoundary,
   evaluateOrgMessageWake,
   formatCoordinatorBoundaryRejection,
   isBotMemberKind,
   parseOrgMentions,
+  type BotTurnStatus,
+  type ListOrgThreadsQuery,
   type OrgDelivery,
   type OrgDeliveryReason,
   type OrgInboxMessageItem,
   type OrgMessage,
   type OrgThread,
+  type OrgThreadKind,
+  type OrgThreadSettings,
   type ProjectOrgMember,
 } from "@gamestudio/protocol";
 import type { AuthService, AuthUser } from "../auth/auth-service.js";
@@ -40,12 +48,15 @@ interface ThreadRow {
   project_id: string;
   kind: string;
   title: string;
+  description?: string;
+  settings_json?: string;
   owner_member_id: string | null;
   work_item_id: string | null;
   is_private: number;
   participants_json: string;
   version: number;
   created_by_member_id: string | null;
+  archived_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -86,18 +97,27 @@ interface DeliveryRow {
   updated_at: number;
 }
 
+function parseThreadSettings(raw?: string | null): OrgThreadSettings {
+  const parsed = parseJson<Record<string, unknown>>(raw ?? "{}", {});
+  const result = OrgThreadSettingsSchema.safeParse(parsed);
+  return result.success ? result.data : OrgThreadSettingsSchema.parse({});
+}
+
 function mapThreadRow(row: ThreadRow): OrgThread {
   return {
     id: row.id,
     projectId: row.project_id,
     kind: OrgThreadKindSchema.catch("channel").parse(row.kind),
     title: row.title ?? "",
+    description: row.description ?? "",
+    settings: parseThreadSettings(row.settings_json),
     ownerMemberId: row.owner_member_id ?? null,
     workItemId: row.work_item_id ?? null,
     isPrivate: row.is_private === 1,
     participants: parseJson<string[]>(row.participants_json, []),
     version: Math.max(1, row.version ?? 1),
     createdByMemberId: row.created_by_member_id ?? null,
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -264,6 +284,70 @@ export class OrgMessageBus {
     return false;
   }
 
+  private canManageThread(thread: OrgThread, actor: OrgMessageBusActor): boolean {
+    if (thread.isPrivate || thread.kind === "dm") {
+      return this.canViewThread(thread, actor);
+    }
+    if (this.isProjectOwnerOrAdmin(thread.projectId, actor)) {
+      return true;
+    }
+    if (actor.memberId && thread.participants.includes(actor.memberId)) {
+      return true;
+    }
+    if (
+      actor.memberId &&
+      (thread.createdByMemberId === actor.memberId || thread.ownerMemberId === actor.memberId)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private getActiveTurnStatusMap(projectId: string, threadIds: string[]): Map<string, BotTurnStatus> {
+    const result = new Map<string, BotTurnStatus>();
+    if (threadIds.length === 0) return result;
+    const chunkSize = 200;
+    for (let i = 0; i < threadIds.length; i += chunkSize) {
+      const chunk = threadIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(
+          `SELECT thread_id, status
+           FROM bot_turns
+           WHERE project_id = ? AND thread_id IN (${placeholders})
+           ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END ASC,
+                    updated_at DESC, created_at DESC, rowid DESC`,
+        )
+        .all(projectId, ...chunk) as Array<{ thread_id: string | null; status: string }>;
+      for (const row of rows) {
+        if (!row.thread_id || result.has(row.thread_id)) continue;
+        const parsed = BotTurnStatusSchema.safeParse(row.status);
+        if (parsed.success) {
+          result.set(row.thread_id, parsed.data);
+        }
+      }
+    }
+    return result;
+  }
+
+  private attachActiveTurnStatus(projectId: string, thread: OrgThread): OrgThread {
+    const activeTurnMap = this.getActiveTurnStatusMap(projectId, [thread.id]);
+    return {
+      ...thread,
+      activeTurnStatus: activeTurnMap.get(thread.id) ?? null,
+    };
+  }
+
+  private loadThreadRowOrThrow(projectId: string, threadId: string): ThreadRow {
+    return assertFound(
+      this.db
+        .prepare("SELECT * FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(threadId, projectId) as ThreadRow | undefined,
+      `Thread '${threadId}' not found`,
+      "THREAD_NOT_FOUND",
+    );
+  }
+
   private hydrateMessages(messages: OrgMessage[]): OrgMessage[] {
     if (messages.length === 0) return [];
     const authorIds = messages
@@ -311,7 +395,12 @@ export class OrgMessageBus {
     return mapThreadRow(row);
   }
 
-  ensureItemThread(projectId: string, workItemId: string, title?: string): OrgThread {
+  ensureItemThread(
+    projectId: string,
+    workItemId: string,
+    title?: string,
+    opts?: { participants?: string[]; description?: string; createdByMemberId?: string | null },
+  ): OrgThread {
     const existing = this.db
       .prepare(
         `SELECT * FROM org_threads
@@ -324,14 +413,25 @@ export class OrgMessageBus {
     }
     const id = `thread-item-${workItemId}`;
     const now = Date.now();
+    const participants = Array.from(new Set(opts?.participants ?? []));
     this.db
       .prepare(
         `INSERT OR IGNORE INTO org_threads (
-           id, project_id, kind, title, owner_member_id, work_item_id,
-           is_private, participants_json, version, created_by_member_id, created_at, updated_at
-         ) VALUES (?, ?, 'item', ?, NULL, ?, 0, '[]', 1, NULL, ?, ?)`,
+           id, project_id, kind, title, description, settings_json, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, archived_at, created_at, updated_at
+         ) VALUES (?, ?, 'item', ?, ?, '{}', NULL, ?, 0, ?, 1, ?, NULL, ?, ?)`,
       )
-      .run(id, projectId, title?.trim() || "任务讨论", workItemId, now, now);
+      .run(
+        id,
+        projectId,
+        title?.trim() || "任务讨论",
+        opts?.description ?? "",
+        workItemId,
+        stringifyJson(participants),
+        opts?.createdByMemberId ?? null,
+        now,
+        now,
+      );
 
     const row = this.db
       .prepare(
@@ -346,30 +446,44 @@ export class OrgMessageBus {
   createThread(projectId: string, input: unknown, actor: OrgMessageBusActor): OrgThread {
     const data = parseWithSchema(CreateOrgThreadInputSchema, input, "INVALID_THREAD_INPUT");
     if (data.kind === "home" && data.ownerMemberId) {
-      return this.ensureHomeThread(projectId, data.ownerMemberId, data.title);
+      return this.attachActiveTurnStatus(
+        projectId,
+        this.ensureHomeThread(projectId, data.ownerMemberId, data.title),
+      );
     }
     if (data.kind === "item" && data.workItemId) {
-      return this.ensureItemThread(projectId, data.workItemId, data.title);
+      return this.attachActiveTurnStatus(
+        projectId,
+        this.ensureItemThread(projectId, data.workItemId, data.title, {
+          participants: data.participants,
+          description: data.description,
+          createdByMemberId: actor.memberId ?? null,
+        }),
+      );
     }
 
     const participants = new Set<string>(data.participants);
     if (actor.memberId) participants.add(actor.memberId);
     const isPrivate = data.kind === "dm" ? true : Boolean(data.isPrivate);
+    const settings = OrgThreadSettingsSchema.parse(data.settings ?? {});
+    const description = data.description ?? "";
     const now = Date.now();
     const id = newId("othread");
 
     this.db
       .prepare(
         `INSERT INTO org_threads (
-           id, project_id, kind, title, owner_member_id, work_item_id,
-           is_private, participants_json, version, created_by_member_id, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+           id, project_id, kind, title, description, settings_json, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, archived_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)`,
       )
       .run(
         id,
         projectId,
         data.kind,
         data.title || (data.kind === "dm" ? "私信" : "频道讨论"),
+        description,
+        stringifyJson(settings),
         data.ownerMemberId ?? null,
         data.workItemId ?? null,
         isPrivate ? 1 : 0,
@@ -379,19 +493,75 @@ export class OrgMessageBus {
         now,
       );
 
-    return mapThreadRow(
-      this.db.prepare("SELECT * FROM org_threads WHERE id = ? LIMIT 1").get(id) as ThreadRow,
-    );
+    return {
+      ...mapThreadRow(
+        this.db.prepare("SELECT * FROM org_threads WHERE id = ? LIMIT 1").get(id) as ThreadRow,
+      ),
+      activeTurnStatus: null,
+    };
   }
 
-  listThreads(projectId: string, actor: OrgMessageBusActor): OrgThread[] {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM org_threads
-         WHERE project_id = ?
-         ORDER BY updated_at DESC`,
-      )
-      .all(projectId) as ThreadRow[];
+  listThreads(
+    projectId: string,
+    actor: OrgMessageBusActor,
+    rawQuery?: Partial<ListOrgThreadsQuery>,
+  ): OrgThread[] {
+    const query = parseWithSchema(ListOrgThreadsQuerySchema, rawQuery ?? {}, "INVALID_THREADS_QUERY");
+    const rows = (
+      query.includeArchived
+        ? this.db
+            .prepare(
+              `SELECT * FROM org_threads
+               WHERE project_id = ?
+               ORDER BY updated_at DESC`,
+            )
+            .all(projectId)
+        : this.db
+            .prepare(
+              `SELECT * FROM org_threads
+               WHERE project_id = ? AND archived_at IS NULL
+               ORDER BY updated_at DESC`,
+            )
+            .all(projectId)
+    ) as ThreadRow[];
+
+    const allowedKinds: Set<OrgThreadKind> | null =
+      query.kinds && query.kinds.length > 0
+        ? new Set(query.kinds)
+        : query.memberId
+          ? new Set<OrgThreadKind>(["dm", "item"])
+          : null;
+
+    const memberId = query.memberId;
+    const memberWorkItemIds = new Set<string>();
+    const memberActivityThreadIds = new Set<string>();
+    if (memberId && (!allowedKinds || allowedKinds.has("item"))) {
+      const wiRows = this.db
+        .prepare(
+          `SELECT id FROM work_items
+           WHERE project_id = ?
+             AND (
+               owner_member_id = ?
+               OR assignee_member_id = ?
+               OR reviewer_member_id = ?
+               OR needs_you_member_id = ?
+               OR id IN (SELECT item_id FROM work_item_watchers WHERE member_id = ?)
+             )`,
+        )
+        .all(projectId, memberId, memberId, memberId, memberId, memberId) as Array<{ id: string }>;
+      for (const r of wiRows) memberWorkItemIds.add(r.id);
+
+      const actRows = this.db
+        .prepare(
+          `SELECT DISTINCT thread_id FROM org_messages
+           WHERE project_id = ? AND author_member_id = ?
+           UNION
+           SELECT DISTINCT thread_id FROM org_deliveries
+           WHERE project_id = ? AND recipient_member_id = ?`,
+        )
+        .all(projectId, memberId, projectId, memberId) as Array<{ thread_id: string }>;
+      for (const r of actRows) memberActivityThreadIds.add(r.thread_id);
+    }
 
     const unreadByThread = new Map<string, number>();
     if (actor.memberId) {
@@ -406,10 +576,41 @@ export class OrgMessageBus {
       for (const r of uRows) unreadByThread.set(r.thread_id, r.cnt);
     }
 
-    const threads: OrgThread[] = [];
+    const visibleThreads: OrgThread[] = [];
     for (const row of rows) {
       const thread = mapThreadRow(row);
+      if (allowedKinds && !allowedKinds.has(thread.kind)) continue;
       if (!this.canViewThread(thread, actor)) continue;
+      if (memberId) {
+        let matchesMember = false;
+        if (thread.kind === "dm") {
+          matchesMember =
+            thread.participants.includes(memberId) || thread.ownerMemberId === memberId;
+        } else if (thread.kind === "item") {
+          matchesMember =
+            thread.participants.includes(memberId) ||
+            thread.ownerMemberId === memberId ||
+            thread.createdByMemberId === memberId ||
+            (thread.workItemId !== null && memberWorkItemIds.has(thread.workItemId)) ||
+            memberActivityThreadIds.has(thread.id);
+        } else if (thread.kind === "channel") {
+          matchesMember = thread.participants.includes(memberId);
+        } else if (thread.kind === "home") {
+          matchesMember =
+            thread.ownerMemberId === memberId || thread.participants.includes(memberId);
+        }
+        if (!matchesMember) continue;
+      }
+      visibleThreads.push(thread);
+    }
+
+    const activeTurnMap = this.getActiveTurnStatusMap(
+      projectId,
+      visibleThreads.map((t) => t.id),
+    );
+
+    const threads: OrgThread[] = [];
+    for (const thread of visibleThreads) {
       const lastMsg = this.db
         .prepare(
           `SELECT body_md FROM org_messages
@@ -420,6 +621,7 @@ export class OrgMessageBus {
         .get(thread.id) as { body_md?: string } | undefined;
       threads.push({
         ...thread,
+        activeTurnStatus: activeTurnMap.get(thread.id) ?? null,
         lastMessagePreview: lastMsg?.body_md ? lastMsg.body_md.slice(0, 120) : null,
         unreadCount: unreadByThread.get(thread.id) ?? 0,
       });
@@ -428,18 +630,138 @@ export class OrgMessageBus {
   }
 
   getThread(projectId: string, threadId: string, actor: OrgMessageBusActor): OrgThread {
-    const row = assertFound(
-      this.db
-        .prepare("SELECT * FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
-        .get(threadId, projectId) as ThreadRow | undefined,
-      `Thread '${threadId}' not found`,
-      "THREAD_NOT_FOUND",
-    );
+    const row = this.loadThreadRowOrThrow(projectId, threadId);
     const thread = mapThreadRow(row);
     if (!this.canViewThread(thread, actor)) {
       throw new ServiceError("无权访问此私信线程", 403, "DM_FORBIDDEN");
     }
-    return thread;
+    return this.attachActiveTurnStatus(projectId, thread);
+  }
+
+  updateThread(
+    projectId: string,
+    threadId: string,
+    input: unknown,
+    actor: OrgMessageBusActor,
+  ): OrgThread {
+    const data = parseWithSchema(UpdateOrgThreadInputSchema, input, "INVALID_THREAD_UPDATE");
+    const row = this.loadThreadRowOrThrow(projectId, threadId);
+    const thread = mapThreadRow(row);
+    if (!this.canManageThread(thread, actor)) {
+      throw new ServiceError("无权修改此线程", 403, "THREAD_FORBIDDEN");
+    }
+    if (data.expectedVersion !== undefined && thread.version !== data.expectedVersion) {
+      throw new ServiceError("线程版本冲突，请刷新后重试", 409, "THREAD_VERSION_CONFLICT");
+    }
+
+    let nextParticipants = thread.participants;
+    if (data.participants !== undefined) {
+      nextParticipants = Array.from(new Set(data.participants));
+    } else if (data.addParticipants !== undefined || data.removeParticipants !== undefined) {
+      const nextSet = new Set<string>(thread.participants);
+      for (const pid of data.addParticipants ?? []) nextSet.add(pid);
+      for (const pid of data.removeParticipants ?? []) nextSet.delete(pid);
+      nextParticipants = Array.from(nextSet);
+      if (nextParticipants.length > 50) {
+        throw new ServiceError("线程参与者不能超过 50 人", 400, "TOO_MANY_PARTICIPANTS");
+      }
+    }
+
+    const nextTitle = data.title !== undefined ? data.title : thread.title;
+    const nextDescription =
+      data.description !== undefined ? data.description : (thread.description ?? "");
+    const nextSettings = OrgThreadSettingsSchema.parse({
+      ...(thread.settings ?? {}),
+      ...(data.settings ?? {}),
+    });
+    const now = Date.now();
+
+    const res = this.db
+      .prepare(
+        `UPDATE org_threads SET
+           title = ?,
+           description = ?,
+           participants_json = ?,
+           settings_json = ?,
+           version = version + 1,
+           updated_at = ?
+         WHERE id = ? AND project_id = ? AND version = ?`,
+      )
+      .run(
+        nextTitle,
+        nextDescription,
+        stringifyJson(nextParticipants),
+        stringifyJson(nextSettings),
+        now,
+        threadId,
+        projectId,
+        thread.version,
+      );
+    if (res.changes === 0) {
+      throw new ServiceError("线程版本冲突，请刷新后重试", 409, "THREAD_VERSION_CONFLICT");
+    }
+
+    return this.attachActiveTurnStatus(
+      projectId,
+      mapThreadRow(this.loadThreadRowOrThrow(projectId, threadId)),
+    );
+  }
+
+  archiveThread(projectId: string, threadId: string, actor: OrgMessageBusActor): OrgThread {
+    const row = this.loadThreadRowOrThrow(projectId, threadId);
+    const thread = mapThreadRow(row);
+    if (!this.canManageThread(thread, actor)) {
+      throw new ServiceError("无权归档此线程", 403, "THREAD_FORBIDDEN");
+    }
+    if (thread.kind === "home") {
+      throw new ServiceError("不能归档成员主线程", 400, "CANNOT_ARCHIVE_HOME_THREAD");
+    }
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined) {
+      return this.attachActiveTurnStatus(projectId, thread);
+    }
+
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE org_threads SET
+           archived_at = ?,
+           version = version + 1,
+           updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      )
+      .run(now, now, threadId, projectId);
+
+    return this.attachActiveTurnStatus(
+      projectId,
+      mapThreadRow(this.loadThreadRowOrThrow(projectId, threadId)),
+    );
+  }
+
+  restoreThread(projectId: string, threadId: string, actor: OrgMessageBusActor): OrgThread {
+    const row = this.loadThreadRowOrThrow(projectId, threadId);
+    const thread = mapThreadRow(row);
+    if (!this.canManageThread(thread, actor)) {
+      throw new ServiceError("无权恢复此线程", 403, "THREAD_FORBIDDEN");
+    }
+    if (thread.archivedAt === null || thread.archivedAt === undefined) {
+      return this.attachActiveTurnStatus(projectId, thread);
+    }
+
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE org_threads SET
+           archived_at = NULL,
+           version = version + 1,
+           updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      )
+      .run(now, threadId, projectId);
+
+    return this.attachActiveTurnStatus(
+      projectId,
+      mapThreadRow(this.loadThreadRowOrThrow(projectId, threadId)),
+    );
   }
 
   listThreadMessages(
@@ -495,6 +817,10 @@ export class OrgMessageBus {
           deduplicated: true,
         };
       }
+    }
+
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined && !actor.isSystem) {
+      throw new ServiceError("线程已归档，请先恢复后再发送消息", 409, "THREAD_ARCHIVED");
     }
 
     if (data.expectedThreadVersion !== undefined && thread.version !== data.expectedThreadVersion) {
@@ -617,10 +943,22 @@ export class OrgMessageBus {
       resolvedMemberId: string | null;
     }> = [];
 
+    const REASON_RANK: Record<OrgDeliveryReason, number> = {
+      thread_participant: 0,
+      reply: 1,
+      all_mention: 2,
+      role_mention: 3,
+      mention: 4,
+      direct: 5,
+      digest: 5,
+      escalation: 5,
+    };
+    const explicitlyMentionedMemberIds = new Set<string>();
+
     const addRecipient = (memberId: string, reason: OrgDeliveryReason) => {
-      // Explicit/direct/mention reasons override softer thread_participant
+      // Explicit/direct/mention reasons override softer reply and thread_participant
       const existingReason = recipientReasons.get(memberId);
-      if (!existingReason || existingReason === "thread_participant") {
+      if (!existingReason || REASON_RANK[reason] > REASON_RANK[existingReason]) {
         recipientReasons.set(memberId, reason);
       }
     };
@@ -637,7 +975,7 @@ export class OrgMessageBus {
       addRecipient(replyParent.author_member_id, "reply");
     }
 
-    // 3. Home / DM thread participants
+    // 3. Home / DM / Channel thread participants
     if (thread.kind === "home" && thread.ownerMemberId && byId.has(thread.ownerMemberId)) {
       addRecipient(thread.ownerMemberId, "direct");
     }
@@ -646,6 +984,16 @@ export class OrgMessageBus {
         if (pid !== actor.memberId && byId.has(pid)) {
           addRecipient(pid, "direct");
         }
+      }
+    }
+    if (thread.kind === "channel") {
+      const mentionOnly = Boolean(thread.settings?.mentionOnly);
+      for (const pid of thread.participants) {
+        if (pid === actor.memberId) continue;
+        const pm = byId.get(pid);
+        if (!pm) continue;
+        if (mentionOnly && isBotMemberKind(pm.kind)) continue;
+        addRecipient(pid, "thread_participant");
       }
     }
 
@@ -667,6 +1015,7 @@ export class OrgMessageBus {
           for (const pm of matched) {
             mentionRecords.push({ kind: "role", key: m.key, resolvedMemberId: pm.memberId });
             if (pm.memberId !== actor.memberId) {
+              explicitlyMentionedMemberIds.add(pm.memberId);
               addRecipient(pm.memberId, "role_mention");
             }
           }
@@ -680,6 +1029,7 @@ export class OrgMessageBus {
         for (const pm of matched) {
           mentionRecords.push({ kind: "template", key: m.key, resolvedMemberId: pm.memberId });
           if (pm.memberId !== actor.memberId) {
+            explicitlyMentionedMemberIds.add(pm.memberId);
             addRecipient(pm.memberId, "role_mention");
           }
         }
@@ -692,6 +1042,7 @@ export class OrgMessageBus {
           resolvedMemberId: found?.memberId ?? null,
         });
         if (found && found.memberId !== actor.memberId) {
+          explicitlyMentionedMemberIds.add(found.memberId);
           addRecipient(found.memberId, "mention");
         }
       }
@@ -782,8 +1133,22 @@ export class OrgMessageBus {
         const pm = byId.get(recipientMemberId);
         if (!pm) continue;
 
-        // Enforce private DM participant restriction on delivery too
-        if (thread.kind === "dm" && !thread.participants.includes(recipientMemberId)) {
+        // Enforce private thread participant restriction on delivery too
+        if (
+          (thread.kind === "dm" || thread.isPrivate) &&
+          !thread.participants.includes(recipientMemberId)
+        ) {
+          continue;
+        }
+
+        // Group mentionOnly gate: unmentioned bots never receive deliveries in mentionOnly channels
+        if (
+          thread.kind === "channel" &&
+          Boolean(thread.settings?.mentionOnly) &&
+          isBotMemberKind(pm.kind) &&
+          !actor.isSystem &&
+          !explicitlyMentionedMemberIds.has(recipientMemberId)
+        ) {
           continue;
         }
 

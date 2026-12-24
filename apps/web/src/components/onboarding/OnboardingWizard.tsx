@@ -7,7 +7,9 @@ import {
 import { useBackOverlay } from "../../lib/back-overlay-registry";
 import { isWindowsElectronRuntime } from "../../lib/runtime";
 import { useStudio } from "../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { StudioIcon } from "../icons";
+import { SystemThemeSync } from "../v3/settings/SystemThemeSync";
 import { getResolvedOnboardingSteps } from "./registry";
 import type { OnboardingBeforeNextHandler } from "./types";
 
@@ -22,6 +24,7 @@ export function OnboardingWizard() {
   } = useStudio();
 
   const steps = useMemo(() => getResolvedOnboardingSteps(), []);
+  const workspaceV3 = useOptionalWorkspaceV3();
   const isWindowsElectron = isWindowsElectronRuntime();
 
   const resolveInitialStepIndex = useCallback(() => {
@@ -197,7 +200,11 @@ export function OnboardingWizard() {
           summary: finalSummary,
         });
         if (finalSummary.createdProjectId) {
-          openProjectChat(finalSummary.createdProjectId);
+          if (workspaceV3?.enterProjectBoard) {
+            workspaceV3.enterProjectBoard(finalSummary.createdProjectId);
+          } else {
+            openProjectChat(finalSummary.createdProjectId);
+          }
         }
       } catch (err) {
         setErrorMsg(
@@ -214,6 +221,7 @@ export function OnboardingWizard() {
       studioThemeId,
       summary,
       updateOnboarding,
+      workspaceV3,
     ],
   );
 
@@ -281,17 +289,81 @@ export function OnboardingWizard() {
       aria-label="首次启动设置向导"
       data-testid="onboarding-wizard"
       data-active-step={activeStep.id}
-      className={`gs-modal-scrim fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 ${
+      className={`gs-modal-scrim fixed inset-0 z-[45] flex items-end sm:items-center justify-center p-0 sm:p-6 ${
         isWindowsElectron ? "pt-[calc(var(--gs-win-caption-h,36px)+0.75rem)]" : "pt-safe"
       } pb-safe`}
     >
+      <SystemThemeSync />
       <div
         data-motion-state="entered"
-        className="gs-surface-elevated flex w-full max-w-[780px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[min(86dvh,760px)] flex-col overflow-hidden rounded-2xl border border-[var(--gs-border)]"
+        className="gs-v3-onboarding-shell h-dvh sm:h-auto max-h-dvh sm:max-h-[min(86dvh,720px)] rounded-none sm:rounded-[14px]"
       >
-        {/* Header: progress indicator + skip */}
-        <header className="flex shrink-0 flex-col gap-3 border-b border-[var(--gs-border)] px-5 py-4 sm:px-6">
-          <div className="flex items-center justify-between gap-3">
+        {/* Left Rail (desktop) / Top Strip (mobile) — single tablist for unique step testids */}
+        <aside className="gs-v3-onboarding-rail flex shrink-0 flex-col">
+          <div className="hidden md:flex items-center gap-2.5 border-b border-[var(--gs-border)] px-5 py-4">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-strong)]">
+              <StudioIcon name="brand-mark" size="sm" />
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
+                GameStudio
+              </div>
+              <div className="truncate text-[10.5px] gs-text-muted">首次启动引导</div>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="引导步骤进度"
+            className="flex flex-row items-stretch gap-1 overflow-x-auto px-3 py-2.5 md:flex-1 md:flex-col md:overflow-y-auto md:px-3 md:py-3"
+          >
+            {steps.map((step, idx) => {
+              const status = stepsState[step.id];
+              const isCurrent = idx === activeIndex;
+              const isDone = status === "completed";
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isCurrent}
+                  aria-current={isCurrent ? "step" : undefined}
+                  data-testid={`onboarding-progress-step-${step.id}`}
+                  data-current={isCurrent ? "true" : "false"}
+                  data-completed={isDone ? "true" : "false"}
+                  onClick={() => handleGoToStep(step.id)}
+                  className="gs-v3-onboarding-step flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left md:w-full"
+                >
+                  <span className="gs-v3-onboarding-step-circle">
+                    {isDone && !isCurrent ? (
+                      <StudioIcon name="check" size="xs" />
+                    ) : (
+                      idx + 1
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12px] font-medium">
+                      {step.shortLabel}
+                    </span>
+                    {step.sidebarHint ? (
+                      <span className="hidden md:block truncate text-[10.5px] gs-text-muted">
+                        {step.sidebarHint}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:flex items-center justify-between border-t border-[var(--gs-border)] px-5 py-3 text-[11px] gs-text-muted">
+            <span>随时可在设置重跑</span>
+          </div>
+        </aside>
+
+        {/* Right Main Content */}
+        <div className="gs-v3-onboarding-main flex flex-col">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] px-5 py-3.5 sm:px-6">
             <div className="flex items-center gap-2 min-w-0">
               <span
                 data-testid="onboarding-step-counter"
@@ -315,66 +387,140 @@ export function OnboardingWizard() {
                 跳过引导
               </button>
             )}
-          </div>
+          </header>
 
-          {/* Progress dots */}
+          {/* Body */}
           <div
-            role="tablist"
-            aria-label="引导步骤进度"
-            className="flex items-center gap-1.5 overflow-x-auto"
+            ref={bodyScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-5 py-5 sm:px-6 space-y-4"
           >
-            {steps.map((step, idx) => {
-              const status = stepsState[step.id];
-              const isCurrent = idx === activeIndex;
-              const isDone = status === "completed";
-              return (
-                <button
-                  key={step.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isCurrent}
-                  aria-current={isCurrent ? "step" : undefined}
-                  data-testid={`onboarding-progress-step-${step.id}`}
-                  onClick={() => handleGoToStep(step.id)}
-                  className={`flex flex-1 min-w-[44px] flex-col items-stretch overflow-hidden gap-1.5 text-left transition ${
-                    isCurrent
-                      ? "text-[var(--gs-text)]"
-                      : "gs-text-muted hover:text-[var(--gs-text)]"
-                  }`}
-                >
-                  <span
-                    className={`h-1 w-full rounded-full transition ${
-                      isCurrent
-                        ? "bg-[var(--gs-accent)]"
-                        : isDone
-                          ? "bg-[var(--gs-success)]"
-                          : "bg-[var(--gs-border-strong)]"
-                    }`}
-                  />
-                  <span className="hidden sm:block text-[10.5px] font-medium truncate">
-                    {step.shortLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </header>
+            {activeIndex > 0 && activeIndex < steps.length - 1 && (
+              <div className="space-y-1">
+                <h2 className="text-[17px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
+                  {activeStep.title}
+                </h2>
+                <p className="text-xs gs-text-muted leading-relaxed">
+                  {activeStep.description}
+                </p>
+              </div>
+            )}
 
-        {/* Inline skip confirmation */}
-        {skipConfirmOpen && (
+            <StepComponent
+              stepId={activeStep.id}
+              stepStatus={stepsState[activeStep.id] ?? "pending"}
+              summary={summary}
+              stepsState={stepsState}
+              busy={busy}
+              onPatchSummary={patchSummary}
+              onSetStepStatus={setStepStatus}
+              onRegisterBeforeNext={registerBeforeNext}
+              onAdvance={handleAdvance}
+              onComplete={handleComplete}
+              onGoToStep={handleGoToStep}
+            />
+
+            {errorMsg && (
+              <div
+                data-testid="onboarding-error"
+                role="alert"
+                className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs"
+              >
+                {errorMsg}
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border)] px-5 py-3.5 sm:px-6">
+            <div>
+              {!isFirst && (
+                <button
+                  type="button"
+                  data-testid="onboarding-back-button"
+                  disabled={busy}
+                  onClick={handleBack}
+                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                >
+                  <StudioIcon name="arrow-left" size="xs" />
+                  <span>上一步</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!isLast && activeStep.skipStepLabel && (
+                <button
+                  type="button"
+                  data-testid="onboarding-step-skip-button"
+                  disabled={busy}
+                  onClick={() => void handleAdvance({ stepStatus: "skipped" })}
+                  className="gs-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
+                >
+                  {activeStep.skipStepLabel}
+                </button>
+              )}
+
+              {isLast ? (
+                <button
+                  type="button"
+                  data-testid="onboarding-finish-button"
+                  disabled={busy}
+                  onClick={() => void handleComplete()}
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {busy && <StudioIcon name="loader" size="xs" spin />}
+                  <span>进入工作台</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="onboarding-next-button"
+                  disabled={busy}
+                  onClick={() => void handleAdvance()}
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {busy && <StudioIcon name="loader" size="xs" spin />}
+                  <span>{activeStep.nextLabel ?? "下一步"}</span>
+                  {!busy && <StudioIcon name="arrow-right" size="xs" />}
+                </button>
+              )}
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      {/* Skip confirmation: bottom Sheet on mobile (<sm), centered alertdialog on desktop */}
+      {skipConfirmOpen && (
+        <div
+          className="gs-modal-scrim fixed inset-0 z-[55] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) {
+              setSkipConfirmOpen(false);
+            }
+          }}
+        >
           <div
             data-testid="onboarding-skip-confirm"
-            role="alert"
-            className="gs-callout gs-callout-warning flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] px-5 py-2.5 text-xs sm:px-6"
+            data-presentation="sheet"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="跳过首次启动引导"
+            className="gs-v3-onboarding-skip-dialog w-full sm:max-w-md rounded-t-2xl sm:rounded-xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] sm:pb-5 space-y-4"
           >
-            <span className="text-[var(--gs-text-secondary)]">
-              确定跳过首次启动引导吗？之后仍可在「设置 → 常规」重新打开。
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
+            <div aria-hidden="true" className="gs-v3-mobile-sheet-handle sm:hidden" />
+            <div className="space-y-1.5">
+              <h3 className="text-[15px] font-semibold text-[var(--gs-text-strong)]">
+                确定跳过首次启动引导吗？
+              </h3>
+              <p className="text-xs gs-text-muted leading-relaxed">
+                默认配置已经为你准备好。之后随时可在「设置 → 通用」重新打开引导。
+              </p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSkipConfirmOpen(false)}
-                className="gs-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                className="gs-btn-ghost min-h-[44px] sm:min-h-0 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium"
               >
                 继续引导
               </button>
@@ -383,112 +529,14 @@ export function OnboardingWizard() {
                 data-testid="onboarding-skip-confirm-button"
                 disabled={busy}
                 onClick={() => void handleConfirmSkip()}
-                className="gs-btn-primary rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                className="gs-btn-primary min-h-[44px] sm:min-h-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
               >
-                确认跳过
+                跳过并进入
               </button>
             </div>
           </div>
-        )}
-
-        {/* Body */}
-        <div
-          ref={bodyScrollRef}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-5 py-5 sm:px-6 space-y-4"
-        >
-          {activeIndex > 0 && activeIndex < steps.length - 1 && (
-            <div className="space-y-1">
-              <h2 className="text-[17px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
-                {activeStep.title}
-              </h2>
-              <p className="text-xs gs-text-muted leading-relaxed">
-                {activeStep.description}
-              </p>
-            </div>
-          )}
-
-          <StepComponent
-            stepId={activeStep.id}
-            stepStatus={stepsState[activeStep.id] ?? "pending"}
-            summary={summary}
-            stepsState={stepsState}
-            busy={busy}
-            onPatchSummary={patchSummary}
-            onSetStepStatus={setStepStatus}
-            onRegisterBeforeNext={registerBeforeNext}
-            onAdvance={handleAdvance}
-            onComplete={handleComplete}
-            onGoToStep={handleGoToStep}
-          />
-
-          {errorMsg && (
-            <div
-              data-testid="onboarding-error"
-              role="alert"
-              className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs"
-            >
-              {errorMsg}
-            </div>
-          )}
         </div>
-
-        {/* Footer */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border)] px-5 py-3.5 sm:px-6">
-          <div>
-            {!isFirst && (
-              <button
-                type="button"
-                data-testid="onboarding-back-button"
-                disabled={busy}
-                onClick={handleBack}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-              >
-                <StudioIcon name="arrow-left" size="xs" />
-                <span>上一步</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {!isLast && activeStep.skipStepLabel && (
-              <button
-                type="button"
-                data-testid="onboarding-step-skip-button"
-                disabled={busy}
-                onClick={() => void handleAdvance({ stepStatus: "skipped" })}
-                className="gs-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
-              >
-                {activeStep.skipStepLabel}
-              </button>
-            )}
-
-            {isLast ? (
-              <button
-                type="button"
-                data-testid="onboarding-finish-button"
-                disabled={busy}
-                onClick={() => void handleComplete()}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
-              >
-                {busy && <StudioIcon name="loader" size="xs" spin />}
-                <span>进入工作台</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="onboarding-next-button"
-                disabled={busy}
-                onClick={() => void handleAdvance()}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
-              >
-                {busy && <StudioIcon name="loader" size="xs" spin />}
-                <span>{activeStep.nextLabel ?? "下一步"}</span>
-                {!busy && <StudioIcon name="arrow-right" size="xs" />}
-              </button>
-            )}
-          </div>
-        </footer>
-      </div>
+      )}
     </div>
   );
 }

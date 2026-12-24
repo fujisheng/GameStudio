@@ -37,6 +37,8 @@ export type BuiltinRightDockPaneKind =
   | "member_profile"
   | "bot_turn_replay"
   | "global_queue"
+  | "needs_you_queue"
+  | "org_thread"
   | "project_overview"
   | "plugin";
 
@@ -69,6 +71,7 @@ export interface ImageViewerPanePayload {
   height?: number;
   wikiPath?: string;
   gallery?: MediaLightboxItem[];
+  onSendToChat?: (item: { src: string; title?: string; sourcePath?: string }) => void;
 }
 
 export interface TaskReportPanePayload {
@@ -126,6 +129,17 @@ export interface BotTurnReplayPanePayload {
 
 export interface GlobalQueuePanePayload {
   filter?: string;
+}
+
+export interface NeedsYouQueuePanePayload {
+  projectId?: string | null;
+}
+
+export interface OrgThreadPanePayload {
+  projectId: string;
+  threadId: string;
+  rootMessageId?: string | null;
+  initialTab?: "replies" | "tasks";
 }
 
 export interface ProjectOverviewPanePayload {

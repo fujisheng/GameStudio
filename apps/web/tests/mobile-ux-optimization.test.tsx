@@ -5,7 +5,6 @@ import type { Project } from "@gamestudio/protocol";
 import {
   api,
   type DispatchOverview,
-  type StudioGlobalBoardResponse,
   type StudioGlobalBoardTaskItem,
 } from "../src/lib/api";
 import {
@@ -23,7 +22,6 @@ vi.mock("../src/lib/store", () => ({
   useStudio: () => mockStudioState,
 }));
 
-import { MobileGlobalHomeView } from "../src/components/MobileGlobalHomeView";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
 import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
@@ -331,184 +329,6 @@ describe("1. Mobile Home Presenter Pure Helpers", () => {
   });
 });
 
-describe("2. MobileGlobalHomeView Minimalist & High-Signal UX", () => {
-  beforeEach(() => {
-    resetStudioMock();
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
-
-  function mockGlobalBoard(tasks: StudioGlobalBoardTaskItem[]) {
-    const payload: StudioGlobalBoardResponse = {
-      generatedAt: 1_765_000_000_000,
-      capacity: { used: 1, max: 4, queued: 0 },
-      projects: [],
-      tasks,
-      recentReports: [],
-      totals: {
-        projectCount: 2,
-        activeProjectCount: 1,
-        runningCount: tasks.filter((t) => t.status === "running").length,
-        queuedCount: tasks.filter((t) => t.status === "queued").length,
-        attentionCount: tasks.filter((t) => t.status === "needs_input" || t.status === "failed").length,
-        doneTodayCount: tasks.filter((t) => t.status === "done").length,
-        reportCount: tasks.filter((t) => t.hasReport).length,
-      },
-    };
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue(payload);
-  }
-
-  it("renders unified pulse strip, triage context snippet, live task signal lines, and zero-filler utility row", async () => {
-    const user = userEvent.setup();
-    const onInspectTask = vi.fn();
-    const onOpenProjectView = vi.fn();
-
-    const tasks = [
-      makeTask({
-        id: "t-run",
-        projectId: "proj-1",
-        projectName: "FrostTD",
-        title: "冰冻减速叠加曲线仿真调优",
-        status: "running",
-        livePhase: "tool_running",
-        liveToolTitle: "Running 500-wave balance sim",
-      }),
-      makeTask({
-        id: "t-need",
-        projectId: "proj-2",
-        projectName: "GameStudio",
-        title: "主菜单移动端安全区验收",
-        status: "needs_input",
-        blockedReason: "等待确认顶栏融合样式",
-      }),
-      makeTask({
-        id: "t-done",
-        projectId: "proj-1",
-        projectName: "FrostTD",
-        title: "战斗受击反馈与顿帧调优",
-        status: "done",
-        hasReport: true,
-        reportSummary: "顿帧收敛至 48ms，60fps 零掉帧",
-        finishedAt: Date.now() - 15 * 60_000,
-      }),
-    ];
-    mockGlobalBoard(tasks);
-
-    render(
-      <MobileGlobalHomeView
-        projects={[makeProject({ id: "proj-1" }), makeProject({ id: "proj-2", name: "GameStudio", slug: "gamestudio" })]}
-        dispatchOverview={mockStudioState.dispatchOverview as DispatchOverview}
-        inbox={{ blockers: [], gates: [] }}
-        studioSkillsCount={18}
-        globalBoardVersion={0}
-        onOpenDrawer={vi.fn()}
-        onSetActiveTab={vi.fn()}
-        onOpenSettings={vi.fn()}
-        onOpenProjectView={onOpenProjectView}
-        onInspectTask={onInspectTask}
-        onBumpGlobalDispatchVersion={vi.fn()}
-        onMarkDecisionResolved={vi.fn()}
-        onRefreshRuntimeAndDispatch={vi.fn(async () => undefined)}
-      />,
-    );
-
-    const home = await screen.findByTestId("mobile-global-home");
-
-    // 1. Unified single-container 3-segment pulse strip
-    const pulseStrip = within(home).getByTestId("mobile-pulse-strip");
-    expect(within(pulseStrip).getByTestId("global-pulse-running")).toBeInTheDocument();
-    expect(within(pulseStrip).getByTestId("global-pulse-triage")).toBeInTheDocument();
-    expect(within(pulseStrip).getByTestId("global-pulse-projects")).toBeInTheDocument();
-
-    // 2. Decision context snippet inside triage card
-    const triageCard = within(home).getByTestId("global-home-triage-card");
-    expect(within(triageCard).getByTestId("global-home-triage-context")).toHaveTextContent(
-      "无头 500 局仿真通过率 94%，心流曲线稳定",
-    );
-
-    // 3. Live signal sublines on task rows + quiet badge suppression on done row
-    const runRow = await within(home).findByTestId("global-live-task-t-run");
-    expect(runRow).toHaveTextContent("Running 500-wave balance sim");
-    expect(runRow.querySelector(".gs-badge-success")).toBeTruthy();
-
-    const needRow = within(home).getByTestId("global-live-task-t-need");
-    expect(needRow).toHaveTextContent("等待确认顶栏融合样式");
-    expect(needRow.querySelector(".gs-badge-warning")).toBeTruthy();
-
-    const doneRow = within(home).getByTestId("global-live-task-t-done");
-    expect(doneRow).toHaveTextContent("顿帧收敛至 48ms，60fps 零掉帧");
-    expect(doneRow.querySelector(".gs-badge")).toBeNull();
-
-    // 4. Inline compact filter pills when both active and completed tasks exist
-    const filterRail = within(home).getByTestId("global-home-task-filter");
-    await user.click(within(filterRail).getByRole("button", { name: "已完成" }));
-    expect(within(home).queryByTestId("global-live-task-t-run")).toBeNull();
-    expect(within(home).getByTestId("global-live-task-t-done")).toBeInTheDocument();
-
-    // 5. Clicking a task row calls onInspectTask directly
-    await user.click(within(home).getByTestId("global-live-task-t-done"));
-    expect(onInspectTask).toHaveBeenCalledWith(expect.objectContaining({ id: "t-done" }));
-    expect(onOpenProjectView).not.toHaveBeenCalled();
-
-    // 6. Zero filler copy
-    expect(within(home).queryByText("5 分类设置中心")).toBeNull();
-    expect(within(home).queryByText("全局调度 · 自动路由")).toBeNull();
-    expect(within(home).queryByText("全局入口")).toBeNull();
-    expect(within(home).getByTestId("global-home-capabilities")).toHaveTextContent("18");
-    expect(within(home).getByTestId("global-home-settings")).toBeInTheDocument();
-  });
-
-  it("falls back to onOpenProjectView when onInspectTask is omitted, hides filter rail when tasks are homogeneous, and renders quiet empty triage", async () => {
-    const user = userEvent.setup();
-    const onOpenProjectView = vi.fn();
-    mockGlobalBoard([
-      makeTask({
-        id: "t-only-done",
-        projectId: "proj-1",
-        status: "done",
-        resultSummary: "完成构建",
-      }),
-    ]);
-
-    const quietOverview: DispatchOverview = {
-      ...(mockStudioState.dispatchOverview as DispatchOverview),
-      pendingDecisions: [],
-      pendingEvolutionCount: 0,
-      pendingEvolutions: [],
-    };
-
-    render(
-      <MobileGlobalHomeView
-        projects={[makeProject()]}
-        dispatchOverview={quietOverview}
-        inbox={{ blockers: [], gates: [] }}
-        studioSkillsCount={0}
-        globalBoardVersion={0}
-        onOpenDrawer={vi.fn()}
-        onSetActiveTab={vi.fn()}
-        onOpenSettings={vi.fn()}
-        onOpenProjectView={onOpenProjectView}
-        onBumpGlobalDispatchVersion={vi.fn()}
-        onMarkDecisionResolved={vi.fn()}
-        onRefreshRuntimeAndDispatch={vi.fn(async () => undefined)}
-      />,
-    );
-
-    const home = await screen.findByTestId("mobile-global-home");
-    const emptyTriage = within(home).getByTestId("global-home-triage-empty");
-    expect(emptyTriage.className).not.toContain("gs-card");
-
-    const row = await within(home).findByTestId("global-live-task-t-only-done");
-    expect(within(home).queryByTestId("global-home-task-filter")).toBeNull();
-
-    await user.click(row);
-    expect(onOpenProjectView).toHaveBeenCalledWith("proj-1", "board");
-  });
-});
-
 describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
   afterEach(() => {
     cleanup();
@@ -564,7 +384,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
     rerender(
       <MobileAppHeader
         {...baseProps}
-        activeTab="global_board"
+        activeTab="global_chat"
         wsStatus="connecting"
       />,
     );
@@ -676,9 +496,6 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
 
     const drawer = screen.getByTestId("mobile-nav-drawer");
     expect(within(drawer).getByTestId("drawer-global-home")).toHaveTextContent("3");
-    const toggle = within(drawer).getByTestId("drawer-project-toggle-frost-td");
-    expect(toggle.className).toContain("h-8");
-    expect(toggle.className).toContain("w-8");
 
     const projRow = within(drawer).getByTestId("drawer-project-frost-td");
     expect(projRow).toHaveTextContent("2");

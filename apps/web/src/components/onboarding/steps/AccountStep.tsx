@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../../../lib/api";
 import { useStudio } from "../../../lib/store";
 import { StudioIcon } from "../../icons";
+import { UserAvatar } from "../../UserAvatar";
 import { getOnboardingSlot } from "../registry";
 import type { OnboardingStepProps } from "../types";
 
@@ -131,14 +132,22 @@ export function AccountStep({
     validateAndSubmitPassword,
   ]);
 
-  const initialChar = (
-    displayName.trim() ||
-    user?.displayName ||
-    user?.username ||
-    "制"
-  )
-    .slice(0, 1)
-    .toUpperCase();
+  const passwordStrength = (() => {
+    if (!newPassword) return null;
+    const classes = [
+      /[a-z]/.test(newPassword),
+      /[A-Z]/.test(newPassword),
+      /\d/.test(newPassword),
+      /[^a-zA-Z0-9]/.test(newPassword),
+    ].filter(Boolean).length;
+    if (newPassword.length >= 10 && classes >= 3) {
+      return { level: "strong", label: "强", pct: 100, tone: "var(--gs-success)" };
+    }
+    if (newPassword.length >= 6 && (classes >= 2 || newPassword.length >= 8)) {
+      return { level: "medium", label: "中", pct: 66, tone: "var(--gs-warning)" };
+    }
+    return { level: "weak", label: "弱", pct: 33, tone: "var(--gs-danger)" };
+  })();
 
   return (
     <div data-testid="onboarding-step-account" className="space-y-4 text-xs">
@@ -151,12 +160,11 @@ export function AccountStep({
             </div>
           ) : (
             <div className="flex items-center gap-3 min-w-0">
-              <div
-                aria-hidden="true"
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)] text-base font-semibold text-[var(--gs-text-strong)]"
-              >
-                {initialChar}
-              </div>
+              <UserAvatar
+                user={user}
+                displayName={displayName.trim() || user?.displayName}
+                size="lg"
+              />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-[var(--gs-text)] truncate">
@@ -167,7 +175,7 @@ export function AccountStep({
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] gs-text-muted leading-snug">
-                  当前使用昵称首字作为身份标识，更多头像自定义将随账户扩展自动接入。
+                  使用 Quiet 几何头像预设，可稍后在「设置 → 账户与安全」更换预设或上传图片。
                 </p>
               </div>
             </div>
@@ -309,6 +317,27 @@ export function AccountStep({
               </label>
             </div>
 
+            {passwordStrength && (
+              <div
+                data-testid="onboarding-password-strength"
+                data-strength={passwordStrength.level}
+                className="flex items-center gap-2 text-[11px] gs-text-muted"
+              >
+                <span>密码强度</span>
+                <div className="h-1.5 w-24 overflow-hidden rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)]">
+                  <div
+                    className="h-full transition-all"
+                    style={{
+                      width: `${passwordStrength.pct}%`,
+                      backgroundColor: passwordStrength.tone,
+                    }}
+                  />
+                </div>
+                <span className="font-medium text-[var(--gs-text-secondary)]">
+                  {passwordStrength.label}
+                </span>
+              </div>
+            )}
             {pwdErr && (
               <div
                 data-testid="onboarding-password-error"

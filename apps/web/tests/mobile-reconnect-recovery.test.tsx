@@ -429,6 +429,10 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-mobile-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     window.sessionStorage.clear();
     window.localStorage.setItem("gamestudio_mobile_home_v3_init", "1");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
@@ -468,57 +472,76 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
     delete (window as unknown as { Capacitor?: unknown }).Capacitor;
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-mobile-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     window.sessionStorage.clear();
   });
 
   it("1. preserves dispatchOverview and projects when reconnect/resume hits partial transient network failures instead of wiping UI data to empty", async () => {
-    const controls: MockServerControls = {
-      failEndpoints: new Set(),
-      failAllNetwork: false,
-      returnHtmlForPath: null,
-      dispatchExtraMessages: [],
-      calls: [],
-    };
-    installMobileFetchMock(controls);
-    const user = userEvent.setup();
-
-    render(<App />);
-
-    // Initial load succeeds and shows real chat content + pending decision badge
-    expect(
-      await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
-    ).toBeInTheDocument();
-
-    // Switch to Triage view via left drawer -> global home -> triage pulse to observe pending decision card directly
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("drawer-global-home"));
-    await user.click(await screen.findByTestId("global-pulse-triage"));
-    expect(await screen.findByText("选择战斗镜头风格")).toBeInTheDocument();
-
-    // Simulate transient network failures on reconnect (e.g. /api/dispatch/overview fails while waking up)
-    controls.failEndpoints.add("/api/dispatch/overview");
-
-    // Simulate WS disconnect then reconnect
-    const firstWs = ReconnectMockWebSocket.instances[0]!;
-    act(() => {
-      firstWs.close(1006, "Abnormal closure");
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
     });
+    try {
+      const controls: MockServerControls = {
+        failEndpoints: new Set(),
+        failAllNetwork: false,
+        returnHtmlForPath: null,
+        dispatchExtraMessages: [],
+        calls: [],
+      };
+      installMobileFetchMock(controls);
+      const user = userEvent.setup();
 
-    await waitFor(
-      () => {
-        expect(ReconnectMockWebSocket.instances.length).toBeGreaterThan(1);
-      },
-      { timeout: 2500 },
-    );
+      render(<App />);
 
-    // Wait for reconnect refreshAll to settle
-    await new Promise((r) => setTimeout(r, 150));
+      // Initial load succeeds and shows real chat content + pending decision badge
+      expect(
+        await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
+      ).toBeInTheDocument();
 
-    // Pending decision & projects MUST NOT be wiped out by the failed /api/dispatch/overview!
-    expect(screen.getByText("选择战斗镜头风格")).toBeInTheDocument();
-    expect(
-      screen.queryByText("全部清空，暂无需要你拍板的事项"),
-    ).not.toBeInTheDocument();
+      // Switch to mobile Triage tab via left drawer -> global home -> 拍板 tab to observe pending decision card directly
+      await user.click(screen.getByTestId("mobile-drawer-trigger"));
+      await user.click(await screen.findByTestId("drawer-global-home"));
+      expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+      await user.click(await screen.findByTestId("mobile-tab-triage"));
+      expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
+
+      // Simulate transient network failures on reconnect (e.g. /api/dispatch/overview fails while waking up)
+      controls.failEndpoints.add("/api/dispatch/overview");
+
+      // Simulate WS disconnect then reconnect
+      const firstWs = ReconnectMockWebSocket.instances[0]!;
+      act(() => {
+        firstWs.close(1006, "Abnormal closure");
+      });
+
+      await waitFor(
+        () => {
+          expect(ReconnectMockWebSocket.instances.length).toBeGreaterThan(1);
+        },
+        { timeout: 2500 },
+      );
+
+      // Wait for reconnect refreshAll to settle
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Pending decision & projects MUST NOT be wiped out by the failed /api/dispatch/overview!
+      expect(screen.getByText("选择战斗镜头风格")).toBeInTheDocument();
+      expect(
+        screen.queryByText("全部清空，暂无需要你拍板的事项"),
+      ).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("2. re-syncs active project chat messages automatically when WS reconnects after disconnect", async () => {
@@ -750,42 +773,59 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
   });
 
   it("7. persists selectedProjectId across WebView reload so returning from background stays on the user's current project", async () => {
-    const controls: MockServerControls = {
-      failEndpoints: new Set(),
-      failAllNetwork: false,
-      returnHtmlForPath: null,
-      dispatchExtraMessages: [],
-      calls: [],
-    };
-    installMobileFetchMock(controls);
-    const user = userEvent.setup();
-
-    const firstRender = render(<App />);
-    expect(
-      await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
-    ).toBeInTheDocument();
-
-    // Switch to second project
-    await user.click(screen.getByTestId(`sidebar-project-${TEST_PROJECT_2.slug}`));
-    await waitFor(() => {
-      expect(
-        controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),
-      ).toBe(true);
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
     });
+    try {
+      const controls: MockServerControls = {
+        failEndpoints: new Set(),
+        failAllNetwork: false,
+        returnHtmlForPath: null,
+        dispatchExtraMessages: [],
+        calls: [],
+      };
+      installMobileFetchMock(controls);
+      const user = userEvent.setup();
 
-    // Simulate WebView reload
-    firstRender.unmount();
-    controls.calls = [];
-
-    render(<App />);
-    await waitFor(() => {
+      const firstRender = render(<App />);
       expect(
-        controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),
-      ).toBe(true);
-    });
-    expect(
-      screen.getByTestId("mobile-header-context"),
-    ).toHaveTextContent(TEST_PROJECT_2.name);
+        await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
+      ).toBeInTheDocument();
+
+      // Switch to second project via mobile drawer
+      await user.click(screen.getByTestId("mobile-drawer-trigger"));
+      await user.click(
+        await screen.findByTestId(`drawer-project-${TEST_PROJECT_2.slug}`),
+      );
+      await waitFor(() => {
+        expect(
+          controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),
+        ).toBe(true);
+      });
+
+      // Simulate WebView reload
+      firstRender.unmount();
+      controls.calls = [];
+
+      render(<App />);
+      await waitFor(() => {
+        expect(
+          controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),
+        ).toBe(true);
+      });
+      expect(
+        screen.getByTestId("mobile-header-context"),
+      ).toHaveTextContent(TEST_PROJECT_2.name);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("8. StudioWsClient.reconnectNow detects half-open zombie socket via ping/pong timeout and opens a fresh socket", async () => {

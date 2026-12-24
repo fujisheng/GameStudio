@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_BOT_AVATAR_PRESET_ID,
+  DEFAULT_V3_BOT_AVATAR_PRESET_ID,
+  DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
   isBotMemberKind,
-  type BotAvatarPresetId,
+  type AvatarToneId,
   type BotProfile,
   type BotProfileRevision,
   type BotTurn,
@@ -10,10 +11,10 @@ import {
   type MemberMemoryAuditEntry,
   type OrgProjectPermissionsMap,
   type ProjectOrgMember,
+  type V3AvatarPresetId,
   type WorkItem,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { BOT_AVATAR_PRESETS } from "../../lib/bot-avatars";
 import {
   formatAutonomyLabel,
   formatBehaviorProfileLabel,
@@ -32,6 +33,14 @@ import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMemoryPanel } from "../team/MemberMemoryPanel";
+const LazyAvatarPickerModal = lazy(() =>
+  import("../v3/avatar/AvatarPickerModal").then((mod) => ({
+    default: mod.AvatarPickerModal,
+  })),
+);
+import { Button } from "../ui/Button";
+import { ErrorState } from "../ui/ErrorState";
+import { SkeletonGroup, SkeletonText } from "../ui/Skeleton";
 
 type ProfileTab = "profile" | "config" | "memory" | "turns" | "revisions";
 
@@ -74,9 +83,9 @@ export function MemberProfileRightDockPane({
   const { projectId, memberId } = payload;
   const studio = useOptionalStudio();
   const bumpOrgMembersVersion = studio?.bumpOrgMembersVersion;
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tab, setTab] = useState<ProfileTab>(payload.initialTab ?? "profile");
+  const [loading, setLoading] = useState(true);
   const [member, setMember] = useState<Member | null>(null);
   const [projectMember, setProjectMember] = useState<ProjectOrgMember | null>(null);
   const [allMembers, setAllMembers] = useState<ProjectOrgMember[]>([]);
@@ -92,7 +101,8 @@ export function MemberProfileRightDockPane({
   const [titleDraft, setTitleDraft] = useState("");
   const [orgRoleDraft, setOrgRoleDraft] = useState("member");
   const [reportsToDraft, setReportsToDraft] = useState("");
-  const [selectedAvatarId, setSelectedAvatarId] = useState<BotAvatarPresetId>(DEFAULT_BOT_AVATAR_PRESET_ID);
+  const [selectedAvatarId, setSelectedAvatarId] = useState<string>(DEFAULT_V3_BOT_AVATAR_PRESET_ID);
+  const [selectedAvatarTone, setSelectedAvatarTone] = useState<AvatarToneId | null>(null);
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
 
   // Persona drafts
@@ -151,10 +161,25 @@ export function MemberProfileRightDockPane({
       setOrgRoleDraft(profRes.projectMember?.orgRole ?? "member");
       setReportsToDraft(profRes.projectMember?.reportsToMemberId ?? "");
       setPermissionsDraft(profRes.projectMember?.permissions ?? {});
-      const avId = profRes.member?.avatar?.avatarId;
-      if (typeof avId === "string" && avId.startsWith("bot-")) {
-        setSelectedAvatarId(avId as BotAvatarPresetId);
+      const avObj = profRes.member?.avatar ?? {};
+      const avId =
+        typeof avObj.presetId === "string"
+          ? avObj.presetId
+          : typeof avObj.avatarId === "string"
+            ? avObj.avatarId
+            : null;
+      if (avId) {
+        setSelectedAvatarId(avId);
+      } else {
+        setSelectedAvatarId(
+          profRes.member && isBotMemberKind(profRes.member.kind)
+            ? DEFAULT_V3_BOT_AVATAR_PRESET_ID
+            : DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
+        );
       }
+      setSelectedAvatarTone(
+        typeof avObj.tone === "string" ? (avObj.tone as AvatarToneId) : null,
+      );
 
       if (profRes.profile) {
         setCharterDraft(profRes.profile.charterMd);
@@ -189,10 +214,17 @@ export function MemberProfileRightDockPane({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载成员档案失败");
+    } finally {
+      setLoading(false);
     }
   }, [projectId, memberId, updateTab]);
 
   useEffect(() => {
+    setTab(payload.initialTab ?? "profile");
+  }, [payload.initialTab, memberId]);
+
+  useEffect(() => {
+    setLoading(true);
     void loadAll();
   }, [loadAll]);
 
@@ -225,20 +257,50 @@ export function MemberProfileRightDockPane({
     [allMembers, memberId],
   );
 
-  const handleAvatarPresetPick = async (presetId: BotAvatarPresetId) => {
-    setSelectedAvatarId(presetId);
-    if (!canManageOrg && !canEditCharter) return;
+  const handleAvatarModalApply = async (next: {
+    presetId: V3AvatarPresetId;
+    tone: AvatarToneId;
+  }) => {
+    setSelectedAvatarId(next.presetId);
+    setSelectedAvatarTone(next.tone);
+    if (!canManageOrg && !canEditCharter) {
+      setShowAvatarPicker(false);
+      return;
+    }
+    setUploadingAvatar(true);
     setError(null);
     try {
       await api.updateProjectOrgMember(projectId, memberId, {
-        avatar: { ...(member?.avatar ?? {}), avatarId: presetId, icon: "bot" },
+        avatar: {
+          ...(member?.avatar ?? {}),
+          presetId: next.presetId,
+          avatarId: next.presetId,
+          tone: next.tone,
+          icon: isBot ? "bot" : "user",
+        },
       });
       bumpOrgMembersVersion?.(projectId);
-      setNotice("已更换机器人头像");
+      setNotice("已更换头像");
+      setShowAvatarPicker(false);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新头像失败");
+    } finally {
+      setUploadingAvatar(false);
     }
+  };
+
+  const handleResetDrafts = () => {
+    setDisplayNameDraft(member?.displayName ?? "");
+    setTitleDraft(projectMember?.title ?? "");
+    setOrgRoleDraft(projectMember?.orgRole ?? "member");
+    setReportsToDraft(projectMember?.reportsToMemberId ?? "");
+    if (profile) {
+      setCharterDraft(profile.charterMd);
+      setNeverRulesDraft(profile.neverRules.join("\n"));
+      setChangeReason("");
+    }
+    setNotice("已重置未保存的修改");
   };
 
   const handleUploadCustomAvatar = async (file: File) => {
@@ -283,9 +345,13 @@ export function MemberProfileRightDockPane({
           title: titleDraft.trim(),
           orgRole: projectMember?.orgRole === "owner" ? "owner" : orgRoleDraft,
           reportsToMemberId: reportsToDraft || null,
-          avatar: isBot
-            ? { ...(member?.avatar ?? {}), avatarId: selectedAvatarId, icon: "bot" }
-            : undefined,
+          avatar: {
+            ...(member?.avatar ?? {}),
+            presetId: selectedAvatarId,
+            avatarId: selectedAvatarId,
+            ...(selectedAvatarTone ? { tone: selectedAvatarTone } : {}),
+            icon: isBot ? "bot" : "user",
+          },
         });
       }
       if (profile && canEditCharter) {
@@ -446,9 +512,38 @@ export function MemberProfileRightDockPane({
     typeof member?.avatar?.customUrl === "string" && member.avatar.customUrl.trim(),
   );
 
+  if (loading && !member) {
+    return (
+      <div
+        className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] p-4"
+        data-testid="member-profile-right-dock-pane"
+      >
+        <SkeletonGroup label="正在加载成员资料">
+          <SkeletonText lines={5} />
+        </SkeletonGroup>
+      </div>
+    );
+  }
+
+  if (error && !member) {
+    return (
+      <div
+        className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] p-4"
+        data-testid="member-profile-right-dock-pane"
+      >
+        <ErrorState
+          size="sm"
+          title="加载成员档案失败"
+          message={error}
+          onRetry={() => void loadAll()}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-[var(--gs-surface)] text-xs"
+      className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] text-xs"
       data-testid="member-profile-right-dock-pane"
     >
       {/* Person-like Profile Header */}
@@ -458,14 +553,15 @@ export function MemberProfileRightDockPane({
             <button
               type="button"
               data-testid="profile-avatar-toggle-btn"
-              onClick={() => isBot && setShowAvatarPicker((v) => !v)}
-              title={isBot ? "点击更换头像" : undefined}
-              className={`rounded-2xl transition ${isBot ? "hover:opacity-90" : "cursor-default"}`}
+              onClick={() => setShowAvatarPicker(true)}
+              title="点击更换头像"
+              className="rounded-2xl transition hover:opacity-90"
             >
               <MemberAvatar
                 kind={member?.kind ?? "bot"}
                 avatar={member?.avatar}
-                avatarId={isBot ? selectedAvatarId : undefined}
+                avatarId={selectedAvatarId}
+                avatarTone={selectedAvatarTone}
                 displayName={member?.displayName ?? "成员"}
                 size="xl"
                 status={isBot ? (profile?.isPaused ? "paused" : "idle") : null}
@@ -481,7 +577,7 @@ export function MemberProfileRightDockPane({
                 {member?.displayName ?? "加载中…"}
               </span>
               {isDirector && (
-                <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent)]">
+                <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
                   总控
                 </span>
               )}
@@ -498,6 +594,15 @@ export function MemberProfileRightDockPane({
                 : ""}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                testId="profile-change-avatar-btn"
+                onClick={() => setShowAvatarPicker(true)}
+                className="text-[var(--gs-accent-text,var(--gs-accent))]"
+              >
+                更换头像
+              </Button>
               {isBot && canManageOrg && profile && (
                 <button
                   type="button"
@@ -538,65 +643,26 @@ export function MemberProfileRightDockPane({
           </div>
         </div>
 
-        {/* Inline avatar picker */}
-        {isBot && showAvatarPicker && (
-          <div
-            data-testid="profile-avatar-picker"
-            className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
-          >
-            <div className="grid grid-cols-4 gap-1.5">
-              {BOT_AVATAR_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  data-testid={`profile-avatar-preset-${preset.id}`}
-                  onClick={() => void handleAvatarPresetPick(preset.id)}
-                  className={`flex flex-col items-center gap-0.5 rounded-lg border p-1.5 transition ${
-                    !hasCustomUrl && selectedAvatarId === preset.id
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                      : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:bg-[var(--gs-surface-hover)]"
-                  }`}
-                >
-                  <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.label} size="md" />
-                  <span className="text-[9.5px] text-[var(--gs-text-secondary)]">{preset.label}</span>
-                </button>
-              ))}
-            </div>
-            {(canManageOrg || canEditCharter) && (
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadCustomAvatar(f);
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  data-testid="profile-upload-avatar-btn"
-                  disabled={uploadingAvatar}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="gs-btn-ghost min-h-[28px] rounded-md border border-[var(--gs-border-strong)] px-2.5 text-[11px]"
-                >
-                  {uploadingAvatar ? "上传中…" : "上传自定义图片"}
-                </button>
-                {hasCustomUrl && (
-                  <button
-                    type="button"
-                    disabled={uploadingAvatar}
-                    onClick={() => void handleResetCustomAvatar()}
-                    className="min-h-[28px] rounded-md px-2 text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                  >
-                    恢复预设头像
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+        {/* V3 24-preset Avatar Picker Modal */}
+        {showAvatarPicker && (
+          <Suspense fallback={null}>
+            <LazyAvatarPickerModal
+              open={showAvatarPicker}
+              subjectKind={isBot ? "bot" : "human"}
+              subjectName={member?.displayName}
+              value={{
+                presetId: selectedAvatarId,
+                tone: selectedAvatarTone,
+                imageUrl: hasCustomUrl ? String(member?.avatar?.customUrl) : null,
+              }}
+              busy={uploadingAvatar}
+              error={error}
+              onChange={(next) => void handleAvatarModalApply(next)}
+              onUpload={(file) => void handleUploadCustomAvatar(file)}
+              onReset={() => void handleResetCustomAvatar()}
+              onClose={() => setShowAvatarPicker(false)}
+            />
+          </Suspense>
         )}
 
         {/* Tabs */}
@@ -755,6 +821,15 @@ export function MemberProfileRightDockPane({
                       placeholder="变更说明（可选）"
                       className="gs-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
                     />
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      testId="profile-reset-draft-btn"
+                      disabled={saving}
+                      onClick={handleResetDrafts}
+                    >
+                      重置
+                    </Button>
                     <button
                       type="button"
                       data-testid="charter-save-btn"

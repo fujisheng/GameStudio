@@ -4,7 +4,43 @@ import { AvatarPicker } from "./AvatarPicker";
 import { UserAvatar } from "./UserAvatar";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
-import { OrgExternalChannelsPanel } from "./team/OrgExternalChannelsPanel";
+const OrgExternalChannelsPanel = lazy(() =>
+  import("./team/OrgExternalChannelsPanel").then((m) => ({
+    default: m.OrgExternalChannelsPanel,
+  })),
+);
+const OrgAutomationsPanel = lazy(() =>
+  import("./team/OrgAutomationsPanel").then((m) => ({
+    default: m.OrgAutomationsPanel,
+  })),
+);
+const OrgCostAndGuardrailsPanel = lazy(() =>
+  import("./team/OrgCostAndGuardrailsPanel").then((m) => ({
+    default: m.OrgCostAndGuardrailsPanel,
+  })),
+);
+const MemberTemplatesView = lazy(() =>
+  import("./team/MemberTemplatesView").then((m) => ({
+    default: m.MemberTemplatesView,
+  })),
+);
+const StudioMembersPanel = lazy(() =>
+  import("./team/StudioMembersPanel").then((m) => ({
+    default: m.StudioMembersPanel,
+  })),
+);
+import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
+import { Skeleton } from "./ui/Skeleton";
+import {
+  STARTUP_PREFERENCE_OPTIONS,
+  isStartupPreference,
+} from "../lib/v3/settings-startup";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import {
+  readStartupPreference,
+  writeStartupPreference,
+  type StartupPreference,
+} from "../lib/v3/workspace-state";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { resolveConnectionRuntimeSignal } from "../lib/status-signals";
@@ -93,6 +129,7 @@ import {
   SETTINGS_GROUP_BY_ID,
   SETTINGS_SECTION_BY_ID,
   normalizeSettingsSection,
+  resolveSettingsSectionForAnchor,
   searchSettingsCatalog,
 } from "../lib/settings-catalog";
 import {
@@ -150,7 +187,13 @@ const STALL_TIMEOUT_OPTIONS = [
   { value: 7200, label: "2 小时" },
 ];
 
-export function StudioSettingsView() {
+export interface StudioSettingsViewProps {
+  onBackToSettingsHome?: () => void;
+}
+
+export function StudioSettingsView({
+  onBackToSettingsHome,
+}: StudioSettingsViewProps = {}) {
   const {
     user,
     setUser,
@@ -200,10 +243,85 @@ export function StudioSettingsView() {
     approveLanPairing,
     rejectLanPairing,
     revokePairedDevice,
+    projects,
+    selectedProjectId,
+    canGoBackNavigation,
+    goBackNavigation,
   } = useStudio();
 
   const section = normalizeSettingsSection(settingsSection);
   const setSection = setSettingsSection;
+  const workspaceV3 = useOptionalWorkspaceV3();
+  const [localStartupPref, setLocalStartupPref] = useState<StartupPreference>(() =>
+    readStartupPreference(),
+  );
+  const startupPref = workspaceV3?.startupPref ?? localStartupPref;
+  const setStartupPref = useCallback(
+    (pref: StartupPreference) => {
+      if (workspaceV3?.setStartupPref) {
+        workspaceV3.setStartupPref(pref);
+      } else {
+        writeStartupPreference(pref);
+      }
+      setLocalStartupPref(pref);
+    },
+    [workspaceV3],
+  );
+  const automationProjects = useMemo(
+    () => (projects ?? []).filter((p) => p.status !== "archived"),
+    [projects],
+  );
+  const [automationProjectId, setAutomationProjectId] = useState<string>(() =>
+    selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "",
+  );
+  const effectiveAutomationProjectId =
+    automationProjects.find((p) => p.id === automationProjectId)?.id ??
+    automationProjects[0]?.id ??
+    "";
+  const [automationProjectMembers, setAutomationProjectMembers] = useState<
+    Awaited<ReturnType<typeof api.listProjectOrgMembers>>["members"]
+  >([]);
+
+  useEffect(() => {
+    if (section !== "dispatch" || !effectiveAutomationProjectId) {
+      setAutomationProjectMembers([]);
+      return;
+    }
+    if (typeof api.listProjectOrgMembers !== "function") {
+      setAutomationProjectMembers([]);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listProjectOrgMembers(effectiveAutomationProjectId)
+      .then((res) => {
+        if (!cancelled) {
+          setAutomationProjectMembers(Array.isArray(res?.members) ? res.members : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAutomationProjectMembers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, effectiveAutomationProjectId]);
+
+  // v3 IA：旧深链锚点（如 members / network 下的旧锚点）仅在锚点变化时切换一次分类，避免覆盖用户后续导航
+  const lastRedirectedAnchorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settingsAnchorId) {
+      lastRedirectedAnchorRef.current = null;
+      return;
+    }
+    if (lastRedirectedAnchorRef.current === settingsAnchorId) return;
+    lastRedirectedAnchorRef.current = settingsAnchorId;
+    const anchorSection = resolveSettingsSectionForAnchor(settingsAnchorId);
+    if (anchorSection && anchorSection !== section) {
+      setSection(anchorSection);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsAnchorId, setSection]);
   const markdownPlugins = useMarkdownPlugins();
   const [fallbackPlugins, setFallbackPlugins] = useState(() =>
     createDefaultBuiltinPluginRecords(),
@@ -269,13 +387,6 @@ export function StudioSettingsView() {
     null,
   );
   const [membersAdvancedOpen, setMembersAdvancedOpen] = useState(false);
-  const [orgChannelsExpanded, setOrgChannelsExpanded] = useState(false);
-
-  useEffect(() => {
-    if (highlightedAnchor === "settings-org-channels-section") {
-      setOrgChannelsExpanded(true);
-    }
-  }, [highlightedAnchor]);
 
   useEffect(() => {
     const targetAnchorId = settingsAnchorId || localAnchorId;
@@ -1622,11 +1733,44 @@ export function StudioSettingsView() {
   return (
     <div
       data-testid="studio-settings-view"
-      className="gs-settings-shell mx-auto w-full max-w-[1040px] min-w-0"
+      data-v3-settings="true"
+      className="gs-settings-shell gs-v3-settings mx-auto w-full max-w-[1040px] min-w-0"
     >
+      <SystemThemeSync />
       <div className="gs-settings-layout">
-        {/* 左侧分组导航与搜索（3 组 9 分类，窄屏自动折叠为顶部胶囊条） */}
+        {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
         <aside className="gs-settings-sidebar md:sticky md:top-0">
+          {onBackToSettingsHome ? (
+            <button
+              type="button"
+              data-testid="settings-mobile-back-home"
+              onClick={onBackToSettingsHome}
+              className="gs-btn-ghost mb-1 inline-flex min-h-[38px] items-center gap-1 self-start rounded-lg px-2 py-1 text-[12.5px] font-medium text-[var(--gs-text-secondary)] md:hidden"
+            >
+              <StudioIcon name="chevron-left" size="xs" />
+              <span>返回设置首页</span>
+            </button>
+          ) : null}
+          <div className="hidden md:flex flex-col gap-1.5 pb-1">
+            <button
+              type="button"
+              data-testid="settings-back-to-workspace"
+              onClick={() => {
+                if (canGoBackNavigation && goBackNavigation) {
+                  goBackNavigation();
+                } else {
+                  setActiveTab("chat");
+                }
+              }}
+              className="gs-v3-settings-back inline-flex items-center gap-1 self-start rounded-md px-1.5 py-1 text-[12px] gs-text-muted hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="chevron-left" size="xs" />
+              <span>返回工作区</span>
+            </button>
+            <div className="px-1.5 text-[15px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
+              设置
+            </div>
+          </div>
           <div className="relative min-w-0">
             <StudioIcon
               name="search"
@@ -1638,7 +1782,7 @@ export function StudioSettingsView() {
               type="text"
               data-testid="settings-search-input"
               aria-label="搜索设置项"
-              placeholder="搜索设置…"
+              placeholder="搜索设置"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="gs-input h-9 sm:h-8 w-full rounded-lg border pl-7 pr-7 text-base sm:text-xs"
@@ -1678,6 +1822,7 @@ export function StudioSettingsView() {
                       data-active={active ? "true" : "false"}
                       aria-current={active ? "page" : undefined}
                       onClick={(e) => {
+                        clearSettingsAnchorId?.();
                         setSearchQuery("");
                         setSection(item.id);
                         setNotice(null);
@@ -1726,6 +1871,36 @@ export function StudioSettingsView() {
             </div>
           )}
 
+          {canManage && serverAutoSave.status === "error" && (
+            <div
+              data-testid="settings-save-error-banner"
+              role="alert"
+              className="gs-v3-settings-banner flex flex-wrap items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-xs"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <span aria-hidden="true" className="gs-v3-settings-banner-dot" />
+                <span className="text-[var(--gs-text)]">
+                  保存失败：{serverAutoSave.error}。你的修改已保留在本地。
+                </span>
+              </span>
+              <button
+                type="button"
+                data-testid="settings-save-error-retry"
+                onClick={() => {
+                  const failed = lastFailedServerActionRef.current;
+                  if (failed?.kind === "settings") {
+                    void commitServerSettingsPayload(failed.payload);
+                  } else if (failed?.kind === "catalog") {
+                    void commitModelCatalogPatch(failed.body.overrides);
+                  }
+                }}
+                className="gs-btn-ghost rounded-md border px-2.5 py-1 text-[11px] font-medium"
+              >
+                重试保存
+              </button>
+            </div>
+          )}
+
           {isSearchMode ? (
             <div
               data-testid="settings-search-results"
@@ -1734,10 +1909,13 @@ export function StudioSettingsView() {
               <div className="flex items-center justify-between gap-2 pb-2">
                 <div className="space-y-0.5">
                   <h1 className="text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]">
-                    搜索设置
+                    搜索「{searchQuery.trim()}」
                   </h1>
-                  <p className="text-xs gs-text-muted">
-                    找到 {searchMatches.length} 个匹配「{searchQuery.trim()}」的设置分区
+                  <p
+                    data-testid="settings-search-count"
+                    className="text-xs gs-text-muted"
+                  >
+                    找到 {searchMatches.length} 项 · 匹配「{searchQuery.trim()}」的设置分区
                   </p>
                 </div>
               </div>
@@ -1749,6 +1927,9 @@ export function StudioSettingsView() {
                 >
                   <div className="text-xs gs-text-muted">
                     未找到与「{searchQuery.trim()}」匹配的设置项
+                  </div>
+                  <div className="text-[11px] gs-text-subtle">
+                    没有找到想要的？试试「模型」「中转」「头像」…
                   </div>
                   <button
                     type="button"
@@ -1767,6 +1948,7 @@ export function StudioSettingsView() {
                       type="button"
                       data-testid={`settings-search-result-${entry.id}`}
                       onClick={() => {
+                        clearSettingsAnchorId?.();
                         setSection(entry.sectionId);
                         setLocalAnchorId(entry.anchorId);
                         setSearchQuery("");
@@ -1781,7 +1963,7 @@ export function StudioSettingsView() {
                             {entry.title}
                           </span>
                           <span className="gs-badge gs-badge-neutral px-2 py-0 text-[10px]">
-                            {entry.groupLabel} · {entry.sectionLabel}
+                            {entry.groupLabel} · {entry.sectionLabel} ›
                           </span>
                         </div>
                         <div className="text-[11px] gs-text-muted leading-snug">
@@ -1825,6 +2007,22 @@ export function StudioSettingsView() {
                   {activeSectionMeta.description}
                 </p>
               </header>
+
+              {loadingData &&
+                !studioSettings &&
+                SERVER_CONFIG_SETTINGS_SECTIONS.has(section) && (
+                  <div
+                    data-testid="settings-loading-skeleton"
+                    aria-busy="true"
+                    aria-label="设置加载中"
+                    className="gs-settings-list space-y-3 px-4 py-4"
+                  >
+                    <Skeleton width="38%" />
+                    <Skeleton variant="rect" height={44} />
+                    <Skeleton width="62%" />
+                    <Skeleton variant="rect" height={44} />
+                  </div>
+                )}
 
               {section === "general" && (
                 <>
@@ -1953,6 +2151,37 @@ export function StudioSettingsView() {
                   </SettingsSection>
 
                   <SettingsSection
+                    id="settings-startup-section"
+                    testId="settings-startup-card"
+                    title="启动偏好"
+                    highlighted={highlightedAnchor === "settings-startup-section"}
+                  >
+                    <SettingsRow
+                      testId="settings-row-startup"
+                      label="启动时打开"
+                      hint={
+                        STARTUP_PREFERENCE_OPTIONS.find((o) => o.value === startupPref)
+                          ?.hint ?? "默认回到上次打开项目的「项目看板」"
+                      }
+                    >
+                      <StudioSelect
+                        ariaLabel="启动时打开"
+                        testId="settings-startup-select"
+                        value={startupPref}
+                        onChange={(next) => {
+                          if (isStartupPreference(next)) setStartupPref(next);
+                        }}
+                        options={STARTUP_PREFERENCE_OPTIONS.map((o) => ({
+                          value: o.value,
+                          label: o.label,
+                          hint: o.hint,
+                        }))}
+                        className="w-full sm:w-[220px] max-w-full min-w-0"
+                      />
+                    </SettingsRow>
+                  </SettingsSection>
+
+                  <SettingsSection
                     id="settings-onboarding-section"
                     testId="settings-onboarding-card"
                     title="启动引导"
@@ -1962,8 +2191,8 @@ export function StudioSettingsView() {
                   >
                     <SettingsRow
                       testId="settings-row-rerun-onboarding"
-                      label="首次使用设置向导"
-                      hint="重新检查账户安全、AI 运行环境、外观主题与首个项目配置"
+                      label="重新运行首次引导"
+                      hint="不会清除现有项目与成员，仅重新走 6 步配置（账户 / AI 环境 / 外观 / 首个项目）"
                     >
                       <button
                         type="button"
@@ -2346,23 +2575,42 @@ export function StudioSettingsView() {
                       setSimulatorOpen(true);
                     }}
                   />
-
-                  {simulatorOpen && (
-                    <Suspense fallback={null}>
-                      <DispatchSimulatorDialog
-                        open={simulatorOpen}
-                        initialActivity={simulatorActivity}
-                        providers={effectiveCatalog.providers}
-                        models={effectiveCatalog.models}
-                        onClose={() => setSimulatorOpen(false)}
-                      />
-                    </Suspense>
-                  )}
                 </div>
               )}
 
-              {section === "members" && (
+              {section === "templates" && (
                 <div className="space-y-6">
+                  <SettingsSection
+                    id="settings-member-templates-section"
+                    testId="settings-member-templates-card"
+                    title="成员模板库"
+                    bare
+                    highlighted={
+                      highlightedAnchor === "settings-member-templates-section"
+                    }
+                  >
+                    <div
+                      data-testid="settings-member-templates-embed"
+                      className="gs-v3-settings-embed"
+                    >
+                      {orgFeatureFlags?.org_member_templates_v1 !== false ? (
+                        <Suspense
+                          fallback={
+                            <div className="gs-settings-list p-4">
+                              <Skeleton variant="rect" height={72} />
+                            </div>
+                          }
+                        >
+                          <MemberTemplatesView embedded />
+                        </Suspense>
+                      ) : (
+                        <div className="px-4 py-6 text-center text-xs gs-text-muted">
+                          成员模板功能已在下方「特性开关」中关闭
+                        </div>
+                      )}
+                    </div>
+                  </SettingsSection>
+
                   <SettingsSection
                     id="settings-members-templates-section"
                     testId="settings-members-templates-card"
@@ -2881,6 +3129,20 @@ export function StudioSettingsView() {
                     highlighted={
                       highlightedAnchor === "settings-execution-section"
                     }
+                    right={
+                      <button
+                        type="button"
+                        data-testid="dispatch-open-simulator-button"
+                        onClick={() => {
+                          setSimulatorActivity("code_build");
+                          setSimulatorOpen(true);
+                        }}
+                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium"
+                      >
+                        <StudioIcon name="play" size="xs" />
+                        <span>调度模拟器</span>
+                      </button>
+                    }
                   >
                     <SettingsRow
                       label="信任模式"
@@ -3281,6 +3543,71 @@ export function StudioSettingsView() {
                         </div>
                       )}
                     </div>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    id="settings-org-automations-section"
+                    testId="settings-org-automations-card"
+                    title="自动化与成本护栏"
+                    bare
+                    highlighted={
+                      highlightedAnchor === "settings-org-automations-section"
+                    }
+                  >
+                    {automationProjects.length === 0 ? (
+                      <div
+                        data-testid="settings-org-automations-empty"
+                        className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
+                      >
+                        暂无项目。自动化与成本护栏按项目生效，创建项目后可在此管理。
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="gs-settings-list">
+                          <SettingsRow
+                            testId="settings-row-automation-project"
+                            label="作用项目"
+                            hint="自动化与成本护栏当前按项目生效（组织级汇总后续开放）"
+                          >
+                            <StudioSelect
+                              ariaLabel="自动化作用项目"
+                              testId="settings-automation-project-select"
+                              value={effectiveAutomationProjectId}
+                              onChange={(next) => setAutomationProjectId(next)}
+                              options={automationProjects.map((p) => ({
+                                value: p.id,
+                                label: p.name,
+                              }))}
+                              className="w-full sm:w-[220px] max-w-full min-w-0"
+                            />
+                          </SettingsRow>
+                        </div>
+                        {effectiveAutomationProjectId ? (
+                          <div
+                            key={effectiveAutomationProjectId}
+                            data-testid="settings-org-automations-panels"
+                            className="gs-v3-settings-embed space-y-3"
+                          >
+                            <Suspense
+                              fallback={
+                                <div className="gs-settings-list p-4">
+                                  <Skeleton variant="rect" height={72} />
+                                </div>
+                              }
+                            >
+                              <OrgAutomationsPanel
+                                projectId={effectiveAutomationProjectId}
+                                members={automationProjectMembers}
+                              />
+                              <OrgCostAndGuardrailsPanel
+                                projectId={effectiveAutomationProjectId}
+                                members={automationProjectMembers}
+                              />
+                            </Suspense>
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
                   </SettingsSection>
                 </div>
               )}
@@ -3733,14 +4060,14 @@ export function StudioSettingsView() {
                       testId="settings-org-budget-link-card"
                       title="多机器人协调预算护栏"
                     >
-                      <SettingsRow label="机器人每日 Token / 预算护栏已统一收口至「成员与机器人」">
+                      <SettingsRow label="机器人每日 Token / 预算护栏已统一收口至「工作室 · 成员模板」">
                         <button
                           type="button"
                           data-testid="settings-quotas-go-members-btn"
-                          onClick={() => setSection("members")}
+                          onClick={() => setSection("templates")}
                           className="gs-btn-ghost inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--gs-border)] px-3 text-xs font-medium"
                         >
-                          <span>前往成员与机器人</span>
+                          <span>前往成员模板</span>
                           <StudioIcon name="chevron-right" size="xs" />
                         </button>
                       </SettingsRow>
@@ -4743,39 +5070,76 @@ export function StudioSettingsView() {
                       </button>
                     </SettingsRow>
                   </SettingsSection>
+                </>
+              )}
 
+              {section === "studio_members" && (
+                <div className="space-y-6">
+                  <SettingsSection
+                    id="settings-studio-members-section"
+                    testId="settings-studio-members-card"
+                    title="跨项目成员"
+                    bare
+                    highlighted={
+                      highlightedAnchor === "settings-studio-members-section"
+                    }
+                    right={
+                      can("user_manage") ? (
+                        <button
+                          type="button"
+                          data-testid="settings-open-users-rbac"
+                          onClick={() => setActiveTab("users")}
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium"
+                        >
+                          <StudioIcon name="shield" size="xs" />
+                          <span>用户与权限</span>
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    <div
+                      data-testid="settings-studio-members-embed"
+                      className="gs-v3-settings-embed"
+                    >
+                      <Suspense
+                        fallback={
+                          <div className="gs-settings-list p-4">
+                            <Skeleton variant="rect" height={72} />
+                          </div>
+                        }
+                      >
+                        <StudioMembersPanel />
+                      </Suspense>
+                    </div>
+                  </SettingsSection>
+                </div>
+              )}
+
+              {section === "channels" && (
+                <div className="space-y-6">
                   <SettingsSection
                     id="settings-org-channels-section"
                     testId="settings-org-channels-card"
                     title="外部渠道与 Orca 桥接"
+                    bare
                     highlighted={highlightedAnchor === "settings-org-channels-section"}
                   >
-                    <div className="px-4 py-2.5">
-                      <button
-                        type="button"
-                        data-testid="settings-org-channels-toggle"
-                        aria-expanded={orgChannelsExpanded}
-                        onClick={() => setOrgChannelsExpanded((v) => !v)}
-                        className="inline-flex min-h-[32px] items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                    <div
+                      data-testid="settings-org-channels-embed"
+                      className="gs-v3-settings-embed"
+                    >
+                      <Suspense
+                        fallback={
+                          <div className="gs-settings-list p-4">
+                            <Skeleton variant="rect" height={72} />
+                          </div>
+                        }
                       >
-                        <StudioIcon
-                          name={orgChannelsExpanded ? "chevron-down" : "chevron-right"}
-                          size="xs"
-                        />
-                        <span>
-                          {orgChannelsExpanded
-                            ? "收起外部渠道与桥接配置"
-                            : "展开外部渠道与桥接配置（Webhook / Slack / 飞书 / Telegram）"}
-                        </span>
-                      </button>
-                    </div>
-                    {orgChannelsExpanded && (
-                      <div className="border-t border-[var(--gs-hairline)]">
                         <OrgExternalChannelsPanel />
-                      </div>
-                    )}
+                      </Suspense>
+                    </div>
                   </SettingsSection>
-                </>
+                </div>
               )}
 
               {section === "updates" && (
@@ -4932,6 +5296,18 @@ export function StudioSettingsView() {
           )}
         </div>
       </div>
+
+      {simulatorOpen && (
+        <Suspense fallback={null}>
+          <DispatchSimulatorDialog
+            open={simulatorOpen}
+            initialActivity={simulatorActivity}
+            providers={effectiveCatalog.providers}
+            models={effectiveCatalog.models}
+            onClose={() => setSimulatorOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

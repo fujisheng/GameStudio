@@ -211,6 +211,10 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-card-fix");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     MockWebSocket.instances = [];
     globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
   });
@@ -965,12 +969,13 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(screen.queryByTestId("capsule-job-chip-tkt-release")).toBeNull();
 
       // Surface 3: StudioGlobalDispatcherChatView
-      await user.click(screen.getByTestId("nav-global-chat"));
+      await user.click(screen.getByTestId("project-rail-global"));
+      await user.click(await screen.findByTestId("global-sidebar-nav-global-chat"));
       const globalChat = await screen.findByTestId(
         "studio-global-dispatcher-chat",
       );
       await user.click(
-        within(globalChat).getByTestId("global-capsule-job-tkt-release"),
+        await within(globalChat).findByTestId("global-capsule-job-tkt-release"),
       );
       const drawer3 = await screen.findByTestId("execution-inspector-drawer");
       expect(
@@ -994,8 +999,8 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
 
       // Surface 6: ExecutionInspectorDrawer global queue
-      await user.click(screen.getByTestId("nav-global-board"));
-      await screen.findByTestId("studio-global-board-view");
+      await user.click(screen.getByTestId("project-rail-global"));
+      await screen.findByTestId("global-overview-view");
       await user.click(screen.getByTestId("open-execution-drawer-button"));
       const queueDrawer = await screen.findByTestId("execution-inspector-drawer");
       await user.click(
@@ -1025,65 +1030,10 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
 
-      // Surface 4: StudioGlobalBoardView (by_project + kanban)
-      await user.click(screen.getByTestId("nav-global-board"));
-      const globalBoard2 = await screen.findByTestId("studio-global-board-view");
-      await user.click(
-        await within(globalBoard2).findByTestId("global-board-task-tkt-release"),
-      );
-      const drawer4a = await screen.findByTestId("execution-inspector-drawer");
-      expect(
-        await within(drawer4a).findByTestId("drawer-task-report-view"),
-      ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
-      await waitFor(() => {
-        expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-      });
-
-      await user.click(
-        within(globalBoard2).getByTestId("global-board-task-chat-tkt-release"),
-      );
-      const boardWorkerDrawer4a = await screen.findByTestId("execution-inspector-drawer");
-      expect(
-        await within(boardWorkerDrawer4a).findByTestId("drawer-focused-worker-view"),
-      ).toBeInTheDocument();
-      await user.click(within(boardWorkerDrawer4a).getByTestId("worker-pane-open-center"));
-      expect(
-        await screen.findByTestId("worker-live-session-canvas"),
-      ).toBeInTheDocument();
-
-      await user.click(screen.getByTestId("nav-global-board"));
-      const boardReopened = await screen.findByTestId("studio-global-board-view");
-      await user.click(
-        within(boardReopened).getByTestId("global-board-mode-kanban"),
-      );
-      await user.click(
-        await within(boardReopened).findByTestId(
-          "global-kanban-card-tkt-release",
-        ),
-      );
-      const drawer4b = await screen.findByTestId("execution-inspector-drawer");
-      expect(
-        await within(drawer4b).findByTestId("drawer-task-report-view"),
-      ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
-      await waitFor(() => {
-        expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-      });
-
-      await user.click(
-        await within(boardReopened).findByTestId(
-          "global-kanban-card-chat-tkt-release",
-        ),
-      );
-      const boardWorkerDrawer4b = await screen.findByTestId("execution-inspector-drawer");
-      expect(
-        await within(boardWorkerDrawer4b).findByTestId("drawer-focused-worker-view"),
-      ).toBeInTheDocument();
-      await user.click(within(boardWorkerDrawer4b).getByTestId("worker-pane-open-center"));
-      expect(
-        await screen.findByTestId("worker-live-session-canvas"),
-      ).toBeInTheDocument();
+      // Surface 4: GlobalOverviewView replaces legacy StudioGlobalBoardView on global_board in UI v3
+      await user.click(screen.getByTestId("project-rail-global"));
+      const overview = await screen.findByTestId("global-overview-view");
+      expect(within(overview).getByTestId("global-filter-tab-all")).toBeInTheDocument();
     });
 
     it("surface 5: ProjectTaskKanbanBoard expanded active-workers row routes task body to report and 实时对话 button to Worker live chat", async () => {
@@ -1130,7 +1080,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(onSelectJob).toHaveBeenCalledTimes(1);
     });
 
-    it("surface 7: AppShell MobileGlobalHomeView onInspectTask opens report tab for running tasks", async () => {
+    it("surface 7: mobile GlobalOverviewView opens global queue drawer and routes running tasks to report tab", async () => {
       const originalInnerWidth = window.innerWidth;
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
@@ -1140,15 +1090,17 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       try {
         installFullRoutingMock();
         const user = userEvent.setup();
+        window.localStorage.clear();
         window.localStorage.setItem("gamestudio.proMode", "true");
         window.localStorage.setItem("gamestudio_active_tab", "global_home");
         render(<App />);
 
-        const home = await screen.findByTestId("mobile-global-home");
-        await user.click(
-          await within(home).findByTestId("global-live-task-tkt-release"),
-        );
+        await screen.findByTestId("global-overview-view");
+        await user.click(screen.getByTestId("mobile-open-inspector-button"));
         const drawer = await screen.findByTestId("execution-inspector-drawer");
+        await user.click(
+          await within(drawer).findByTestId("drawer-global-task-tkt-release"),
+        );
         expect(
           await within(drawer).findByTestId("drawer-task-report-view"),
         ).toBeInTheDocument();

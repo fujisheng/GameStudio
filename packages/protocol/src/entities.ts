@@ -60,7 +60,10 @@ export const TaskTokenPayloadSchema = z.object({
 });
 export type TaskTokenPayload = z.infer<typeof TaskTokenPayloadSchema>;
 
-import { UserAvatarPresetIdSchema } from "./user-avatars.js";
+import {
+  AvatarToneIdSchema,
+  UserAvatarPresetIdSchema,
+} from "./user-avatars.js";
 
 /** 用户项目级可见性与可选权限覆盖 */
 export const UserProjectAccessSchema = z.object({
@@ -84,6 +87,7 @@ export const UserSchema = z.object({
   permissions: z.array(UserPermissionSchema).optional(),
   projectAccess: z.array(UserProjectAccessSchema).optional(),
   avatarId: UserAvatarPresetIdSchema.optional(),
+  avatarTone: AvatarToneIdSchema.nullable().optional(),
   avatarUrl: z.string().min(1).nullable().optional(),
   updatedAt: z.number().int().optional(),
   createdAt: z.number().int(),

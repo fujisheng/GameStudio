@@ -14,6 +14,10 @@ import { selectStudioOption } from "./helpers/select-helper";
 describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings & Manual Handoff (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-phaseb");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
   });
 
   afterEach(() => {
@@ -599,7 +603,7 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
     render(<App />);
 
     // Open inspector drawer & focus ticket to trigger manual handoff
-    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    await user.click(await screen.findByTestId("right-dock-rail-files"));
     await screen.findByTestId("execution-inspector-drawer");
 
     const handoffToggle = await screen.findByTestId("drawer-manual-handoff-toggle");

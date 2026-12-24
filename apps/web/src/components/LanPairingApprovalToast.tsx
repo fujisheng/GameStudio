@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { StudioIcon } from "./icons";
 import { useStudio } from "../lib/store";
+import { ToastStackPortal } from "./ui/Toast";
 
 const PLATFORM_LABELS: Readonly<Record<string, string>> = {
   android: "Android",
@@ -14,6 +15,15 @@ const PLATFORM_LABELS: Readonly<Record<string, string>> = {
  * - 仅在存在待审批移动设备且当前账号具备 `governance_manage` 权限时呈现；
  * - 显示设备名称、型号、局域网 IP 与 6 位防误连核对码，明确点击「允许并记住设备」后才会签发会话令牌。
  */
+function isQaLanPairingSuppressed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("gamestudio_qa_suppress_lan_pairing") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function LanPairingApprovalToast() {
   const {
     can,
@@ -25,7 +35,11 @@ export function LanPairingApprovalToast() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!can("governance_manage") || pendingLanPairings.length === 0) {
+  if (
+    isQaLanPairingSuppressed() ||
+    !can("governance_manage") ||
+    pendingLanPairings.length === 0
+  ) {
     return null;
   }
 
@@ -51,12 +65,13 @@ export function LanPairingApprovalToast() {
   };
 
   return (
-    <div
-      data-testid="lan-pairing-approval-toast"
-      role="dialog"
-      aria-label="手机局域网连接授权确认"
-      className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-50 w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--gs-border-strong)] p-4 text-xs space-y-3"
-    >
+    <ToastStackPortal>
+      <div
+        data-testid="lan-pairing-approval-toast"
+        role="dialog"
+        aria-label="手机局域网连接授权确认"
+        className="gs-v3-toast-card gs-floating w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl p-4 text-xs space-y-3"
+      >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
@@ -142,6 +157,7 @@ export function LanPairingApprovalToast() {
           <span>拒绝</span>
         </button>
       </div>
-    </div>
+      </div>
+    </ToastStackPortal>
   );
 }

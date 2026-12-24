@@ -2,27 +2,28 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { OrgMessage, OrgThread, ProjectOrgMember } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import {
+  applyMentionToText,
+  buildMentionSuggestions,
+  extractActiveMentionQuery,
+} from "../../lib/api-v3/threads";
+import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { StudioSelect } from "../ui/StudioSelect";
+import { OrgMessageCard } from "../v3/comm/OrgMessageCard";
 
 interface OrgThreadsPanelProps {
   projectId: string;
   members: ProjectOrgMember[];
 }
 
-interface MentionSuggestion {
-  key: string;
-  insert: string;
-  label: string;
-  meta: string;
-}
-
 export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
+  const v3 = useOptionalWorkspaceV3();
   const studio = useStudio();
   const { orgMessagesVersionByProject } = studio;
   const memberMap = useMemo(
@@ -80,51 +81,15 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
     void loadMessages();
   }, [loadMessages, version]);
 
-  const mentionMatch = useMemo(() => {
-    const m = /(?:^|\s)@([^\s@]*)$/.exec(draft);
-    return m ? m[1] ?? "" : null;
-  }, [draft]);
+  const mentionMatch = useMemo(() => extractActiveMentionQuery(draft), [draft]);
 
-  const mentionSuggestions = useMemo<MentionSuggestion[]>(() => {
-    if (mentionMatch === null) return [];
-    const needle = mentionMatch.toLowerCase();
-    const out: MentionSuggestion[] = [];
-    if ("all".includes(needle) || "所有人".includes(needle)) {
-      out.push({ key: "all", insert: "all", label: "@all", meta: "仅人类（不唤醒 Bot）" });
-    }
-    const roleSet = new Set<string>();
-    for (const mem of members) {
-      const slug = mem.slug || mem.displayName;
-      if (
-        !needle ||
-        slug.toLowerCase().includes(needle) ||
-        mem.displayName.toLowerCase().includes(needle)
-      ) {
-        out.push({
-          key: `mem:${mem.memberId}`,
-          insert: slug,
-          label: `@${slug}`,
-          meta: `${mem.displayName} (${mem.kind === "human" ? "人类" : "Bot"})`,
-        });
-      }
-      if (mem.orgRole && !roleSet.has(mem.orgRole)) {
-        roleSet.add(mem.orgRole);
-        const roleKey = `role:${mem.orgRole}`;
-        if (!needle || roleKey.toLowerCase().includes(needle)) {
-          out.push({
-            key: roleKey,
-            insert: roleKey,
-            label: `@${roleKey}`,
-            meta: "按角色提及",
-          });
-        }
-      }
-    }
-    return out.slice(0, 8);
-  }, [mentionMatch, members]);
+  const mentionSuggestions = useMemo(
+    () => buildMentionSuggestions(draft, members),
+    [draft, members],
+  );
 
   const applyMentionSuggestion = (insert: string) => {
-    setDraft((prev) => prev.replace(/@([^\s@]*)$/, `@${insert} `));
+    setDraft((prev) => applyMentionToText(prev, insert));
   };
 
   const toggleParticipant = (memberId: string) => {
@@ -182,12 +147,24 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
 
   return (
     <div
-      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
+      className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface))] p-4 space-y-3 text-xs"
       data-testid="org-threads-panel"
     >
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-semibold text-[var(--gs-text)]">组织讨论与 @ 协作</div>
+          <div className="flex items-center gap-2">
+            <div className="font-semibold text-[var(--gs-text-strong)]">组织讨论与 @ 协作</div>
+            {v3 ? (
+              <button
+                type="button"
+                data-testid="org-threads-open-comm-btn"
+                onClick={() => v3.setWorkspaceMode("comm")}
+                className="rounded-md border border-[var(--gs-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:bg-[var(--gs-surface-hover)]"
+              >
+                在沟通模式中打开
+              </button>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="w-[96px] shrink-0">
               <StudioSelect
@@ -327,6 +304,11 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
                 <div className="whitespace-pre-wrap break-words text-[11px] text-[var(--gs-text)]">
                   {m.bodyMd}
                 </div>
+                <OrgMessageCard
+                  projectId={projectId}
+                  message={m}
+                  onActionDone={() => void loadMessages()}
+                />
               </div>
             );
           })

@@ -181,6 +181,12 @@ function installFetchMock(opts: {
     createdAt: number;
   }>;
 }) {
+  if (opts.projects[0]?.id) {
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", opts.projects[0].id);
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
+  }
   const user = makeUser();
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const rawUrl = typeof input === "string" ? input : input.toString();
@@ -497,23 +503,25 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await user.type(inputA, "项目 A 的草稿");
     expect(inputA.value).toBe("项目 A 的草稿");
 
-    await user.click(screen.getByTestId("sidebar-project-game-b"));
+    await user.click(screen.getByTestId("project-rail-item-p-b"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe("");
     });
     await user.type(screen.getByTestId("dispatch-chat-input"), "项目 B 的草稿");
 
-    await user.click(screen.getByTestId("sidebar-project-game-a"));
+    await user.click(screen.getByTestId("project-rail-item-p-a"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe(
         "项目 A 的草稿",
       );
     });
 
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
 
-    await user.click(screen.getByTestId("nav-triage"));
+    await user.click(screen.getByTestId("titlebar-command-trigger"));
+    await user.click(await screen.findByTestId("palette-item-triage"));
     await screen.findByText("确认 UI 配色方案");
     await user.click(screen.getByRole("button", { name: /进入该项目对话/ }));
 
@@ -642,15 +650,16 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 2 条总控回复");
 
-    const sidebar = screen.getByTestId("desktop-sidebar");
-    expect(within(sidebar).getByTestId("sidebar-project-disambig-tower-defense-v1")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("sidebar-project-disambig-tower-defense-v2")).toBeInTheDocument();
+    const rail = screen.getByTestId("project-rail");
+    expect(within(rail).getByTestId("project-rail-item-p-1")).toHaveAttribute("title", "tower-defense");
+    expect(within(rail).getByTestId("project-rail-item-p-2")).toHaveAttribute("title", "tower-defense");
 
-    const searchInput = within(sidebar).getByTestId("sidebar-project-search");
-    await user.type(searchInput, "GameFive");
-    expect(within(sidebar).getByTestId("sidebar-project-game-5")).toBeInTheDocument();
-    expect(within(sidebar).queryByTestId("sidebar-project-game-6")).toBeNull();
-    await user.clear(searchInput);
+    await user.click(screen.getByTestId("titlebar-command-trigger"));
+    const paletteInput = await screen.findByTestId("command-palette-input");
+    await user.type(paletteInput, "GameFive");
+    expect(screen.getByTestId("palette-item-proj-board-p-5")).toBeInTheDocument();
+    expect(screen.queryByTestId("palette-item-proj-board-p-6")).toBeNull();
+    fireEvent.keyDown(paletteInput, { key: "Escape" });
 
     await user.click(screen.getByTestId("open-execution-drawer-button"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
@@ -670,12 +679,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(visibleWorkerCards.length).toBe(1);
     expect(visibleWorkerCards[0]).toHaveAttribute("data-testid", "drawer-worker-card-job-run-1");
 
-    await user.click(within(sidebar).getByTestId("sidebar-project-game-3"));
-    await waitFor(() => {
-      expect(within(sidebar).queryByTestId("sidebar-project-tree-tower-defense-v1")).toBeNull();
-      expect(within(sidebar).getByTestId("sidebar-project-tree-game-3")).toBeInTheDocument();
-    });
-
+    await user.click(within(rail).getByTestId("project-rail-item-p-3"));
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    const sidebar = screen.getByTestId("desktop-sidebar");
     await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
@@ -731,6 +737,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
 
@@ -810,6 +817,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
 
@@ -832,7 +840,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
       messagesByProject: { [proj.id]: makeMessages(proj.id, 1) },
     });
     const origImpl = fetchSpy.getMockImplementation()!;
-    let failOnce = true;
+    let failOnce = false;
     fetchSpy.mockImplementation(async (input, init) => {
       const rawUrl = typeof input === "string" ? input : input.toString();
       const url = new URL(rawUrl, "http://localhost");
@@ -868,6 +876,8 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
+    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    failOnce = true;
     await user.click(screen.getByTestId("project-view-tab-reports"));
     const repView = await screen.findByTestId("project-task-reports-view");
 
@@ -1006,7 +1016,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("P2-1: exposes Preview, Task Reports, Project Capabilities, and Global Home in MobileNavDrawer", async () => {
+  it("P2-1: renders simplified v3 MobileNavDrawer with Global Home, project switcher, board/comm shortcuts, and Settings", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -1019,20 +1029,28 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     });
 
     const user = userEvent.setup();
+    window.localStorage.clear();
     render(<App />);
-    await screen.findByTestId("mobile-global-home");
+    await screen.findByTestId("global-overview-view");
 
     const drawerBtn = screen.getByTestId("mobile-drawer-trigger");
     await user.click(drawerBtn);
     const drawer = await screen.findByTestId("mobile-nav-drawer");
 
     expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-preview")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-reports")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game-skills")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-project-mob-game")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-global-settings")).toBeInTheDocument();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-preview")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-reports")).toBeNull();
+    expect(within(drawer).queryByTestId("drawer-project-mob-game-skills")).toBeNull();
 
-    await user.click(within(drawer).getByTestId("drawer-project-mob-game-preview"));
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
+    await user.click(within(drawer).getByTestId("drawer-project-mob-game"));
+    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("mobile-drawer-trigger"));
+    const reopened = await screen.findByTestId("mobile-nav-drawer");
+    expect(within(reopened).getByTestId("drawer-project-mob-game-board")).toBeInTheDocument();
+    expect(within(reopened).getByTestId("drawer-project-mob-game-comm")).toBeInTheDocument();
   });
 
   it("P2-2: removes noisy auto-refresh polling switch & clock on Kanban and compacts empty columns when all tasks are done", () => {
@@ -1062,11 +1080,19 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(screen.queryByTestId("kanban-last-updated")).toBeNull();
     expect(screen.getByTestId("kanban-refresh-button")).toBeInTheDocument();
 
-    expect(screen.getByTestId("kanban-column-queued")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-planned")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-running")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-in_progress")).toHaveAttribute(
+      "data-empty-compact",
+      "true",
+    );
+    expect(screen.getByTestId("kanban-column-needs_you")).toHaveAttribute(
+      "data-empty-compact",
+      "true",
+    );
+    expect(screen.getByTestId("kanban-column-waiting_blocked")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );

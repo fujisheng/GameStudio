@@ -124,6 +124,9 @@ interface TurnExecutionStatusCardProps {
   ) => void;
   onJumpToReferencingMessage?: () => void;
   inlineComposer?: ReactNode;
+  estimatedCostUsd?: number | null;
+  totalTokens?: number | null;
+  recentCostSparkline?: ReadonlyArray<number>;
 }
 
 const EMPTY_STATUS_QUOTE_SUMMARY: QuotedTargetSummary = {
@@ -182,6 +185,9 @@ export function TurnExecutionStatusCard({
   onContextMenuWorkerChip,
   onJumpToReferencingMessage,
   inlineComposer,
+  estimatedCostUsd = null,
+  totalTokens = null,
+  recentCostSparkline,
 }: TurnExecutionStatusCardProps) {
   const [openSteerJobId, setOpenSteerJobId] = useState<string | null>(null);
   const [inlineSteerText, setInlineSteerText] = useState("");
@@ -402,6 +408,36 @@ export function TurnExecutionStatusCard({
           <p className="text-xs gs-text-secondary leading-relaxed break-words">
             {status.detail}
           </p>
+
+          {(estimatedCostUsd !== null ||
+            totalTokens !== null ||
+            (recentCostSparkline && recentCostSparkline.length > 0)) && (
+            <div
+              data-testid="turn-status-cost-strip"
+              className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-muted tabular-nums"
+            >
+              {typeof totalTokens === "number" && Number.isFinite(totalTokens) && (
+                <span>Token {totalTokens.toLocaleString()}</span>
+              )}
+              {typeof estimatedCostUsd === "number" && Number.isFinite(estimatedCostUsd) && (
+                <span>预估 ${estimatedCostUsd < 0.01 && estimatedCostUsd > 0 ? estimatedCostUsd.toFixed(4) : estimatedCostUsd.toFixed(2)}</span>
+              )}
+              {recentCostSparkline && recentCostSparkline.length > 0 && (() => {
+                const maxVal = Math.max(0.0001, ...recentCostSparkline);
+                return (
+                  <span className="inline-flex h-4 items-end gap-0.5" aria-label="近期回合成本趋势">
+                    {recentCostSparkline.slice(-8).map((val, idx) => (
+                      <span
+                        key={idx}
+                        className="w-1 rounded-sm bg-[var(--gs-accent)]"
+                        style={{ height: `${Math.max(18, Math.round((Math.max(0, val) / maxVal) * 100))}%` }}
+                      />
+                    ))}
+                  </span>
+                );
+              })()}
+            </div>
+          )}
 
           {isActive && pendingSwitch && (
             <div

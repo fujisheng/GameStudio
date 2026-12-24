@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from "react";
 import { StudioIcon } from "./icons";
+import "../styles/v3/pages.css";
 import type {
   Discussion,
   DiscussionAttachment,

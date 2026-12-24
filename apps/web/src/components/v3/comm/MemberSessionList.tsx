@@ -1,0 +1,364 @@
+import { useState } from "react";
+import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
+import {
+  formatCommTime,
+  type OrgThreadV3,
+} from "../../../lib/api-v3/threads";
+import type { CommMemberPrefs } from "../../../lib/v3/workspace-state";
+import { MemberAvatar } from "../../MemberAvatar";
+import { StudioIcon } from "../../icons";
+import { CountBadge } from "../../ui/Badge";
+import { useMemberContextMenu } from "./MemberContextMenu";
+
+const MEMBER_WINDOW_LIMIT = 50;
+
+function formatTurnStatusMeta(thread: OrgThreadV3): {
+  text: string;
+  isRunning: boolean;
+} {
+  const st = thread.activeTurnStatus;
+  if (st === "running" || st === "queued") {
+    return {
+      text: st === "running" ? "运行中" : "排队中",
+      isRunning: true,
+    };
+  }
+  if (st === "completed" || st === "noop") {
+    return { text: "已结束", isRunning: false };
+  }
+  if (st === "held") {
+    return { text: "待确认", isRunning: false };
+  }
+  if (st === "canceled") {
+    return { text: "已取消", isRunning: false };
+  }
+  if (st === "failed") {
+    return { text: "执行失败", isRunning: false };
+  }
+  return { text: thread.kind === "item" ? "任务会话" : "会话", isRunning: false };
+}
+
+interface MemberRowItemProps {
+  member: ProjectOrgMember;
+  sessions: OrgThreadV3[];
+  isMemberSelected: boolean;
+  selectedThreadId?: string;
+  prefs: CommMemberPrefs;
+  onSelectMember: (memberId: string, threadId?: string) => void;
+  onNewSession: (member: ProjectOrgMember) => void;
+  onToggleExpand: (memberId: string, nextExpanded: boolean) => void;
+  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
+  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onTogglePin: (memberId: string, nextPinned: boolean) => void;
+  onToggleMute: (memberId: string, nextMuted: boolean) => void;
+  onRemoveMember?: (member: ProjectOrgMember) => void;
+}
+
+function MemberRowItem({
+  member,
+  sessions,
+  isMemberSelected,
+  selectedThreadId,
+  prefs,
+  onSelectMember,
+  onNewSession,
+  onToggleExpand,
+  onOpenProfile,
+  onOpenAvatarPicker,
+  onTogglePin,
+  onToggleMute,
+  onRemoveMember,
+}: MemberRowItemProps) {
+  const isBot = isBotMemberKind(member.kind);
+  const isExpanded = Boolean(prefs.expanded);
+  const isPinned = Boolean(prefs.pinned);
+  const isMuted = Boolean(prefs.muted);
+
+  const totalUnread = sessions.reduce((acc, s) => acc + (s.unreadCount ?? 0), 0);
+  const latestSession = sessions[0] ?? null;
+  const hasRunning = sessions.some(
+    (s) => s.activeTurnStatus === "running" || s.activeTurnStatus === "queued",
+  );
+  const snippet =
+    latestSession?.lastMessagePreview?.trim() ||
+    latestSession?.title?.trim() ||
+    (isBot ? "点击发起 1v1 会话" : "点击发送私信");
+  const timeText = formatCommTime(latestSession?.updatedAt);
+  const roleText = member.title?.trim() || (isBot ? "Bot" : "协作成员");
+
+  const menuTrigger = useMemberContextMenu({
+    member,
+    prefs,
+    onOpenProfile: (tab) => onOpenProfile(member, tab),
+    onOpenAvatarPicker: () => onOpenAvatarPicker(member),
+    onNewSession: () => onNewSession(member),
+    onSendMessage: () => onSelectMember(member.memberId, latestSession?.id),
+    onTogglePin: () => onTogglePin(member.memberId, !isPinned),
+    onToggleMute: () => onToggleMute(member.memberId, !isMuted),
+    onRemove: onRemoveMember ? () => onRemoveMember(member) : undefined,
+  });
+
+  return (
+    <div className="space-y-0.5">
+      <div
+        data-testid={`comm-member-row-${member.memberId}`}
+        data-pinned={isPinned ? "true" : undefined}
+        data-muted={isMuted ? "true" : undefined}
+        data-selected={isMemberSelected ? "true" : undefined}
+        {...menuTrigger.contextTriggerProps}
+        onClick={() => onSelectMember(member.memberId, latestSession?.id)}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelectMember(member.memberId, latestSession?.id);
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        className={`gs-comm-member-row group relative flex h-12 w-full cursor-pointer items-center gap-2 rounded-[8px] border px-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--gs-ring)] ${
+          isMemberSelected && !selectedThreadId
+            ? "border-[var(--gs-border)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))]"
+            : isMemberSelected
+              ? "border-transparent bg-[var(--gs-surface-hover)]"
+              : "border-transparent hover:bg-[var(--gs-surface-hover)]"
+        }`}
+      >
+        <button
+          type="button"
+          data-testid={`comm-member-expand-${member.memberId}`}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? `收起 ${member.displayName} 的会话` : `展开 ${member.displayName} 的会话`}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            onToggleExpand(member.memberId, !isExpanded);
+          }}
+          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[10px] text-[var(--gs-text-subtle)] hover:bg-[var(--gs-surface-elevated)] hover:text-[var(--gs-text)]"
+        >
+          <span aria-hidden="true">{isExpanded ? "▾" : "▸"}</span>
+        </button>
+
+        <MemberAvatar
+          kind={member.kind}
+          avatar={member.avatar}
+          displayName={member.displayName}
+          size="md"
+          status={hasRunning ? "running" : "idle"}
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <span className="truncate text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+              {member.displayName}
+            </span>
+            {isPinned ? (
+              <StudioIcon
+                name="pin"
+                size="xs"
+                className="shrink-0 text-[var(--gs-accent-text,var(--gs-accent))]"
+              />
+            ) : null}
+            {isMuted ? (
+              <span
+                className="shrink-0 text-[9px] text-[var(--gs-text-subtle)]"
+                title="已静音"
+              >
+                静音
+              </span>
+            ) : null}
+            <span className="min-w-0 truncate text-[9.5px] text-[var(--gs-text-subtle)]">
+              {roleText}
+            </span>
+          </div>
+          <div className="truncate text-[9.5px] text-[var(--gs-text-muted)]">
+            {snippet}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <div className="flex items-center gap-1">
+            {timeText ? (
+              <span className="text-[9px] text-[var(--gs-text-subtle)] tabular-nums group-hover:hidden">
+                {timeText}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              data-testid={`comm-member-more-${member.memberId}`}
+              aria-label={`${member.displayName} 更多操作`}
+              {...menuTrigger.moreButtonProps}
+              className="gs-comm-member-more inline-flex h-5 w-5 items-center justify-center rounded-[5px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+            >
+              <StudioIcon name="more-horizontal" size="xs" />
+            </button>
+          </div>
+          {!isMuted && totalUnread > 0 ? (
+            <CountBadge
+              count={totalUnread}
+              tone="accent"
+              size="sm"
+              label={`${member.displayName} 未读`}
+              testId={`comm-member-unread-${member.memberId}`}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      {isExpanded ? (
+        <div
+          data-testid={`comm-member-sessions-${member.memberId}`}
+          className="gs-comm-session-rail ml-[22px] space-y-0.5 pl-2.5 pt-0.5 pb-1"
+        >
+          {sessions.length === 0 ? (
+            <div className="px-2 py-1 text-[10px] text-[var(--gs-text-subtle)]">
+              暂无历史会话
+            </div>
+          ) : (
+            sessions.map((session) => {
+              const isSessionActive =
+                isMemberSelected && selectedThreadId === session.id;
+              const statusMeta = formatTurnStatusMeta(session);
+              const sessionTime = formatCommTime(session.updatedAt);
+              const subText = [statusMeta.text, sessionTime]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  data-testid={`comm-session-row-${session.id}`}
+                  data-active={isSessionActive ? "true" : undefined}
+                  onClick={() => onSelectMember(member.memberId, session.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] border px-2 py-1.5 text-left transition-colors ${
+                    isSessionActive
+                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text-strong)]"
+                      : "border-transparent text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[10.5px] font-medium">
+                      {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
+                    </div>
+                    <div
+                      className={`truncate text-[9px] tabular-nums ${
+                        isSessionActive || statusMeta.isRunning
+                          ? "text-[var(--gs-accent-text,var(--gs-accent))]"
+                          : "text-[var(--gs-text-subtle)]"
+                      }`}
+                    >
+                      {subText}
+                    </div>
+                  </div>
+                  {!isMuted && (session.unreadCount ?? 0) > 0 ? (
+                    <CountBadge
+                      count={session.unreadCount ?? 0}
+                      tone="accent"
+                      size="sm"
+                      testId={`comm-session-unread-${session.id}`}
+                    />
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+          <button
+            type="button"
+            data-testid={`comm-member-new-session-${member.memberId}`}
+            onClick={() => onNewSession(member)}
+            className="flex h-6 w-full items-center gap-1 rounded-[6px] px-2 text-left text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] transition-colors hover:bg-[var(--gs-surface-hover)]"
+          >
+            <span>+ 新建会话</span>
+          </button>
+        </div>
+      ) : null}
+
+      {menuTrigger.menu}
+    </div>
+  );
+}
+
+export interface MemberSessionListProps {
+  members: ReadonlyArray<ProjectOrgMember>;
+  threadsByMemberId: Readonly<Record<string, OrgThreadV3[]>>;
+  selectedMemberId?: string | null;
+  selectedThreadId?: string;
+  memberPrefs: Readonly<Record<string, CommMemberPrefs>>;
+  onSelectMember: (memberId: string, threadId?: string) => void;
+  onNewSession: (member: ProjectOrgMember) => void;
+  onToggleExpand: (memberId: string, nextExpanded: boolean) => void;
+  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
+  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onTogglePin: (memberId: string, nextPinned: boolean) => void;
+  onToggleMute: (memberId: string, nextMuted: boolean) => void;
+  onRemoveMember?: (member: ProjectOrgMember) => void;
+}
+
+/**
+ * 沟通侧栏成员列表 + 可展开 1v1 / 工作项多会话分支（>50 名成员自动折叠窗口化）。
+ */
+export function MemberSessionList({
+  members,
+  threadsByMemberId,
+  selectedMemberId = null,
+  selectedThreadId,
+  memberPrefs,
+  onSelectMember,
+  onNewSession,
+  onToggleExpand,
+  onOpenProfile,
+  onOpenAvatarPicker,
+  onTogglePin,
+  onToggleMute,
+  onRemoveMember,
+}: MemberSessionListProps) {
+  const [showAll, setShowAll] = useState(false);
+
+  if (members.length === 0) {
+    return (
+      <div
+        data-testid="comm-member-list-empty"
+        className="rounded-[8px] border border-[var(--gs-border)] px-3 py-3 text-center text-[10.5px] text-[var(--gs-text-subtle)]"
+      >
+        暂无其他成员，可点击「+ 添加」邀请
+      </div>
+    );
+  }
+
+  const visibleMembers =
+    showAll || members.length <= MEMBER_WINDOW_LIMIT
+      ? members
+      : members.slice(0, MEMBER_WINDOW_LIMIT);
+  const hiddenCount = members.length - visibleMembers.length;
+
+  return (
+    <div data-testid="comm-member-session-list" className="space-y-0.5">
+      {visibleMembers.map((member) => (
+        <MemberRowItem
+          key={member.memberId}
+          member={member}
+          sessions={threadsByMemberId[member.memberId] ?? []}
+          isMemberSelected={selectedMemberId === member.memberId}
+          selectedThreadId={selectedThreadId}
+          prefs={memberPrefs[member.memberId] ?? {}}
+          onSelectMember={onSelectMember}
+          onNewSession={onNewSession}
+          onToggleExpand={onToggleExpand}
+          onOpenProfile={onOpenProfile}
+          onOpenAvatarPicker={onOpenAvatarPicker}
+          onTogglePin={onTogglePin}
+          onToggleMute={onToggleMute}
+          onRemoveMember={onRemoveMember}
+        />
+      ))}
+      {hiddenCount > 0 ? (
+        <button
+          type="button"
+          data-testid="comm-member-show-more"
+          onClick={() => setShowAll(true)}
+          className="flex h-7 w-full items-center justify-center rounded-[6px] text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:bg-[var(--gs-surface-hover)]"
+        >
+          展开剩余 {hiddenCount} 位成员
+        </button>
+      ) : null}
+    </div>
+  );
+}

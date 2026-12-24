@@ -616,8 +616,9 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     const quotaTrigger = await within(statusBar).findByTestId(
       "subscription-quota-trigger",
     );
+    const rail = await screen.findByTestId("project-rail");
     expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
     expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
@@ -634,7 +635,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     await user.click(quotaTrigger);
     expect(await screen.findByTestId("subscription-quota-popover")).toBeInTheDocument();
 
-    await user.click(within(sidebar).getByTestId("account-menu-trigger"));
+    await user.click(within(rail).getByTestId("account-menu-trigger"));
     expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("subscription-quota-popover")).toBeNull();
@@ -649,7 +650,9 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-members")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-templates")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-studio_members")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-channels")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();

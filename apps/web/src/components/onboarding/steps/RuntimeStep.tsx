@@ -266,6 +266,20 @@ export function RuntimeStep({
           {providers.map((prov) => {
             const isSelected = prov.id === selectedProviderId;
             const provModelCount = prov.models?.length ?? 0;
+            const isInstalledNeedsAuth =
+              !prov.available &&
+              (Boolean(prov.resolvedPath) ||
+                /login|auth|登录|未授权|unauthorized/i.test(prov.error ?? ""));
+            const statusLabel = prov.available
+              ? "已就绪"
+              : isInstalledNeedsAuth
+                ? "已安装 · 未登录"
+                : "未安装";
+            const statusBadgeClass = prov.available
+              ? "gs-badge-success"
+              : isInstalledNeedsAuth
+                ? "gs-badge-warning"
+                : "gs-badge-neutral";
             return (
               <button
                 key={prov.id}
@@ -306,11 +320,10 @@ export function RuntimeStep({
                 </div>
 
                 <span
-                  className={`gs-badge shrink-0 px-1.5 py-0.5 text-[10px] ${
-                    prov.available ? "gs-badge-success" : "gs-badge-neutral"
-                  }`}
+                  data-testid={`onboarding-provider-status-${prov.id}`}
+                  className={`gs-badge shrink-0 px-1.5 py-0.5 text-[10px] ${statusBadgeClass}`}
                 >
-                  {prov.available ? "就绪" : "未安装"}
+                  {statusLabel}
                 </span>
               </button>
             );

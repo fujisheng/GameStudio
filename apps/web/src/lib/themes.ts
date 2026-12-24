@@ -11,6 +11,7 @@ export type StudioThemeFamily =
   | "Studio";
 
 export type StudioThemeId =
+  | "studio-quiet-dark"
   | "vs-code-dark-modern"
   | "vs-code-dark"
   | "github-dark-default"
@@ -32,6 +33,7 @@ export type StudioThemeId =
   | "solarized-dark"
   | "synthwave-84"
   | "studio-neutral-dark"
+  | "studio-quiet-light"
   | "vs-code-light-modern"
   | "vs-code-light"
   | "github-light-default"
@@ -44,8 +46,8 @@ export type StudioThemeId =
   | "solarized-light"
   | "studio-neutral-light";
 
-export const DEFAULT_DARK_THEME_ID: StudioThemeId = "vs-code-dark-modern";
-export const DEFAULT_LIGHT_THEME_ID: StudioThemeId = "vs-code-light-modern";
+export const DEFAULT_DARK_THEME_ID: StudioThemeId = "studio-quiet-dark";
+export const DEFAULT_LIGHT_THEME_ID: StudioThemeId = "studio-quiet-light";
 export const DEFAULT_STUDIO_THEME_ID: StudioThemeId = DEFAULT_DARK_THEME_ID;
 
 export interface StudioThemeSwatches {
@@ -57,19 +59,23 @@ export interface StudioThemeSwatches {
 
 export interface StudioThemeTokens {
   bg: string;
+  rail?: string;
   sidebar: string;
   surface: string;
+  card?: string;
   surfaceSubtle: string;
   surfaceHover: string;
   sidebarActive: string;
   surfaceElevated: string;
   composer: string;
+  input?: string;
   textStrong: string;
   text: string;
   textSecondary: string;
   textMuted: string;
   textSubtle: string;
   accent: string;
+  accentText?: string;
   accentFg: string;
   userBubble: string;
   codeText: string;
@@ -80,6 +86,12 @@ export interface StudioThemeTokens {
   info: string;
   terminalBg: string;
   terminalHeader: string;
+  segmentTrack?: string;
+  segmentThumb?: string;
+  borderSubtle?: string;
+  hairline?: string;
+  border?: string;
+  borderStrong?: string;
   highContrast?: boolean;
 }
 
@@ -135,18 +147,62 @@ function defineTheme(seed: ThemeSeed): StudioThemePreset {
 }
 
 /**
- * Curated 32-theme registry inspired by Orca's bundled VS Code / GitHub themes
- * and popular built-in editor presets (no Orca logos or brand assets copied).
+ * Curated 34-theme registry featuring Studio Quiet defaults (UI v3) alongside
+ * Orca-inspired VS Code / GitHub themes and classic editor presets.
  */
 export const STUDIO_THEMES: ReadonlyArray<StudioThemePreset> = [
-  // === DARK (21) ===
+  // === DARK (22) ===
+  defineTheme({
+    id: "studio-quiet-dark",
+    label: "Dark Quiet",
+    mode: "dark",
+    family: "Studio",
+    description: "克制冷灰暗底与低饱和钢蓝强调（v3 默认深色）",
+    isDefault: true,
+    keywords: ["quiet", "dark quiet", "studio", "default", "默认", "克制深色"],
+    tokens: {
+      bg: "#141517",
+      rail: "#141517",
+      sidebar: "#18191c",
+      surface: "#1e2024",
+      card: "#24262b",
+      surfaceSubtle: "#24262b",
+      surfaceHover: "#282b31",
+      sidebarActive: "#2c313b",
+      surfaceElevated: "#2a2d33",
+      composer: "#191b1f",
+      input: "#191b1f",
+      textStrong: "#eceef2",
+      text: "#eceef2",
+      textSecondary: "#b7bcc6",
+      textMuted: "#8a909b",
+      textSubtle: "#686e7a",
+      accent: "#4c7bb0",
+      accentText: "#8eb4de",
+      accentFg: "#f4f7fb",
+      userBubble: "#262930",
+      codeText: "#8eb4de",
+      ring: "#4c7bb0",
+      success: "#52a878",
+      warning: "#cfa14a",
+      danger: "#c96767",
+      info: "#8eb4de",
+      terminalBg: "#141517",
+      terminalHeader: "#18191c",
+      segmentTrack: "#24272e",
+      segmentThumb: "#313640",
+      borderSubtle: "rgba(255, 255, 255, 0.05)",
+      hairline: "rgba(255, 255, 255, 0.05)",
+      border: "rgba(255, 255, 255, 0.08)",
+      borderStrong: "rgba(255, 255, 255, 0.14)",
+    },
+  }),
   defineTheme({
     id: "vs-code-dark-modern",
     label: "VS Code Dark Modern",
     mode: "dark",
     family: "VS Code",
     description: "现代 VS Code 默认深炭层次与标志性蓝强调色",
-    isDefault: true,
     keywords: ["vscode", "dark modern", "default", "默认", "现代深色"],
     tokens: {
       bg: "#1f1f1f",
@@ -857,7 +913,52 @@ export const STUDIO_THEMES: ReadonlyArray<StudioThemePreset> = [
     },
   }),
 
-  // === LIGHT (11) ===
+  // === LIGHT (12) ===
+  defineTheme({
+    id: "studio-quiet-light",
+    label: "Light Quiet",
+    mode: "light",
+    family: "Studio",
+    description: "柔和冷白浅底与克制钢蓝强调（v3 默认浅色）",
+    isDefault: true,
+    keywords: ["quiet", "light quiet", "studio", "default", "默认", "克制浅色"],
+    tokens: {
+      bg: "#f1f3f6",
+      rail: "#eceef2",
+      sidebar: "#f6f7f9",
+      surface: "#ffffff",
+      card: "#ffffff",
+      surfaceSubtle: "#f3f5f8",
+      surfaceHover: "#edeff4",
+      sidebarActive: "#e6ebf2",
+      surfaceElevated: "#f3f5f8",
+      composer: "#f5f7fa",
+      input: "#f5f7fa",
+      textStrong: "#171a1f",
+      text: "#171a1f",
+      textSecondary: "#3e4450",
+      textMuted: "#6b7280",
+      textSubtle: "#8b929e",
+      accent: "#356396",
+      accentText: "#356396",
+      accentFg: "#ffffff",
+      userBubble: "#edf1f7",
+      codeText: "#356396",
+      ring: "#356396",
+      success: "#2c7a52",
+      warning: "#a16b17",
+      danger: "#b54545",
+      info: "#356396",
+      terminalBg: "#18191c",
+      terminalHeader: "#24262b",
+      segmentTrack: "#e9ecf1",
+      segmentThumb: "#ffffff",
+      borderSubtle: "rgba(0, 0, 0, 0.06)",
+      hairline: "rgba(0, 0, 0, 0.06)",
+      border: "rgba(0, 0, 0, 0.09)",
+      borderStrong: "rgba(0, 0, 0, 0.15)",
+    },
+  }),
   defineTheme({
     id: "vs-code-light-modern",
     label: "VS Code Light Modern",
@@ -1322,34 +1423,51 @@ export function buildThemeCssVariables(
   const isDark = theme.mode === "dark";
   const hc = Boolean(t.highContrast);
 
-  const borderSubtle = isDark
-    ? hc
-      ? "rgba(255, 255, 255, 0.06)"
-      : "rgba(255, 255, 255, 0.025)"
-    : hc
-      ? "rgba(0, 0, 0, 0.06)"
-      : "rgba(0, 0, 0, 0.025)";
-  const hairline = isDark
-    ? hc
-      ? "rgba(255, 255, 255, 0.09)"
-      : "rgba(255, 255, 255, 0.04)"
-    : hc
-      ? "rgba(0, 0, 0, 0.1)"
-      : "rgba(0, 0, 0, 0.045)";
-  const border = isDark
-    ? hc
-      ? "rgba(255, 255, 255, 0.14)"
-      : "rgba(255, 255, 255, 0.055)"
-    : hc
-      ? "rgba(0, 0, 0, 0.16)"
-      : "rgba(0, 0, 0, 0.065)";
-  const borderStrong = isDark
-    ? hc
-      ? "rgba(255, 255, 255, 0.24)"
-      : "rgba(255, 255, 255, 0.12)"
-    : hc
-      ? "rgba(0, 0, 0, 0.28)"
-      : "rgba(0, 0, 0, 0.13)";
+  const rail = t.rail ?? t.bg;
+  const card = t.card ?? t.surfaceElevated;
+  const input = t.input ?? t.composer;
+  const accentText = t.accentText ?? t.accent;
+  const segmentTrack = t.segmentTrack ?? t.surfaceSubtle;
+  const segmentThumb = t.segmentThumb ?? t.surfaceElevated;
+  const diffMix = isDark ? 13 : theme.id === "studio-quiet-light" ? 12 : 9;
+  const diffGutterMix = isDark ? 20 : theme.id === "studio-quiet-light" ? 18 : 15;
+
+  const borderSubtle =
+    t.borderSubtle ??
+    (isDark
+      ? hc
+        ? "rgba(255, 255, 255, 0.06)"
+        : "rgba(255, 255, 255, 0.025)"
+      : hc
+        ? "rgba(0, 0, 0, 0.06)"
+        : "rgba(0, 0, 0, 0.025)");
+  const hairline =
+    t.hairline ??
+    (isDark
+      ? hc
+        ? "rgba(255, 255, 255, 0.09)"
+        : "rgba(255, 255, 255, 0.04)"
+      : hc
+        ? "rgba(0, 0, 0, 0.1)"
+        : "rgba(0, 0, 0, 0.045)");
+  const border =
+    t.border ??
+    (isDark
+      ? hc
+        ? "rgba(255, 255, 255, 0.14)"
+        : "rgba(255, 255, 255, 0.055)"
+      : hc
+        ? "rgba(0, 0, 0, 0.16)"
+        : "rgba(0, 0, 0, 0.065)");
+  const borderStrong =
+    t.borderStrong ??
+    (isDark
+      ? hc
+        ? "rgba(255, 255, 255, 0.24)"
+        : "rgba(255, 255, 255, 0.12)"
+      : hc
+        ? "rgba(0, 0, 0, 0.28)"
+        : "rgba(0, 0, 0, 0.13)");
   const glassBorder = isDark
     ? hc
       ? "rgba(255, 255, 255, 0.16)"
@@ -1360,14 +1478,19 @@ export function buildThemeCssVariables(
 
   return {
     "--gs-bg": t.bg,
+    "--gs-rail": rail,
     "--gs-sidebar": t.sidebar,
     "--gs-shell-frame": t.sidebar,
     "--gs-surface": t.surface,
+    "--gs-card": card,
     "--gs-surface-subtle": t.surfaceSubtle,
     "--gs-surface-hover": t.surfaceHover,
     "--gs-sidebar-active": t.sidebarActive,
     "--gs-surface-elevated": t.surfaceElevated,
     "--gs-composer": t.composer,
+    "--gs-input": input,
+    "--gs-segment-track": segmentTrack,
+    "--gs-segment-thumb": segmentThumb,
     "--gs-border-subtle": borderSubtle,
     "--gs-hairline": hairline,
     "--gs-border": border,
@@ -1380,6 +1503,7 @@ export function buildThemeCssVariables(
     "--gs-text-muted": t.textMuted,
     "--gs-text-subtle": t.textSubtle,
     "--gs-accent": t.accent,
+    "--gs-accent-text": accentText,
     "--gs-accent-fg": t.accentFg,
     "--gs-accent-soft": hexToRgba(t.text, isDark ? 0.075 : 0.055),
     "--gs-user-bubble": t.userBubble,
@@ -1400,6 +1524,10 @@ export function buildThemeCssVariables(
     "--gs-info": t.info,
     "--gs-info-soft": hexToRgba(t.info, isDark ? 0.12 : 0.085),
     "--gs-info-border": hexToRgba(t.info, isDark ? 0.24 : 0.22),
+    "--gs-diff-add-bg": `color-mix(in srgb, var(--gs-success) ${diffMix}%, var(--gs-surface))`,
+    "--gs-diff-add-gutter-bg": `color-mix(in srgb, var(--gs-success) ${diffGutterMix}%, var(--gs-surface))`,
+    "--gs-diff-del-bg": `color-mix(in srgb, var(--gs-danger) ${diffMix}%, var(--gs-surface))`,
+    "--gs-diff-del-gutter-bg": `color-mix(in srgb, var(--gs-danger) ${diffGutterMix}%, var(--gs-surface))`,
     "--gs-terminal-bg": t.terminalBg,
     "--gs-terminal-header": t.terminalHeader,
     "--gs-terminal-border": "rgba(255, 255, 255, 0.06)",

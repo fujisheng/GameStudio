@@ -1,7 +1,48 @@
+import { Suspense, lazy } from "react";
 import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
+import { ToastProvider } from "./components/ui/Toast";
 import { ChunkErrorBoundary } from "./lib/lazy-with-retry";
 import { StudioProvider, useStudio } from "./lib/store";
+import { WorkspaceV3Provider } from "./lib/v3/workspace-context";
+
+const LazyP6aOverlayGallery = import.meta.env.DEV
+  ? lazy(() =>
+      import("./components/v3/qa/P6aOverlayGallery").then((m) => ({
+        default: m.P6aOverlayGallery,
+      })),
+    )
+  : null;
+
+const LazyP6bMobileGallery = import.meta.env.DEV
+  ? lazy(() =>
+      import("./components/v3/qa/P6bMobileGallery").then((m) => ({
+        default: m.P6bMobileGallery,
+      })),
+    )
+  : null;
+
+export function getP6aGalleryScreen(search?: string): string | null {
+  if (!import.meta.env.DEV) return null;
+  if (typeof window === "undefined" && search === undefined) return null;
+  try {
+    const val = new URLSearchParams(search ?? window.location.search).get("uiv3_p6a_gallery");
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getP6bGalleryScreen(search?: string): string | null {
+  if (!import.meta.env.DEV) return null;
+  if (typeof window === "undefined" && search === undefined) return null;
+  try {
+    const val = new URLSearchParams(search ?? window.location.search).get("uiv3_p6b_gallery");
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 function StudioRoot() {
   const { authStatus, desktopServerStatusNotice } = useStudio();
@@ -22,11 +63,33 @@ function StudioRoot() {
 }
 
 export function App() {
+  const galleryScreen = import.meta.env.DEV ? getP6aGalleryScreen() : null;
+  const mobileGalleryScreen = import.meta.env.DEV ? getP6bGalleryScreen() : null;
+
+  let content = (
+    <StudioProvider>
+      <WorkspaceV3Provider>
+        <StudioRoot />
+      </WorkspaceV3Provider>
+    </StudioProvider>
+  );
+  if (import.meta.env.DEV && mobileGalleryScreen && LazyP6bMobileGallery) {
+    content = (
+      <Suspense fallback={<div className="gs-page h-dvh w-full" />}>
+        <LazyP6bMobileGallery screenId={mobileGalleryScreen} />
+      </Suspense>
+    );
+  } else if (import.meta.env.DEV && galleryScreen && LazyP6aOverlayGallery) {
+    content = (
+      <Suspense fallback={<div className="gs-page h-dvh w-full" />}>
+        <LazyP6aOverlayGallery screenId={galleryScreen} />
+      </Suspense>
+    );
+  }
+
   return (
     <ChunkErrorBoundary>
-      <StudioProvider>
-        <StudioRoot />
-      </StudioProvider>
+      <ToastProvider>{content}</ToastProvider>
     </ChunkErrorBoundary>
   );
 }

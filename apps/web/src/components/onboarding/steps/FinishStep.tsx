@@ -7,7 +7,7 @@ import { getStudioTheme } from "../../../lib/themes";
 import { StudioIcon } from "../../icons";
 import type { OnboardingStepProps } from "../types";
 
-export function FinishStep({ summary }: OnboardingStepProps) {
+export function FinishStep({ summary, onGoToStep }: OnboardingStepProps) {
   const { user, studioTheme, studioThemeId, studioSettings } = useStudio();
   const effectiveTheme = summary.themeId
     ? getStudioTheme(summary.themeId as typeof studioThemeId)
@@ -62,6 +62,14 @@ export function FinishStep({ summary }: OnboardingStepProps) {
                 密码已更新
               </span>
             )}
+            <button
+              type="button"
+              data-testid="onboarding-finish-edit-account"
+              onClick={() => onGoToStep("account")}
+              className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] underline-offset-2 hover:underline"
+            >
+              修改
+            </button>
           </div>
         </div>
 
@@ -70,13 +78,23 @@ export function FinishStep({ summary }: OnboardingStepProps) {
             <StudioIcon name="cpu" size="sm" tone="muted" />
             <span>AI 执行环境</span>
           </div>
-          <div className="text-right font-medium text-[var(--gs-text)]">
-            <span>{providerLabel}</span>
-            {modelLabel ? (
-              <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
-                {modelLabel}
-              </span>
-            ) : null}
+          <div className="flex items-center gap-2 text-right font-medium text-[var(--gs-text)]">
+            <span>
+              <span>{providerLabel}</span>
+              {modelLabel ? (
+                <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
+                  {modelLabel}
+                </span>
+              ) : null}
+            </span>
+            <button
+              type="button"
+              data-testid="onboarding-finish-edit-runtime"
+              onClick={() => onGoToStep("runtime")}
+              className="text-[11px] font-normal gs-text-muted hover:text-[var(--gs-text)] underline-offset-2 hover:underline"
+            >
+              修改
+            </button>
           </div>
         </div>
 
@@ -93,6 +111,14 @@ export function FinishStep({ summary }: OnboardingStepProps) {
             <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
               {effectiveLanguage.label}
             </span>
+            <button
+              type="button"
+              data-testid="onboarding-finish-edit-appearance"
+              onClick={() => onGoToStep("appearance")}
+              className="ml-0.5 text-[11px] font-normal gs-text-muted hover:text-[var(--gs-text)] underline-offset-2 hover:underline"
+            >
+              修改
+            </button>
           </div>
         </div>
 
@@ -101,14 +127,24 @@ export function FinishStep({ summary }: OnboardingStepProps) {
             <StudioIcon name="folder-plus" size="sm" tone="muted" />
             <span>首个项目</span>
           </div>
-          <span className="font-medium text-[var(--gs-text)] truncate max-w-[260px]">
-            {projectLabel}
-          </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-medium text-[var(--gs-text)] truncate max-w-[260px]">
+              {projectLabel}
+            </span>
+            <button
+              type="button"
+              data-testid="onboarding-finish-edit-project"
+              onClick={() => onGoToStep("project")}
+              className="shrink-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)] underline-offset-2 hover:underline"
+            >
+              修改
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="text-center text-[11px] gs-text-muted">
-        之后随时可在「设置 → 常规」中点击「重新运行启动引导」。
+        之后随时可在「设置 → 通用 → 启动引导」中点击「重新运行启动引导」。
       </div>
     </div>
   );

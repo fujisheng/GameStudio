@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_BOT_AVATAR_PRESET_ID,
+  DEFAULT_V3_BOT_AVATAR_PRESET_ID,
+  DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
   isBotMemberKind,
-  type BotAvatarPresetId,
+  type AvatarToneId,
   type MemberTemplate,
   type OrgTemplate,
   type ProjectOrgMember,
   type StudioDirectoryMember,
+  type V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { BOT_AVATAR_PRESETS } from "../../lib/bot-avatars";
+import {
+  V3_BOT_AVATAR_PRESETS,
+  V3_HUMAN_AVATAR_PRESETS,
+} from "../../lib/v3/avatar-presets";
 import {
   formatBehaviorProfileLabel,
   formatTemplateCategoryLabel,
@@ -21,6 +26,12 @@ import { useBackOverlay } from "../../lib/back-overlay-registry";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+const LazyAvatarPickerModal = lazy(() =>
+  import("../v3/avatar/AvatarPickerModal").then((mod) => ({
+    default: mod.AvatarPickerModal,
+  })),
+);
+import { PresetAvatar } from "../v3/avatar/PresetAvatar";
 
 export interface AddMemberModalProps {
   open: boolean;
@@ -85,12 +96,19 @@ export function AddMemberModal({
   const [tplName, setTplName] = useState("");
   const [tplTitle, setTplTitle] = useState("");
   const [tplReportsTo, setTplReportsTo] = useState("");
+  const [tplAvatarOverride, setTplAvatarOverride] = useState<{
+    presetId: V3AvatarPresetId;
+    tone: AvatarToneId;
+  } | null>(null);
+  const [tplAvatarModalOpen, setTplAvatarModalOpen] = useState(false);
 
   // Blank creation state
   const [blankKind, setBlankKind] = useState<"bot" | "human">("bot");
   const [blankName, setBlankName] = useState("");
   const [blankTitle, setBlankTitle] = useState("");
-  const [blankAvatarId, setBlankAvatarId] = useState<BotAvatarPresetId>(DEFAULT_BOT_AVATAR_PRESET_ID);
+  const [blankAvatarId, setBlankAvatarId] = useState<V3AvatarPresetId>(DEFAULT_V3_BOT_AVATAR_PRESET_ID);
+  const [blankAvatarTone, setBlankAvatarTone] = useState<AvatarToneId | null>(null);
+  const [blankAvatarModalOpen, setBlankAvatarModalOpen] = useState(false);
   const [blankBehavior, setBlankBehavior] = useState("specialist");
   const [blankReportsTo, setBlankReportsTo] = useState("");
   const [blankCharter, setBlankCharter] = useState("");
@@ -130,6 +148,7 @@ export function AddMemberModal({
     if (!open) return;
     setActiveTab(initialTab);
     setSelectedTpl(null);
+    setTplAvatarOverride(null);
     setError(null);
     setSearch("");
     setFilter("all");
@@ -237,6 +256,17 @@ export function AddMemberModal({
         displayName: tplName.trim() || selectedTpl.name,
         title: tplTitle.trim() || selectedTpl.defaultTitle || undefined,
         reportsToMemberId: tplReportsTo || null,
+        ...(tplAvatarOverride
+          ? {
+              avatar: {
+                ...(selectedTpl.avatar ?? {}),
+                presetId: tplAvatarOverride.presetId,
+                avatarId: tplAvatarOverride.presetId,
+                tone: tplAvatarOverride.tone,
+                icon: isBotMemberKind(selectedTpl.kind) ? "bot" : "user",
+              },
+            }
+          : {}),
       });
       notifyAndClose(res.member);
     } catch (e) {
@@ -260,7 +290,12 @@ export function AddMemberModal({
         title: blankTitle.trim() || (blankKind === "bot" ? "机器人助手" : "协作者"),
         orgRole: blankKind === "bot" && blankBehavior === "coordinator" ? "director" : "member",
         reportsToMemberId: blankReportsTo || null,
-        avatar: blankKind === "bot" ? { avatarId: blankAvatarId, icon: "bot" } : { icon: "user" },
+        avatar: {
+          presetId: blankAvatarId,
+          avatarId: blankAvatarId,
+          ...(blankAvatarTone ? { tone: blankAvatarTone } : {}),
+          icon: blankKind === "bot" ? "bot" : "user",
+        },
         ...(blankKind === "bot"
           ? {
               behaviorProfile: blankBehavior,
@@ -332,7 +367,7 @@ export function AddMemberModal({
         }}
       />
 
-      <div className="gs-surface-elevated relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--gs-border-strong)] sm:max-h-[85vh] sm:max-w-3xl sm:rounded-2xl">
+      <div className="relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--gs-border-strong)] bg-[var(--gs-sidebar)] sm:max-h-[85vh] sm:max-w-3xl sm:rounded-[12px]">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -462,6 +497,7 @@ export function AddMemberModal({
                           setSelectedTpl(tpl);
                           setTplName(tpl.name);
                           setTplTitle(tpl.defaultTitle || "");
+                          setTplAvatarOverride(null);
                         }}
                         className={`flex min-h-[88px] items-start gap-3 rounded-xl border p-3 text-left transition ${
                           isSelected
@@ -524,7 +560,15 @@ export function AddMemberModal({
                     key={item.id}
                     type="button"
                     data-testid={`add-member-blank-kind-${item.id}`}
-                    onClick={() => setBlankKind(item.id)}
+                    onClick={() => {
+                      setBlankKind(item.id);
+                      setBlankAvatarId(
+                        item.id === "bot"
+                          ? DEFAULT_V3_BOT_AVATAR_PRESET_ID
+                          : DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
+                      );
+                      setBlankAvatarTone(null);
+                    }}
                     className={`min-h-[38px] rounded-lg border px-3.5 text-xs font-medium transition ${
                       blankKind === item.id
                         ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
@@ -536,37 +580,55 @@ export function AddMemberModal({
                 ))}
               </div>
 
-              {/* Avatar picker for bots */}
-              {blankKind === "bot" && (
-                <div className="space-y-2">
+              {/* V3 24-preset avatar picker */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-medium text-[var(--gs-text-secondary)]">
-                    选择头像形象
+                    选择头像预设（{blankKind === "bot" ? "12 款圆角方形" : "12 款正圆形"}）
                   </div>
-                  <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                    {BOT_AVATAR_PRESETS.map((preset) => {
-                      const active = blankAvatarId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          data-testid={`add-member-avatar-${preset.id}`}
-                          onClick={() => setBlankAvatarId(preset.id)}
-                          className={`flex flex-col items-center gap-1 rounded-xl border p-2 transition ${
-                            active
-                              ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                              : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:bg-[var(--gs-surface-hover)]"
-                          }`}
-                        >
-                          <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.label} size="lg" />
-                          <span className="text-[10px] font-medium text-[var(--gs-text-secondary)]">
-                            {preset.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <button
+                    type="button"
+                    data-testid="add-member-open-avatar-modal"
+                    onClick={() => setBlankAvatarModalOpen(true)}
+                    className="text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+                  >
+                    底色与全部 24 款…
+                  </button>
                 </div>
-              )}
+                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                  {(blankKind === "bot" ? V3_BOT_AVATAR_PRESETS : V3_HUMAN_AVATAR_PRESETS).map((preset) => {
+                    const active = blankAvatarId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`add-member-avatar-${preset.id}`}
+                        onClick={() => {
+                          setBlankAvatarId(preset.id);
+                          setBlankAvatarTone(null);
+                        }}
+                        className={`flex flex-col items-center gap-1 rounded-[9px] border p-2 transition ${
+                          active
+                            ? "border-[var(--gs-accent)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))]"
+                            : "border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] hover:bg-[var(--gs-surface-hover)]"
+                        }`}
+                      >
+                        <PresetAvatar
+                          presetId={preset.id}
+                          tone={active ? (blankAvatarTone ?? preset.defaultTone) : preset.defaultTone}
+                          kind={blankKind}
+                          size={40}
+                          active={active}
+                          alt={preset.name}
+                        />
+                        <span className="text-[10px] font-medium text-[var(--gs-text-secondary)]">
+                          {preset.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
@@ -787,7 +849,7 @@ export function AddMemberModal({
         {activeTab === "template" && selectedTpl && (
           <div className="shrink-0 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-4 py-3 sm:px-5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
-              <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-4">
                 <label className="space-y-0.5">
                   <span className="text-[10.5px] text-[var(--gs-text-muted)]">昵称</span>
                   <input
@@ -810,6 +872,23 @@ export function AddMemberModal({
                   />
                 </label>
                 <div className="space-y-0.5">
+                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">初始头像</span>
+                  <button
+                    type="button"
+                    data-testid="add-member-tpl-avatar-btn"
+                    onClick={() => setTplAvatarModalOpen(true)}
+                    className="flex h-[30px] w-full items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2 text-left text-[11px] text-[var(--gs-text)] hover:border-[var(--gs-border-strong)]"
+                  >
+                    <MemberAvatar
+                      kind={selectedTpl.kind}
+                      avatar={tplAvatarOverride ? { presetId: tplAvatarOverride.presetId, tone: tplAvatarOverride.tone } : selectedTpl.avatar}
+                      displayName={tplName || selectedTpl.name}
+                      size="xs"
+                    />
+                    <span className="truncate">更换…</span>
+                  </button>
+                </div>
+                <div className="space-y-0.5">
                   <span className="text-[10.5px] text-[var(--gs-text-muted)]">汇报给</span>
                   <StudioSelect
                     value={tplReportsTo}
@@ -830,9 +909,54 @@ export function AddMemberModal({
                 {busy ? "添加中…" : "添加到项目"}
               </button>
             </div>
+            <div className="mt-2 text-[10px] text-[var(--gs-text-subtle)]">
+              提示：添加后将出现在左侧「成员」列表中，不自动加入任何群聊
+            </div>
           </div>
         )}
       </div>
+
+      {blankAvatarModalOpen && (
+        <Suspense fallback={null}>
+          <LazyAvatarPickerModal
+            open={blankAvatarModalOpen}
+            subjectKind={blankKind}
+            subjectName={blankName || (blankKind === "bot" ? "新机器人" : "新成员")}
+            value={{ presetId: blankAvatarId, tone: blankAvatarTone }}
+            onChange={(next) => {
+              setBlankAvatarId(next.presetId);
+              setBlankAvatarTone(next.tone);
+              setBlankAvatarModalOpen(false);
+            }}
+            onClose={() => setBlankAvatarModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {tplAvatarModalOpen && selectedTpl && (
+        <Suspense fallback={null}>
+          <LazyAvatarPickerModal
+            open={tplAvatarModalOpen}
+            subjectKind={isBotMemberKind(selectedTpl.kind) ? "bot" : "human"}
+            subjectName={tplName || selectedTpl.name}
+            value={{
+              presetId:
+                tplAvatarOverride?.presetId ??
+                (typeof selectedTpl.avatar?.presetId === "string"
+                  ? selectedTpl.avatar.presetId
+                  : typeof selectedTpl.avatar?.avatarId === "string"
+                    ? selectedTpl.avatar.avatarId
+                    : null),
+              tone: tplAvatarOverride?.tone ?? null,
+            }}
+            onChange={(next) => {
+              setTplAvatarOverride(next);
+              setTplAvatarModalOpen(false);
+            }}
+            onClose={() => setTplAvatarModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
