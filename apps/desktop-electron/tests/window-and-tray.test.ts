@@ -42,35 +42,37 @@ describe("Windows integrated titlebar & overlay helpers", () => {
   it("computes theme-matched titleBarOverlay colors with accessible contrast", () => {
     expect(computeWindowsTitleBarOverlay("dark", "#181818")).toEqual({
       color: "#181818",
-      symbolColor: "#d4d4d4",
+      symbolColor: "#eceef2",
       height: WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
     });
     expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(36);
 
     expect(computeWindowsTitleBarOverlay("light", "#ffffff")).toEqual({
       color: "#ffffff",
-      symbolColor: "#2c2c2c",
+      symbolColor: "#171a1f",
       height: 36,
     });
 
     // Bright custom bg under dark mode flips symbol color dark for contrast
-    expect(computeWindowsTitleBarOverlay("dark", "#f5f5f5").symbolColor).toBe("#2c2c2c");
+    expect(computeWindowsTitleBarOverlay("dark", "#f5f5f5").symbolColor).toBe("#171a1f");
     // Dark custom bg under light mode flips symbol color light for contrast
-    expect(computeWindowsTitleBarOverlay("light", "#111827").symbolColor).toBe("#d4d4d4");
+    expect(computeWindowsTitleBarOverlay("light", "#111827").symbolColor).toBe("#eceef2");
   });
 
   it("builds platform-specific BaseWindow options without regressing macOS hiddenInset", () => {
     const macOpts = createMainWindowOptions({ platform: "darwin", iconPath: "C:\\icon.png" });
+    expect(macOpts.backgroundColor).toBe("#141517");
     expect(macOpts.titleBarStyle).toBe("hiddenInset");
     expect(macOpts.trafficLightPosition).toEqual({ x: 16, y: 14 });
     expect(macOpts.titleBarOverlay).toBeUndefined();
     expect(macOpts.autoHideMenuBar).toBeUndefined();
 
     const winOpts = createMainWindowOptions({ platform: "win32", iconPath: "C:\\icon.ico" });
+    expect(winOpts.backgroundColor).toBe("#141517");
     expect(winOpts.titleBarStyle).toBe("hidden");
     expect(winOpts.titleBarOverlay).toEqual({
-      color: "#1f1f1f",
-      symbolColor: "#d4d4d4",
+      color: "#141517",
+      symbolColor: "#eceef2",
       height: 36,
     });
     expect(winOpts.autoHideMenuBar).toBe(true);
@@ -99,21 +101,21 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).mainWindow = winMock;
     (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
 
-    winCtrl.setWindowAppearance("dark", "#1f1f1f", "#181818");
-    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#1f1f1f");
-    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#1f1f1f");
+    winCtrl.setWindowAppearance("dark", "#141517", "#18191c");
+    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#141517");
+    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#141517");
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
-      color: "#181818",
-      symbolColor: "#d4d4d4",
+      color: "#18191c",
+      symbolColor: "#eceef2",
       height: 36,
     });
 
-    winCtrl.setWindowAppearance("light", "#ffffff");
-    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#ffffff");
-    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#ffffff");
+    winCtrl.setWindowAppearance("light", "#f1f3f6");
+    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#f1f3f6");
+    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#f1f3f6");
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
-      color: "#ffffff",
-      symbolColor: "#2c2c2c",
+      color: "#f1f3f6",
+      symbolColor: "#171a1f",
       height: 36,
     });
 
@@ -125,7 +127,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     };
     (macCtrl as unknown as { mainWindow: unknown; uiView: unknown }).mainWindow = macWinMock;
     (macCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
-    macCtrl.setWindowAppearance("dark", "#1f1f1f", "#181818");
+    macCtrl.setWindowAppearance("dark", "#141517", "#18191c");
     expect(macWinMock.setTitleBarOverlay).not.toHaveBeenCalled();
   });
 

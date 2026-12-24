@@ -488,8 +488,8 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     expect(formatTrayBadgeTitle(0)).toBe("");
     expect(formatTrayBadgeTitle(5)).toBe(" ⚡5");
     expect(normalizeHexBackgroundColor("dark", "#abc")).toBe("#aabbcc");
-    expect(normalizeHexBackgroundColor("light", "invalid")).toBe("#fafafa");
-    expect(normalizeHexBackgroundColor("dark", null)).toBe("#161616");
+    expect(normalizeHexBackgroundColor("light", "invalid")).toBe("#f1f3f6");
+    expect(normalizeHexBackgroundColor("dark", null)).toBe("#141517");
     expect(shouldHideInsteadOfClose(false)).toBe(true);
     expect(shouldHideInsteadOfClose(true)).toBe(false);
   });

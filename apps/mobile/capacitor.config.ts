@@ -17,7 +17,7 @@ const config: CapacitorConfig = {
     StatusBar: {
       overlaysWebView: false,
       style: Style.Dark,
-      backgroundColor: "#1f1f1f",
+      backgroundColor: "#141517",
     },
     Keyboard: {
       resize: KeyboardResize.Native,
