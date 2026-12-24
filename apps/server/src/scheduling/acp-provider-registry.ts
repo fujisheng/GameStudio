@@ -2516,6 +2516,7 @@ export class AcpProviderRegistry {
           supportsImagePrompt: init.supportsImagePrompt,
           supportsEffort,
           supportsNativeImageGen: init.supportsNativeImageGen,
+          supportsNativeVideoGen: init.supportsNativeVideoGen,
           models,
           descriptor:
             hookCaps.length > 0

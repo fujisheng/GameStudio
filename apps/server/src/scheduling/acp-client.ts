@@ -394,6 +394,7 @@ export interface AcpInitializeResult {
   supportsLoadSession: boolean;
   supportsImagePrompt: boolean;
   supportsNativeImageGen?: boolean;
+  supportsNativeVideoGen?: boolean;
   agentInfo?: { name?: string; version?: string };
   modes?: string[];
   raw: Record<string, unknown>;
@@ -986,12 +987,28 @@ export class AcpClient {
       toolsCaps.imageGeneration === true ||
       toolsCaps.generateImage === true ||
       hasNativeImageGenCapToken;
+    const hasNativeVideoGenCapToken = rawCapsList.some(
+      (tok) =>
+        typeof tok === "string" &&
+        ["video_generation", "native_video_gen", "videogen"].includes(
+          tok.trim().toLowerCase(),
+        ),
+    );
+    const supportsNativeVideoGen =
+      caps.videoGeneration === true ||
+      caps.nativeVideoGen === true ||
+      caps.video_generation === true ||
+      promptCaps.videoGeneration === true ||
+      toolsCaps.videoGeneration === true ||
+      toolsCaps.generateVideo === true ||
+      hasNativeVideoGenCapToken;
     return {
       protocolVersion: Number(raw.protocolVersion ?? 1),
       supportsHttpMcp: mcpCaps.http === true,
       supportsLoadSession: caps.loadSession === true,
       supportsImagePrompt: this.supportsImagePrompt,
       ...(supportsNativeImageGen ? { supportsNativeImageGen: true } : {}),
+      ...(supportsNativeVideoGen ? { supportsNativeVideoGen: true } : {}),
       agentInfo: raw.agentInfo as { name?: string; version?: string } | undefined,
       raw,
     };

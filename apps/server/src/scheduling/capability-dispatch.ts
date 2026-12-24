@@ -14,6 +14,7 @@ import {
   normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
   normalizeModelPoolConfig,
+  normalizeCanonicalModelId,
   normalizeTaskTypeRoutingConfig,
   resolveModelPoolDispatch,
   stripModelVariantSuffix,
@@ -708,8 +709,7 @@ export class CapabilityDispatchResolver {
         maxHandoffHops,
         extractPoolId: (pid, mid) =>
           getProfile(env.profilesByProvider, pid).extractPoolId(mid),
-        extractCanonicalModelId: (mid) =>
-          stripModelVariantSuffix(mid.includes("/") ? mid.slice(mid.indexOf("/") + 1) : mid).toLowerCase(),
+        extractCanonicalModelId: (mid) => normalizeCanonicalModelId(mid),
       });
     }
 
