@@ -71,6 +71,7 @@ export interface ImageViewerPanePayload {
   height?: number;
   wikiPath?: string;
   gallery?: MediaLightboxItem[];
+  onSendToChat?: (item: { src: string; title?: string; sourcePath?: string }) => void;
 }
 
 export interface TaskReportPanePayload {

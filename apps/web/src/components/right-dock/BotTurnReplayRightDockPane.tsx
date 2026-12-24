@@ -43,6 +43,8 @@ export function BotTurnReplayRightDockPane({
   const [turn, setTurn] = useState<BotTurn | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedStepSeq, setSelectedStepSeq] = useState<number | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   const memberMap = buildMemberDisplayMap(studio.members ?? [], {
     currentMemberId: studio.currentMemberId ?? null,
@@ -136,13 +138,36 @@ export function BotTurnReplayRightDockPane({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => void loadTurn()}
-            className="shrink-0 rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-          >
-            刷新
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {turn && (
+              <button
+                type="button"
+                data-testid="bot-replay-copy-prompt"
+                onClick={() => {
+                  const text =
+                    (typeof snap.triggerSummary === "string" && snap.triggerSummary.trim()) ||
+                    turn.outputText ||
+                    "";
+                  if (text && typeof navigator !== "undefined" && navigator.clipboard) {
+                    void navigator.clipboard.writeText(text).then(() => {
+                      setCopiedPrompt(true);
+                      window.setTimeout(() => setCopiedPrompt(false), 1500);
+                    });
+                  }
+                }}
+                className="shrink-0 rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+              >
+                {copiedPrompt ? "已复制" : "复制提示"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadTurn()}
+              className="shrink-0 rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+            >
+              刷新
+            </button>
+          </div>
         </div>
         {turn && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--gs-text-muted)] font-mono">
@@ -299,45 +324,58 @@ export function BotTurnReplayRightDockPane({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {turn.actions.map((act) => (
-                    <div
-                      key={`${act.seq}-${act.toolName}`}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono text-[10px] text-[var(--gs-text-muted)]">
-                            #{act.seq}
-                          </span>
-                          <span className="font-mono font-semibold text-[11px] text-[var(--gs-text)]">
-                            {act.toolName}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              act.ok
-                                ? "bg-[var(--gs-success-soft)] text-[var(--gs-success)]"
-                                : "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
-                            }`}
-                          >
-                            {act.ok ? "ok" : act.errorCode || "error"}
+                  {turn.actions.map((act) => {
+                    const isSelected = selectedStepSeq === act.seq;
+                    return (
+                      <button
+                        key={`${act.seq}-${act.toolName}`}
+                        type="button"
+                        data-testid={`bot-replay-step-${act.seq}`}
+                        data-selected={isSelected ? "true" : "false"}
+                        onClick={() =>
+                          setSelectedStepSeq((prev) => (prev === act.seq ? null : act.seq))
+                        }
+                        className={`w-full text-left rounded-xl border p-2.5 space-y-1 transition ${
+                          isSelected
+                            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)]"
+                            : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:border-[var(--gs-border-strong)]"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                              #{act.seq}
+                            </span>
+                            <span className="font-mono font-semibold text-[11px] text-[var(--gs-text)]">
+                              {act.toolName}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                act.ok
+                                  ? "bg-[var(--gs-success-soft)] text-[var(--gs-success)]"
+                                  : "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
+                              }`}
+                            >
+                              {act.ok ? "ok" : act.errorCode || "error"}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                            {act.durationMs}ms
                           </span>
                         </div>
-                        <span className="font-mono text-[10px] text-[var(--gs-text-muted)] tabular-nums">
-                          {act.durationMs}ms
-                        </span>
-                      </div>
-                      {act.argsSummary && (
-                        <div className="rounded bg-[var(--gs-surface-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--gs-text-secondary)] break-words">
-                          参数：{act.argsSummary}
-                        </div>
-                      )}
-                      {act.resultSummary && (
-                        <div className="font-mono text-[10px] text-[var(--gs-text-muted)] break-words">
-                          结果：{act.resultSummary}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                        {act.argsSummary && (
+                          <div className="rounded bg-[var(--gs-surface-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--gs-text-secondary)] break-words">
+                            参数：{act.argsSummary}
+                          </div>
+                        )}
+                        {act.resultSummary && (
+                          <div className="font-mono text-[10px] text-[var(--gs-text-muted)] break-words">
+                            结果：{act.resultSummary}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

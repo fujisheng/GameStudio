@@ -1,4 +1,5 @@
-import { Suspense, lazy, type CSSProperties } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from "react";
+import { api } from "../../../lib/api";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
@@ -7,7 +8,10 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { IconButton } from "../../ui/Button";
+import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
+import { StatusDot } from "../../ui/StatusDot";
+import { useToast } from "../../ui/Toast";
 import { BoardSidebar } from "../board/BoardSidebar";
 import { GlobalSidebar } from "../global/GlobalSidebar";
 import { ModeSwitcher } from "./ModeSwitcher";
@@ -46,6 +50,30 @@ export function ProjectSidebar({
 }: ProjectSidebarProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const toast = useToast();
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(ev.target as Node)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setProjectMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [projectMenuOpen]);
 
   if (!studio) return null;
 
@@ -64,6 +92,9 @@ export function ProjectSidebar({
     openSettings,
     setActiveTab,
     isProjectSubviewUnread,
+    openRightDockPane,
+    can,
+    refreshAll,
   } = studio;
 
   const activeProject =
@@ -124,6 +155,68 @@ export function ProjectSidebar({
                   className={isPinned ? "text-[var(--gs-accent-text,var(--gs-accent))]" : "text-[var(--gs-text-muted)]"}
                 />
               ) : null}
+              <div ref={menuWrapRef} className="relative">
+                <IconButton
+                  icon="more-horizontal"
+                  label="项目操作菜单"
+                  size="sm"
+                  testId="project-sidebar-menu-trigger"
+                  onClick={() => setProjectMenuOpen((prev) => !prev)}
+                />
+                {projectMenuOpen ? (
+                  <div
+                    role="menu"
+                    aria-label="项目操作"
+                    className="gs-select-popover absolute right-0 top-8 z-[60] min-w-[164px] rounded-lg border border-[var(--gs-border-strong)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-1 text-xs"
+                    style={{ boxShadow: "var(--gs-shadow-floating)" }}
+                  >
+                    {v3 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProjectMenuOpen(false);
+                          v3.togglePinnedProject(activeProject.id);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                      >
+                        <StudioIcon name="pin" size="xs" tone="muted" />
+                        <span>{isPinned ? "取消置顶" : "置顶项目"}</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        openSettings("general");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                    >
+                      <StudioIcon name="settings" size="xs" tone="muted" />
+                      <span>项目设置</span>
+                    </button>
+                    {(can("project_manage") || can("governance_manage")) ? (
+                      <>
+                        <div className="my-1 border-t border-[var(--gs-border)]" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="project-sidebar-delete-action"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            setDeleteDialogOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                        >
+                          <StudioIcon name="trash" size="xs" />
+                          <span>删除项目…</span>
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
               <IconButton
                 icon="panel-left-close"
                 label="收起侧边栏"
@@ -188,6 +281,37 @@ export function ProjectSidebar({
           onResizeStart={onResizeStart}
           onResizeEnd={onResizeEnd}
         />
+      ) : null}
+      {activeProject ? (
+        <ConfirmDialog
+          open={deleteDialogOpen}
+          testId="confirm-delete-project-dialog"
+          tone="danger"
+          title={`删除项目「${activeProject.name}」`}
+          description="删除后将永久移除该项目记录、任务看板与关联会话，此操作不可撤销。"
+          requireTypedText={activeProject.name}
+          confirmLabel="永久删除"
+          cancelLabel="取消"
+          onCancel={() => setDeleteDialogOpen(false)}
+          onConfirm={async () => {
+            await api.deleteProject(activeProject.id);
+            setDeleteDialogOpen(false);
+            await refreshAll();
+            setActiveTab("global_board");
+            toast.success(`已删除项目「${activeProject.name}」`);
+          }}
+        >
+          <div className="mb-2.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-danger-soft)] p-2.5 text-[11.5px] text-[var(--gs-text)] space-y-1">
+            <div className="font-medium text-[var(--gs-danger)]">影响范围提示</div>
+            <div className="text-[var(--gs-text-muted)]">
+              项目标识：<span className="font-mono text-[var(--gs-text)]">{activeProject.slug}</span> · 引擎：
+              {ENGINE_LABELS[activeProject.engineType] ?? activeProject.engineType}
+            </div>
+            <div className="text-[var(--gs-text-muted)]">
+              若存在进行中的后台 Worker 或未合并工作树，建议先确认已备份本地代码。
+            </div>
+          </div>
+        </ConfirmDialog>
       ) : null}
     </aside>
   );

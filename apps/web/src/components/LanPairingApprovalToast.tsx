@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { StudioIcon } from "./icons";
 import { useStudio } from "../lib/store";
+import { ToastStackPortal } from "./ui/Toast";
 
 const PLATFORM_LABELS: Readonly<Record<string, string>> = {
   android: "Android",
@@ -51,12 +52,13 @@ export function LanPairingApprovalToast() {
   };
 
   return (
-    <div
-      data-testid="lan-pairing-approval-toast"
-      role="dialog"
-      aria-label="手机局域网连接授权确认"
-      className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-50 w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--gs-border-strong)] p-4 text-xs space-y-3"
-    >
+    <ToastStackPortal>
+      <div
+        data-testid="lan-pairing-approval-toast"
+        role="dialog"
+        aria-label="手机局域网连接授权确认"
+        className="gs-v3-toast-card gs-floating w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl p-4 text-xs space-y-3"
+      >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
@@ -142,6 +144,7 @@ export function LanPairingApprovalToast() {
           <span>拒绝</span>
         </button>
       </div>
-    </div>
+      </div>
+    </ToastStackPortal>
   );
 }

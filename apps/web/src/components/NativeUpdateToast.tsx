@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { StudioIcon } from "./icons";
+import { ToastStackPortal, useToastStackSlot } from "./ui/Toast";
 import {
   isNativeAppRuntime,
   subscribeDesktopUpdateProgress,
@@ -26,6 +27,7 @@ interface NativeUpdateToastProps {
  */
 export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
   const isNative = isNativeAppRuntime();
+  const stackSlot = useToastStackSlot();
   const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(null);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
@@ -143,12 +145,16 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
     }
   };
 
-  return (
+  const card = (
     <div
       data-testid="native-update-toast"
       role="status"
       aria-live="polite"
-      className="gs-surface-elevated gs-floating fixed bottom-[calc(env(safe-area-inset-bottom,0px)+36px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2.5 text-xs"
+      className={
+        stackSlot
+          ? "gs-v3-toast-card gs-floating w-[min(24rem,calc(100vw-24px))] flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
+          : "gs-v3-toast-card gs-floating fixed bottom-[calc(env(safe-area-inset-bottom,0px)+36px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
+      }
     >
       <div className="flex items-center gap-2">
         <StudioIcon name="sparkles" size="sm" tone="accent" />
@@ -201,4 +207,6 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
       )}
     </div>
   );
+
+  return stackSlot ? <ToastStackPortal>{card}</ToastStackPortal> : card;
 }

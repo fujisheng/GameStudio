@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../../lib/api";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon, type StudioIconName } from "../../icons";
@@ -11,6 +12,38 @@ interface PaletteItem {
   hint?: string;
   icon: StudioIconName;
   onSelect: () => void;
+  onOpenInDock?: () => void;
+}
+
+interface DynamicProjectEntries {
+  workItems: Array<{ id: string; key?: string | null; number?: number; title: string; status?: string }>;
+  docs: Array<{ path: string; name?: string; title?: string; category?: string }>;
+  reports: Array<{ taskId: string; title?: string; status?: string }>;
+  members: Array<{ memberId: string; displayName: string; orgRole?: string; kind?: string }>;
+}
+
+const EMPTY_DYNAMIC: DynamicProjectEntries = {
+  workItems: [],
+  docs: [],
+  reports: [],
+  members: [],
+};
+
+function renderHighlighted(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const idx = text.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return text;
+  const before = text.slice(0, idx);
+  const match = text.slice(idx, idx + q.length);
+  const after = text.slice(idx + q.length);
+  return (
+    <>
+      {before}
+      <mark className="gs-v3-palette-mark">{match}</mark>
+      {after}
+    </>
+  );
 }
 
 export interface CommandPaletteProps {
@@ -19,15 +52,22 @@ export interface CommandPaletteProps {
 }
 
 /**
- * UI v3 全局命令面板 MVP（⌘K / Ctrl+K 触发）。
- * 支持快速跳转项目（看板/沟通）、全局视图、常用管理入口、新建项目与切换主题。
+ * UI v3 全局命令面板（⌘K / Ctrl+K 触发）。
+ * 支持搜索项目、视图、当前项目工作项（WI-）、Wiki 文档、任务报告、成员、右栏工具与快捷命令。
  */
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [dynamicEntries, setDynamicEntries] = useState<DynamicProjectEntries>(EMPTY_DYNAMIC);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const activeProjectId =
+    studio && studio.selectedProjectId && studio.selectedProjectId !== "all"
+      ? studio.selectedProjectId
+      : studio?.projects[0]?.id ?? null;
 
   useEffect(() => {
     if (open) {
@@ -36,6 +76,50 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       queueMicrotask(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !activeProjectId) {
+      return;
+    }
+    let cancelled = false;
+    Promise.allSettled([
+      typeof api.listWorkItems === "function"
+        ? api.listWorkItems(activeProjectId)
+        : Promise.resolve({ items: [] }),
+      typeof api.getProjectKnowledge === "function"
+        ? api.getProjectKnowledge(activeProjectId)
+        : Promise.resolve({ items: [] }),
+      typeof api.listProjectTaskReports === "function"
+        ? api.listProjectTaskReports(activeProjectId)
+        : Promise.resolve({ reports: [] }),
+      typeof api.listProjectOrgMembers === "function"
+        ? api.listProjectOrgMembers(activeProjectId)
+        : Promise.resolve({ members: [] }),
+    ]).then(([wiRes, docRes, repRes, memRes]) => {
+      if (cancelled) return;
+      setDynamicEntries({
+        workItems:
+          wiRes.status === "fulfilled" && Array.isArray(wiRes.value?.items)
+            ? wiRes.value.items.slice(0, 30)
+            : [],
+        docs:
+          docRes.status === "fulfilled" && Array.isArray(docRes.value?.items)
+            ? docRes.value.items.slice(0, 20)
+            : [],
+        reports:
+          repRes.status === "fulfilled" && Array.isArray((repRes.value as { reports?: unknown[] })?.reports)
+            ? ((repRes.value as { reports: DynamicProjectEntries["reports"] }).reports).slice(0, 20)
+            : [],
+        members:
+          memRes.status === "fulfilled" && Array.isArray(memRes.value?.members)
+            ? memRes.value.members.filter((m) => m.enabled !== false).slice(0, 20)
+            : [],
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectId, open]);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (!studio) return [];
@@ -90,6 +174,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           studio.openProjectView(p.id, "overview", { navigationMode: "peer" });
           onClose();
         },
+        onOpenInDock: () => {
+          studio.openRightDockPane({
+            kind: "project_overview",
+            singletonKey: `overview:${p.id}`,
+            title: `概览 · ${p.name}`,
+            payload: { projectId: p.id },
+          });
+          onClose();
+        },
       });
       list.push({
         id: `proj-comm-${p.id}`,
@@ -102,6 +195,86 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           onClose();
         },
       });
+    }
+
+    if (activeProjectId) {
+      for (const wi of dynamicEntries.workItems) {
+        const keyLabel = wi.key || (typeof wi.number === "number" ? `WI-${wi.number}` : "");
+        const openWi = () => {
+          studio.openRightDockPane({
+            kind: "work_item",
+            singletonKey: `wi:${wi.id}`,
+            title: keyLabel ? `${keyLabel} · ${wi.title}` : wi.title,
+            payload: { projectId: activeProjectId, itemId: wi.id },
+          });
+          onClose();
+        };
+        list.push({
+          id: `wi-${wi.id}`,
+          group: "工作项",
+          label: `${keyLabel ? `${keyLabel} ` : ""}${wi.title.trim()}`,
+          hint: wi.status,
+          icon: "kanban",
+          onSelect: openWi,
+          onOpenInDock: openWi,
+        });
+      }
+
+      for (const m of dynamicEntries.members) {
+        const openMem = () => {
+          studio.openRightDockPane({
+            kind: "member_profile",
+            singletonKey: `mprof:${activeProjectId}:${m.memberId}`,
+            title: m.displayName,
+            payload: { projectId: activeProjectId, memberId: m.memberId, initialTab: "profile" },
+          });
+          onClose();
+        };
+        list.push({
+          id: `member-${m.memberId}`,
+          group: "成员",
+          label: m.displayName,
+          hint: m.orgRole || (m.kind === "bot" ? "Bot" : "成员"),
+          icon: m.kind === "bot" ? "bot" : "user",
+          onSelect: openMem,
+          onOpenInDock: openMem,
+        });
+      }
+
+      for (const doc of dynamicEntries.docs) {
+        list.push({
+          id: `doc-${doc.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
+          group: "文档与报告",
+          label: doc.title || doc.name || doc.path,
+          hint: doc.category || "Wiki",
+          icon: "book-open",
+          onSelect: () => {
+            studio.openProjectView(activeProjectId, "knowledge", { navigationMode: "drill" });
+            onClose();
+          },
+        });
+      }
+
+      for (const rep of dynamicEntries.reports) {
+        const openRep = () => {
+          studio.openRightDockPane({
+            kind: "task_report",
+            singletonKey: `report:${rep.taskId}`,
+            title: rep.title ? `报告 · ${rep.title}` : `报告 · ${rep.taskId}`,
+            payload: { projectId: activeProjectId, taskId: rep.taskId },
+          });
+          onClose();
+        };
+        list.push({
+          id: `report-${rep.taskId}`,
+          group: "文档与报告",
+          label: rep.title || rep.taskId,
+          hint: rep.status || "任务报告",
+          icon: "file-text",
+          onSelect: openRep,
+          onOpenInDock: openRep,
+        });
+      }
     }
 
     list.push(
@@ -150,6 +323,36 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         },
       },
       {
+        id: "dock-browser",
+        group: "右侧查看器",
+        label: "打开内置浏览器",
+        icon: "globe",
+        onSelect: () => {
+          studio.openRightDockPane({ kind: "browser", singletonKey: "browser", payload: {} });
+          onClose();
+        },
+      },
+      {
+        id: "dock-connectors",
+        group: "右侧查看器",
+        label: "打开连接器面板",
+        icon: "link",
+        onSelect: () => {
+          studio.openRightDockPane({ kind: "connectors", singletonKey: "connectors", payload: {} });
+          onClose();
+        },
+      },
+      {
+        id: "dock-trace",
+        group: "右侧查看器",
+        label: "打开协作轨迹",
+        icon: "network",
+        onSelect: () => {
+          studio.openRightDockPane({ kind: "trace", singletonKey: "trace:latest", payload: {} });
+          onClose();
+        },
+      },
+      {
         id: "action-new-project",
         group: "快捷操作",
         label: "新建项目",
@@ -192,7 +395,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       },
     );
     return list;
-  }, [onClose, studio, v3?.needsYouCount]);
+  }, [activeProjectId, dynamicEntries, onClose, studio, v3?.needsYouCount]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -205,9 +408,26 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     );
   }, [items, query]);
 
+  const grouped = useMemo(() => {
+    const map = new Map<string, Array<{ item: PaletteItem; flatIndex: number }>>();
+    filtered.forEach((item, flatIndex) => {
+      const existing = map.get(item.group);
+      if (existing) existing.push({ item, flatIndex });
+      else map.set(item.group, [{ item, flatIndex }]);
+    });
+    return Array.from(map.entries());
+  }, [filtered]);
+
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    const el = optionRefs.current[activeIndex];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
 
   return (
     <Dialog
@@ -240,63 +460,95 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 );
               } else if (ev.key === "Enter" && filtered[activeIndex]) {
                 ev.preventDefault();
-                filtered[activeIndex]!.onSelect();
+                const target = filtered[activeIndex]!;
+                if ((ev.metaKey || ev.ctrlKey) && target.onOpenInDock) {
+                  target.onOpenInDock();
+                } else {
+                  target.onSelect();
+                }
+              } else if (ev.key === "Escape") {
+                ev.preventDefault();
+                onClose();
               }
             }}
-            placeholder="搜索项目、视图或操作…"
+            placeholder="搜索项目、工作项（WI-）、文档、成员或命令…"
             className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--gs-text-strong)] placeholder:text-[var(--gs-text-muted)] outline-none"
           />
+          {query ? (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => setQuery("")}
+              className="gs-icon-btn rounded p-0.5 text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="close" size="xs" />
+            </button>
+          ) : null}
           <kbd className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--gs-text-muted)]">
             Esc
           </kbd>
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto py-1">
+        <div className="max-h-[340px] overflow-y-auto gs-scroll-pane py-1">
           {filtered.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs text-[var(--gs-text-muted)]">
-              没有匹配的结果
+            <div className="px-3 py-8 text-center space-y-1.5">
+              <div className="text-xs font-medium text-[var(--gs-text)]">没有匹配的结果</div>
+              <div className="text-[11px] text-[var(--gs-text-muted)]">
+                尝试搜索项目名、工作项编号（如 WI-12）或操作命令
+              </div>
             </div>
           ) : (
-            <ul role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-0.5">
-              {filtered.map((item, idx) => {
-                const active = idx === activeIndex;
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      data-testid={`palette-item-${item.id}`}
-                      role="option"
-                      aria-selected={active}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={item.onSelect}
-                      className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
-                        active
-                          ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text-strong)]"
-                          : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                      }`}
-                    >
-                      <StudioIcon
-                        name={item.icon}
-                        size="sm"
-                        className="shrink-0 text-[var(--gs-text-muted)]"
-                      />
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {item.label}
-                      </span>
-                      {item.hint ? (
-                        <span className="shrink-0 text-[11px] text-[var(--gs-text-subtle)]">
-                          {item.hint}
+            <div role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-2">
+              {grouped.map(([groupName, entries]) => (
+                <div key={groupName} className="flex flex-col gap-0.5">
+                  <div className="px-2.5 pt-1 text-[10px] font-medium text-[var(--gs-text-subtle)]">
+                    {groupName}
+                  </div>
+                  {entries.map(({ item, flatIndex }) => {
+                    const active = flatIndex === activeIndex;
+                    return (
+                      <button
+                        key={item.id}
+                        ref={(node) => {
+                          optionRefs.current[flatIndex] = node;
+                        }}
+                        type="button"
+                        data-testid={`palette-item-${item.id}`}
+                        role="option"
+                        aria-selected={active}
+                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        onClick={item.onSelect}
+                        className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                          active
+                            ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text-strong)]"
+                            : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                        }`}
+                      >
+                        <StudioIcon
+                          name={item.icon}
+                          size="sm"
+                          className="shrink-0 text-[var(--gs-text-muted)]"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          {renderHighlighted(item.label, query)}
                         </span>
-                      ) : null}
-                      <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
-                        {item.group}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                        {item.hint ? (
+                          <span className="shrink-0 text-[11px] text-[var(--gs-text-subtle)]">
+                            {renderHighlighted(item.hint, query)}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
+          <span className="font-mono">↑↓ 选择 · ↵ 打开 · ⌘↵ 右侧栏打开 · Esc 关闭</span>
+          <span className="tabular-nums">{filtered.length} 项</span>
         </div>
       </div>
     </Dialog>

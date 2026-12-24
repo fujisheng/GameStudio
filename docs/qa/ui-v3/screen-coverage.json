@@ -2076,8 +2076,8 @@
       "target": "apps/web/src/components/right-dock/BrowserRightDockPane.tsx + lib/plugins/browser/*",
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-browser.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-browser-import",
@@ -2093,8 +2093,8 @@
       "target": "apps/web/src/components/right-dock/BrowserRightDockPane.tsx + lib/plugins/browser/*",
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-browser-import.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-browser-error",
@@ -2110,8 +2110,8 @@
       "target": "apps/web/src/components/right-dock/BrowserRightDockPane.tsx + lib/plugins/browser/*",
       "gaps": "—",
       "notes": "保留导入/Cookie 登录",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-browser-error.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-preview-start",
@@ -2127,8 +2127,8 @@
       "target": "apps/web/src/components/right-dock/GamePreviewRightDockPane.tsx + ProjectPreviewView + PreviewDeviceOverlay",
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-preview-start.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-preview-live",
@@ -2144,8 +2144,8 @@
       "target": "apps/web/src/components/right-dock/GamePreviewRightDockPane.tsx + ProjectPreviewView + PreviewDeviceOverlay",
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-live.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-preview-fullscreen-device",
@@ -2161,8 +2161,8 @@
       "target": "apps/web/src/components/right-dock/GamePreviewRightDockPane.tsx + ProjectPreviewView + PreviewDeviceOverlay",
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-preview-fullscreen-device.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-preview-error",
@@ -2178,8 +2178,8 @@
       "target": "apps/web/src/components/right-dock/GamePreviewRightDockPane.tsx + ProjectPreviewView + PreviewDeviceOverlay",
       "gaps": "—",
       "notes": "保留 Unity 预览/gs preview",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-error.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-image-viewer",
@@ -2195,8 +2195,8 @@
       "target": "apps/web/src/components/right-dock/ImageViewerPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-image-viewer.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-file-diff",
@@ -2212,8 +2212,8 @@
       "target": "apps/web/src/components/right-dock/FileDiffRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-file-diff.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-worker-session",
@@ -2229,8 +2229,8 @@
       "target": "apps/web/src/components/right-dock/WorkerSessionRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-worker-session.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-trace",
@@ -2246,8 +2246,8 @@
       "target": "apps/web/src/components/right-dock/TraceRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-trace.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-task-report",
@@ -2263,8 +2263,8 @@
       "target": "apps/web/src/components/right-dock/TaskReportRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-task-report.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-dag-task",
@@ -2280,8 +2280,8 @@
       "target": "apps/web/src/components/right-dock/DagTaskRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-dag-task.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-bot-turn-replay",
@@ -2297,8 +2297,8 @@
       "target": "apps/web/src/components/right-dock/BotTurnReplayRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-bot-turn-replay.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-capability-run",
@@ -2314,8 +2314,8 @@
       "target": "apps/web/src/components/right-dock/CapabilityRunRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-capability-run.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-project-overview",
@@ -2331,8 +2331,8 @@
       "target": "apps/web/src/components/right-dock/ProjectOverviewRightDockPane.tsx（共享 use-project-overview-data）",
       "gaps": "G-03",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-project-overview.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-connectors",
@@ -2348,8 +2348,8 @@
       "target": "apps/web/src/components/right-dock/ConnectorsRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-connectors.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-creative-plan",
@@ -2365,8 +2365,8 @@
       "target": "apps/web/src/components/right-dock/CreativePlanRightDockPane.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-creative-plan.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-multitab-wide",
@@ -2382,8 +2382,8 @@
       "target": "apps/web/src/components/right-dock/RightDockHost.tsx",
       "gaps": "—",
       "notes": "340..680 不遮挡",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-multitab-wide.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-dock-empty",
@@ -2399,8 +2399,8 @@
       "target": "apps/web/src/components/right-dock/RightDockHost.tsx",
       "gaps": "—",
       "notes": "340..680 不遮挡",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-dock-empty.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-popover-quota",
@@ -2416,8 +2416,8 @@
       "target": "apps/web/src/components/SubscriptionQuotaEntry.tsx + BottomStatusBar.tsx",
       "gaps": "—",
       "notes": "布局 P1 已迁至状态栏右侧",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-popover-quota.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-popover-model-selector",
@@ -2433,8 +2433,8 @@
       "target": "apps/web/src/components/composer/*",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-popover-model-selector.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-command-palette",
@@ -2450,8 +2450,8 @@
       "target": "apps/web/src/components/v3/overlays/CommandPalette.tsx（P1 MVP，P6 全量）",
       "gaps": "G-13",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-command-palette.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-toasts-notifications",
@@ -2467,8 +2467,8 @@
       "target": "apps/web/src/components/ui/Toast.tsx host + v3/overlays/NotificationCenter.tsx",
       "gaps": "G-14",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-toasts-notifications.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-confirm-delete",
@@ -2484,8 +2484,8 @@
       "target": "apps/web/src/components/ui/ConfirmDialog.tsx（P0）接入删除流程",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "visual: artifacts/ui-v3-qa/P6A/ext-confirm-delete.png + test: ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-recovery-stale-server",
@@ -2501,8 +2501,8 @@
       "target": "apps/web/src/components/v3/shell/ConnectionBanner.tsx（抽自 AppShell）",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-recovery-stale-server.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-media-lightbox",
@@ -2518,8 +2518,8 @@
       "target": "apps/web/src/components/media/MediaLightbox.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-media-lightbox.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-slash-capability-palette",
@@ -2535,8 +2535,8 @@
       "target": "apps/web/src/components/CapabilityCuiPalette.tsx",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-slash-capability-palette.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-quote-context-menu",
@@ -2552,8 +2552,8 @@
       "target": "apps/web/src/components/quotes/*",
       "gaps": "—",
       "notes": "",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-quote-context-menu.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-m-login-dark",
@@ -3674,8 +3674,8 @@
       "target": "apps/web/src/components/right-dock/GamePreviewRightDockPane.tsx + ProjectPreviewView + PreviewDeviceOverlay",
       "gaps": "—",
       "notes": "主题变体（Light Quiet token 自动覆盖）；保留 Unity 预览/gs preview",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-dock-preview-live-light.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-triage-needs-you-light",
@@ -3742,8 +3742,8 @@
       "target": "apps/web/src/components/ui/Toast.tsx host + v3/overlays/NotificationCenter.tsx",
       "gaps": "G-14",
       "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "gallery/test: artifacts/ui-v3-qa/P6A/ext-toasts-notifications-light.png + ui-v3-dock-panes/ui-v3-overlays"
     },
     {
       "id": "ext-m-triage-light",

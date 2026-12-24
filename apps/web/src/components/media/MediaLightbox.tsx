@@ -52,6 +52,7 @@ export interface MediaLightboxProps {
   closeAriaLabel?: string;
   initialBackdrop?: LightboxStageBackdrop;
   extraActions?: (item: MediaLightboxItem) => ReactNode;
+  onOpenInRightDock?: (item: MediaLightboxItem) => void;
   onSubmitRegionSteer?: (input: {
     item: MediaLightboxItem;
     region: MediaRegionAnnotation;
@@ -72,6 +73,7 @@ export function MediaLightbox({
   closeAriaLabel = "关闭大图查看",
   initialBackdrop = "checker",
   extraActions,
+  onOpenInRightDock,
   onSubmitRegionSteer,
 }: MediaLightboxProps) {
   const reducedMotion = usePrefersReducedMotion();
@@ -623,6 +625,18 @@ export function MediaLightbox({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenInRightDock && (
+              <button
+                type="button"
+                data-testid="media-lightbox-open-dock"
+                title="在右侧栏打开图片"
+                onClick={() => onOpenInRightDock(activeItem)}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+              >
+                <StudioIcon name="panel-right-open" size="xs" />
+                <span className="hidden sm:inline">在右侧栏打开</span>
+              </button>
+            )}
             {extraActions?.(activeItem)}
             <button
               type="button"
