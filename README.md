@@ -10,7 +10,7 @@
 用一次自然语言指令调度多角色 AI 并行推进，在隔离分支、确定性门禁与全端自动热更的守护下，安静把想法变成可玩的游戏。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-v0.7.0-111827?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-v0.8.0-111827?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web-2563EB?style=flat-square" />
   <img alt="Runtime" src="https://img.shields.io/badge/Multi--CLI-ACP%20%2B%20MCP-059669?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/badge/Release-Auto%20Build%20%26%20Hot--Update-7C3AED?style=flat-square" />
