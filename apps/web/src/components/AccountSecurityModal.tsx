@@ -5,15 +5,49 @@ import { UserAvatar } from "./UserAvatar";
 import { ApiError, api } from "../lib/api";
 import { PERMISSION_LABELS } from "../lib/format";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
+import { getDesktopPlatform, isCapacitorRuntime, isDesktopRuntime } from "../lib/runtime";
 import { useStudio } from "../lib/store";
+import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
 
+function describeCurrentDevice(): string {
+  const runtime = isCapacitorRuntime()
+    ? "移动端"
+    : isDesktopRuntime()
+      ? "桌面端"
+      : "Web";
+  const platform = isDesktopRuntime() ? getDesktopPlatform() : "";
+  const platformLabel =
+    platform === "darwin"
+      ? "macOS"
+      : platform === "win32"
+        ? "Windows"
+        : platform === "linux"
+          ? "Linux"
+          : "";
+  return platformLabel ? `${platformLabel} · ${runtime}` : `本机 · ${runtime}`;
+}
+
+/**
+ * 账户安全弹窗宿主（常驻挂载于 AppShell）。同时挂载「跟随系统」主题同步器 {@link SystemThemeSync}，
+ * 保证系统配色变化时在任意页面实时切换。
+ */
 export function AccountSecurityModal() {
+  return (
+    <>
+      <SystemThemeSync />
+      <AccountSecurityModalDialog />
+    </>
+  );
+}
+
+function AccountSecurityModalDialog() {
   const {
     user,
     setUser,
     accountModalOpen,
     setAccountModalOpen,
     projects,
+    logout,
   } = useStudio();
 
   const [username, setUsername] = useState("");
@@ -47,9 +81,37 @@ export function AccountSecurityModal() {
     }
   }, [accountModalOpen, user]);
 
+  useEffect(() => {
+    if (!accountModalOpen || !user) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAccountModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [accountModalOpen, setAccountModalOpen, user]);
+
   if (!presence.mounted || !user) {
     return null;
   }
+
+  const passwordStrength = (() => {
+    if (!newPassword) return null;
+    const classes = [
+      /[a-z]/.test(newPassword),
+      /[A-Z]/.test(newPassword),
+      /\d/.test(newPassword),
+      /[^a-zA-Z0-9]/.test(newPassword),
+    ].filter(Boolean).length;
+    if (newPassword.length >= 10 && classes >= 3) {
+      return { level: "strong", label: "强", pct: 100, tone: "var(--gs-success)" };
+    }
+    if (newPassword.length >= 6 && (classes >= 2 || newPassword.length >= 8)) {
+      return { level: "medium", label: "中", pct: 66, tone: "var(--gs-warning)" };
+    }
+    return { level: "weak", label: "弱", pct: 33, tone: "var(--gs-danger)" };
+  })();
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -127,7 +189,7 @@ export function AccountSecurityModal() {
             />
             <div>
               <h2 className="text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
-                账号资料与安全设置
+                账户安全
               </h2>
               <p className="text-[11px] gs-text-muted mt-0.5">
                 修改默认登录用户名/昵称/密码，并查看当前账号的授权范围
@@ -270,6 +332,27 @@ export function AccountSecurityModal() {
                 />
               </label>
             </div>
+            {passwordStrength && (
+              <div
+                data-testid="account-security-password-strength"
+                data-strength={passwordStrength.level}
+                className="flex items-center gap-2 text-[11px] gs-text-muted"
+              >
+                <span>密码强度</span>
+                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
+                  <div
+                    className="h-full transition-all"
+                    style={{
+                      width: `${passwordStrength.pct}%`,
+                      backgroundColor: passwordStrength.tone,
+                    }}
+                  />
+                </div>
+                <span className="font-medium text-[var(--gs-text-secondary)]">
+                  {passwordStrength.label}
+                </span>
+              </div>
+            )}
             {pwdErr && (
               <div className="text-[11px] gs-status-text-danger font-medium">
                 {pwdErr}
@@ -290,6 +373,29 @@ export function AccountSecurityModal() {
               </button>
             </div>
           </form>
+
+          {/* 活跃会话（当前设备） */}
+          <div
+            data-testid="account-security-sessions"
+            className="gs-card rounded-xl border p-4 space-y-2.5"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+              <StudioIcon name="smartphone" size="sm" tone="muted" />
+              <span>活跃会话</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-[var(--gs-text)]">
+                  {describeCurrentDevice()}
+                </div>
+                <div className="text-[11px] gs-text-muted">本机 · 当前会话</div>
+              </div>
+              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">当前</span>
+            </div>
+            <div className="text-[11px] gs-text-muted leading-relaxed">
+              修改密码后，其他设备（手机 / 中转 / Web）的旧会话会被安全注销，需要重新登录或配对。
+            </div>
+          </div>
 
           {/* 权限只读概览 */}
           <div className="gs-surface-subtle rounded-xl border p-4 space-y-2.5">
@@ -317,6 +423,25 @@ export function AccountSecurityModal() {
               })}
             </div>
           </div>
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--gs-border)] px-5 py-3">
+          <button
+            type="button"
+            data-testid="account-security-logout"
+            onClick={() => void logout?.()}
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:text-[var(--gs-danger)]"
+          >
+            <StudioIcon name="logout" size="xs" />
+            <span>退出登录</span>
+          </button>
+          <button
+            type="button"
+            data-testid="account-security-done"
+            onClick={() => setAccountModalOpen(false)}
+            className="gs-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold"
+          >
+            完成
+          </button>
         </div>
       </div>
     </div>

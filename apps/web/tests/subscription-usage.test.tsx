@@ -650,7 +650,9 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-members")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-templates")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-studio_members")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-channels")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();

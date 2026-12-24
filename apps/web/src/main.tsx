@@ -7,6 +7,8 @@ import "./styles/v3/board.css";
 import "./styles/v3/comm.css";
 import "./styles/v3/mobile.css";
 import "./styles/v3/overlays.css";
+import "./styles/v3/settings.css";
+import "./lib/v3/theme-mode-bootstrap";
 import { App } from "./App";
 import { ToastProvider } from "./components/ui/Toast";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";

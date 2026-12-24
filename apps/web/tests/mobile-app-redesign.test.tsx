@@ -151,7 +151,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       wsStatus: "connecting",
     });
     expect(settingsCtx.primary).toBe("设置中心");
-    expect(settingsCtx.secondary).toBe("额度与容灾");
+    expect(settingsCtx.secondary).toBe("额度与订阅");
     expect(settingsCtx.showTopAccountTrigger).toBe(true);
     expect(settingsCtx.showInspectorTrigger).toBe(false);
     expect(settingsCtx.connectionLabel).toBe("重连中");
@@ -175,7 +175,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
         connectionChannel: "local",
         wsStatus: "connected",
       }).secondary,
-    ).toBe("版本与更新");
+    ).toBe("更新与分发");
   });
 
   it("unwinds Android hardware back button strictly by overlay/drawer/view priority back to global_home", () => {

@@ -2362,9 +2362,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     render(<App />);
 
-    const passwordInput = await screen.findByLabelText("登录口令");
+    const passwordInput = await screen.findByLabelText("登录密码");
     await user.type(passwordInput, "super-secret-pass");
-    await user.click(screen.getByRole("button", { name: "进入创作台" }));
+    await user.click(screen.getByRole("button", { name: "登录并进入工作台" }));
 
     // 1) UI v3 外壳：ProjectRail (56px) + GlobalSidebar (268px) + GlobalOverviewView + 左下角头像收口
     const rail = await screen.findByTestId("project-rail");

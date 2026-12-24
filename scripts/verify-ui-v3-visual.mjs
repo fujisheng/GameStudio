@@ -172,6 +172,160 @@ export const SCREEN_RECIPES = {
     steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
     settleMs: 600,
   },
+  // P5-A：登录 / 首次引导 / 设置中心（32 实屏；ext-auth-server-error 与 ext-settings-error-loading 由单测证据覆盖）
+  ...(() => {
+    const patchOnboarding = async ({ baseUrl, sessionValue }, body) => {
+      if (!sessionValue) return;
+      await fetch(new URL("/api/onboarding", baseUrl).href, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `studio_session=${sessionValue}`,
+        },
+        body: JSON.stringify(body),
+      }).catch(() => {});
+    };
+    const closeOnboarding = (ctx) =>
+      patchOnboarding(ctx, { action: "complete", currentStep: "finish" });
+    const reopenStep = (stepId) => (ctx) =>
+      patchOnboarding(ctx, { action: "reopen", currentStep: stepId });
+    const openSettingsSteps = (sectionId, extra = []) => [
+      { waitFor: '[data-testid="account-menu-trigger"]' },
+      { click: '[data-testid="account-menu-trigger"]' },
+      { waitFor: '[data-testid="nav-settings"]' },
+      { click: '[data-testid="nav-settings"]' },
+      { waitFor: '[data-testid="studio-settings-view"]' },
+      { click: `[data-testid="settings-nav-${sectionId}"]` },
+      { sleep: 350 },
+      ...extra,
+    ];
+    const authBase = {
+      path: "/",
+      authenticated: false,
+      ready: '[data-testid="login-view"]',
+      geometry: false,
+      settleMs: 500,
+    };
+    const onboardingBase = (stepId, extra = []) => ({
+      path: "/",
+      beforeCapture: reopenStep(stepId),
+      afterCapture: closeOnboarding,
+      ready: '[data-testid="onboarding-wizard"]',
+      steps: [{ waitFor: `[data-testid="onboarding-step-${stepId}"]` }, { sleep: 250 }, ...extra],
+      geometry: false,
+      settleMs: 500,
+    });
+    const settingsBase = (sectionId, extra = []) => ({
+      path: "/",
+      beforeCapture: closeOnboarding,
+      ready: '[data-testid="account-menu-trigger"]',
+      steps: openSettingsSteps(sectionId, extra),
+      settleMs: 600,
+    });
+    return {
+      // Auth (4)
+      "ext-auth-login-dark": authBase,
+      "ext-auth-login-light": authBase,
+      "ext-auth-login-pairing": {
+        ...authBase,
+        steps: [
+          { click: '[data-testid="login-mode-pairing"]' },
+          { waitFor: '[data-testid="lan-auto-discovery-card"]' },
+          { sleep: 400 },
+        ],
+      },
+      "ext-auth-login-relay": {
+        ...authBase,
+        steps: [
+          { click: '[data-testid="login-mode-relay"]' },
+          { waitFor: '[data-testid="login-relay-url-input"]' },
+          { sleep: 300 },
+        ],
+      },
+      // Onboarding (7)
+      "ext-onboarding-1-welcome": onboardingBase("welcome"),
+      "ext-onboarding-2-account": onboardingBase("account"),
+      "ext-onboarding-3-runtime": onboardingBase("runtime", [{ sleep: 500 }]),
+      "ext-onboarding-4-appearance": onboardingBase("appearance"),
+      "ext-onboarding-5-project": onboardingBase("project"),
+      "ext-onboarding-6-finish": onboardingBase("finish"),
+      "ext-onboarding-skip-confirm": onboardingBase("runtime", [
+        { click: '[data-testid="onboarding-skip-button"]' },
+        { waitFor: '[data-testid="onboarding-skip-confirm"]' },
+      ]),
+      // Settings (21)
+      "ext-settings-general": settingsBase("general"),
+      "ext-settings-appearance-dark": settingsBase("appearance"),
+      "ext-settings-appearance-light": settingsBase("appearance"),
+      "ext-settings-fonts-picker": settingsBase("appearance", [
+        { eval: 'document.getElementById("settings-typography-section")?.scrollIntoView({block:"center"})' },
+        { waitFor: '[data-testid="settings-ui-font-select"]' },
+        { click: '[data-testid="settings-ui-font-select"]' },
+        { waitFor: '[data-testid="settings-ui-font-select-listbox"]' },
+        { sleep: 250 },
+      ]),
+      "ext-settings-models": settingsBase("models"),
+      "ext-settings-models-light": settingsBase("models"),
+      "ext-settings-dispatch": settingsBase("dispatch"),
+      "ext-settings-dispatch-advanced": settingsBase("dispatch", [
+        { eval: 'document.getElementById("settings-merge-section")?.scrollIntoView({block:"start"})' },
+        { sleep: 250 },
+      ]),
+      "ext-settings-dispatch-simulator": settingsBase("dispatch", [
+        { waitFor: '[data-testid="dispatch-open-simulator-button"]' },
+        { click: '[data-testid="dispatch-open-simulator-button"]' },
+        { waitFor: '[role="dialog"]' },
+        { sleep: 300 },
+      ]),
+      "ext-settings-automations": settingsBase("dispatch", [
+        { eval: 'document.getElementById("settings-org-automations-section")?.scrollIntoView({block:"start"})' },
+        { sleep: 400 },
+      ]),
+      "ext-settings-quotas": settingsBase("quotas"),
+      "ext-settings-network": settingsBase("network"),
+      "ext-settings-updates": settingsBase("updates"),
+      "ext-settings-plugins": settingsBase("plugins"),
+      "ext-settings-member-templates": settingsBase("templates", [
+        { waitFor: '[data-testid="member-templates-view"]' },
+        { sleep: 400 },
+      ]),
+      "ext-settings-template-editor": settingsBase("templates", [
+        { waitFor: '[data-testid="create-member-template-btn"]' },
+        { click: '[data-testid="create-member-template-btn"]' },
+        { waitFor: '[data-testid="member-template-editor-modal"]' },
+        { sleep: 300 },
+      ]),
+      "ext-settings-account": settingsBase("account"),
+      "ext-settings-security-modal": settingsBase("account", [
+        { waitFor: '[data-testid="settings-open-account-modal-button"]' },
+        { click: '[data-testid="settings-open-account-modal-button"]' },
+        { waitFor: '[data-testid="account-security-modal"]' },
+        { sleep: 300 },
+      ]),
+      "ext-settings-studio-members": settingsBase("studio_members", [
+        { waitFor: '[data-testid="studio-members-panel"]' },
+        { sleep: 400 },
+      ]),
+      "ext-settings-external-channels": settingsBase("channels", [
+        { waitFor: '[data-testid="org-external-channels-panel"]' },
+        { sleep: 400 },
+      ]),
+      "ext-settings-search": settingsBase("general", [
+        { waitFor: '[data-testid="settings-search-input"]' },
+        {
+          eval: `(() => {
+            const el = document.querySelector('[data-testid="settings-search-input"]');
+            if (!el) return;
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setter.call(el, '模型');
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          })()`,
+        },
+        { waitFor: '[data-testid="settings-search-results"]' },
+        { sleep: 250 },
+      ]),
+    };
+  })(),
 };
 
 export function resolveRecipe(screen, ctx) {
@@ -179,6 +333,9 @@ export function resolveRecipe(screen, ctx) {
   const recipe = typeof raw === "function" ? raw(ctx) : raw;
   return {
     path: "/",
+    authenticated: true,
+    beforeCapture: null,
+    afterCapture: null,
     ready: '[data-testid="app-shell-root"], [data-testid="account-menu-trigger"], #root > *',
     steps: [],
     settleMs: 500,
@@ -200,6 +357,7 @@ export function themeStorage(theme, legacy = false) {
   }
   return {
     gamestudio_theme_version: "4",
+    gamestudio_v3_theme_mode: light ? "light" : "dark",
     gamestudio_studio_theme_id: light ? "studio-quiet-light" : "studio-quiet-dark",
     gamestudio_last_dark_theme_id: "studio-quiet-dark",
     gamestudio_last_light_theme_id: "studio-quiet-light",
@@ -774,6 +932,8 @@ export async function capturePage(browser, {
   viewport,
   localStorage,
   cookies = [],
+  clearCookies = false,
+  ignoreExpectedAuth401 = false,
   ready,
   steps = [],
   settleMs = 400,
@@ -791,7 +951,12 @@ export async function capturePage(browser, {
       if (text) consoleErrors.push(text);
     } else if (msg.method === "Log.entryAdded" && msg.params?.entry?.level === "error") {
       const u = msg.params.entry.url ?? "";
-      if (!u.endsWith("/favicon.ico")) consoleErrors.push(`${msg.params.entry.text}${u ? ` (${u})` : ""}`);
+      const txt = msg.params.entry.text ?? "";
+      const isExpectedUnauthProbe =
+        ignoreExpectedAuth401 && /\/api\/auth\/me(?:\?|$)/.test(u) && /\b401\b/.test(txt);
+      if (!u.endsWith("/favicon.ico") && !isExpectedUnauthProbe) {
+        consoleErrors.push(`${txt}${u ? ` (${u})` : ""}`);
+      }
     }
   });
   let scriptId = null;
@@ -807,6 +972,7 @@ export async function capturePage(browser, {
       "Emulation.setTouchEmulationEnabled",
       vp.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false },
     );
+    if (clearCookies) await browser.send("Network.clearBrowserCookies");
     for (const c of cookies) await browser.send("Network.setCookie", c);
     if (localStorage && Object.keys(localStorage).length > 0) {
       const source = `try{const kv=${JSON.stringify(localStorage)};for(const k of Object.keys(kv)){window.localStorage.setItem(k,kv[k]);}}catch(e){}`;
@@ -1277,11 +1443,14 @@ async function runScreens(opts) {
       const theme = screen.theme === "light" ? "light" : "dark";
       const shot = path.join(outDir, `${screen.id}.png`);
       const cookie = { name: "studio_session", value: sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
+      const hookCtx = { baseUrl: qa.baseUrl, sessionValue, screen, seed, projectIdBySlug };
       const baseCapture = {
         url: new URL(recipe.path, qa.baseUrl).href,
         viewport: recipe.viewport,
         platform: recipe.viewport,
-        cookies: [cookie],
+        cookies: recipe.authenticated === false ? [] : [cookie],
+        clearCookies: recipe.authenticated === false,
+        ignoreExpectedAuth401: recipe.authenticated === false,
         ready: recipe.ready,
         steps: recipe.steps,
         settleMs: recipe.settleMs,
@@ -1289,6 +1458,7 @@ async function runScreens(opts) {
       };
       let checks;
       try {
+        if (recipe.beforeCapture) await recipe.beforeCapture(hookCtx);
         let r = await capturePage(browser, { ...baseCapture, localStorage: { ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
         let themeNote = null;
         if (r.audit.theme && r.audit.theme !== theme) {
@@ -1306,6 +1476,8 @@ async function runScreens(opts) {
         if (!recipe.hasRecipe) checks.push({ id: "recipe", status: "WARN", detail: "no SCREEN_RECIPES entry; captured default landing state" });
       } catch (err) {
         checks = [{ id: "capture", status: "FAIL", detail: err.message }];
+      } finally {
+        if (recipe.afterCapture) await recipe.afterCapture(hookCtx).catch(() => {});
       }
       printChecks(screen.id, checks);
       if (checks.some((c) => c.status === "FAIL")) anyFail = true;

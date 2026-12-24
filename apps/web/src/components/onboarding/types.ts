@@ -35,6 +35,7 @@ export interface OnboardingStepDefinition {
   id: string;
   title: string;
   shortLabel: string;
+  sidebarHint?: string;
   description: string;
   icon: StudioIconName;
   skippable: boolean;
