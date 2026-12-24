@@ -258,9 +258,9 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     fireEvent.click(screen.getByTestId("add-member-confirm-template-btn"));
     await waitFor(() => expect(instantiateSpy).toHaveBeenCalledTimes(1));
 
-    // Switch to blank tab and create a bot with avatar bot-6
+    // Switch to blank tab and create a bot with v3 avatar b06
     fireEvent.click(screen.getByTestId("add-member-tab-blank"));
-    fireEvent.click(screen.getByTestId("add-member-avatar-bot-6"));
+    fireEvent.click(screen.getByTestId("add-member-avatar-b06"));
     fireEvent.change(screen.getByTestId("add-member-blank-name"), {
       target: { value: "音效师谐波" },
     });
@@ -271,7 +271,7 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
         expect.objectContaining({
           kind: "bot",
           displayName: "音效师谐波",
-          avatar: { avatarId: "bot-6", icon: "bot" },
+          avatar: expect.objectContaining({ presetId: "b06", avatarId: "b06", icon: "bot" }),
         }),
       ),
     );

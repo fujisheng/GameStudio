@@ -325,8 +325,8 @@
       "target": "apps/web/src/components/v3/comm/SupervisorReportView.tsx（包裹 ProjectDispatcherChatView + SupervisorBriefCard）",
       "gaps": "G-02",
       "notes": "置顶主管汇报：今日简报 KPI、风险、内联待拍板；主标题无芯片",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-supervisor-report-dark.png"
     },
     {
       "id": "core-comm-supervisor-report-light",
@@ -342,8 +342,8 @@
       "target": "apps/web/src/components/v3/comm/SupervisorReportView.tsx（包裹 ProjectDispatcherChatView + SupervisorBriefCard）",
       "gaps": "G-02",
       "notes": "主题变体（Light Quiet token 自动覆盖）；置顶主管汇报：今日简报 KPI、风险、内联待拍板；主标题无芯片",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-supervisor-report-light.png"
     },
     {
       "id": "core-comm-groups-empty",
@@ -359,8 +359,8 @@
       "target": "apps/web/src/components/v3/comm/CommSidebar.tsx（群聊分组）+ GroupEmptyState",
       "gaps": "G-06",
       "notes": "默认不建群",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-groups-empty.png"
     },
     {
       "id": "core-comm-create-group-modal",
@@ -376,8 +376,8 @@
       "target": "apps/web/src/components/v3/comm/CreateGroupModal.tsx",
       "gaps": "G-06",
       "notes": "名称/说明/成员(人+Bot)/仅@提及触发",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-create-group-modal.png"
     },
     {
       "id": "core-comm-group-chat-active",
@@ -393,8 +393,8 @@
       "target": "apps/web/src/components/v3/comm/GroupChatView.tsx + right-dock kind=org_thread",
       "gaps": "G-06,G-08,G-09",
       "notes": "@提及、话题线程右栏、任务卡；Diff 审批卡按 payload 降级",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-group-chat-active.png"
     },
     {
       "id": "core-comm-dm-list-sessions",
@@ -410,8 +410,8 @@
       "target": "apps/web/src/components/v3/comm/MemberSessionList.tsx + MemberChatView.tsx",
       "gaps": "G-07",
       "notes": "成员行展开多会话(dm/item threads)、未读、最后摘要、+新建会话",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-dm-list-sessions.png"
     },
     {
       "id": "core-comm-dm-chat-light",
@@ -427,8 +427,8 @@
       "target": "apps/web/src/components/v3/comm/MemberSessionList.tsx + MemberChatView.tsx",
       "gaps": "G-07",
       "notes": "主题变体（Light Quiet token 自动覆盖）；成员行展开多会话(dm/item threads)、未读、最后摘要、+新建会话",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-dm-chat-light.png"
     },
     {
       "id": "core-comm-bot-context-menu",
@@ -444,8 +444,8 @@
       "target": "apps/web/src/components/v3/comm/MemberContextMenu.tsx（基于 ui/Menu）",
       "gaps": "G-10",
       "notes": "右键/悬停⋯：资料/头像/记忆/模型预算/新会话/置顶/静音/移除",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-context-menu.png"
     },
     {
       "id": "core-comm-bot-profile-persona",
@@ -461,8 +461,8 @@
       "target": "apps/web/src/components/right-dock/MemberProfileRightDockPane.tsx + team/MemberMemoryPanel.tsx",
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-persona.png"
     },
     {
       "id": "core-comm-bot-profile-memory",
@@ -478,8 +478,8 @@
       "target": "apps/web/src/components/right-dock/MemberProfileRightDockPane.tsx + team/MemberMemoryPanel.tsx",
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-memory.png"
     },
     {
       "id": "core-comm-bot-profile-model-budget",
@@ -495,8 +495,8 @@
       "target": "apps/web/src/components/right-dock/MemberProfileRightDockPane.tsx + team/MemberMemoryPanel.tsx",
       "gaps": "—",
       "notes": "五页签既有，换皮 + 更换头像入口",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-bot-profile-model-budget.png"
     },
     {
       "id": "core-comm-avatar-picker-modal",
@@ -529,8 +529,8 @@
       "target": "apps/web/src/components/team/AddMemberModal.tsx",
       "gaps": "G-05",
       "notes": "初始头像改用 v3 预设",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P3/core-comm-add-member-modal.png"
     },
     {
       "id": "core-ia-navigation-flow",

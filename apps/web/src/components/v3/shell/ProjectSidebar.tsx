@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { Suspense, lazy, type CSSProperties } from "react";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
@@ -7,11 +7,17 @@ import {
 } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon, type StudioIconName } from "../../icons";
-import { Button, IconButton } from "../../ui/Button";
+import { IconButton } from "../../ui/Button";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
 import { StatusDot } from "../../ui/StatusDot";
 import { GlobalSidebar } from "../global/GlobalSidebar";
 import { ModeSwitcher } from "./ModeSwitcher";
+
+const LazyCommSidebar = lazy(() =>
+  import("../comm/CommSidebar").then((mod) => ({
+    default: mod.CommSidebar,
+  })),
+);
 
 const ENGINE_LABELS: Record<string, string> = {
   unity: "Unity",
@@ -215,46 +221,9 @@ export function ProjectSidebar({
               })}
             </nav>
           ) : (
-            <nav aria-label="项目沟通导航" className="flex flex-col gap-1 pt-1">
-              <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
-                沟通会话
-              </div>
-              <button
-                type="button"
-                data-testid="comm-sidebar-supervisor"
-                data-active={
-                  (v3?.commSelection.kind ?? "supervisor") === "supervisor"
-                    ? "true"
-                    : undefined
-                }
-                onClick={() => {
-                  v3?.setCommSelection({ kind: "supervisor" });
-                  if (projectViewMode !== "comm") {
-                    openProjectView(activeProject.id, "comm", { navigationMode: "peer" });
-                  }
-                }}
-                className="flex h-8 w-full items-center gap-2 rounded-md bg-[var(--gs-accent-soft)] px-2 text-left text-[12.5px] font-medium text-[var(--gs-text-strong)]"
-              >
-                <StudioIcon
-                  name="message"
-                  size="sm"
-                  className="shrink-0 text-[var(--gs-accent-text,var(--gs-accent))]"
-                />
-                <span className="min-w-0 flex-1 truncate">主管对话</span>
-              </button>
-              <div className="mt-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[11px] leading-5 text-[var(--gs-text-muted)]">
-                群组讨论与成员 1v1 树状列表将在 P3 阶段完整接入。
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                leadingIcon="kanban"
-                onClick={() => handleModeChange("board")}
-                className="mt-1 justify-start"
-              >
-                回到看板视图
-              </Button>
-            </nav>
+            <Suspense fallback={null}>
+              <LazyCommSidebar projectId={activeProject.id} />
+            </Suspense>
           )}
 
           {/* Footer links */}

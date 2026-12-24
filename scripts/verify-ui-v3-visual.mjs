@@ -172,6 +172,234 @@ export const SCREEN_RECIPES = {
     steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
     settleMs: 600,
   },
+  // P3：沟通模式 12 屏
+  ...(() => {
+    const starInfo = (ctx) => ctx.seed?.projects?.["uiv3-star-survivor"] ?? null;
+    const mistInfo = (ctx) => ctx.seed?.projects?.["uiv3-mist-detective"] ?? null;
+    const commBaseStorage = (projectId, sel, prefs) => ({
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_selected_project_id: projectId,
+      gamestudio_project_view: "comm",
+      ...(sel ? { [`gamestudio_v3_comm_sel:${projectId}`]: JSON.stringify(sel) } : {}),
+      ...(prefs ? { [`gamestudio_v3_comm_prefs:${projectId}`]: JSON.stringify(prefs) } : {}),
+    });
+    const findThreadId = (proj, kind, titlePart) => {
+      const threads = proj?.threads ?? [];
+      return (
+        threads.find((t) => t.kind === kind && (!titlePart || (t.title ?? "").includes(titlePart)))?.id ??
+        threads.find((t) => t.kind === kind)?.id ??
+        null
+      );
+    };
+    return {
+      "core-comm-supervisor-report-dark": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, { kind: "supervisor" }),
+          ready: '[data-testid="supervisor-report-view"]',
+          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 400 }],
+          settleMs: 700,
+        };
+      },
+      "core-comm-supervisor-report-light": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, { kind: "supervisor" }),
+          ready: '[data-testid="supervisor-report-view"]',
+          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 400 }],
+          settleMs: 700,
+        };
+      },
+      "core-comm-groups-empty": (ctx) => {
+        const mist = mistInfo(ctx);
+        const pid = mist?.id ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, { kind: "group", threadId: "__empty__" }),
+          ready: '[data-testid="comm-group-empty-state"]',
+          steps: [{ waitFor: '[data-testid="comm-sidebar-groups-empty"]' }, { sleep: 300 }],
+          settleMs: 600,
+        };
+      },
+      "core-comm-create-group-modal": (ctx) => {
+        const mist = mistInfo(ctx);
+        const pid = mist?.id ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, { kind: "group", threadId: "__empty__" }),
+          ready: '[data-testid="comm-sidebar-create-group-btn"]',
+          steps: [
+            { click: '[data-testid="comm-sidebar-create-group-btn"]' },
+            { waitFor: '[data-testid="create-group-modal"]' },
+            { sleep: 250 },
+          ],
+          settleMs: 500,
+        };
+      },
+      "core-comm-group-chat-active": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const grpId = findThreadId(star, "channel");
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, grpId ? { kind: "group", threadId: grpId } : { kind: "supervisor" }),
+          ready: '[data-testid="group-chat-view"]',
+          steps: [
+            { waitFor: '[data-testid="group-open-thread-dock-btn"]' },
+            { click: '[data-testid="group-open-thread-dock-btn"]' },
+            { waitFor: '[data-testid="thread-replies-pane"]' },
+            { sleep: 400 },
+          ],
+          settleMs: 700,
+        };
+      },
+      "core-comm-dm-list-sessions": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        const dmId = findThreadId(star, "dm", "压测");
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId, ...(dmId ? { threadId: dmId } : {}) } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="member-chat-view"]',
+          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 350 }],
+          settleMs: 700,
+        };
+      },
+      "core-comm-dm-chat-light": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        const dmId = findThreadId(star, "dm", "压测");
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId, ...(dmId ? { threadId: dmId } : {}) } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="member-chat-view"]',
+          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 350 }],
+          settleMs: 700,
+        };
+      },
+      "core-comm-bot-context-menu": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        const artId = star?.members?.art ?? devId;
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="comm-sidebar"]',
+          steps: [
+            { waitFor: `[data-testid="comm-member-more-${artId}"]` },
+            { click: `[data-testid="comm-member-more-${artId}"]` },
+            { waitFor: `[data-testid="member-context-menu-${artId}"]` },
+            { sleep: 250 },
+          ],
+          settleMs: 500,
+        };
+      },
+      "core-comm-bot-profile-persona": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="comm-sidebar"]',
+          steps: [
+            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
+            { click: `[data-testid="comm-member-more-${devId}"]` },
+            { click: '[data-testid="member-menu-profile"]' },
+            { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
+            { waitFor: '[data-testid="profile-tab-profile"]' },
+            { sleep: 500 },
+          ],
+          settleMs: 700,
+        };
+      },
+      "core-comm-bot-profile-memory": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="comm-sidebar"]',
+          steps: [
+            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
+            { click: `[data-testid="comm-member-more-${devId}"]` },
+            { click: '[data-testid="member-menu-memory"]' },
+            { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
+            { waitFor: '[data-testid="member-memory-panel"]' },
+            { sleep: 500 },
+          ],
+          settleMs: 700,
+        };
+      },
+      "core-comm-bot-profile-model-budget": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        const devId = star?.members?.dev ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(
+            pid,
+            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
+            devId ? { [devId]: { expanded: true } } : undefined,
+          ),
+          ready: '[data-testid="comm-sidebar"]',
+          steps: [
+            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
+            { click: `[data-testid="comm-member-more-${devId}"]` },
+            { click: '[data-testid="member-menu-config"]' },
+            { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
+            { waitFor: '[data-testid="profile-config-save-btn"]' },
+            { sleep: 500 },
+          ],
+          settleMs: 700,
+        };
+      },
+      "core-comm-add-member-modal": (ctx) => {
+        const star = starInfo(ctx);
+        const pid = star?.id ?? "";
+        return {
+          path: "/",
+          localStorage: commBaseStorage(pid, { kind: "supervisor" }),
+          ready: '[data-testid="comm-sidebar-add-member-btn"]',
+          steps: [
+            { click: '[data-testid="comm-sidebar-add-member-btn"]' },
+            { waitFor: '[data-testid="add-member-modal"]' },
+            { sleep: 400 },
+          ],
+          settleMs: 600,
+        };
+      },
+    };
+  })(),
 };
 
 export function resolveRecipe(screen, ctx) {

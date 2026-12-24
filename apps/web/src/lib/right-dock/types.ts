@@ -38,6 +38,7 @@ export type BuiltinRightDockPaneKind =
   | "bot_turn_replay"
   | "global_queue"
   | "needs_you_queue"
+  | "org_thread"
   | "project_overview"
   | "plugin";
 
@@ -131,6 +132,13 @@ export interface GlobalQueuePanePayload {
 
 export interface NeedsYouQueuePanePayload {
   projectId?: string | null;
+}
+
+export interface OrgThreadPanePayload {
+  projectId: string;
+  threadId: string;
+  rootMessageId?: string | null;
+  initialTab?: "replies" | "tasks";
 }
 
 export interface ProjectOverviewPanePayload {
