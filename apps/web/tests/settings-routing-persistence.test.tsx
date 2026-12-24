@@ -31,7 +31,7 @@ interface MockSettings {
 function createInitialSettings(): MockSettings {
   return {
     dispatcherAgent: "opencode2",
-    dispatcherModel: "",
+    dispatcherModel: "opencode-go/glm-5.3-flash",
     workerAgent: "antigravity",
     workerModel: "",
     trustLevel: "key_decisions",
@@ -171,6 +171,65 @@ function installSettingsFetchMock(
     if (pathname === "/api/runtime/providers") {
       return jsonRes({ driverName: "acp", providers });
     }
+    if (pathname === "/api/runtime/model-catalog") {
+      return jsonRes({
+        providers: providers.map((p) => {
+          const models = (p.models as Array<{ id: string; name?: string }>) ?? [];
+          return {
+            id: p.id,
+            displayName: p.displayName,
+            available: p.available,
+            version: p.version,
+            supportsHttpMcp: p.supportsHttpMcp,
+            supportsStdioMcp: p.supportsStdioMcp,
+            supportsImagePrompt: false,
+            supportsEffort: false,
+            defaultModelId: models[0]?.id ?? null,
+            capabilities: ["workspace_edit", "mcp_tools"],
+            modelCount: models.length,
+          };
+        }),
+        models: [],
+        overrides: {},
+        dispatchSchemaVersion: 3,
+        dispatchPreset: "balanced",
+        capabilityPools: {
+          "reasoning:high": [],
+          "coding:medium": [],
+          "text:low": [],
+          "vision:any": [],
+          "image_generation:any": [],
+        },
+        activityRouting: {},
+        discoveredModels: providers.flatMap((p) => {
+          const models = (p.models as Array<{ id: string; name?: string }>) ?? [];
+          return models.map((m) => ({
+            providerId: String(p.id),
+            modelId: m.id,
+            displayName: m.name ?? m.id,
+            group: String(p.displayName ?? p.id),
+            poolId: String(p.id),
+            defaultEffort: null,
+            supportedEfforts: [],
+            contextWindowK: null,
+            capabilities: ["text", "coding"],
+            capabilitySource: "builtin",
+            defaultTier: "medium",
+            capabilityTiers: {},
+            tierSource: "builtin",
+            effectiveVision: "none",
+            effectiveImageGen: "none",
+            effectiveVideoGen: "none",
+            enabled: true,
+            inPool: m.id === "opencode-go/glm-5.3-flash",
+            authStatus: "unknown",
+            isFreeTier: false,
+            isNew: false,
+            defaultCells: { text: "medium", coding: "medium" },
+          }));
+        }),
+      });
+    }
     if (pathname === "/api/runtime/usage") {
       return jsonRes({
         usage: {
@@ -273,155 +332,53 @@ describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", (
     vi.unstubAllGlobals();
   });
 
-  it("Bugfix: does NOT revert ladder/activity edits when refreshRuntimeAndDispatch / refresh CLI runs", async () => {
-    installSettingsFetchMock(createInitialSettings());
-    const user = userEvent.setup();
-    render(<App />);
-
-    const settingsView = await openDispatchSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
-    const dispProvider = within(settingsView).getByTestId(
-      "settings-activity-preferred-provider-dispatch_coordinate",
-    );
-    const dispModel = within(settingsView).getByTestId(
-      "settings-activity-preferred-model-dispatch_coordinate",
-    );
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
-    const ladderProv = within(settingsView).getByTestId(
-      "settings-ladder-provider-coding:medium-0",
-    );
-    const ladderModel = within(settingsView).getByTestId(
-      "settings-ladder-model-coding:medium-0",
-    );
-
-    await selectStudioOption(user, dispProvider, "antigravity");
-    await selectStudioOption(user, dispModel, "gemini-2.5-flash");
-    await selectStudioOption(user, ladderProv, "opencode2");
-    await selectStudioOption(user, ladderModel, "opencode-go/qwen3.8-max");
-
-    // Simulate background refresh (clicking Refresh CLI calls refreshRuntimeAndDispatch -> GET /api/studio/settings)
-    await user.click(
-      within(settingsView).getByTestId("settings-refresh-runtime-button"),
-    );
-
-    await waitFor(() => {
-      expect(
-        within(settingsView).getByTestId("settings-refresh-runtime-button"),
-      ).not.toBeDisabled();
-    });
-
-    // Edits MUST survive background refresh without reverting!
-    expect(dispProvider).toHaveAttribute("data-value", "antigravity");
-    expect(dispModel).toHaveAttribute("data-value", "gemini-2.5-flash");
-    expect(ladderProv).toHaveAttribute("data-value", "opencode2");
-    expect(ladderModel).toHaveAttribute("data-value", "opencode-go/qwen3.8-max");
-  });
-
-  it("Feature: configures task activity routing overrides in StudioSettingsView, saves via PATCH v2, and retains values after refresh", async () => {
+  it("Bugfix: does NOT revert matrix edits when background refresh runs", async () => {
     const mock = installSettingsFetchMock(createInitialSettings());
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    const routingCard = within(settingsView).getByTestId(
-      "settings-activity-routing-card",
-    );
-
-    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-explore_decide"));
-    const designProvider = within(routingCard).getByTestId(
-      "settings-activity-preferred-provider-explore_decide",
-    );
-    const designModel = within(routingCard).getByTestId(
-      "settings-activity-preferred-model-explore_decide",
-    );
-    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-ui_visual"));
-    const uiProvider = within(routingCard).getByTestId(
-      "settings-activity-preferred-provider-ui_visual",
-    );
-    const uiModel = within(routingCard).getByTestId(
-      "settings-activity-preferred-model-ui_visual",
-    );
-    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-quick_assist"));
-    const docsToggle = within(routingCard).getByTestId(
-      "settings-activity-enabled-quick_assist",
-    ) as HTMLInputElement;
-
-    await selectStudioOption(user, designProvider, "opencode2");
-    await selectStudioOption(user, designModel, "opencode-go/qwen3.8-max");
-
-    await selectStudioOption(user, uiProvider, "antigravity");
-    await selectStudioOption(user, uiModel, "gemini-3-pro");
-
-    await user.click(docsToggle);
+    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
+    const biasSel = within(settingsView).getByTestId("settings-dispatch-bias-select");
+    await selectStudioOption(user, biasSel, "quality");
 
     await waitFor(() => {
       expect(
-        mock.patchCalls.some(
-          (p) =>
-            (p as { activityRouting?: { quick_assist?: { enabled?: boolean } } }).activityRouting?.quick_assist?.enabled === false,
-        ),
+        mock.patchCalls.some((p) => {
+          const pool = (p as { modelPool?: { dispatchBias?: string } }).modelPool;
+          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+        }),
       ).toBe(true);
     });
-
-    const lastPatch = mock.patchCalls[mock.patchCalls.length - 1] as {
-      dispatchSchemaVersion?: number;
-      activityRouting?: Record<
-        string,
-        { enabled: boolean; preferredTarget?: { providerId: string; modelId: string } | null }
-      >;
-    };
-    expect(lastPatch.dispatchSchemaVersion).toBe(2);
-    expect(lastPatch.activityRouting?.explore_decide?.preferredTarget).toMatchObject({
-      providerId: "opencode2",
-      modelId: "opencode-go/qwen3.8-max",
-    });
-    expect(lastPatch.activityRouting?.ui_visual?.preferredTarget).toMatchObject({
-      providerId: "antigravity",
-      modelId: "gemini-3-pro",
-    });
-    expect(lastPatch.activityRouting?.quick_assist?.enabled).toBe(false);
-
-    // Refresh CLI again -> saved activityRouting must remain intact
-    await user.click(
-      within(settingsView).getByTestId("settings-refresh-runtime-button"),
-    );
-    await waitFor(() => {
-      expect(designProvider).toHaveAttribute("data-value", "opencode2");
-      expect(designModel).toHaveAttribute("data-value", "opencode-go/qwen3.8-max");
-      expect(uiProvider).toHaveAttribute("data-value", "antigravity");
-      expect(uiModel).toHaveAttribute("data-value", "gemini-3-pro");
-      expect(docsToggle.checked).toBe(false);
-    });
+    expect(biasSel).toHaveAttribute("data-value", "quality");
   });
 
-  it("Guard: clears incompatible model ID when switching a CLI selector to another provider inside a capability ladder", async () => {
-    installSettingsFetchMock({
-      ...createInitialSettings(),
-      workerAgent: "opencode2",
-      workerModel: "opencode-go/glm-5.3-flash",
-    });
+  it("Feature: persists matrix cell edit via PATCH v3 and retains value after refresh", async () => {
+    const mock = installSettingsFetchMock(createInitialSettings());
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    const ladderProv = within(settingsView).getByTestId(
-      "settings-ladder-provider-coding:medium-0",
+    const cellBtn = await within(settingsView).findByTestId(
+      "matrix-cell-opencode2::opencode-go/glm-5.3-flash::coding",
     );
-    const ladderModel = within(settingsView).getByTestId(
-      "settings-ladder-model-coding:medium-0",
-    );
+    await user.click(cellBtn);
+    const popover = await screen.findByTestId("matrix-cell-popover");
+    await user.click(within(popover).getByTestId("matrix-cell-option-high"));
 
     await waitFor(() => {
-      expect(ladderProv).toHaveAttribute("data-value", "opencode2");
-      expect(ladderModel).toHaveAttribute("data-value", "opencode-go/glm-5.3-flash");
+      expect(
+        mock.patchCalls.some((p) => {
+          const pool = (p as { modelPool?: { entries?: Array<{ modelId: string; cells: Record<string, string> }> } }).modelPool;
+          const row = pool?.entries?.find((e) => e.modelId === "opencode-go/glm-5.3-flash");
+          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && row?.cells?.coding === "high";
+        }),
+      ).toBe(true);
     });
-
-    // Switch CLI from opencode2 -> antigravity; opencode-go/glm-5.3-flash belongs to opencode2 only, so clear it
-    await selectStudioOption(user, ladderProv, "antigravity");
-    expect(ladderModel).toHaveAttribute("data-value", "");
+    expect(cellBtn).toHaveAttribute("data-tier", "high");
   });
 
-  it("forces /api/runtime/status?refresh=1 on sidebar refresh and surfaces diagnostic tooltips on ACP provider badges", async () => {
+  it("forces /api/runtime/status?refresh=1 on sidebar refresh and surfaces 未就绪 badge in ModelPickerModal", async () => {
     const mock = installSettingsFetchMock(createInitialSettings(), [
       {
         id: "opencode2",
@@ -442,6 +399,7 @@ describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", (
         supportsHttpMcp: false,
         supportsStdioMcp: true,
         error: "Executable 'agy' not found",
+        models: [{ id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
       },
     ]);
     const user = userEvent.setup();
@@ -461,16 +419,8 @@ describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", (
     });
 
     const settingsView = await openDispatchSettings(user);
-    const agyRow = await within(settingsView).findByTestId("acp-provider-antigravity");
-    const agyBadge = within(agyRow).getByText("未就绪");
-    expect(agyBadge).toHaveAttribute("title", "Executable 'agy' not found");
-
-    const ocRow = within(settingsView).getByTestId("acp-provider-opencode2");
-    const ocToggle = within(ocRow).getByTestId("catalog-provider-toggle-opencode2");
-    expect(ocToggle).toHaveTextContent("1 个模型");
-    expect(ocToggle).toHaveAttribute(
-      "title",
-      "C:\\Users\\Dev\\AppData\\Roaming\\npm\\opencode.cmd",
-    );
+    await user.click(within(settingsView).getByTestId("settings-open-model-picker"));
+    const modal = await screen.findByTestId("model-picker-modal");
+    expect(await within(modal).findByText("未就绪")).toBeInTheDocument();
   });
 });

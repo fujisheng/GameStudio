@@ -645,7 +645,7 @@ function installCapabilityDispatchMock(options?: {
 
 async function openSettingsSection(
   user: ReturnType<typeof userEvent.setup>,
-  section: "models" | "quotas",
+  section: "models" | "quotas" | "dispatch",
 ) {
   await user.click(await screen.findByTestId("account-menu-trigger"));
   const menu = await screen.findByTestId("account-menu-popover");
@@ -667,7 +667,7 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
   });
 
   it("renders preset bar, CLI capability badges, expandable catalog with search/filter, inline override auto-save and reset", async () => {
-    const { settingsPatches, catalogPatches } = installCapabilityDispatchMock();
+    const { settingsPatches } = installCapabilityDispatchMock();
     const user = userEvent.setup();
     render(<App />);
 
@@ -681,160 +681,58 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
       .filter((b) => /^(保存|保存更改|保存配置|保存设置)$/.test((b.textContent ?? "").trim()));
     expect(saveBtns).toEqual([]);
 
-    // Preset selector switches balanced -> quality and auto-saves v2 payload
-    const presetSelect = await within(settingsView).findByTestId("settings-dispatch-preset-select");
-    await selectStudioOption(user, presetSelect, "quality");
-    await waitFor(() => {
-      expect(settingsPatches.some((p) => p.dispatchPreset === "quality")).toBe(true);
-    });
-    const qualityPatch = settingsPatches.find((p) => p.dispatchPreset === "quality")!;
-    expect(qualityPatch.dispatchSchemaVersion).toBe(2);
-    expect(
-      (qualityPatch.activityRouting as NormalizedActivityRoutingConfig).code_build.defaultDifficulty,
-    ).toBe("high");
-
-    // CLI capability badges rendered
-    expect(await within(settingsView).findByTestId("acp-provider-cap-antigravity-acp_image_input")).toHaveTextContent("传图");
-    expect(within(settingsView).getByTestId("acp-provider-cap-antigravity-native_image_gen")).toHaveTextContent("生图工具");
-    expect(within(settingsView).getByTestId("acp-provider-cap-opencode2-multi_pool_quota")).toHaveTextContent("多池");
-
-    // Expand OpenCode model catalog, filter by vision, search, edit capability, and reset
-    await user.click(within(settingsView).getByTestId("catalog-provider-toggle-opencode2"));
-    const catalogBox = await within(settingsView).findByTestId("catalog-provider-models-opencode2");
-    expect(within(catalogBox).getByTestId("catalog-model-row-opencode2-opencode-go/deepseek-r1")).toBeInTheDocument();
-
-    await user.click(within(catalogBox).getByTestId("catalog-filter-opencode2-vision"));
-    expect(within(catalogBox).queryByTestId("catalog-model-row-opencode2-opencode-go/deepseek-r1")).toBeNull();
-    expect(within(catalogBox).getByTestId("catalog-model-row-opencode2-opencode-go/claude-sonnet-4")).toBeInTheDocument();
-
-    await user.click(within(catalogBox).getByTestId("catalog-filter-opencode2-all"));
-    await user.type(within(catalogBox).getByTestId("catalog-model-search-opencode2"), "deepseek");
-    expect(within(catalogBox).getByTestId("catalog-model-row-opencode2-opencode-go/deepseek-r1")).toBeInTheDocument();
-    expect(within(catalogBox).queryByTestId("catalog-model-row-opencode2-opencode-go/claude-sonnet-4")).toBeNull();
-
-    await user.click(within(catalogBox).getByTestId("catalog-model-edit-opencode2-opencode-go/deepseek-r1"));
-    const editor = await within(catalogBox).findByTestId("catalog-model-editor-opencode2-opencode-go/deepseek-r1");
-    await user.click(within(editor).getByTestId("catalog-model-cap-opencode2-opencode-go/deepseek-r1-vision"));
-    await waitFor(() => expect(catalogPatches.length).toBeGreaterThanOrEqual(1));
-    expect(catalogPatches[0]).toMatchObject({
-      overrides: {
-        "opencode2::opencode-go/deepseek-r1": expect.objectContaining({
-          capabilities: expect.arrayContaining(["vision"]),
-        }),
-      },
-    });
+    // v3.1 Capability Matrix & collapsible GlobalDispatchPreferencesSection
+    expect(await within(settingsView).findByTestId("settings-capability-matrix-card")).toBeInTheDocument();
+    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
+    await selectStudioOption(
+      user,
+      within(settingsView).getByTestId("settings-dispatch-bias-select"),
+      "quality",
+    );
     await waitFor(() => {
       expect(
-        within(catalogBox).getByTestId("catalog-model-source-opencode2-opencode-go/deepseek-r1"),
-      ).toHaveTextContent("手动覆写");
+        settingsPatches.some((p) => {
+          const pool = p.modelPool as { dispatchBias?: string } | undefined;
+          return p.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+        }),
+      ).toBe(true);
     });
 
-    // Reset override sends null
-    await user.click(within(editor).getByTestId("catalog-model-reset-opencode2-opencode-go/deepseek-r1"));
-    await waitFor(() => {
-      expect(catalogPatches.some((p) => (p.overrides as Record<string, unknown>)["opencode2::opencode-go/deepseek-r1"] === null)).toBe(true);
-    });
+    // Step 1 ModelPickerModal shows CLI capability badges on ?includeUnselected=1
+    await user.click(within(settingsView).getByTestId("settings-open-model-picker"));
+    const modal = await screen.findByTestId("model-picker-modal");
+    expect((await within(modal).findAllByText("传图")).length).toBeGreaterThanOrEqual(1);
+    expect(within(modal).getAllByText("生图工具").length).toBeGreaterThanOrEqual(1);
+    expect(within(modal).getAllByText("多池").length).toBeGreaterThanOrEqual(1);
+    await user.click(within(modal).getByTestId("model-picker-done"));
   });
 
-  it("supports 5 capability ladders reorder/add/remove and 8 task activity routing overrides", async () => {
-    const { settingsPatches } = installCapabilityDispatchMock();
+  it("supports inline 试测选模 sandbox and custom column add/remove in CapabilityMatrixPanel", async () => {
+    installCapabilityDispatchMock();
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openSettingsSection(user, "models");
+    await user.click(within(settingsView).getByTestId("settings-matrix-sandbox-toggle"));
+    expect(await within(settingsView).findByTestId("matrix-sandbox-bar")).toBeInTheDocument();
+    await user.click(within(settingsView).getByTestId("matrix-sandbox-diff-high"));
+    expect(within(settingsView).getByTestId("matrix-sandbox-summary")).toBeInTheDocument();
 
-    // All 5 ladders exist
-    for (const key of [
-      "reasoning:high",
-      "coding:medium",
-      "text:low",
-      "vision:any",
-      "image_generation:any",
-    ]) {
-      expect(await within(settingsView).findByTestId(`settings-ladder-${key}`)).toBeInTheDocument();
-    }
-
-    // Reorder coding:medium (#2 -> #1) auto-saves and switches preset to custom
-    await user.click(within(settingsView).getByTestId("settings-ladder-up-coding:medium-1"));
-    await waitFor(() => {
-      const hit = settingsPatches.find(
-        (p) =>
-          p.dispatchPreset === "custom" &&
-          (p.capabilityPools as NormalizedCapabilityPoolsConfig)?.["coding:medium"]?.[0]?.providerId ===
-            "antigravity",
-      );
-      expect(hit).toBeDefined();
-    });
-
-    // Add weak model to reasoning:high shows warning badge
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-reasoning:high"));
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-ladder-provider-reasoning:high-2"),
-      "opencode2",
-    );
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-ladder-model-reasoning:high-2"),
-      "opencode-go/glm-5.3-flash",
-    );
+    await user.click(within(settingsView).getByTestId("matrix-add-column-btn"));
+    await user.type(within(settingsView).getByTestId("matrix-new-column-input"), "3D");
+    await user.click(within(settingsView).getByTestId("matrix-new-column-submit"));
     expect(
-      await within(settingsView).findByTestId("settings-ladder-warn-reasoning:high-2"),
+      await within(within(settingsView).getByTestId("matrix-desktop-table")).findByText("3D"),
     ).toBeInTheDocument();
-
-    // Remove the added row
-    await user.click(within(settingsView).getByTestId("settings-ladder-remove-reasoning:high-2"));
-
-    // All 8 activities exist + change difficulty + expand override & set allowed CLI
-    for (const actId of [
-      "dispatch_coordinate",
-      "explore_decide",
-      "code_build",
-      "ui_visual",
-      "verify_review",
-      "merge_resolve",
-      "image_create",
-      "quick_assist",
-    ]) {
-      expect(within(settingsView).getByTestId(`settings-activity-row-${actId}`)).toBeInTheDocument();
-    }
-
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-activity-difficulty-quick_assist"),
-      "medium",
-    );
-    await waitFor(() => {
-      expect(
-        settingsPatches.some(
-          (p) =>
-            (p.activityRouting as NormalizedActivityRoutingConfig)?.quick_assist?.defaultDifficulty ===
-            "medium",
-        ),
-      ).toBe(true);
-    });
-
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-code_build"));
-    await user.click(within(settingsView).getByTestId("settings-activity-allow-code_build-antigravity"));
-    await waitFor(() => {
-      expect(
-        settingsPatches.some(
-          (p) =>
-            (p.activityRouting as NormalizedActivityRoutingConfig)?.code_build?.allowedProviders?.includes(
-              "antigravity",
-            ),
-        ),
-      ).toBe(true);
-    });
   });
 
-  it("opens lazy DispatchSimulatorDialog, runs simulation with hasImages & cool primary, renders skipped reasons", async () => {
+  it("opens lazy DispatchSimulatorDialog from dispatch section, runs simulation with hasImages & cool primary, renders skipped reasons", async () => {
     const { simulateCalls } = installCapabilityDispatchMock();
     const user = userEvent.setup();
     render(<App />);
 
-    const settingsView = await openSettingsSection(user, "models");
-    await user.click(within(settingsView).getByTestId("open-dispatch-simulator-button"));
+    const settingsView = await openSettingsSection(user, "dispatch");
+    await user.click(within(settingsView).getByTestId("dispatch-open-simulator-button"));
 
     const dialog = await screen.findByTestId("dispatch-simulator-dialog");
     await waitFor(() => {
@@ -863,17 +761,13 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
     expect(skipped).toHaveTextContent("额度池冷却中");
   });
 
-  it("Phase 4: renders 原生生图模型 / CLI 生图工具 badges in simulator and 原生生图 preview in ActivityRoutingPanel", async () => {
+  it("Phase 4: renders 原生生图模型 / CLI 生图工具 badges in DispatchSimulatorDialog", async () => {
     installCapabilityDispatchMock();
     const user = userEvent.setup();
     render(<App />);
 
-    const settingsView = await openSettingsSection(user, "models");
-    expect(within(settingsView).getByTestId("settings-activity-preview-image_create")).toHaveTextContent(
-      /原生生图|CLI生图/,
-    );
-
-    await user.click(within(settingsView).getByTestId("open-dispatch-simulator-button"));
+    const settingsView = await openSettingsSection(user, "dispatch");
+    await user.click(within(settingsView).getByTestId("dispatch-open-simulator-button"));
     const dialog = await screen.findByTestId("dispatch-simulator-dialog");
     await selectStudioOption(
       user,
@@ -890,7 +784,7 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
     });
   });
 
-  it("renders quotas failover policy with 5 toggles, cooldown reset, no globalFallbacks editor, and jump link to ladders", async () => {
+  it("renders quotas failover master switch, cooldown reset, no globalFallbacks editor, and jump link to matrix & prefs", async () => {
     const now = Date.now();
     const { settingsPatches, clearedPools } = installCapabilityDispatchMock({
       initialCooldowns: [
@@ -915,7 +809,23 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
     );
     expect(within(settingsView).queryByTestId("settings-global-fallback-add")).toBeNull();
 
-    // New policy toggles auto-save
+    // Reset cooldown pool
+    const resetBtn = await within(settingsView).findByTestId(
+      "settings-quota-cooldown-reset-opencode2:opencode-go",
+    );
+    await user.click(resetBtn);
+    await waitFor(() => expect(clearedPools).toEqual(["opencode2:opencode-go"]));
+
+    // Jump link goes to models section (v3.1 Capability Matrix & Global Dispatch Prefs)
+    await user.click(within(settingsView).getByTestId("settings-goto-capability-matrix"));
+    expect(within(settingsView).getByTestId("settings-nav-models")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    expect(within(settingsView).getByTestId("settings-capability-matrix-card")).toBeInTheDocument();
+
+    // Policy switches live inside GlobalDispatchPreferencesSection and auto-save
+    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
     await user.click(within(settingsView).getByTestId("settings-failover-upward-borrow"));
     await user.click(within(settingsView).getByTestId("settings-failover-429-cooldown"));
     await waitFor(() => {
@@ -928,21 +838,6 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
         ),
       ).toBe(true);
     });
-
-    // Reset cooldown pool
-    const resetBtn = await within(settingsView).findByTestId(
-      "settings-quota-cooldown-reset-opencode2:opencode-go",
-    );
-    await user.click(resetBtn);
-    await waitFor(() => expect(clearedPools).toEqual(["opencode2:opencode-go"]));
-
-    // Jump link goes to models section
-    await user.click(within(settingsView).getByTestId("settings-goto-capability-ladders"));
-    expect(within(settingsView).getByTestId("settings-nav-models")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(settingsView).getByTestId("settings-capability-ladders-card")).toBeInTheDocument();
   });
 
   it("renders new dispatch source, effective tier, effort, capabilities and reasonSummary in ExecutionTraceNetworkView", () => {
@@ -1065,15 +960,18 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
       expect(entry.keywords.join(" ")).not.toContain("岗位");
     }
     expect(searchSettingsCatalog("岗位")).toEqual([]);
-    expect(searchSettingsCatalog("梯队").some((r) => r.anchorId === "settings-capability-ladders-section")).toBe(true);
-    expect(searchSettingsCatalog("模拟器").some((r) => r.anchorId === "settings-activity-routing-section")).toBe(true);
+    expect(searchSettingsCatalog("梯队").some((r) => r.anchorId === "settings-capability-matrix-section")).toBe(true);
+    expect(searchSettingsCatalog("模拟器").some((r) => r.anchorId === "settings-capability-matrix-section")).toBe(true);
 
     // 2. Static source scan
     const filesToCheck = [
       "apps/web/src/components/StudioSettingsView.tsx",
-      "apps/web/src/components/settings/ModelCatalogPanel.tsx",
-      "apps/web/src/components/settings/CapabilityLaddersPanel.tsx",
-      "apps/web/src/components/settings/ActivityRoutingPanel.tsx",
+      "apps/web/src/components/settings/CapabilityMatrixPanel.tsx",
+      "apps/web/src/components/settings/MatrixCellPopover.tsx",
+      "apps/web/src/components/settings/DispatchTagSandboxBar.tsx",
+      "apps/web/src/components/settings/ModelPickerModal.tsx",
+      "apps/web/src/components/settings/MatrixEmptyOnboarding.tsx",
+      "apps/web/src/components/settings/GlobalDispatchPreferencesSection.tsx",
       "apps/web/src/components/settings/DispatchSimulatorDialog.tsx",
       "apps/web/src/components/settings/SettingsControls.tsx",
       "apps/web/src/lib/settings-catalog.ts",

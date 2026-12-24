@@ -1532,35 +1532,119 @@ function installFetchMock(state: MockBackendState) {
       }
 
       if (method === "GET" && url.pathname === "/api/runtime/providers") {
+        const providerList = state.runtimeStatus?.providers ?? [
+          {
+            id: "opencode2",
+            displayName: "OpenCode ACP",
+            available: true,
+            resolvedPath: "/usr/local/bin/opencode",
+            version: "2.1.0",
+            supportsHttpMcp: true,
+            supportsStdioMcp: true,
+            models: [
+              { id: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" },
+              { id: "opencode-go/qwen3.8-flash", name: "Qwen 3.8 Flash" },
+            ],
+          },
+          {
+            id: "antigravity",
+            displayName: "Antigravity ACP",
+            available: true,
+            resolvedPath: "/usr/local/bin/agy",
+            version: "1.5.25",
+            supportsHttpMcp: false,
+            supportsStdioMcp: true,
+            models: [
+              { id: "gemini-3-pro", name: "Gemini 3 Pro" },
+            ],
+          },
+        ];
         return jsonResponse({
           driverName: "acp",
-          providers: state.runtimeStatus?.providers ?? [
-            {
-              id: "opencode2",
-              displayName: "OpenCode ACP",
-              available: true,
-              resolvedPath: "/usr/local/bin/opencode",
-              version: "2.1.0",
-              supportsHttpMcp: true,
-              supportsStdioMcp: true,
-              models: [
-                { id: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" },
-                { id: "opencode-go/qwen3.8-flash", name: "Qwen 3.8 Flash" },
-              ],
-            },
-            {
-              id: "antigravity",
-              displayName: "Antigravity ACP",
-              available: true,
-              resolvedPath: "/usr/local/bin/agy",
-              version: "1.5.25",
-              supportsHttpMcp: false,
-              supportsStdioMcp: true,
-              models: [
-                { id: "gemini-3-pro", name: "Gemini 3 Pro" },
-              ],
-            },
-          ],
+          providers: providerList,
+        });
+      }
+
+      if (method === "GET" && url.pathname === "/api/runtime/model-catalog") {
+        const providerList = state.runtimeStatus?.providers ?? [
+          {
+            id: "opencode2",
+            displayName: "OpenCode ACP",
+            available: true,
+            resolvedPath: "/usr/local/bin/opencode",
+            version: "2.1.0",
+            supportsHttpMcp: true,
+            supportsStdioMcp: true,
+            models: [
+              { id: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" },
+              { id: "opencode-go/qwen3.8-flash", name: "Qwen 3.8 Flash" },
+            ],
+          },
+          {
+            id: "antigravity",
+            displayName: "Antigravity ACP",
+            available: true,
+            resolvedPath: "/usr/local/bin/agy",
+            version: "1.5.25",
+            supportsHttpMcp: false,
+            supportsStdioMcp: true,
+            models: [
+              { id: "gemini-3-pro", name: "Gemini 3 Pro" },
+            ],
+          },
+        ];
+        return jsonResponse({
+          providers: providerList.map((p) => ({
+            id: p.id,
+            displayName: p.displayName,
+            available: p.available,
+            version: p.version,
+            supportsHttpMcp: p.supportsHttpMcp,
+            supportsStdioMcp: p.supportsStdioMcp,
+            supportsImagePrompt: false,
+            supportsEffort: false,
+            defaultModelId: p.models?.[0]?.id ?? null,
+            capabilities: ["workspace_edit", "mcp_tools"],
+            modelCount: p.models?.length ?? 0,
+          })),
+          models: [],
+          overrides: {},
+          dispatchSchemaVersion: 3,
+          dispatchPreset: "balanced",
+          capabilityPools: {
+            "reasoning:high": [],
+            "coding:medium": [],
+            "text:low": [],
+            "vision:any": [],
+            "image_generation:any": [],
+          },
+          activityRouting: {},
+          discoveredModels: providerList.flatMap((p) =>
+            (p.models ?? []).map((m) => ({
+              providerId: p.id,
+              modelId: m.id,
+              displayName: m.name ?? m.id,
+              group: p.displayName,
+              poolId: p.id,
+              defaultEffort: null,
+              supportedEfforts: [],
+              contextWindowK: null,
+              capabilities: ["text", "coding", "reasoning"],
+              capabilitySource: "builtin",
+              defaultTier: "medium",
+              capabilityTiers: {},
+              tierSource: "builtin",
+              effectiveVision: "none",
+              effectiveImageGen: "none",
+              effectiveVideoGen: "none",
+              enabled: true,
+              inPool: false,
+              authStatus: "unknown",
+              isFreeTier: false,
+              isNew: false,
+              defaultCells: { text: "medium", coding: "medium", reasoning: "medium" },
+            })),
+          ),
         });
       }
 
@@ -3665,8 +3749,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     const settingsView = await openSettings(user, "models");
     expect(
-      within(settingsView).getByTestId("settings-dispatch-preset-select"),
-    ).toHaveAttribute("data-value", "balanced");
+      within(settingsView).getByTestId("settings-open-model-picker"),
+    ).toBeInTheDocument();
     await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
     await selectStudioOption(
       user,
@@ -5780,55 +5864,54 @@ describe("@gamestudio/web PWA & Workbench", () => {
     }
   });
 
-  it("25. enables subscription model select dropdowns for opencode2 and worker agents in StudioSettingsView", async () => {
+  it("25. enables v3.1 model selection in ModelPickerModal and pinned coordinator StudioSelect in StudioSettingsView", async () => {
     const state = createMockState(true);
     installFetchMock(state);
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openSettings(user, "models");
+    await user.click(within(settingsView).getByTestId("settings-open-model-picker"));
+    const modal = await screen.findByTestId("model-picker-modal");
     await user.click(
-      within(settingsView).getByTestId(
-        "settings-activity-override-toggle-dispatch_coordinate",
+      await within(modal).findByTestId(
+        "model-picker-row-opencode2::opencode-go/glm-5.3-flash",
       ),
     );
+    await user.click(within(modal).getByTestId("model-picker-done"));
+
+    await user.click(
+      within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"),
+    );
     const coordModelSelect = within(settingsView).getByTestId(
-      "settings-activity-preferred-model-dispatch_coordinate",
+      "settings-pinned-coordinator-select",
     );
     expect(coordModelSelect).toHaveAttribute("role", "combobox");
     expect(coordModelSelect).not.toBeDisabled();
     expect(await getStudioSelectOptionValues(user, coordModelSelect)).toContain(
-      "opencode-go/glm-5.3-flash",
+      "opencode2::opencode-go/glm-5.3-flash",
     );
-
-    await user.click(
-      within(settingsView).getByTestId("settings-ladder-add-coding:medium"),
-    );
-    const workerModelSelect = within(settingsView).getByTestId(
-      "settings-ladder-model-coding:medium-0",
-    );
-    expect(workerModelSelect).toHaveAttribute("role", "combobox");
 
     await selectStudioOption(
       user,
       coordModelSelect,
-      "opencode-go/glm-5.3-flash",
+      "opencode2::opencode-go/glm-5.3-flash",
     );
 
     await waitFor(() => {
-      const patchCall = state.calls.find(
-        (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
-      );
-      expect(patchCall?.body).toMatchObject({
-        activityRouting: {
-          dispatch_coordinate: {
-            preferredTarget: {
-              providerId: "opencode2",
-              modelId: "opencode-go/glm-5.3-flash",
-            },
-          },
-        },
+      const matched = state.calls.some((c) => {
+        if (c.method !== "PATCH" || c.path !== "/api/studio/settings") return false;
+        const body = c.body as {
+          dispatchSchemaVersion?: number;
+          modelPool?: { pinnedCoordinator?: { providerId: string; modelId: string } | null };
+        };
+        return (
+          body.dispatchSchemaVersion === 3 &&
+          body.modelPool?.pinnedCoordinator?.providerId === "opencode2" &&
+          body.modelPool?.pinnedCoordinator?.modelId === "opencode-go/glm-5.3-flash"
+        );
       });
+      expect(matched).toBe(true);
     });
   });
 

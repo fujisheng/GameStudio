@@ -24,11 +24,10 @@ import {
 import { App } from "../src/App";
 import { PluginStoreSection } from "../src/components/PluginStoreSection";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
-import { ActivityRoutingPanel } from "../src/components/settings/ActivityRoutingPanel";
-import { CapabilityLaddersPanel } from "../src/components/settings/CapabilityLaddersPanel";
+import { CapabilityMatrixPanel } from "../src/components/settings/CapabilityMatrixPanel";
 import DispatchSimulatorDialog from "../src/components/settings/DispatchSimulatorDialog";
 import { FontPickerSelect } from "../src/components/settings/FontPickerSelect";
-import { ModelCatalogPanel } from "../src/components/settings/ModelCatalogPanel";
+import { ModelPickerModal } from "../src/components/settings/ModelPickerModal";
 import { SettingsSection } from "../src/components/settings/SettingsControls";
 import { ThemePickerSection } from "../src/components/settings/ThemePickerSection";
 import { StudioSelect } from "../src/components/ui/StudioSelect";
@@ -800,7 +799,11 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       expect(rightSlot.className).toContain("flex-wrap");
     });
 
-    it("uses 16px mobile search input in ModelCatalogPanel and >=36px touch targets in CapabilityLaddersPanel", async () => {
+    it("uses 16px mobile search input in ModelPickerModal and mobile cards with ActionSheet in CapabilityMatrixPanel", async () => {
+      const prevWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+      window.dispatchEvent(new Event("resize"));
+      try {
       const user = userEvent.setup();
       const catalogModel: EffectiveModelCatalogEntry = {
         providerId: "codex",
@@ -818,35 +821,75 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
         effectiveImageGen: "none",
         poolId: "default",
       };
+      const pool = {
+        entries: [
+          {
+            providerId: "codex",
+            modelId: "gpt-5.4",
+            cells: { text: "high" as const, coding: "high" as const },
+          },
+        ],
+        preferredFamilies: [],
+        customTags: [],
+        dispatchBias: "balanced" as const,
+        pinnedCoordinator: null,
+        newModelPolicy: "catalog_only" as const,
+      };
+      globalThis.fetch = vi.fn(async () =>
+        makeJsonResponse({
+          providers: [
+            {
+              id: "codex",
+              displayName: "Codex",
+              available: true,
+              capabilities: [],
+              version: "1.0.0",
+              supportsHttpMcp: false,
+              supportsStdioMcp: false,
+              supportsImagePrompt: false,
+              supportsEffort: false,
+              defaultModelId: "gpt-5.4",
+              error: null,
+              modelCount: 1,
+            },
+          ],
+          models: [catalogModel],
+          overrides: {},
+          dispatchSchemaVersion: 3,
+          dispatchPreset: "balanced",
+          capabilityPools: {
+            "reasoning:high": [],
+            "coding:medium": [],
+            "text:low": [],
+            "vision:any": [],
+            "image_generation:any": [],
+          },
+          activityRouting: normalizeActivityRoutingConfig({}),
+          modelPool: pool,
+          discoveredModels: [
+            {
+              ...catalogModel,
+              inPool: true,
+              authStatus: "unknown",
+              isFreeTier: false,
+              isNew: false,
+              defaultCells: { text: "high", coding: "high" },
+            },
+          ],
+        }),
+      ) as typeof fetch;
 
       render(
         <div>
-          <ModelCatalogPanel
-            providers={[
-              {
-                id: "codex",
-                displayName: "Codex",
-                available: true,
-                capabilities: [],
-                version: "1.0.0",
-                supportsHttpMcp: false,
-                supportsStdioMcp: false,
-                supportsImagePrompt: false,
-                supportsEffort: false,
-                defaultModelId: "gpt-5.4",
-                error: null,
-                modelCount: 1,
-              },
-            ]}
-            models={[catalogModel]}
-            overrides={{}}
-            canManage={true}
-            refreshing={false}
-            onRefresh={() => {}}
-            onPatchOverride={() => {}}
-            onResetOverride={() => {}}
+          <ModelPickerModal
+            open
+            modelPool={pool}
+            canManage
+            onChangeModelPool={() => {}}
+            onClose={() => {}}
           />
-          <CapabilityLaddersPanel
+          <CapabilityMatrixPanel
+            modelPool={pool}
             providers={[
               {
                 id: "codex",
@@ -859,65 +902,28 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
                 models: [{ id: "gpt-5.4", name: "GPT-5.4" }],
               },
             ]}
-            providerSummaries={[]}
-            catalogModels={[catalogModel]}
-            capabilityPools={{
-              "reasoning:high": [],
-              "coding:medium": [{ providerId: "codex", modelId: "gpt-5.4" }],
-              "text:low": [],
-              "vision:any": [],
-              "image_generation:any": [],
-            }}
-            canManage={true}
-            onChangePools={() => {}}
+            modelFallbackPolicy={{ ...DEFAULT_MODEL_FALLBACK_POLICY }}
+            canManage
+            sandboxOpen={false}
+            onChangeModelPool={() => {}}
+            onOpenPicker={() => {}}
           />
         </div>,
       );
 
-      await user.click(screen.getByTestId("catalog-provider-toggle-codex"));
-      const searchInput = screen.getByTestId("catalog-model-search-codex");
+      const searchInput = await screen.findByTestId("model-picker-search");
       expect(searchInput.className).toContain("text-base");
-      expect(searchInput.className).toContain("sm:text-[11.5px]");
+      expect(searchInput.className).toContain("sm:text-[12px]");
+      expect(screen.getByTestId("matrix-mobile-list")).toBeInTheDocument();
+      const moveUp = screen.getByTestId("matrix-move-up-0");
+      expect(moveUp.className).toContain("gs-matrix-mobile-action");
 
-      for (const id of [
-        "settings-ladder-up-coding:medium-0",
-        "settings-ladder-down-coding:medium-0",
-        "settings-ladder-remove-coding:medium-0",
-      ]) {
-        const btn = screen.getByTestId(id);
-        expect(btn.className).toContain("h-9");
-        expect(btn.className).toContain("w-9");
-        expect(btn.className).toContain("sm:h-6");
-        expect(btn.className).toContain("sm:w-6");
+      await user.click(screen.getByTestId("matrix-cell-codex::gpt-5.4::coding"));
+      expect(await screen.findByTestId("matrix-cell-action-sheet")).toBeInTheDocument();
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth });
+        window.dispatchEvent(new Event("resize"));
       }
-    });
-
-    it("renders mobile inline labels in ActivityRoutingPanel", () => {
-      render(
-        <ActivityRoutingPanel
-          providers={[]}
-          providerSummaries={[]}
-          catalogModels={[]}
-          capabilityPools={{
-            "reasoning:high": [],
-            "coding:medium": [],
-            "text:low": [],
-            "vision:any": [],
-            "image_generation:any": [],
-          }}
-          activityRouting={normalizeActivityRoutingConfig({})}
-          modelFallbackPolicy={{ ...DEFAULT_MODEL_FALLBACK_POLICY }}
-          canManage={true}
-          onChangeActivityRouting={() => {}}
-          onOpenSimulator={() => {}}
-        />,
-      );
-
-      const codeRow = screen.getByTestId("settings-activity-row-code_build");
-      const diffLabel = within(codeRow).getByText("默认难度");
-      const previewLabel = within(codeRow).getByText("当前生效链路");
-      expect(diffLabel.className).toContain("md:hidden");
-      expect(previewLabel.className).toContain("md:hidden");
     });
 
     it("uses max-h-[88dvh], pb-safe, and registers Android back overlay in DispatchSimulatorDialog", async () => {

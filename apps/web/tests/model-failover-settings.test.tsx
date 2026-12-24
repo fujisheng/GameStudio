@@ -235,41 +235,26 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
     expect(failoverCard).toBeInTheDocument();
     expect(failoverCard).toHaveTextContent("回退与容灾策略");
 
-    // Add a weak model to coding:medium ladder under CLI 与模型 and verify warning badge appears
+    // Switch to CLI 与模型 -> verify v3.1 matrix & global dispatch prefs save PATCH v3 payload
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
-    await user.click(
-      within(settingsView).getByTestId("settings-ladder-add-coding:medium"),
+    const prefsToggle = await within(settingsView).findByTestId(
+      "settings-global-dispatch-prefs-toggle",
     );
-    const ladderProv = within(settingsView).getByTestId(
-      "settings-ladder-provider-coding:medium-1",
+    await user.click(prefsToggle);
+    await selectStudioOption(
+      user,
+      within(settingsView).getByTestId("settings-dispatch-bias-select"),
+      "quality",
     );
-    await selectStudioOption(user, ladderProv, "opencode2");
-    const ladderModel = within(settingsView).getByTestId(
-      "settings-ladder-model-coding:medium-1",
-    );
-    await selectStudioOption(user, ladderModel, "opencode-go/glm-5.3-flash");
-
-    expect(
-      await within(settingsView).findByTestId(
-        "settings-ladder-warn-coding:medium-1",
-      ),
-    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(
         patchCalls.some((p) => {
-          const pools = p.capabilityPools as Record<string, Array<{ modelId: string }>> | undefined;
-          return pools?.["coding:medium"]?.some((item) => item.modelId === "opencode-go/glm-5.3-flash");
+          const pool = p.modelPool as { dispatchBias?: string } | undefined;
+          return p.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
     });
-    const lastPatch = patchCalls[patchCalls.length - 1]!;
-    expect(lastPatch.dispatchSchemaVersion).toBe(2);
-    expect(
-      ((lastPatch.capabilityPools as Record<string, Array<{ modelId: string }>>)["coding:medium"] ?? []).some(
-        (item) => item.modelId === "opencode-go/glm-5.3-flash",
-      ),
-    ).toBe(true);
   });
 
   it("renders cooled subscription pools inside SubscriptionQuotaEntry popover and calls onClearCooldown", async () => {

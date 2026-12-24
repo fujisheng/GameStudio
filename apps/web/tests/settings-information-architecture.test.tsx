@@ -450,13 +450,16 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(within(settingsView).queryByTestId("settings-plugin-store-card")).toBeNull();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
-    // 3. models
+    // 3. models (v3.1 Capability Matrix)
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("CLI 与模型");
-    expect(within(settingsView).getByTestId("settings-dispatch-preset-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-cli-providers-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-capability-ladders-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-activity-routing-card")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-open-model-picker")).toBeInTheDocument();
+    const hasMatrix = Boolean(within(settingsView).queryByTestId("settings-capability-matrix-card"));
+    const hasEmpty = Boolean(within(settingsView).queryByTestId("matrix-empty-onboarding"));
+    expect(hasMatrix || hasEmpty).toBe(true);
+    if (hasMatrix) {
+      expect(within(settingsView).getByTestId("settings-global-dispatch-prefs-card")).toBeInTheDocument();
+    }
     expect(within(settingsView).queryByTestId("settings-default-models-card")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-task-routing-card")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-merge-card")).toBeNull();
@@ -581,14 +584,17 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     // Auto-save persists immediately across models & dispatch without any manual Save button
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
-    const codingModelSel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-1");
-    await selectStudioOption(user, codingModelSel, "opencode-go/qwen3.8-max");
+    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
+    await selectStudioOption(
+      user,
+      within(settingsView).getByTestId("settings-dispatch-bias-select"),
+      "quality",
+    );
     await waitFor(() => {
       expect(
         patchCalls.some((c) => {
-          const pools = c.capabilityPools as Record<string, Array<{ modelId: string }>> | undefined;
-          return pools?.["coding:medium"]?.some((item) => item.modelId === "opencode-go/qwen3.8-max");
+          const pool = c.modelPool as { dispatchBias?: string } | undefined;
+          return c.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
     });
