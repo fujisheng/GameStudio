@@ -5,7 +5,7 @@ import {
   useOptionalStudio,
 } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { StudioIcon, type StudioIconName } from "../../icons";
+import { StudioIcon } from "../../icons";
 import { IconButton } from "../../ui/Button";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
 import { BoardSidebar } from "../board/BoardSidebar";
