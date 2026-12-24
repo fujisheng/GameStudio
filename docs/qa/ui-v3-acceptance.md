@@ -4,12 +4,12 @@ version: 2.0
 scope: ui-v3-acceptance
 ---
 
-# GameStudio UI v3 最终验收报告（P0–P7-B）
+# GameStudio UI v3 / v0.8.1 最终验收报告（P0–P7-B · 合并后收口）
 
-- **分支 / 基线**：`feat/ui-v3-p7-qa`（切自 `feat/ui-v3` `e30d36f`，已包含 P0–P6、P7-A 文档与覆盖率封口 `34b31e0` 及盲审修复 `07d240d` HF-01..HF-04 / P1-01..P1-11；当前产品版本保持 `v0.7.0 b36` 不变）
-- **覆盖率门禁**：`docs/qa/ui-v3/screen-coverage.json` 保持 `currentPhase: "P7"`、`phaseStatus: "closed"`，全部 224 屏已回填至最终 `artifacts/ui-v3-qa/P7/` 证据（`apps/web/tests/ui-v3-screen-coverage.test.ts` **9/9 通过**）
+- **分支 / 基线**：`feat/v081-qa`（切自 `feat/v081-integration` `480551c`，已合并 G-13 跨项目搜索 `ad29aae`、G-15 纯 Web 二维码配对 + G-14 原生本地通知 `2362fa6`、P1-03/P1-05/P2 尾项 + G-23 项目范围选择器 `480551c`；当前 `package.json` 版本保持 `0.8.0` 未改动）
+- **覆盖率门禁**：`docs/qa/ui-v3/screen-coverage.json` 保持 `currentPhase: "P7"`、`phaseStatus: "closed"`，全部 224 屏（`223 implemented + 1 merged`, `degraded: 0`）均已回填至最终 `artifacts/ui-v3-qa/P7/` 证据（`apps/web/tests/ui-v3-screen-coverage.test.ts` **9/9 通过**）
 - **相关文档**：[ui-design-system.md](../art/ui-design-system.md)（v4.0）、[ui-v3-architecture.md](../tech/ui-v3-architecture.md)（v1.0）、[CONSTRAINTS.md](../_ledger/CONSTRAINTS.md)、[REPO_MAP.md](../_ledger/REPO_MAP.md)
-- **盲审闭环**：基于独立盲审报告 `artifacts/ui-v3-qa/blind-review/REPORT.md`（原判定 4 Hard Fail + 11 P1 + 9 P2），已完成 `07d240d` 修复合入、全量 **224 屏** P7 视觉 QA 重拍（`PASS 2278 · FAIL 0 · SKIP 563 · WARN 0`）、程序化像素/重复/极性/尺寸审计（**0 重复 / 0 缺失 / 0 禁用色 / 0 极性反转 / 0 尺寸错误**）以及隔离 `:3926` 实机走查（**28/28 PASS, 0 console errors, 0 page errors**）。
+- **盲审与合并后闭环**：独立复审 `artifacts/ui-v3-qa/blind-review/REPORT-REREVIEW.md`（判定 `PASS`，零 Hard Fail）所列 P1-03/P1-05/P2 尾项已全部收口；v0.8.1 合并后已在隔离端口 `127.0.0.1:3930`（`GameStudioData-uiv3-qa-v081`）完成全量构建/测试/迁移/冒烟、**224 屏** P7 全量重拍（`PASS 2279 · FAIL 0 · SKIP 562 · WARN 0`）、程序化审计（**0 重复 / 0 缺失 / 0 禁用色 / 0 极性反转 / 0 尺寸错误**）与 **39/39** 实机断言（含 `/api/search` 6 类实体/RBAC/延迟与 Gallery 防绕过）。
 
 ---
 
@@ -43,8 +43,8 @@ scope: ui-v3-acceptance
 
 | 证据类型 | 数量 | 说明 |
 | :--- | ---: | :--- |
-| 真实应用实机截图（生产构建 `:3926`） | **180** | `artifacts/ui-v3-qa/P7/<id>.png`（含 `ext-m-report-annotation`、真实 Wiki/报告/批注、头像弹窗、右栏浏览器/预览启动屏及 `core-global-overview-empty` 空工作区预拍） |
-| dev-only 真实组件 Gallery 截图（`:4026` Vite dev） | **43** | P6A `23` 屏（含 `ext-auth-server-error`、`ext-settings-error-loading`）+ P6B `20` 屏（`mGallery`）；`audit-p7.mjs` 核验 `P6aOverlayGallery` `23/23`、`P6bMobileGallery` `21/21` 均为真实业务组件挂载（**0 静态 Mock JSX**），且生产 `dist/assets/` 零包含 |
+| 真实应用实机截图（生产构建 `:3930`） | **180** | `artifacts/ui-v3-qa/P7/<id>.png`（含 `ext-m-report-annotation`、真实 Wiki/报告/批注、头像弹窗、右栏浏览器/预览启动屏及 `core-global-overview-empty` 空工作区预拍） |
+| dev-only 真实组件 Gallery 截图（`:4030` Vite dev） | **43** | P6A `23` 屏（含 `ext-auth-server-error`、`ext-settings-error-loading`）+ P6B `20` 屏（`mGallery`）；`audit-p7.mjs` 核验 `P6aOverlayGallery` `23/23`、`P6bMobileGallery` `21/21` 均为真实业务组件挂载（**0 静态 Mock JSX**），且生产 `dist/assets/` 零包含 |
 | 纯流程/IA 架构图（单测覆盖） | **1** | `core-ia-navigation-flow`（`apps/web/tests/ui-v3-workspace-startup.test.ts; apps/web/tests/ui-v3-shell-geometry.test.tsx`） |
 | **合计** | **224** | 223 个 PNG 全部存在且 SHA-256 唯一 |
 
@@ -54,8 +54,8 @@ scope: ui-v3-acceptance
 
 | Screen ID | 阶段 | 状态 | Gap | 说明与兼容措施 | 证据 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ext-m-login-pairing` | P6 | `implemented`（v0.8.1 补齐） | G-15 | **已实现纯 Web 二维码配对**：桌面端（设置中心「网络与中转」及已有配对配置登录页）通过动态加载 `qrcode`（MIT）渲染可扫 SVG 二维码；移动端通过 `<input type="file" accept="image/*" capture="environment">`、相册选图及可选 `getUserMedia` 实时相机本地解码（优先 `BarcodeDetector`，回退动态加载 `jsqr`），零上传、零新增原生插件，保持 Mobile OTA `minNativeVersion=0.5.0`。 | `artifacts/ui-v3-qa/v081-qr-notify/ext-m-login-pairing.png; apps/web/tests/ui-v3-qr-pairing.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
-| `ext-m-notifications` | P6 | `implemented`（v0.8.1 扩展本地通知） | G-14 | **应用内通知中心 + 原生本地通知已实现**：复用既有 `@capacitor/local-notifications`（零新增原生插件 / `minNativeVersion=0.5.0`），提供用户手势触发授权开关（`gamestudio_v3_native_notifications`，默认关闭）、固定整数 ID 去重同步（上限 12 条）、已读/关闭自动取消与点击路由；Web/桌面优雅显示「使用应用内通知」。**远程 APNs/FCM 推送仍未做**（需推送凭证与原生推送配置）。 | `artifacts/ui-v3-qa/v081-qr-notify/ext-m-notifications.png; apps/web/tests/ui-v3-native-notifications.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
+| `ext-m-login-pairing` | P6 | `implemented`（v0.8.1 补齐） | G-15 | **已实现纯 Web 二维码配对**：桌面端（设置中心「网络与中转」及已有配对配置登录页）通过动态加载 `qrcode`（MIT）渲染可扫 SVG 二维码；移动端通过 `<input type="file" accept="image/*" capture="environment">`、相册选图及可选 `getUserMedia` 实时相机本地解码（优先 `BarcodeDetector`，回退动态加载 `jsqr`），零上传、零新增原生插件，保持 Mobile OTA `minNativeVersion=0.5.0`。 | `artifacts/ui-v3-qa/P7/ext-m-login-pairing.png; apps/web/tests/ui-v3-qr-pairing.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
+| `ext-m-notifications` | P6 | `implemented`（v0.8.1 扩展本地通知） | G-14 | **应用内通知中心 + 原生本地通知已实现**：复用既有 `@capacitor/local-notifications`（零新增原生插件 / `minNativeVersion=0.5.0`），提供用户手势触发授权开关（`gamestudio_v3_native_notifications`，默认关闭）、固定整数 ID 去重同步（上限 12 条）、已读/关闭自动取消与点击路由；Web/桌面优雅显示「使用应用内通知」。**远程 APNs/FCM 推送仍未做**（需推送凭证与原生推送配置）。 | `artifacts/ui-v3-qa/P7/ext-m-notifications.png; apps/web/tests/ui-v3-native-notifications.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
 | `ext-global-inbox` | P5 | `merged` | G-02 | 旧版全局收件箱卡片流已并入 `QuickTriageView`「消息」页签，保留 `inbox` tab 别名入口以兼容历史链接与单测。 | `artifacts/ui-v3-qa/P7/ext-global-inbox.png; apps/web/tests/ui-v3-secondary-pages.test.tsx` |
 | `ext-settings-automations` | P5 | `implemented`（项目选择器） | G-23 | 设置中心「智能体 → 调度与自动化」已提供项目级自动化与成本护栏的项目范围选择器（RBAC 仅列可访问非归档项目、记住上次选择 `gamestudio_v3_automation_project`、无项目空态/无权限态/成员加载失败重试、标题明确标注「项目级自动化与成本护栏 · 选择项目」并复用既有 `org/automations`、`org/costs`、`org/guardrails` API）。**底层规则仍为项目级，不提供跨项目自动化规则引擎后端。** | `artifacts/ui-v3-qa/P7/ext-settings-automations.png; apps/web/tests/ui-v3-g23-settings-project-scope.test.tsx` |
 
@@ -190,3 +190,54 @@ scope: ui-v3-acceptance
 - **P2（QA 更新提示不遮屏）**：新增 `gamestudio_qa_suppress_update_toast=1` 开关（仅 QA 脚本注入，不影响生产更新提示及 dev Gallery `previewOutcome` 预览），重拍 `core-mobile-global-needs-you.png` 确认底部无浮卡遮挡。
 - **G-23（设置中心项目级自动化/成本护栏选择器）**：抽出 `SettingsProjectAutomationsSection.tsx`，加固 `OrgAutomationsPanel` / `OrgCostAndGuardrailsPanel` 切换项目防竞态与成员重置；新增 `apps/web/tests/ui-v3-g23-settings-project-scope.test.tsx`。
 - **隔离视觉 QA 复拍**：端口 `127.0.0.1:3928` + `STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData-uiv3-qa-residual` 重拍 14 张受影响屏并合入 `artifacts/ui-v3-qa/P7/`（最终 4 屏抽检合入后 `totals: PASS 2278 · FAIL 0 · SKIP 563 · WARN 0`，`:3928` 已清理，未触碰 `:3900`/正式数据）。
+
+---
+
+## 8. v0.8.1 合并后全量门禁、视觉 QA 与验收收口（`feat/v081-qa`）
+
+> 本节为合并 G-13、G-15、G-14 本地通知、G-23、P1-03/P1-05/P2 后在独立 worktree `/Volumes/FData/worktrees/GameStudio/v081-qa`（基于 `feat/v081-integration` `480551c`）执行的最终验收记录；全程未触碰 `:3900` 或正式 `GameStudioData`。
+
+### 8.1 全量门禁与构建结果
+
+所有构建/测试/验证命令均携带 `TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio`：
+
+| 门禁 | 命令 / 检查项 | 结果 | 实测指标与说明 |
+| :--- | :--- | :--- | :--- |
+| 依赖安装 | `npm ci` | PASS | 新增 546 包（audited 563） |
+| 全仓构建 & HF-01 分包 | `npm run build` | PASS | `vite build` `2.60s`；主入口 `index-CLWVyrUR.js` = **`1,450,182 B`**（`< 1,600,000 B`）；共 `85` 个 JS chunks（含动态分块 `jsQR-DDG0rfaN.js` `130.72 kB`）；文件名与内容检索 `P6aOverlayGallery`/`P6bMobileGallery`/`uiv3_p6a_gallery`/`uiv3_p6b_gallery`/`gallery-fixtures` **0 命中** |
+| Electron 原生桥接构建 | `npm run desktop:electron:build` | PASS | 编译 `gs_unity_surface.node`（`126,408 B`, `1.416s`） |
+| 类型检查 | `npm run typecheck` | PASS | `tsc -b && tsc --noEmit` 0 errors |
+| 数据库迁移 | `node scripts/check-migrations.mjs` | PASS | **45 个唯一迁移**（`001..045` 无重号） |
+| Anti-AI-Slop 检查 | `node scripts/capabilities/check-anti-slop.mjs` | 已知误报 | `apps/web/index.html`：**PASS**（1 文件，`0` 阻断 / `0` P1）；`apps/web/src`：扫描 `253` 文件，`1` 项阻断系正则大小写不敏感误报 `BoardKanbanView.tsx:49` 状态枚举 `status === "todo"`（非 TODO 占位），另 `29` 条 P1 `prefer-tabular-nums-hud` 提示 |
+| 全仓自动化测试 | `npm test` | **PASS 337/337** | **1,920/1,920 用例全部通过**（`127.07s`，含 `updater.test.ts`、`unity-surface.test.ts`、`scheduling-orchestrator-integration.test.ts`、`global-search.routes.test.ts`、`ui-v3-global-search.test.tsx`、`ui-v3-qr-pairing.test.tsx`、`ui-v3-native-notifications.test.tsx`、`ui-v3-g23-settings-project-scope.test.tsx`、`ui-v3-blind-fixes.test.tsx`、`ui-v3-screen-coverage.test.ts`） |
+| Web 实机冒烟 | `npm run verify:ui-real` | PASS | 临时端口 `127.0.0.1:52902`, `webBuildId=my1o9kh1-puphhe`, `chrome-headless-shell`, `domNodes=261`, `studioIcons=26`, `consoleErrors=0`, `exceptions=0` |
+
+### 8.2 隔离 `:3930` 全量 224 屏 P7 视觉 QA 与图像审计
+
+- **运行环境**：`127.0.0.1:3930`（生产构建）+ `127.0.0.1:4030`（dev gallery 按需）+ `STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData-uiv3-qa-v081`（空库启动预拍 `core-global-overview-empty.png` 后 `--seed`）。
+- **视觉脚本结果**：首轮 `--all` 为 `PASS 2267 · FAIL 1 · SKIP 559 · WARN 0`（仅 `ext-settings-models` 偶发等待 `[data-testid="studio-settings-view"]` 超时）；定向 `--screens ext-settings-models --merge` 复拍通过（`PASS 12 · FAIL 0 · SKIP 3 · WARN 0`），最终合并 **`PASS 2279 · FAIL 0 · SKIP 562 · WARN 0`**。
+- **程序化审计（`artifacts/ui-v3-qa/P7/audit-p7.json`）**：`entriesCount: 224`、`pngCount: 223`、`missingPngs: []`、`dimMismatches: []`、`themeMismatches: []`、`duplicateGroups: []`、`bannedPixelHits: []`、`highSatHits: []`、`failDetails: []`、`warnDetails: []`；`p6aGallery: 23/23` real、`p6bGallery: 21/21` real（0 静态 Mock）；5 张 `<18 KB` 移动极简卡同 P7-B。
+- **关键屏 3×3 拼接核验（`artifacts/ui-v3-qa/P7/v081-key-screens-sheet.png`, `2208×1578`）**：
+  - `core-board-overview-default`：左栏 `M2 核心战斗闭环` 与主卡进度均显示 **`64%`**；`ProjectRail` 星际幸存者右上角亮琥珀点，潮汐工坊无点。
+  - `core-mobile-global-needs-you`：底部更新提示已抑制，两张拍板卡与按钮完整无遮挡。
+  - `ext-command-palette` / `ext-m-search`：输入 `M2` 均返回真实 `/api/search` 分组结果（各 `12` 条）。
+  - `ext-auth-login-pairing` / `ext-m-login-pairing`：显示配对码与「扫码或粘贴配对串」三入口（`拍照 / 扫码`、`从相册选图`、`实时相机`）。注：未配置中转配置串时登录页不自动渲染 `PairingQrCodeCard`（`hasQrCard: false`），符合组件条件逻辑。
+  - `ext-settings-automations`：显示「项目级自动化与成本护栏 · 选择项目」与作用项目下拉选择器（`星际幸存者`）。
+  - `ext-settings-network`：局域网配对/中转设置与连接地址清晰无遮挡。
+  - `ext-m-notifications`：展示应用内通知横幅、通知中心与本地通知说明条（注明暂不含 APNs/FCM 远程推送）。
+
+### 8.3 隔离 `:3930` 实机 API / RBAC / 防绕过 / DOM 验收（`v081-live-qa.json`）
+
+脚本：`artifacts/ui-v3-qa/P7/verify-v081-live.mjs` → **`PASS 39 / FAIL 0`**（`:3930` 与 `:4030` 结束后已确认释放）：
+
+- **`GET /api/search` 鉴权与参数校验**：未登录 `401`（`7.31ms`）；Cookie 登录态 `200`（`9.54ms`, 12 条）；Bearer Token `200`（`9.23ms`, 12 条）；超长 `q`（201 字符）、非法 `kinds=invalid_kind`、`limit=0`、`limit=101`、`limit=abc` 全部返回 `400`；空 `q=` 返回 `200`（`total: 0`，6 组均为空）。
+- **6 类实体与筛选实测延迟**：`星际幸存者` `5.72ms`（`project:1`）、`M2` `5.69ms`（`work_item:9, report:1, wiki_doc:1, thread:1`）、`combat` `4.21ms`（`report:1, wiki_doc:1`）、`武器` `14.09ms`（`work_item:1, wiki_doc:1, thread:1`）、`周程序` `5.08ms`（`member:2, thread:2`）、`雾岛` `6.78ms`（`project:1`），**6/6 类别全部命中**；`kinds=project,work_item`（`4.06ms`）仅返回 `work_item:9`；`projectId=<starId>`（`3.27ms`）严格限定至星际幸存者。
+- **跨项目 RBAC 隔离**：创建受限用户 `qa-rbac-mist-only`（仅授权 `雾岛侦探社`），检索 `星际幸存者` / `M2` / `武器` 均 `total: 0`（`1.81–2.66ms`, `starLeakCount: 0`），指定越权 `projectId=<starId>` 返回 `200 total: 0`（`1.22ms`），检索 `雾岛` 正常命中 `project:1`（`2.22ms`）。
+- **生产构建 Gallery 防绕过**：未登录访问 `/?uiv3_p6a_gallery=ext-dock-browser-import` 与 `/?uiv3_p6b_gallery=ext-m-server-error` 均渲染 `login-view`（`galleryNodes: 0`, `consoleErrors: []`, `exceptions: []`）。
+- **DOM 关键断言**：`dom:p1-05-milestone-64-parity`（双端 `64%`）、`dom:p1-03-rail-amber-and-idle`（`waiting_for_user`/`needsYou=2`/琥珀点 + 空闲无点）、`dom:p2-mobile-needs-you-no-update-toast`（`updateToasts: 0`）、`dom:g13-command-palette-hits` 与 `dom:g13-mobile-search-hits`（各 `12` 条）、`dom:g15-login-pairing-{desktop,mobile}`（扫码/选图入口齐全）、`dom:g23-settings-automations-selector`（下拉与范围标题齐全）全部 **PASS**。
+
+### 8.4 v0.8.1 证据回填与仍后置项
+
+- **证据统一**：`docs/qa/ui-v3/screen-coverage.json` 已将原 5 处 `v081-qr-notify/` 证据路径统一回填至 `artifacts/ui-v3-qa/P7/`（`ext-auth-login-pairing`、`ext-toasts-notifications`、`ext-m-login-pairing`、`ext-m-notifications`、`ext-toasts-notifications-light`）；`ext-m-login-pairing` 保持 `implemented`；总计 **`223 implemented + 1 merged = 224`（`degraded: 0`）**，`currentPhase: "P7"` / `phaseStatus: "closed"` 不变。
+- **已实现清单**：G-13 跨项目全文搜索（服务端 + 桌面 `⌘K` + 移动 Sheet）、G-15 纯 Web 二维码配对与本地扫码、G-14 应用内通知中心 + 原生本地通知、G-23 设置中心项目级自动化/成本护栏选择器、P1-03 Rail 琥珀点统一口径、P1-05 里程碑/阶段 `64%` 统一口径、P2 QA 更新提示抑制。
+- **仍后置 / 不在本次范围**：远程 **APNs/FCM** 系统级推送、组织级跨项目自动化规则引擎后端、二进制附件/媒体/OCR 全文搜索、Android/iOS 真机权限与 OTA 热更、真实 Unity 6000.x Editor 联调、Windows 管理员实机验收（另见专项报告）。
