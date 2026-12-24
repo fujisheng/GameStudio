@@ -40,3 +40,4 @@ export * from "./member-memory.js";
 export * from "./org-bus.js";
 export * from "./org-phase2.js";
 export * from "./org-phase3.js";
+export * from "./studio-overview.js";
