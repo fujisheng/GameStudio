@@ -848,7 +848,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
 
     // Project skills sub-item uses clean label without permanent numeric count badge (unread indicator only on new changes)
     const projectSkillsBtn = within(sidebar).getByTestId("project-view-tab-skills");
-    expect(projectSkillsBtn.textContent?.trim()).toBe("项目能力");
+    expect(projectSkillsBtn.textContent?.trim()).toBe("能力与插件");
     expect(projectSkillsBtn).toHaveAttribute("data-unread", "false");
 
     // Clicking Global「全局总览」opens GlobalSidebar containing studio-wide management entry「成员模板与能力」

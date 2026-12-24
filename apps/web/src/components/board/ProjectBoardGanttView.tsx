@@ -55,7 +55,7 @@ const GROUP_OPTIONS = [
 function fmtShort(ts: number | null): string {
   if (!ts) return "未排期";
   const d = new Date(ts);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export function ProjectBoardGanttView({
@@ -515,7 +515,7 @@ export function ProjectBoardGanttView({
                       : "text-[var(--gs-text-muted)]"
                   }`}
                 >
-                  <span className="truncate">{t.label}</span>
+                  <span className="truncate">{t.label.replace(/\//g, "-")}</span>
                 </div>
               ))}
             </div>

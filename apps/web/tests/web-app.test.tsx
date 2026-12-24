@@ -4083,9 +4083,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(summary).getByText("29%")).toBeInTheDocument();
     expect(within(summary).getByText("已完成 2 / 7")).toBeInTheDocument();
 
-    const colQueued = within(kanban).getByTestId("kanban-column-queued");
-    const colRunning = within(kanban).getByTestId("kanban-column-running");
-    const colAttention = within(kanban).getByTestId("kanban-column-attention");
+    const colQueued = within(kanban).getByTestId("kanban-column-planned");
+    const colRunning = within(kanban).getByTestId("kanban-column-in_progress");
+    const colNeedsYou = within(kanban).getByTestId("kanban-column-needs_you");
     const colDone = within(kanban).getByTestId("kanban-column-done");
 
     expect(
@@ -4098,10 +4098,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
       within(colRunning).getByTestId("kanban-dag-card-t-client"),
     ).toBeInTheDocument();
     expect(
-      within(colAttention).getByTestId("kanban-job-card-job-attn"),
+      within(colNeedsYou).getByTestId("kanban-job-card-job-attn"),
     ).toBeInTheDocument();
     expect(
-      within(colAttention).getByTestId("kanban-dag-card-t-ui"),
+      within(colNeedsYou).getByTestId("kanban-dag-card-t-ui"),
     ).toBeInTheDocument();
     expect(
       within(colDone).getByTestId("kanban-job-card-job-done"),
@@ -4178,6 +4178,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // 5. Switch to another project while on Board mode -> keeps showing Board for new project
     await user.click(screen.getByTestId("project-rail-item-proj-bubble"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     const bubbleKanban = await screen.findByTestId("project-task-kanban-board");
     expect(
       await within(bubbleKanban).findByTestId(
@@ -4446,7 +4447,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("workspace-mode-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-board"));
     const kanban = await screen.findByTestId("project-task-kanban-board");
-    const attentionCol = within(kanban).getByTestId("kanban-column-attention");
+    const attentionCol = within(kanban).getByTestId("kanban-column-waiting_blocked");
     expect(within(attentionCol).getByTestId("kanban-job-card-job-fail-1")).toBeInTheDocument();
     expect(within(attentionCol).getByTestId("kanban-job-card-job-blocked-2")).toBeInTheDocument();
     expect(within(attentionCol).getByText("前置任务未通过，等待恢复后自动续跑")).toBeInTheDocument();
@@ -4722,6 +4723,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     // 3. 切换至另一个项目并直达它的「看板」视图
     await user.click(screen.getByTestId("project-rail-item-proj-bubble"));
     await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     const bubbleKanban = await screen.findByTestId("project-task-kanban-board");
     expect(await within(bubbleKanban).findByTestId("kanban-job-card-job-17-b")).toBeInTheDocument();
   });

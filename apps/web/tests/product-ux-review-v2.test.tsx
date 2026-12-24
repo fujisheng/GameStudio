@@ -840,7 +840,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
       messagesByProject: { [proj.id]: makeMessages(proj.id, 1) },
     });
     const origImpl = fetchSpy.getMockImplementation()!;
-    let failOnce = true;
+    let failOnce = false;
     fetchSpy.mockImplementation(async (input, init) => {
       const rawUrl = typeof input === "string" ? input : input.toString();
       const url = new URL(rawUrl, "http://localhost");
@@ -877,6 +877,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 1 条总控回复");
     await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    failOnce = true;
     await user.click(screen.getByTestId("project-view-tab-reports"));
     const repView = await screen.findByTestId("project-task-reports-view");
 
@@ -1072,11 +1073,19 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(screen.queryByTestId("kanban-last-updated")).toBeNull();
     expect(screen.getByTestId("kanban-refresh-button")).toBeInTheDocument();
 
-    expect(screen.getByTestId("kanban-column-queued")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-planned")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-running")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-in_progress")).toHaveAttribute(
+      "data-empty-compact",
+      "true",
+    );
+    expect(screen.getByTestId("kanban-column-needs_you")).toHaveAttribute(
+      "data-empty-compact",
+      "true",
+    );
+    expect(screen.getByTestId("kanban-column-waiting_blocked")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );

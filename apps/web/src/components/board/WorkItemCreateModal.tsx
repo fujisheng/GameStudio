@@ -7,8 +7,9 @@ import type {
 import { api } from "../../lib/api";
 import { buildMemberSelectOptions } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
-import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
 
 interface WorkItemCreateModalProps {
   projectId: string;
@@ -121,24 +122,14 @@ export function WorkItemCreateModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      data-testid="work-item-create-modal"
+    <Dialog
+      open
+      onClose={onClose}
+      title="新建工作项"
+      size="lg"
+      testId="work-item-create-modal"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)]">
-        <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-3.5">
-          <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建任务</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭"
-            className="rounded-md p-1 text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-subtle)] hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="close" className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-5">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--gs-text-secondary)]">
               标题
@@ -279,23 +270,14 @@ export function WorkItemCreateModal({
           )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--gs-border)] px-3.5 py-1.5 text-xs text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-            >
+            <Button variant="secondary" size="md" onClick={onClose}>
               取消
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="rounded-lg bg-[var(--gs-accent)] px-4 py-1.5 text-xs font-medium text-[var(--gs-accent-fg)] hover:opacity-90 disabled:opacity-50"
-            >
-              {submitting ? "创建中…" : "创建任务"}
-            </button>
+            </Button>
+            <Button variant="primary" size="md" type="submit" loading={submitting}>
+              {submitting ? "创建中…" : "创建工作项"}
+            </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 }

@@ -12,11 +12,15 @@ import {
 } from "../../lib/member-display";
 import { StudioIcon } from "../icons";
 import { MemberAvatar } from "../MemberAvatar";
+import { Badge } from "../ui/Badge";
+import { HighlightedText } from "../v3/board/BoardFilterBar";
+import { formatWorkItemKey, isFocusWorkItem } from "../../lib/v3/key-tasks";
 
 export interface WorkItemCardProps {
   item: WorkItem;
   linkedJobs?: WorkerJob[];
   currentMemberId?: string | null;
+  searchQuery?: string;
   onOpen: (itemId: string) => void;
   onClaim?: (item: WorkItem) => void;
   onComplete?: (item: WorkItem) => void;
@@ -112,13 +116,25 @@ export function MemberMicroBadge({
 function formatDueShort(dueAt: number | null): string | null {
   if (!dueAt) return null;
   const d = new Date(dueAt);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function visibleWorkItemLabels(labels: readonly string[] | undefined): string[] {
+  if (!Array.isArray(labels)) return [];
+  return labels.filter((raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (trimmed === "ui-v3-demo") return false;
+    if (trimmed.startsWith("ref:")) return false;
+    return true;
+  });
 }
 
 export function WorkItemCard({
   item,
   linkedJobs = [],
   currentMemberId,
+  searchQuery,
   onOpen,
   onClaim,
   onComplete,
@@ -134,6 +150,8 @@ export function WorkItemCard({
   const overdue = Boolean(item.healthFlags?.includes("overdue"));
   const atRisk = Boolean(item.healthFlags?.includes("at_risk"));
   const dueLabel = formatDueShort(item.dueAt);
+  const displayLabels = visibleWorkItemLabels(item.labels);
+  const focusItem = isFocusWorkItem(item);
   const activeJobCount = linkedJobs.filter(
     (j) => j.status === "running" || j.status === "starting",
   ).length;
@@ -145,7 +163,7 @@ export function WorkItemCard({
       data-testid={`kanban-work-item-card-${item.id}`}
       draggable={draggable}
       onDragStart={(e) => onDragStart?.(e, item)}
-      className="group relative rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 transition-colors hover:border-[var(--gs-border-strong)]"
+      className="group relative rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-3 transition-colors hover:border-[var(--gs-border-strong)]"
     >
       <div className="flex items-start justify-between gap-2">
         <button
@@ -153,9 +171,9 @@ export function WorkItemCard({
           onClick={() => onOpen(item.id)}
           className="min-w-0 flex-1 text-left"
         >
-          <div className="flex items-center gap-1.5 mb-1">
-            <span className="text-[10px] font-mono text-[var(--gs-text-muted)] tabular-nums">
-              #{item.number}
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--gs-text-muted)]">
+              {formatWorkItemKey(item)}
             </span>
             <span
               className={`rounded px-1 py-0.5 text-[10px] font-medium uppercase ${
@@ -164,24 +182,40 @@ export function WorkItemCard({
             >
               {item.priority}
             </span>
+            {focusItem && <Badge tone="accent">重点</Badge>}
             {item.isMilestone && (
-              <span className="rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[10px] text-[var(--gs-accent)]">
+              <span className="rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[10px] text-[var(--gs-accent-text,var(--gs-accent))]">
                 里程碑
               </span>
             )}
-            <span className="text-[10px] text-[var(--gs-text-muted)] truncate">
+            <span className="truncate text-[10px] text-[var(--gs-text-subtle)]">
               {item.itemType}
             </span>
           </div>
           <div
-            className={`text-[13px] font-medium leading-snug line-clamp-2 ${
+            className={`line-clamp-2 text-[13px] font-medium leading-snug ${
               isClosed
                 ? "text-[var(--gs-text-muted)] line-through"
-                : "text-[var(--gs-text)]"
+                : "text-[var(--gs-text-strong)]"
             }`}
           >
-            {item.title}
+            <HighlightedText text={item.title} query={searchQuery} />
           </div>
+          {displayLabels.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {displayLabels
+                .filter((lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus")
+                .slice(0, 2)
+                .map((lb) => (
+                  <span
+                    key={lb}
+                    className="max-w-[120px] truncate rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]"
+                  >
+                    {lb}
+                  </span>
+                ))}
+            </div>
+          )}
         </button>
 
         <div className="relative shrink-0">
@@ -296,7 +330,7 @@ export function WorkItemCard({
         <div className="flex items-center gap-2 text-[10px] text-[var(--gs-text-muted)] tabular-nums">
           {checklistTotal > 0 && (
             <span>
-              {checklistDone}/{checklistTotal}
+              ✓ {checklistDone}/{checklistTotal}
             </span>
           )}
           {dueLabel && (
@@ -309,7 +343,7 @@ export function WorkItemCard({
                     : ""
               }
             >
-              {overdue ? "逾期 " : ""}
+              {overdue ? "逾期 " : "截止 "}
               {dueLabel}
             </span>
           )}

@@ -520,8 +520,9 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     const user = userEvent.setup();
     render(<App />);
 
-    // Open board (P-B mode switcher -> 看板) and open Worker Live Session
+    // Open board (P-B mode switcher -> 看板) and switch to Kanban view, then open Worker Live Session
     await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     const workerRow = await screen.findByTestId("kanban-job-workers-row-tkt-ui");
     await user.click(workerRow);
     const workerDock = await screen.findByTestId("execution-inspector-drawer");

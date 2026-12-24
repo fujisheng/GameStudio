@@ -1,10 +1,27 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectOrgMember, WorkItem } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  clearProjectOverviewCache,
+  useBoardFilterState,
+} from "../../../lib/v3/use-project-overview-data";
 import { EmptyState } from "../../ui/EmptyState";
+
+const ProjectOverviewHome = lazyWithRetry(() =>
+  import("./ProjectOverviewHome").then((m) => ({
+    default: m.ProjectOverviewHome,
+  })),
+);
+
+const WorkItemCreateModal = lazyWithRetry(() =>
+  import("../../board/WorkItemCreateModal").then((m) => ({
+    default: m.WorkItemCreateModal,
+  })),
+);
 
 const ProjectTaskKanbanBoard = lazyWithRetry(() =>
   import("../../ProjectTaskKanbanBoard").then((m) => ({
@@ -13,10 +30,14 @@ const ProjectTaskKanbanBoard = lazyWithRetry(() =>
 );
 
 /**
- * UI v3 看板模式占位包装（P1 包装既有 ProjectTaskKanbanBoard；P2 将替换为完整看板工作台）。
+ * UI v3 看板模式主页：
+ * - boardView === "overview"（默认）→ ProjectOverviewHome（项目概览 + 重点任务）
+ * - kanban / list / gantt / dependency → ProjectTaskKanbanBoard（驱动对应视图）
+ * - 全局集中托管 WorkItemCreateModal，响应概览/侧栏「新建工作项」动作
  */
 export function ProjectBoardHome() {
   const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const rightDockActions = useOptionalRightDockActions();
   const project = useMemo(() => {
     if (!studio) return null;
@@ -30,11 +51,26 @@ export function ProjectBoardHome() {
   const [loading, setLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
 
   const projectId = project?.id ?? "";
   const dispatchVersion = studio?.dispatchVersionByProject?.[projectId] ?? 0;
   const workItemsVersion = studio?.workItemsVersionByProject?.[projectId] ?? 0;
   const orgMembersVersion = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
+  const boardView = v3?.boardView ?? "overview";
+  const effectiveBoardView =
+    boardView === "overview" && studio?.projectViewMode === "board"
+      ? "kanban"
+      : boardView;
+  const filterState = useBoardFilterState(projectId);
+  const lastCreateSeqRef = useRef(filterState.createRequestSeq);
+
+  useEffect(() => {
+    if (filterState.createRequestSeq > lastCreateSeqRef.current) {
+      lastCreateSeqRef.current = filterState.createRequestSeq;
+      setCreateModalOpen(true);
+    }
+  }, [filterState.createRequestSeq]);
 
   const loadData = useCallback(async () => {
     if (!projectId) return;
@@ -78,28 +114,27 @@ export function ProjectBoardHome() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, loadData, projectId]);
 
-  if (!project || !studio) {
-    return (
-      <div
-        data-testid="v3-project-board-empty"
-        className="flex h-full min-h-0 flex-1 items-center justify-center bg-[var(--gs-bg)]"
-      >
-        <EmptyState
-          icon="kanban"
-          title="尚未选择项目"
-          description="从左侧项目栏选择一个项目，或前往全局总览查看所有项目进度。"
-          primaryAction={{
-            label: "前往全局总览",
-            onClick: () => studio?.setActiveTab("global_board"),
-          }}
-        />
-      </div>
-    );
-  }
+  const handleOpenWorkItem = useCallback(
+    (itemId: string) => {
+      if (!project) return;
+      rightDockActions?.openRightDockPane({
+        kind: "work_item",
+        payload: { projectId: project.id, itemId },
+      });
+    },
+    [project, rightDockActions],
+  );
 
-  const dagTasks = studio.dagByProject?.[project.id]?.tasks ?? [];
+  const handleWorkItemCreated = useCallback(() => {
+    if (!projectId) return;
+    clearProjectOverviewCache(projectId);
+    studio?.bumpWorkItemsVersion?.(projectId);
+    void loadData();
+  }, [loadData, projectId, studio]);
+
+  const dagTasks = project && studio ? (studio.dagByProject?.[project.id]?.tasks ?? []) : [];
   const rawJobs = dispatchState?.jobs ?? [];
-  const liveWorkerActivityByTicketId = studio.liveWorkerActivityByTicketId;
+  const liveWorkerActivityByTicketId = studio?.liveWorkerActivityByTicketId;
   const jobs = useMemo(
     () =>
       rawJobs.map((job) => {
@@ -125,59 +160,103 @@ export function ProjectBoardHome() {
     [rawJobs, liveWorkerActivityByTicketId],
   );
 
+  if (!project || !studio) {
+    return (
+      <div
+        data-testid="v3-project-board-empty"
+        className="flex h-full min-h-0 flex-1 items-center justify-center bg-[var(--gs-bg)]"
+      >
+        <EmptyState
+          icon="kanban"
+          title="尚未选择项目"
+          description="从左侧项目栏选择一个项目，或前往全局总览查看所有项目进度。"
+          primaryAction={{
+            label: "前往全局总览",
+            onClick: () => studio?.setActiveTab("global_board"),
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="v3-project-board-home"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)] px-4 py-3"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)]"
     >
-      <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
-        <ProjectTaskKanbanBoard
-          projectId={project.id}
-          projectName={project.name}
-          jobs={jobs}
-          dagTasks={dagTasks}
-          workItems={workItems}
-          projectMembers={projectMembers}
-          currentMemberId={studio.currentMemberId}
-          orgFeatureFlags={studio.orgFeatureFlags}
-          onRefreshWorkItems={loadData}
-          onOpenWorkItem={(itemId) => {
-            rightDockActions?.openRightDockPane({
-              kind: "work_item",
-              payload: { projectId: project.id, itemId },
-            });
-          }}
-          archivedJobsCount={
-            (dispatchState?.archivedJobsCount ?? 0) +
-            (dispatchState?.archivedDagTasksCount ?? 0)
-          }
-          threadStatus={dispatchState?.thread?.status ?? "idle"}
-          loading={loading}
-          autoRefresh={autoRefresh}
-          onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-          refreshIntervalSec={15}
-          lastUpdatedAt={lastUpdatedAt}
-          onRefreshNow={() => void loadData()}
-          onSelectJob={(jobId) => {
-            const matched = jobs.find((item) => item.id === jobId);
-            if (matched) {
-              studio.markCompletedJobSeen(project.id, matched);
-            }
-            studio.openExecutionDrawer("report", jobId, matched?.dispatchMessageId ?? null);
-          }}
-          isJobCompletionUnread={(job) => studio.isCompletedJobUnread(project.id, job)}
-          onMarkJobCompletionSeen={(job) => studio.markCompletedJobSeen(project.id, job)}
-          onOpenWorkerChat={(jobId) => {
-            studio.openWorkerLiveSession(jobId, {
-              projectId: project.id,
-              returnView: "board",
-            });
-          }}
-          onSelectDagTask={(taskId) => studio.openTaskInspector(taskId)}
-          onOpenKnowledgePath={(docPath) => studio.openKnowledgeDoc(docPath, project.id)}
-          onBackToChat={() => studio.setProjectViewMode("comm")}
-        />
-      </Suspense>
+      {effectiveBoardView === "overview" ? (
+        <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+          <ProjectOverviewHome
+            project={project}
+            onOpenWorkItem={handleOpenWorkItem}
+            onCreateWorkItem={() => setCreateModalOpen(true)}
+          />
+        </Suspense>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectTaskKanbanBoard
+              projectId={project.id}
+              projectName={project.name}
+              jobs={jobs}
+              dagTasks={dagTasks}
+              workItems={workItems}
+              projectMembers={projectMembers}
+              currentMemberId={studio.currentMemberId}
+              orgFeatureFlags={studio.orgFeatureFlags}
+              onRefreshWorkItems={() => {
+                clearProjectOverviewCache(project.id);
+                return loadData();
+              }}
+              onOpenWorkItem={handleOpenWorkItem}
+              archivedJobsCount={
+                (dispatchState?.archivedJobsCount ?? 0) +
+                (dispatchState?.archivedDagTasksCount ?? 0)
+              }
+              threadStatus={dispatchState?.thread?.status ?? "idle"}
+              loading={loading}
+              autoRefresh={autoRefresh}
+              onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+              refreshIntervalSec={15}
+              lastUpdatedAt={lastUpdatedAt}
+              onRefreshNow={() => {
+                clearProjectOverviewCache(project.id);
+                void loadData();
+              }}
+              onSelectJob={(jobId) => {
+                const matched = jobs.find((item) => item.id === jobId);
+                if (matched) {
+                  studio.markCompletedJobSeen(project.id, matched);
+                }
+                studio.openExecutionDrawer("report", jobId, matched?.dispatchMessageId ?? null);
+              }}
+              isJobCompletionUnread={(job) => studio.isCompletedJobUnread(project.id, job)}
+              onMarkJobCompletionSeen={(job) => studio.markCompletedJobSeen(project.id, job)}
+              onOpenWorkerChat={(jobId) => {
+                studio.openWorkerLiveSession(jobId, {
+                  projectId: project.id,
+                  returnView: "board",
+                });
+              }}
+              onSelectDagTask={(taskId) => studio.openTaskInspector(taskId)}
+              onOpenKnowledgePath={(docPath) => studio.openKnowledgeDoc(docPath, project.id)}
+              onBackToChat={() => studio.setProjectViewMode("comm")}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {createModalOpen ? (
+        <Suspense fallback={null}>
+          <WorkItemCreateModal
+            projectId={project.id}
+            members={projectMembers}
+            currentMemberId={studio.currentMemberId}
+            onClose={() => setCreateModalOpen(false)}
+            onCreated={handleWorkItemCreated}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

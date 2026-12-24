@@ -923,8 +923,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByText("proj-alpha 总控回复");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 1. Peer sidebar clicks: board -> reports -> wiki -> global_board -> never show topbar-back-button
+    // 1. Peer sidebar clicks: board overview -> kanban -> reports -> wiki -> global_board -> never show topbar-back-button
     await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await screen.findByTestId("project-overview-home");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
