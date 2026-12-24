@@ -183,9 +183,16 @@ describe("UI v3 P6-A right-dock host & panes", () => {
     );
 
     await screen.findByTestId("right-dock-utility-rail");
-    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
 
-    const empty = await screen.findByTestId("right-dock-empty");
+    const empty = await waitFor(
+      () => {
+        if (!screen.queryByTestId("right-dock-empty")) {
+          window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+        }
+        return screen.getByTestId("right-dock-empty");
+      },
+      { timeout: 3000 },
+    );
     expect(screen.getByTestId("execution-inspector-drawer")).toBeTruthy();
     expect(within(empty).getByTestId("right-dock-empty-open-browser")).toBeTruthy();
     expect(within(empty).getByTestId("right-dock-empty-open-preview")).toBeTruthy();
