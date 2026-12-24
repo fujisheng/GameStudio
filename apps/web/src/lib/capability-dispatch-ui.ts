@@ -57,6 +57,7 @@ export const MODEL_CAPABILITY_LABELS: Readonly<Record<BuiltinModelCapability, st
   coding: "编码",
   vision: "视觉",
   image_generation: "生图",
+  video_generation: "生视频",
   tool_calling: "工具",
   long_context: "长上下文",
   fast_low_cost: "轻量低成本",
@@ -80,6 +81,7 @@ export const PROVIDER_CAPABILITY_LABELS: Readonly<
   effort_control: "推理强度",
   in_session_switch: "热切",
   native_image_gen: "生图工具",
+  native_video_gen: "视频工具",
   multi_pool_quota: "多池",
 };
 
@@ -184,6 +186,11 @@ export const DISPATCH_SKIP_REASON_LABELS: Readonly<
   free_tier_blocked: "免费档已拦截",
   below_tier_floor: "低于档位底线",
   not_heterogeneous: "非异构模型",
+  not_in_pool: "未入选我的模型",
+  missing_required_capability: "矩阵未勾选所需能力",
+  below_difficulty_floor: "低于任务难度底线",
+  upward_borrow_disabled: "已关闭向上借档",
+  context_window_too_small: "上下文窗口不足",
 };
 
 export const DISPATCH_SOURCE_LABELS: Readonly<
@@ -197,13 +204,19 @@ export const DISPATCH_SOURCE_LABELS: Readonly<
   tier_upward_borrow: "同能力向上借档",
   auto_scored_catalog: "自动能力匹配",
   stopped_no_qualified: "无合格候选（已止损）",
+  matrix_exact_match: "矩阵精准匹配",
+  matrix_upward_borrow: "矩阵向上借档",
+  matrix_quality_bias: "矩阵质量优先",
+  matrix_economy_fast: "矩阵省流优先",
+  matrix_retry_effort_bump: "矩阵重试升档",
+  stopped_matrix_empty: "我的模型矩阵为空",
 };
 
 export function getModelCapabilityLabel(cap: ModelCapabilityId): string {
   if (cap in MODEL_CAPABILITY_LABELS) {
     return MODEL_CAPABILITY_LABELS[cap as BuiltinModelCapability];
   }
-  return cap.replace(/^ext:/i, "");
+  return cap.replace(/^(?:ext|custom):/i, "");
 }
 
 export function getBuiltinCapabilitiesOrdered(): ReadonlyArray<BuiltinModelCapability> {
@@ -250,7 +263,12 @@ export function buildFallbackCatalogFromProviders(
     settings?.modelCatalogOverrides ?? {},
   );
   const preset: DispatchPreset = settings?.dispatchPreset ?? "balanced";
-  const schemaVersion: 1 | 2 = settings?.dispatchSchemaVersion === 2 ? 2 : 1;
+  const schemaVersion: 1 | 2 | 3 =
+    settings?.dispatchSchemaVersion === 3
+      ? 3
+      : settings?.dispatchSchemaVersion === 2
+        ? 2
+        : 1;
 
   const providerSummaries: ProviderCatalogSummary[] = [];
   const models: EffectiveModelCatalogEntry[] = [];

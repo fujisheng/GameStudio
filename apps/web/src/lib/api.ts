@@ -199,6 +199,7 @@ import type {
   SchedulingTaskType,
   ManualHandoffRequest,
   ModelCapabilityId,
+  ModelPoolConfig,
   ModelCatalogOverride,
   ModelCatalogOverrides,
   ModelFallbackPolicy,
@@ -706,16 +707,19 @@ export interface EffectiveModelCatalogResponse {
   models: EffectiveModelCatalogEntry[];
   overrides: ModelCatalogOverrides;
   imageGenSources?: ImageGenSourceSummary[];
-  dispatchSchemaVersion: 1 | 2;
+  dispatchSchemaVersion: 1 | 2 | 3;
   dispatchPreset: DispatchPreset;
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
 }
 
 export interface SimulateDispatchPayload {
-  activity: DispatchActivityId;
+  activity?: DispatchActivityId;
   difficulty?: TaskDifficulty;
   requiredCapabilities?: ModelCapabilityId[];
+  requiredTags?: ModelCapabilityId[];
+  modelPoolOverride?: ModelPoolConfig;
   preferredCapabilities?: ModelCapabilityId[];
   requiredCliCapabilities?: ProviderCapabilityId[];
   hasImages?: boolean;
@@ -988,11 +992,12 @@ export interface StudioSettings {
   mergeStrategy?: "no_ff" | "squash";
   taskRouting?: Record<SchedulingTaskType, TaskTypeRoutingRule>;
   modelFallbackPolicy?: ModelFallbackPolicy;
-  dispatchSchemaVersion?: 1 | 2;
+  dispatchSchemaVersion?: 1 | 2 | 3;
   dispatchPreset?: DispatchPreset;
   modelCatalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
   orgSettings?: OrgSettings;
   updatedAt: number;
 }
@@ -3465,8 +3470,12 @@ export const api = {
   manualHandoffTicket(
     projectId: string,
     ticketId: string,
-    payload: Pick<ManualHandoffRequest, "providerId"> &
-      Partial<Pick<ManualHandoffRequest, "modelId" | "modelEffort" | "note">>,
+    payload: Partial<
+      Pick<
+        ManualHandoffRequest,
+        "mode" | "providerId" | "modelId" | "modelEffort" | "note"
+      >
+    >,
   ) {
     return requestJson<{
       ticket: SchedulingTicket;
@@ -3536,11 +3545,12 @@ export const api = {
       mergeStrategy: "no_ff" | "squash";
       taskRouting: TaskTypeRoutingConfig;
       modelFallbackPolicy: Partial<ModelFallbackPolicy>;
-      dispatchSchemaVersion: 1 | 2;
+      dispatchSchemaVersion: 1 | 2 | 3;
       dispatchPreset: DispatchPreset;
       modelCatalogOverrides: ModelCatalogOverrides;
       capabilityPools: CapabilityPoolsConfig;
       activityRouting: ActivityRoutingConfig;
+      modelPool: ModelPoolConfig;
       orgSettings: Partial<{
         featureFlags: Partial<OrgFeatureFlags>;
         defaultNewProjectOrgTemplateSlug: string;

@@ -392,8 +392,12 @@ export function StudioSettingsView({
   const [evolutionMode, setEvolutionMode] = useState<
     "off" | "approval_required" | "auto_project"
   >(studioSettings?.evolutionMode ?? "approval_required");
-  const [dispatchSchemaVersion, setDispatchSchemaVersion] = useState<1 | 2>(
-    studioSettings?.dispatchSchemaVersion === 2 ? 2 : 1,
+  const [dispatchSchemaVersion, setDispatchSchemaVersion] = useState<1 | 2 | 3>(
+    studioSettings?.dispatchSchemaVersion === 3
+      ? 3
+      : studioSettings?.dispatchSchemaVersion === 2
+        ? 2
+        : 1,
   );
   const [dispatchPreset, setDispatchPreset] = useState<DispatchPreset>(
     studioSettings?.dispatchPreset ?? "balanced",
@@ -453,12 +457,17 @@ export function StudioSettingsView({
     ) => {
       const preset: DispatchPreset = source.dispatchPreset ?? "balanced";
       if (
+        source.dispatchSchemaVersion === 3 ||
         source.dispatchSchemaVersion === 2 ||
         source.capabilityPools ||
         source.activityRouting
       ) {
         return {
-          dispatchSchemaVersion: (source.dispatchSchemaVersion === 2 ? 2 : 1) as 1 | 2,
+          dispatchSchemaVersion: (source.dispatchSchemaVersion === 3
+            ? 3
+            : source.dispatchSchemaVersion === 2
+              ? 2
+              : 1) as 1 | 2 | 3,
           dispatchPreset: preset,
           capabilityPools: normalizeCapabilityPoolsConfig(source.capabilityPools ?? {}),
           activityRouting: normalizeActivityRoutingConfig(
@@ -485,7 +494,7 @@ export function StudioSettingsView({
         preset,
       );
       return {
-        dispatchSchemaVersion: 1 as 1 | 2,
+        dispatchSchemaVersion: 1 as 1 | 2 | 3,
         dispatchPreset: preset,
         capabilityPools: migrated.capabilityPools,
         activityRouting: migrated.activityRouting,
@@ -513,7 +522,11 @@ export function StudioSettingsView({
     modelFallbackPolicy: normalizeModelFallbackPolicy(
       studioSettings?.modelFallbackPolicy,
     ),
-    dispatchSchemaVersion: (studioSettings?.dispatchSchemaVersion === 2 ? 2 : 1) as 1 | 2,
+    dispatchSchemaVersion: (studioSettings?.dispatchSchemaVersion === 3
+      ? 3
+      : studioSettings?.dispatchSchemaVersion === 2
+        ? 2
+        : 1) as 1 | 2 | 3,
     dispatchPreset: (studioSettings?.dispatchPreset ?? "balanced") as DispatchPreset,
     capabilityPools: normalizeCapabilityPoolsConfig(studioSettings?.capabilityPools ?? {}),
     activityRouting: normalizeActivityRoutingConfig(

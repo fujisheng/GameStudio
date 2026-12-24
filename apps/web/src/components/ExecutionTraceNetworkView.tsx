@@ -72,6 +72,8 @@ const MODEL_SOURCE_LABELS: Readonly<Record<ExecutionModelSource, string>> = {
   capability_pool_ladder: "能力梯队",
   tier_upward_borrow: "向上借档",
   auto_scored_catalog: "自动能力匹配",
+  model_pool_dispatch: "能力矩阵",
+  pool_upward_borrow: "矩阵向上借档",
 };
 
 const STEP_KIND_META: Readonly<
