@@ -3471,7 +3471,7 @@ export function ProjectTaskReportsView({
 
       {showLeftAnnotationsDrawer && !isLgDesktop && activeAnnotationTarget && (
         <div
-          className="gs-modal-scrim fixed inset-0 z-40 flex lg:hidden"
+          className="gs-modal-scrim fixed inset-0 z-50 flex items-end justify-center lg:hidden"
           onClick={() => {
             setAnnotationsOpen(false);
             setDrawerFocusAnnotationId(null);
@@ -3479,35 +3479,39 @@ export function ProjectTaskReportsView({
         >
           <div
             data-testid="task-report-annotations-sidebar"
-            data-placement="left"
+            data-placement="sheet"
+            data-presentation="sheet"
             onClick={(e) => e.stopPropagation()}
-            className="gs-left-annotations-drawer h-full w-[min(92vw,360px)] border-r border-[var(--gs-border)] flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
+            className="gs-left-annotations-drawer flex max-h-[82dvh] w-full flex-col min-h-0 overflow-hidden rounded-t-2xl border-t border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+8px)]"
           >
-            <ReportAnnotationsPanel
-              projectId={projectId}
-              targetKind={activeAnnotationTarget.targetKind}
-              targetKey={activeAnnotationTarget.targetKey}
-              targetTitle={activeAnnotationTarget.targetTitle}
-              sourceTaskId={activeAnnotationTarget.sourceTaskId}
-              placement="left"
-              controller={drawerAnnotationsController}
-              hoveredAnnotationId={hoveredAnnotationId}
-              onHoverAnnotation={setHoveredAnnotationId}
-              focusAnnotationId={drawerFocusAnnotationId}
-              onLocateAnnotation={handleLocateAnnotation}
-              onOpenCoordinatorChat={() =>
-                openProjectView?.(projectId, "chat", {
-                  navigationMode: "drill",
-                })
-              }
-              onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
-              onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
-              onAnnotationsChanged={() => void loadAnnotationCounts()}
-              onClose={() => {
-                setAnnotationsOpen(false);
-                setDrawerFocusAnnotationId(null);
-              }}
-            />
+            <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-1.5" />
+            <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
+              <ReportAnnotationsPanel
+                projectId={projectId}
+                targetKind={activeAnnotationTarget.targetKind}
+                targetKey={activeAnnotationTarget.targetKey}
+                targetTitle={activeAnnotationTarget.targetTitle}
+                sourceTaskId={activeAnnotationTarget.sourceTaskId}
+                placement="left"
+                controller={drawerAnnotationsController}
+                hoveredAnnotationId={hoveredAnnotationId}
+                onHoverAnnotation={setHoveredAnnotationId}
+                focusAnnotationId={drawerFocusAnnotationId}
+                onLocateAnnotation={handleLocateAnnotation}
+                onOpenCoordinatorChat={() =>
+                  openProjectView?.(projectId, "chat", {
+                    navigationMode: "drill",
+                  })
+                }
+                onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+                onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
+                onAnnotationsChanged={() => void loadAnnotationCounts()}
+                onClose={() => {
+                  setAnnotationsOpen(false);
+                  setDrawerFocusAnnotationId(null);
+                }}
+              />
+            </div>
           </div>
         </div>
       )}

@@ -20,6 +20,7 @@ import type {
 } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { sanitizeCleanBaseModels } from "../settings/SettingsControls";
+import { useIsCompactViewport } from "../ui/Sheet";
 
 function resolveRawEffortLabel(value: string, name?: string | null): string {
   const cleanName = typeof name === "string" ? name.trim() : "";
@@ -117,6 +118,7 @@ export function ComposerModelSelector({
   onOpenMenu,
   onSwitch,
 }: ComposerModelSelectorProps) {
+  const isCompactViewport = useIsCompactViewport();
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [effortMenuOpen, setEffortMenuOpen] = useState(false);
   const [activeCliTab, setActiveCliTab] = useState(providerId);
@@ -250,14 +252,14 @@ export function ComposerModelSelector({
   }, []);
 
   useLayoutEffect(() => {
-    if (!modelMenuOpen) return;
+    if (!modelMenuOpen || isCompactViewport) return;
     syncModelMenuPosition();
-  }, [modelMenuOpen, activeCliTab, searchQuery, syncModelMenuPosition]);
+  }, [isCompactViewport, modelMenuOpen, activeCliTab, searchQuery, syncModelMenuPosition]);
 
   useLayoutEffect(() => {
-    if (!effortMenuOpen) return;
+    if (!effortMenuOpen || isCompactViewport) return;
     syncEffortMenuPosition();
-  }, [effortMenuOpen, syncEffortMenuPosition]);
+  }, [isCompactViewport, effortMenuOpen, syncEffortMenuPosition]);
 
   useEffect(() => {
     if (!modelMenuOpen && !effortMenuOpen) return;
@@ -460,6 +462,181 @@ export function ComposerModelSelector({
     );
   };
 
+  const modelMenuInner = (
+    <>
+            {effectiveProviders.length > 1 && (
+              <div className={`${isCompactViewport ? "mb-2 pb-1.5" : "mb-1.5 pb-1"} flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)]`}>
+                {effectiveProviders.map((prov) => {
+                  const active = prov.id === (selectedTabProvider?.id ?? providerId);
+                  const fullLabel = prov.displayName || prov.id;
+                  const shortLabel = formatCliTabShortLabel(prov);
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      data-testid={`worker-model-cli-${prov.id}`}
+                      aria-pressed={active}
+                      title={
+                        prov.available ? fullLabel : `${fullLabel}（未就绪）`
+                      }
+                      onClick={() => {
+                        setActiveCliTab(prov.id);
+                        setSearchQuery("");
+                      }}
+                      className={`gs-composer-picker-tab inline-flex ${isCompactViewport ? "min-h-[36px] px-2.5 text-[11.5px]" : "px-2 text-[11px]"} shrink-0 items-center gap-1 rounded-lg py-1 font-medium whitespace-nowrap transition ${
+                        active ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]" : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                      }`}
+                    >
+                      <span>{shortLabel}</span>
+                      {!prov.available && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] opacity-65">
+                          <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-current opacity-70" />
+                          <span>离线</span>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showSearch && (
+              <div className={isCompactViewport ? "mb-2" : "mb-1.5 px-0.5"}>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  data-testid="worker-model-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索模型名称或分组…"
+                  aria-label="搜索模型"
+                  className={`gs-input w-full rounded-lg border ${isCompactViewport ? "h-10 px-3 text-sm" : "px-2.5 py-1 text-[11.5px]"}`}
+                />
+              </div>
+            )}
+
+            <div className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto gs-scroll-pane ${isCompactViewport ? "" : "pr-0.5"}`}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={isSameTabAsCurrent && !modelId.trim()}
+                disabled={isTabUnavailable}
+                onClick={() => {
+                  if (isTabUnavailable) return;
+                  void invokeSwitch({
+                    providerId: selectedTabProvider?.id ?? providerId,
+                    modelId: "",
+                    modelEffort: "",
+                  });
+                }}
+                className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isSameTabAsCurrent && !modelId.trim()
+                    ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                    : ""
+                }`}
+              >
+                <span className="min-w-0 truncate">默认模型（优先已认证订阅）</span>
+                {isSameTabAsCurrent && !modelId.trim() && (
+                  <StudioIcon name="check" size="xs" className="shrink-0" />
+                )}
+              </button>
+
+              {groupedTabModels.flat.map((item) =>
+                renderModelOptionRow(item.model, item.displayName),
+              )}
+
+              {Array.from(groupedTabModels.groups.entries()).map(
+                ([groupName, list]) => (
+                  <div key={groupName} className="pt-1.5">
+                    <div className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-wide gs-text-muted">
+                      {groupName}
+                    </div>
+                    {list.map((item) =>
+                      renderModelOptionRow(item.model, item.displayName),
+                    )}
+                  </div>
+                ),
+              )}
+
+              {groupedTabModels.totalCount === 0 && cleanTabModels.length > 0 && (
+                <div className="px-2.5 py-3 text-center text-[11px] gs-text-muted">
+                  未匹配到相关模型
+                </div>
+              )}
+              {cleanTabModels.length === 0 && (
+                <div className="px-2.5 py-2 text-[11px] gs-text-muted">
+                  当前 CLI 未返回可选模型列表，可直接选用默认模型
+                </div>
+              )}
+            </div>
+
+            <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[10.5px] gs-text-muted leading-snug">
+              {isTabUnavailable
+                ? "当前 CLI 未就绪，请先在设置中心检查"
+                : isSameTabAsCurrent && isLiveSession
+                  ? "同 CLI 活跃会话优先无损热切换"
+                  : "切换不同 CLI 将保留工作区与会话历史交接"}
+            </div>
+    </>
+  );
+
+  const effortMenuInner = (
+    <>
+            <button
+              type="button"
+              role="option"
+              aria-selected={!currentEffortTrimmed}
+              onClick={() =>
+                void invokeSwitch({
+                  providerId,
+                  modelId,
+                  modelEffort: "",
+                })
+              }
+              className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition ${
+                !currentEffortTrimmed
+                  ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                  : ""
+              }`}
+            >
+              <span>默认</span>
+              {!currentEffortTrimmed && (
+                <StudioIcon name="check" size="xs" className="shrink-0" />
+              )}
+            </button>
+            {supportedEfforts.map((opt) => {
+              const label = resolveRawEffortLabel(opt.value, opt.name);
+              const selected =
+                currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() =>
+                    void invokeSwitch({
+                      providerId,
+                      modelId,
+                      modelEffort: opt.value,
+                    })
+                  }
+                  className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition ${
+                    selected
+                      ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                      : ""
+                  }`}
+                >
+                  <span className="min-w-0 truncate">{label}</span>
+                  {selected && (
+                    <StudioIcon name="check" size="xs" className="shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+    </>
+  );
+
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
       <button
@@ -551,195 +728,104 @@ export function ComposerModelSelector({
       {modelMenuOpen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            ref={modelMenuRef}
-            data-testid="worker-model-switcher-menu"
-            role="listbox"
-            aria-label="切换模型与执行 CLI"
-            style={modelMenuStyle}
-            className="gs-composer-popover flex flex-col overflow-hidden rounded-2xl border p-1.5 text-xs"
-          >
-            {effectiveProviders.length > 1 && (
-              <div className="mb-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto pb-1 border-b border-[var(--gs-hairline)]">
-                {effectiveProviders.map((prov) => {
-                  const active = prov.id === (selectedTabProvider?.id ?? providerId);
-                  const fullLabel = prov.displayName || prov.id;
-                  const shortLabel = formatCliTabShortLabel(prov);
-                  return (
-                    <button
-                      key={prov.id}
-                      type="button"
-                      data-testid={`worker-model-cli-${prov.id}`}
-                      aria-pressed={active}
-                      title={
-                        prov.available ? fullLabel : `${fullLabel}（未就绪）`
-                      }
-                      onClick={() => {
-                        setActiveCliTab(prov.id);
-                        setSearchQuery("");
-                      }}
-                      className={`gs-composer-picker-tab inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition ${
-                        active ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]" : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                      }`}
-                    >
-                      <span>{shortLabel}</span>
-                      {!prov.available && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] opacity-65">
-                          <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-current opacity-70" />
-                          <span>离线</span>
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {showSearch && (
-              <div className="mb-1.5 px-0.5">
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  data-testid="worker-model-search-input"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索模型名称或分组…"
-                  aria-label="搜索模型"
-                  className="gs-input w-full rounded-lg border px-2.5 py-1 text-[11.5px]"
-                />
-              </div>
-            )}
-
-            <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto gs-scroll-pane pr-0.5">
-              <button
-                type="button"
-                role="option"
-                aria-selected={isSameTabAsCurrent && !modelId.trim()}
-                disabled={isTabUnavailable}
-                onClick={() => {
-                  if (isTabUnavailable) return;
-                  void invokeSwitch({
-                    providerId: selectedTabProvider?.id ?? providerId,
-                    modelId: "",
-                    modelEffort: "",
-                  });
-                }}
-                className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition disabled:opacity-45 disabled:cursor-not-allowed ${
-                  isSameTabAsCurrent && !modelId.trim()
-                    ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                    : ""
-                }`}
+          isCompactViewport ? (
+            <div
+              className="gs-modal-scrim fixed inset-0 z-[90] flex items-end justify-center"
+              onClick={() => {
+                setModelMenuOpen(false);
+                setSearchQuery("");
+              }}
+            >
+              <div
+                ref={modelMenuRef}
+                data-testid="worker-model-switcher-menu"
+                data-presentation="sheet"
+                role="listbox"
+                aria-label="切换模型与执行 CLI"
+                onClick={(e) => e.stopPropagation()}
+                className="gs-composer-popover gs-surface-elevated flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[var(--gs-border)] p-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] text-xs"
               >
-                <span className="min-w-0 truncate">默认模型（优先已认证订阅）</span>
-                {isSameTabAsCurrent && !modelId.trim() && (
-                  <StudioIcon name="check" size="xs" className="shrink-0" />
-                )}
-              </button>
-
-              {groupedTabModels.flat.map((item) =>
-                renderModelOptionRow(item.model, item.displayName),
-              )}
-
-              {Array.from(groupedTabModels.groups.entries()).map(
-                ([groupName, list]) => (
-                  <div key={groupName} className="pt-1.5">
-                    <div className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-wide gs-text-muted">
-                      {groupName}
-                    </div>
-                    {list.map((item) =>
-                      renderModelOptionRow(item.model, item.displayName),
-                    )}
-                  </div>
-                ),
-              )}
-
-              {groupedTabModels.totalCount === 0 && cleanTabModels.length > 0 && (
-                <div className="px-2.5 py-3 text-center text-[11px] gs-text-muted">
-                  未匹配到相关模型
+                <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2.5" />
+                <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                    选择模型与执行 CLI
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="关闭模型选择"
+                    onClick={() => {
+                      setModelMenuOpen(false);
+                      setSearchQuery("");
+                    }}
+                    className="gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--gs-text-muted)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
                 </div>
-              )}
-              {cleanTabModels.length === 0 && (
-                <div className="px-2.5 py-2 text-[11px] gs-text-muted">
-                  当前 CLI 未返回可选模型列表，可直接选用默认模型
-                </div>
-              )}
+                {modelMenuInner}
+              </div>
             </div>
-
-            <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[10.5px] gs-text-muted leading-snug">
-              {isTabUnavailable
-                ? "当前 CLI 未就绪，请先在设置中心检查"
-                : isSameTabAsCurrent && isLiveSession
-                  ? "同 CLI 活跃会话优先无损热切换"
-                  : "切换不同 CLI 将保留工作区与会话历史交接"}
+          ) : (
+            <div
+              ref={modelMenuRef}
+              data-testid="worker-model-switcher-menu"
+              role="listbox"
+              aria-label="切换模型与执行 CLI"
+              style={modelMenuStyle}
+              className="gs-composer-popover flex flex-col overflow-hidden rounded-2xl border p-1.5 text-xs"
+            >
+              {modelMenuInner}
             </div>
-          </div>,
+          ),
           document.body,
         )}
 
       {effortMenuOpen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            ref={effortMenuRef}
-            data-testid="worker-effort-switcher-menu"
-            role="listbox"
-            aria-label="选择推理强度"
-            style={effortMenuStyle}
-            className="gs-composer-popover flex flex-col gap-0.5 overflow-y-auto rounded-2xl border p-1.5 text-xs"
-          >
-            <button
-              type="button"
-              role="option"
-              aria-selected={!currentEffortTrimmed}
-              onClick={() =>
-                void invokeSwitch({
-                  providerId,
-                  modelId,
-                  modelEffort: "",
-                })
-              }
-              className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition ${
-                !currentEffortTrimmed
-                  ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                  : ""
-              }`}
+          isCompactViewport ? (
+            <div
+              className="gs-modal-scrim fixed inset-0 z-[90] flex items-end justify-center"
+              onClick={() => setEffortMenuOpen(false)}
             >
-              <span>默认</span>
-              {!currentEffortTrimmed && (
-                <StudioIcon name="check" size="xs" className="shrink-0" />
-              )}
-            </button>
-            {supportedEfforts.map((opt) => {
-              const label = resolveRawEffortLabel(opt.value, opt.name);
-              const selected =
-                currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() =>
-                    void invokeSwitch({
-                      providerId,
-                      modelId,
-                      modelEffort: opt.value,
-                    })
-                  }
-                  className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition ${
-                    selected
-                      ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                      : ""
-                  }`}
-                >
-                  <span className="min-w-0 truncate">{label}</span>
-                  {selected && (
-                    <StudioIcon name="check" size="xs" className="shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-          </div>,
+              <div
+                ref={effortMenuRef}
+                data-testid="worker-effort-switcher-menu"
+                data-presentation="sheet"
+                role="listbox"
+                aria-label="选择推理强度"
+                onClick={(e) => e.stopPropagation()}
+                className="gs-composer-popover gs-surface-elevated flex w-full max-h-[70dvh] flex-col gap-1 overflow-y-auto rounded-t-2xl border-t border-[var(--gs-border)] p-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] text-xs"
+              >
+                <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2" />
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                    选择推理强度
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="关闭推理强度选择"
+                    onClick={() => setEffortMenuOpen(false)}
+                    className="gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--gs-text-muted)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                </div>
+                {effortMenuInner}
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={effortMenuRef}
+              data-testid="worker-effort-switcher-menu"
+              role="listbox"
+              aria-label="选择推理强度"
+              style={effortMenuStyle}
+              className="gs-composer-popover flex flex-col gap-0.5 overflow-y-auto rounded-2xl border p-1.5 text-xs"
+            >
+              {effortMenuInner}
+            </div>
+          ),
           document.body,
         )}
     </span>

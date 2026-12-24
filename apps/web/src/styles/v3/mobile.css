@@ -1,3 +1,5 @@
+@import "./mobile-ext.css";
+
 /* UI v3 · 移动端样式归属（P4 / P6-B）：MobileTabBar、MobileProjectHeader、MobileWorkItemPage 与移动次级页面。仅使用 var(--gs-*)。 */
 
 .gs-v3-mobile-tabbar {

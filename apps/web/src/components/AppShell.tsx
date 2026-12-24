@@ -61,7 +61,6 @@ import {
   getClientWebBuildId,
 } from "../lib/web-build";
 import { AccountSecurityModal } from "./AccountSecurityModal";
-import { CreateProjectModal } from "./CreateProjectModal";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
 import { NativeUpdateToast } from "./NativeUpdateToast";
 import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
@@ -131,6 +130,16 @@ const MobileMePage = lazyWithRetry(() =>
 const MobileNeedsYouPage = lazyWithRetry(() =>
   import("./v3/mobile/MobileNeedsYouPage").then((m) => ({
     default: m.MobileNeedsYouPage,
+  })),
+);
+const MobileStudioPagesList = lazyWithRetry(() =>
+  import("./v3/mobile/MobileStudioPagesList").then((m) => ({
+    default: m.MobileStudioPagesList,
+  })),
+);
+const CreateProjectModal = lazyWithRetry(() =>
+  import("./CreateProjectModal").then((m) => ({
+    default: m.CreateProjectModal,
   })),
 );
 const DashboardView = lazyWithRetry(() =>
@@ -295,6 +304,7 @@ export function AppShell() {
   const [mobileDrawerQuotaPopoverOpen, setMobileDrawerQuotaPopoverOpen] = useState(false);
   const [mobileTopAccountMenuOpen, setMobileTopAccountMenuOpen] = useState(false);
   const [mobileMeOpen, setMobileMeOpen] = useState(false);
+  const [mobileStudioPagesOpen, setMobileStudioPagesOpen] = useState(false);
   const [mobileExitHintVisible, setMobileExitHintVisible] = useState(false);
   const lastRootBackAtRef = useRef<number>(0);
   const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -605,9 +615,11 @@ export function AppShell() {
         break;
       case "close_mobile_me":
         setMobileMeOpen(false);
+        setMobileStudioPagesOpen(false);
         break;
       case "return_global_home":
         setMobileMeOpen(false);
+        setMobileStudioPagesOpen(false);
         setActiveTab("global_home", { navigationMode: "peer" });
         clearNavigationBackTarget();
         break;
@@ -831,6 +843,23 @@ export function AppShell() {
   };
 
   const renderMainView = () => {
+    if (isMobileViewport && mobileStudioPagesOpen) {
+      return (
+        <MobileStudioPagesList
+          needsYouCount={v3?.needsYouCount ?? triageCount}
+          onBack={() => {
+            setMobileStudioPagesOpen(false);
+            setMobileMeOpen(true);
+          }}
+          onNavigate={(tab) => {
+            setMobileStudioPagesOpen(false);
+            setMobileMeOpen(false);
+            setActiveTab(tab, { navigationMode: "peer" });
+            clearNavigationBackTarget();
+          }}
+        />
+      );
+    }
     if (isMobileViewport && mobileMeOpen) {
       return (
         <MobileMePage
@@ -846,6 +875,7 @@ export function AppShell() {
           usageLoading={subscriptionUsageLoading}
           usageError={subscriptionUsageError}
           showMemberTemplates={orgFeatureFlags?.org_member_templates_v1 !== false}
+          unreadNotificationsCount={v3?.needsYouCount ?? triageCount}
           onOpenQuota={() => {
             if (!subscriptionUsage && !subscriptionUsageLoading) {
               void refreshSubscriptionUsage(false);
@@ -854,12 +884,23 @@ export function AppShell() {
           }}
           onOpenSettings={(section) => {
             setMobileMeOpen(false);
+            setMobileStudioPagesOpen(false);
             openSettings(section);
           }}
+          onOpenStudioPages={() => {
+            setMobileMeOpen(false);
+            setMobileStudioPagesOpen(true);
+          }}
+          onOpenNotifications={() => {
+            setQuotaPopoverOpen(false);
+            setNotificationCenterOpen(true);
+          }}
+          onOpenSearch={() => setCommandPaletteOpen(true)}
           onOpenMemberTemplates={
             orgFeatureFlags?.org_member_templates_v1 !== false
               ? () => {
                   setMobileMeOpen(false);
+                  setMobileStudioPagesOpen(false);
                   setActiveTab("member_templates", { navigationMode: "peer" });
                   clearNavigationBackTarget();
                 }
@@ -891,7 +932,13 @@ export function AppShell() {
       case "triage":
         return isMobileViewport ? <MobileNeedsYouPage /> : <QuickTriageView />;
       case "settings":
-        return <StudioSettingsView />;
+        return (
+          <StudioSettingsView
+            onBackToSettingsHome={
+              isMobileViewport ? () => setMobileMeOpen(true) : undefined
+            }
+          />
+        );
       case "dashboard":
         return <DashboardView />;
       case "studio":
@@ -1074,7 +1121,7 @@ export function AppShell() {
   })();
 
   const isEdgeToEdgeMain =
-    (isMobileViewport && mobileMeOpen) ||
+    (isMobileViewport && (mobileMeOpen || mobileStudioPagesOpen)) ||
     activeTab === "global_home" ||
     activeTab === "global_board" ||
     activeTab === "chat" ||
@@ -1088,6 +1135,7 @@ export function AppShell() {
     setMobileDrawerOpen(false);
     setMobileTopAccountMenuOpen(false);
     setMobileQuotaPopoverOpen(false);
+    setMobileStudioPagesOpen(false);
     if (next === "me") {
       setMobileMeOpen(true);
       return;
@@ -1114,6 +1162,7 @@ export function AppShell() {
   const showMobileProjectHeader = Boolean(
     isMobileViewport &&
       !mobileMeOpen &&
+      !mobileStudioPagesOpen &&
       activeTab === "chat" &&
       (projectViewMode === "overview" || projectViewMode === "comm") &&
       !inWorkerLiveSession &&
@@ -1724,7 +1773,9 @@ export function AppShell() {
           <OnboardingWizard />
         </Suspense>
       )}
-      <CreateProjectModal />
+      <Suspense fallback={null}>
+        <CreateProjectModal />
+      </Suspense>
       {addMemberModalProjectId && (
         <AddMemberModal
           open={Boolean(addMemberModalProjectId)}

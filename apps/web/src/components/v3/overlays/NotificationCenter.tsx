@@ -12,6 +12,7 @@ import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { Button, IconButton } from "../../ui/Button";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { useIsCompactViewport } from "../../ui/Sheet";
 
 const TONE_DOT: Record<NotificationTone, StatusDotTone> = {
   neutral: "neutral",
@@ -32,11 +33,19 @@ function formatRelativeTime(ts: number): string {
   return `${diffDay}d 前`;
 }
 
+export interface NotificationPushBanner {
+  title: string;
+  body?: string;
+  onOpen?: () => void;
+  onDismiss?: () => void;
+}
+
 export interface NotificationCenterProps {
   open: boolean;
   onClose: () => void;
   anchorRef?: RefObject<HTMLElement | null>;
   items?: NotificationEntry[];
+  pushBanner?: NotificationPushBanner | null;
   onOpenNeedsYouDock?: () => void;
   onNavigateItem?: (item: NotificationEntry) => void;
 }
@@ -50,9 +59,11 @@ export function NotificationCenter({
   onClose,
   anchorRef,
   items: extraItems,
+  pushBanner = null,
   onOpenNeedsYouDock,
   onNavigateItem,
 }: NotificationCenterProps) {
+  const isCompact = useIsCompactViewport();
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const store = useNotificationsStore();
@@ -224,15 +235,55 @@ export function NotificationCenter({
     }
   };
 
-  return createPortal(
+  const popoverBody = (
     <div
       ref={panelRef}
       role="dialog"
       aria-label="通知中心"
       data-testid="notification-center-popover"
+      data-presentation={isCompact ? "sheet" : "popover"}
       data-gs-overlay="true"
+      onClick={(e) => e.stopPropagation()}
       className="gs-v3-notif-popover"
     >
+      {isCompact ? (
+        <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 mb-1 shrink-0" />
+      ) : null}
+
+      {/* Optional foreground in-app push banner (G-14, no APNs/FCM) */}
+      {pushBanner ? (
+        <div
+          data-testid="mobile-push-banner"
+          role="status"
+          className="mx-3 mt-2 flex items-start justify-between gap-2 rounded-xl border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] px-3 py-2 text-xs"
+        >
+          <button
+            type="button"
+            onClick={() => pushBanner.onOpen?.()}
+            className="min-w-0 flex-1 text-left"
+          >
+            <div className="truncate font-semibold text-[var(--gs-text-strong)]">
+              {pushBanner.title}
+            </div>
+            {pushBanner.body ? (
+              <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--gs-text-secondary)]">
+                {pushBanner.body}
+              </div>
+            ) : null}
+          </button>
+          {pushBanner.onDismiss ? (
+            <button
+              type="button"
+              aria-label="关闭推送横幅"
+              onClick={pushBanner.onDismiss}
+              className="gs-icon-btn shrink-0 rounded p-0.5 text-[var(--gs-text-muted)]"
+            >
+              <StudioIcon name="close" size="xs" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -368,7 +419,21 @@ export function NotificationCenter({
           ))
         )}
       </div>
-    </div>,
+    </div>
+  );
+
+  return createPortal(
+    isCompact ? (
+      <div
+        data-testid="notification-center-sheet-backdrop"
+        className="gs-modal-scrim fixed inset-0 z-[55] flex items-end justify-center"
+        onClick={onClose}
+      >
+        {popoverBody}
+      </div>
+    ) : (
+      popoverBody
+    ),
     document.body,
   );
 }

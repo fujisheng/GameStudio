@@ -285,7 +285,7 @@ export function CapabilityCuiPalette({
           未匹配到对应斜杠能力指令
         </div>
       ) : (
-        <div className="grid gap-1 sm:grid-cols-2 max-h-52 overflow-y-auto gs-scroll-pane">
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 max-h-52 overflow-y-auto gs-scroll-pane">
           {slashSkills.map((sk, idx) => {
             const isActive = idx === activeIndex;
             return (
@@ -296,7 +296,7 @@ export function CapabilityCuiPalette({
               data-active={isActive ? "true" : "false"}
               onMouseEnter={() => setActiveIndex(idx)}
               onClick={() => handleSelectSkill(sk)}
-              className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+              className={`flex min-h-[44px] sm:min-h-0 items-start justify-between gap-2 rounded-lg border px-2.5 py-2 sm:py-1.5 text-left transition ${
                 isActive
                   ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)]"
                   : "border-[var(--gs-hairline)] bg-[var(--gs-surface)] hover:border-[var(--gs-border-strong)]"

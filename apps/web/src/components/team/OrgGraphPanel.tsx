@@ -56,6 +56,7 @@ export function OrgGraphPanel({
   const [graph, setGraph] = useState<OrgGraphResponse | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number>(1);
 
   const loadGraph = useCallback(async () => {
     try {
@@ -313,9 +314,48 @@ export function OrgGraphPanel({
       className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-4 space-y-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
-          <StudioIcon name="git-branch" size="sm" />
-          <span>汇报关系与组织上限</span>
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+            <StudioIcon name="git-branch" size="sm" />
+            <span>汇报关系与组织上限</span>
+          </div>
+          <div
+            role="group"
+            aria-label="组织图缩放控制"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5 text-[10.5px]"
+          >
+            <button
+              type="button"
+              data-testid="org-graph-zoom-out"
+              aria-label="缩小组织图"
+              onClick={() =>
+                setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))
+              }
+              className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
+            >
+              <StudioIcon name="zoom-out" size="xs" />
+            </button>
+            <button
+              type="button"
+              data-testid="org-graph-zoom-reset"
+              aria-label="重置组织图缩放"
+              onClick={() => setZoom(1)}
+              className="min-w-[40px] rounded px-1 font-mono text-[10px] tabular-nums text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)]"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              data-testid="org-graph-zoom-in"
+              aria-label="放大组织图"
+              onClick={() =>
+                setZoom((z) => Math.min(1.75, Math.round((z + 0.15) * 100) / 100))
+              }
+              className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
+            >
+              <StudioIcon name="zoom-in" size="xs" />
+            </button>
+          </div>
         </div>
         {graph && (
           <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -377,9 +417,21 @@ export function OrgGraphPanel({
           暂无组织成员
         </div>
       ) : (
-        <div className="space-y-2">
-          {rootIds.map((rid) => renderBranch(rid, 0))}
-          {remainingNodes.map((n) => renderBranch(n.memberId, 0))}
+        <div
+          data-testid="org-graph-zoom-canvas"
+          className="max-w-full overflow-auto touch-pan-x touch-pan-y rounded-lg"
+        >
+          <div
+            style={{
+              transform: zoom === 1 ? undefined : `scale(${zoom})`,
+              transformOrigin: "top left",
+              width: zoom === 1 ? "100%" : `${Math.round(100 / zoom)}%`,
+            }}
+            className="space-y-2"
+          >
+            {rootIds.map((rid) => renderBranch(rid, 0))}
+            {remainingNodes.map((n) => renderBranch(n.memberId, 0))}
+          </div>
         </div>
       )}
     </div>

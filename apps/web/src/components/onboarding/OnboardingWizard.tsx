@@ -289,14 +289,14 @@ export function OnboardingWizard() {
       aria-label="首次启动设置向导"
       data-testid="onboarding-wizard"
       data-active-step={activeStep.id}
-      className={`gs-modal-scrim fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 ${
+      className={`gs-modal-scrim fixed inset-0 z-[45] flex items-end sm:items-center justify-center p-0 sm:p-6 ${
         isWindowsElectron ? "pt-[calc(var(--gs-win-caption-h,36px)+0.75rem)]" : "pt-safe"
       } pb-safe`}
     >
       <SystemThemeSync />
       <div
         data-motion-state="entered"
-        className="gs-v3-onboarding-shell max-h-[calc(100dvh-1.5rem)] sm:max-h-[min(86dvh,720px)]"
+        className="gs-v3-onboarding-shell h-dvh sm:h-auto max-h-dvh sm:max-h-[min(86dvh,720px)] rounded-none sm:rounded-[14px]"
       >
         {/* Left Rail (desktop) / Top Strip (mobile) — single tablist for unique step testids */}
         <aside className="gs-v3-onboarding-rail flex shrink-0 flex-col">
@@ -439,7 +439,7 @@ export function OnboardingWizard() {
                   data-testid="onboarding-back-button"
                   disabled={busy}
                   onClick={handleBack}
-                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50"
                 >
                   <StudioIcon name="arrow-left" size="xs" />
                   <span>上一步</span>
@@ -466,7 +466,7 @@ export function OnboardingWizard() {
                   data-testid="onboarding-finish-button"
                   disabled={busy}
                   onClick={() => void handleComplete()}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
                 >
                   {busy && <StudioIcon name="loader" size="xs" spin />}
                   <span>进入工作台</span>
@@ -477,7 +477,7 @@ export function OnboardingWizard() {
                   data-testid="onboarding-next-button"
                   disabled={busy}
                   onClick={() => void handleAdvance()}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
                 >
                   {busy && <StudioIcon name="loader" size="xs" spin />}
                   <span>{activeStep.nextLabel ?? "下一步"}</span>
@@ -489,10 +489,10 @@ export function OnboardingWizard() {
         </div>
       </div>
 
-      {/* Centered skip confirmation alertdialog */}
+      {/* Skip confirmation: bottom Sheet on mobile (<sm), centered alertdialog on desktop */}
       {skipConfirmOpen && (
         <div
-          className="gs-modal-scrim fixed inset-0 z-[55] flex items-center justify-center p-4"
+          className="gs-modal-scrim fixed inset-0 z-[55] flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget && !busy) {
               setSkipConfirmOpen(false);
@@ -501,11 +501,13 @@ export function OnboardingWizard() {
         >
           <div
             data-testid="onboarding-skip-confirm"
+            data-presentation="sheet"
             role="alertdialog"
             aria-modal="true"
             aria-label="跳过首次启动引导"
-            className="gs-v3-onboarding-skip-dialog w-full max-w-md rounded-xl p-5 space-y-4"
+            className="gs-v3-onboarding-skip-dialog w-full sm:max-w-md rounded-t-2xl sm:rounded-xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] sm:pb-5 space-y-4"
           >
+            <div aria-hidden="true" className="gs-v3-mobile-sheet-handle sm:hidden" />
             <div className="space-y-1.5">
               <h3 className="text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 确定跳过首次启动引导吗？
@@ -514,11 +516,11 @@ export function OnboardingWizard() {
                 默认配置已经为你准备好。之后随时可在「设置 → 通用」重新打开引导。
               </p>
             </div>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSkipConfirmOpen(false)}
-                className="gs-btn-ghost rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium"
+                className="gs-btn-ghost min-h-[44px] sm:min-h-0 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium"
               >
                 继续引导
               </button>
@@ -527,7 +529,7 @@ export function OnboardingWizard() {
                 data-testid="onboarding-skip-confirm-button"
                 disabled={busy}
                 onClick={() => void handleConfirmSkip()}
-                className="gs-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                className="gs-btn-primary min-h-[44px] sm:min-h-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
               >
                 跳过并进入
               </button>

@@ -12,10 +12,26 @@ const LazyP6aOverlayGallery = lazy(() =>
   })),
 );
 
+const LazyP6bMobileGallery = lazy(() =>
+  import("./components/v3/qa/P6bMobileGallery").then((m) => ({
+    default: m.P6bMobileGallery,
+  })),
+);
+
 function getP6aGalleryScreen(): string | null {
   if (typeof window === "undefined") return null;
   try {
     const val = new URLSearchParams(window.location.search).get("uiv3_p6a_gallery");
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getP6bGalleryScreen(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = new URLSearchParams(window.location.search).get("uiv3_p6b_gallery");
     return val && val.trim() ? val.trim() : null;
   } catch {
     return null;
@@ -42,6 +58,18 @@ function StudioRoot() {
 
 export function App() {
   const galleryScreen = getP6aGalleryScreen();
+  const mobileGalleryScreen = getP6bGalleryScreen();
+  if (mobileGalleryScreen) {
+    return (
+      <ChunkErrorBoundary>
+        <ToastProvider>
+          <Suspense fallback={<div className="gs-page h-dvh w-full" />}>
+            <LazyP6bMobileGallery screenId={mobileGalleryScreen} />
+          </Suspense>
+        </ToastProvider>
+      </ChunkErrorBoundary>
+    );
+  }
   if (galleryScreen) {
     return (
       <ChunkErrorBoundary>

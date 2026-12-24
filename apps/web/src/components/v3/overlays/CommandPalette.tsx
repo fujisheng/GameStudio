@@ -484,9 +484,17 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               <StudioIcon name="close" size="xs" />
             </button>
           ) : null}
-          <kbd className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--gs-text-muted)]">
+          <kbd className="hidden sm:inline rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--gs-text-muted)]">
             Esc
           </kbd>
+          <button
+            type="button"
+            data-testid="command-palette-mobile-cancel"
+            onClick={onClose}
+            className="sm:hidden shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--gs-text-secondary)]"
+          >
+            取消
+          </button>
         </div>
 
         <div className="max-h-[340px] overflow-y-auto gs-scroll-pane py-1">
@@ -518,7 +526,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         aria-selected={active}
                         onMouseEnter={() => setActiveIndex(flatIndex)}
                         onClick={item.onSelect}
-                        className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                        className={`flex min-h-[44px] sm:min-h-0 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                           active
                             ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text-strong)]"
                             : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
@@ -547,7 +555,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         </div>
 
         <div className="flex items-center justify-between border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
-          <span className="font-mono">↑↓ 选择 · ↵ 打开 · ⌘↵ 右侧栏打开 · Esc 关闭</span>
+          <span className="hidden sm:inline font-mono">↑↓ 选择 · ↵ 打开 · ⌘↵ 右侧栏打开 · Esc 关闭</span>
+          <span className="sm:hidden">点击跳转至目标页面</span>
           <span className="tabular-nums">{filtered.length} 项</span>
         </div>
       </div>

@@ -468,13 +468,15 @@ export function CreateProjectModal() {
         aria-label="新建游戏项目向导"
         data-testid="create-project-modal"
         data-motion-state={presence.phase}
-        className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+        className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
       >
         <div
           data-motion-state={presence.phase}
-          className="gs-surface-elevated gs-modal-panel w-full max-w-2xl max-h-[92vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-xl border"
+          data-presentation="sheet"
+          className="gs-surface-elevated gs-modal-panel w-full lg:max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-t-2xl lg:rounded-xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0"
         >
-          <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-6 py-4">
+          <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
+          <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 sm:px-6 py-3.5 sm:py-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)]">
                 <StudioIcon name="folder-plus" size="lg" />

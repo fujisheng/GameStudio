@@ -1,0 +1,90 @@
+/* UI v3 · P6-B 移动端扩展样式：仅使用 var(--gs-*) tokens，严禁硬编码颜色。 */
+
+.gs-v3-mobile-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--gs-border-strong);
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+.gs-wiki-scroll-x {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 1023px) {
+  .gs-mobile-toast-clearance {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  }
+
+  .gs-v3-notif-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    max-width: 100vw;
+    max-height: 84dvh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    z-index: 60;
+  }
+
+  .gs-v3-page-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .gs-v3-page-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .gs-v3-page-tabs > * {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  .gs-settings-layout {
+    flex-direction: column;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .gs-settings-content-container {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .gs-wiki-doc-body pre,
+  .gs-wiki-doc-body table,
+  [data-testid="project-knowledge-base-view"] pre,
+  [data-testid="project-knowledge-base-view"] table,
+  [data-testid="project-task-reports-view"] pre,
+  [data-testid="project-task-reports-view"] table,
+  [data-testid="project-capabilities-view"] pre {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  [data-testid="org-graph-zoom-canvas"] {
+    max-width: 100%;
+    overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}

@@ -45,7 +45,10 @@ export function TaskReportFileDiffPanel({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [wrapLines, setWrapLines] = useState(false);
+  const [wrapLines, setWrapLines] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.innerWidth < 768;
+  });
   const [copiedPath, setCopiedPath] = useState(false);
   const [imgNewError, setImgNewError] = useState(false);
   const [imgOldError, setImgOldError] = useState(false);
