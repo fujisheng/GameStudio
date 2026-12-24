@@ -7,12 +7,16 @@ import type {
 import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
+import { ProgressBar } from "../ui/ProgressBar";
+import { HighlightedText } from "../v3/board/BoardFilterBar";
+import { formatWorkItemKey } from "../../lib/v3/key-tasks";
 import { MemberMicroBadge } from "./WorkItemCard";
 
 interface ProjectBoardListViewProps {
   items: WorkItem[];
   projectMembers?: ProjectOrgMember[];
   currentMemberId?: string | null;
+  searchQuery?: string;
   onOpen: (itemId: string) => void;
   onClaim: (item: WorkItem) => void;
   onStatusChange: (item: WorkItem, nextStatus: WorkItemStatus) => void;
@@ -38,6 +42,7 @@ export function ProjectBoardListView({
   items,
   projectMembers = [],
   currentMemberId,
+  searchQuery,
   onOpen,
   onClaim,
   onStatusChange,
@@ -90,15 +95,15 @@ export function ProjectBoardListView({
                 className="hover:bg-[var(--gs-surface-subtle)] transition-colors"
               >
                 <td className="px-3 py-2 font-mono text-[var(--gs-text-muted)] tabular-nums">
-                  #{item.number}
+                  {formatWorkItemKey(item)}
                 </td>
                 <td className="px-3 py-2">
                   <button
                     type="button"
                     onClick={() => onOpen(item.id)}
-                    className="font-medium text-[var(--gs-text)] hover:text-[var(--gs-accent)] text-left"
+                    className="font-medium text-[var(--gs-text-strong)] hover:text-[var(--gs-accent-text,var(--gs-accent))] text-left"
                   >
-                    {item.title}
+                    <HighlightedText text={item.title} query={searchQuery} />
                   </button>
                   {item.phaseName && (
                     <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
@@ -171,7 +176,13 @@ export function ProjectBoardListView({
                   {fmtDate(item.dueAt)}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums text-[var(--gs-text-secondary)]">
-                  {item.progressPct}%
+                  <ProgressBar
+                    value={item.progressPct}
+                    size="sm"
+                    tone={item.status === "blocked" ? "danger" : item.status === "done" ? "success" : "accent"}
+                    label={`${item.title} 进度`}
+                    showValue
+                  />
                 </td>
               </tr>
             );

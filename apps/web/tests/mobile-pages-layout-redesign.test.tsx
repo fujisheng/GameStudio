@@ -564,10 +564,11 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
 
     expect(within(board).getByTestId("kanban-mobile-more-actions")).toBeInTheDocument();
 
-    // Empty lanes (queued, attention, done) hidden on mobile when totalCount > 0 and lane filter is 'all'
-    expect(within(board).getByTestId("kanban-column-running").className).not.toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-queued").className).toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-attention").className).toContain("hidden md:block");
+    // Empty lanes (planned, needs_you, waiting_blocked, done) hidden on mobile when totalCount > 0 and lane filter is 'all'
+    expect(within(board).getByTestId("kanban-column-in_progress").className).not.toContain("hidden md:block");
+    expect(within(board).getByTestId("kanban-column-planned").className).toContain("hidden md:block");
+    expect(within(board).getByTestId("kanban-column-needs_you").className).toContain("hidden md:block");
+    expect(within(board).getByTestId("kanban-column-waiting_blocked").className).toContain("hidden md:block");
     expect(within(board).getByTestId("kanban-column-done").className).toContain("hidden md:block");
   });
 

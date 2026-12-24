@@ -571,8 +571,9 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Switch to Task Board via v3 P-B mode switcher
+    // 1. Switch to Task Board via v3 P-B mode switcher -> open kanban view
     await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
 
     const kanban = await screen.findByTestId("project-task-kanban-board");
 

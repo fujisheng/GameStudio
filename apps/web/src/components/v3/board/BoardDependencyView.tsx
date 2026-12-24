@@ -1,0 +1,400 @@
+import { useMemo, useState } from "react";
+import type { WorkItem, WorkItemDependency } from "@gamestudio/protocol";
+import {
+  DependencyCycleError,
+  computeCriticalPath,
+  resolveWorkItemDurationHours,
+  type CriticalPathResult,
+} from "../../../lib/v3/critical-path";
+import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
+import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { StudioSelect } from "../../ui/StudioSelect";
+
+export interface BoardDependencyViewProps {
+  items: ReadonlyArray<WorkItem>;
+  dependencies: ReadonlyArray<WorkItemDependency>;
+  onOpenWorkItem: (itemId: string) => void;
+  onAddDependency?: (upstreamId: string, downstreamId: string) => Promise<void> | void;
+}
+
+const NODE_W = 212;
+const NODE_H = 74;
+const COL_GAP = 72;
+const ROW_GAP = 22;
+const PAD_X = 28;
+const PAD_Y = 28;
+
+const STATUS_TONE: Record<string, StatusDotTone> = {
+  planned: "neutral",
+  in_progress: "accent",
+  needs_you: "warning",
+  blocked: "danger",
+  waiting: "neutral",
+  done: "success",
+  canceled: "neutral",
+};
+
+interface LayoutNode {
+  item: WorkItem;
+  x: number;
+  y: number;
+  depth: number;
+}
+
+export function BoardDependencyView({
+  items,
+  dependencies,
+  onOpenWorkItem,
+  onAddDependency,
+}: BoardDependencyViewProps) {
+  const [highlightCritical, setHighlightCritical] = useState(true);
+  const [blockedOnly, setBlockedOnly] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [upstreamId, setUpstreamId] = useState("");
+  const [downstreamId, setDownstreamId] = useState("");
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const visibleItems = useMemo(() => {
+    const active = items.filter((it) => it.archivedAt == null);
+    if (!blockedOnly) return active;
+    const blockedIds = new Set<string>();
+    for (const it of active) {
+      if (it.status === "blocked" || it.status === "needs_you" || it.status === "waiting") {
+        blockedIds.add(it.id);
+      }
+    }
+    for (const dep of dependencies) {
+      if (blockedIds.has(dep.itemId)) blockedIds.add(dep.dependsOnItemId);
+    }
+    return active.filter((it) => blockedIds.has(it.id));
+  }, [blockedOnly, dependencies, items]);
+
+  const itemIdSet = useMemo(() => new Set(visibleItems.map((i) => i.id)), [visibleItems]);
+  const visibleDeps = useMemo(
+    () =>
+      dependencies.filter(
+        (d) =>
+          d.depType !== "relates_to" &&
+          itemIdSet.has(d.dependsOnItemId) &&
+          itemIdSet.has(d.itemId),
+      ),
+    [dependencies, itemIdSet],
+  );
+
+  const criticalState = useMemo<{
+    result: CriticalPathResult | null;
+    cycleError: string | null;
+  }>(() => {
+    try {
+      return {
+        result: computeCriticalPath(visibleItems, visibleDeps),
+        cycleError: null,
+      };
+    } catch (err) {
+      if (err instanceof DependencyCycleError) {
+        return { result: null, cycleError: err.message };
+      }
+      return {
+        result: null,
+        cycleError: err instanceof Error ? err.message : "无法解析依赖关系",
+      };
+    }
+  }, [visibleDeps, visibleItems]);
+
+  const { nodes, width, height } = useMemo<{
+    nodes: LayoutNode[];
+    width: number;
+    height: number;
+  }>(() => {
+    if (visibleItems.length === 0) return { nodes: [], width: 640, height: 260 };
+    const depthById = new Map<string, number>();
+
+    if (criticalState.result) {
+      const incoming = new Map<string, string[]>();
+      for (const it of visibleItems) incoming.set(it.id, []);
+      for (const d of visibleDeps) {
+        incoming.get(d.itemId)?.push(d.dependsOnItemId);
+      }
+      for (const id of criticalState.result.topoOrder) {
+        const preds = incoming.get(id) ?? [];
+        let depth = 0;
+        for (const p of preds) {
+          depth = Math.max(depth, (depthById.get(p) ?? 0) + 1);
+        }
+        depthById.set(id, depth);
+      }
+    } else {
+      visibleItems.forEach((it, idx) => depthById.set(it.id, idx % 3));
+    }
+
+    const columns = new Map<number, WorkItem[]>();
+    let maxDepth = 0;
+    for (const it of visibleItems) {
+      const d = depthById.get(it.id) ?? 0;
+      maxDepth = Math.max(maxDepth, d);
+      const list = columns.get(d) ?? [];
+      list.push(it);
+      columns.set(d, list);
+    }
+
+    let maxRows = 1;
+    const placed: LayoutNode[] = [];
+    for (let d = 0; d <= maxDepth; d += 1) {
+      const colItems = columns.get(d) ?? [];
+      maxRows = Math.max(maxRows, colItems.length);
+      colItems.forEach((item, row) => {
+        placed.push({
+          item,
+          depth: d,
+          x: PAD_X + d * (NODE_W + COL_GAP),
+          y: PAD_Y + row * (NODE_H + ROW_GAP),
+        });
+      });
+    }
+
+    return {
+      nodes: placed,
+      width: Math.max(640, PAD_X * 2 + (maxDepth + 1) * NODE_W + maxDepth * COL_GAP),
+      height: Math.max(240, PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP),
+    };
+  }, [criticalState.result, visibleDeps, visibleItems]);
+
+  const nodePosById = useMemo(() => {
+    const map = new Map<string, LayoutNode>();
+    for (const n of nodes) map.set(n.item.id, n);
+    return map;
+  }, [nodes]);
+
+  const criticalNodeSet = useMemo(
+    () => new Set(highlightCritical ? (criticalState.result?.criticalItemIds ?? []) : []),
+    [criticalState.result?.criticalItemIds, highlightCritical],
+  );
+  const criticalEdgeSet = useMemo(
+    () => new Set(highlightCritical ? (criticalState.result?.criticalEdgeKeys ?? []) : []),
+    [criticalState.result?.criticalEdgeKeys, highlightCritical],
+  );
+
+  const handleSubmitDep = async () => {
+    if (!onAddDependency || !upstreamId || !downstreamId) return;
+    if (upstreamId === downstreamId) {
+      setAddError("不能建立自循环依赖");
+      return;
+    }
+    setAddError(null);
+    try {
+      await onAddDependency(upstreamId, downstreamId);
+      setAdding(false);
+      setUpstreamId("");
+      setDownstreamId("");
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "新增依赖失败");
+    }
+  };
+
+  if (visibleItems.length === 0) {
+    return (
+      <div
+        data-testid="board-dependency-view"
+        className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-6"
+      >
+        <EmptyState
+          size="sm"
+          icon="git-branch"
+          title="暂无可展示的依赖节点"
+          description={blockedOnly ? "当前筛选下没有受阻或等待中的任务。" : "创建工作项并建立前后置依赖后，这里会自动高亮关键路径。"}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="board-dependency-view" className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="dependency-critical-toggle"
+            aria-pressed={highlightCritical}
+            onClick={() => setHighlightCritical((v) => !v)}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+              highlightCritical
+                ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+            }`}
+          >
+            <StatusDot tone="accent" size={6} />
+            <span>关键路径</span>
+            {criticalState.result ? (
+              <span className="tabular-nums text-[10.5px] text-[var(--gs-text-muted)]">
+                {criticalState.result.totalHours}h
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            data-testid="dependency-blocked-only-toggle"
+            aria-pressed={blockedOnly}
+            onClick={() => setBlockedOnly((v) => !v)}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+              blockedOnly
+                ? "border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] text-[var(--gs-text-strong)]"
+                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+            }`}
+          >
+            <StatusDot tone="danger" size={6} />
+            <span>仅看受阻链</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-[2px] w-3 bg-[var(--gs-accent)]" />
+            关键边
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-[1px] w-3 bg-[var(--gs-border-strong)]" />
+            普通依赖
+          </span>
+          {onAddDependency ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon="plus"
+              onClick={() => setAdding((v) => !v)}
+            >
+              新建依赖
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {criticalState.cycleError ? (
+        <div
+          role="alert"
+          data-testid="dependency-cycle-error"
+          className="flex items-start gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-[12px] text-[var(--gs-text-strong)]"
+        >
+          <StatusDot tone="danger" size={7} className="mt-1.5 shrink-0" />
+          <span>{criticalState.cycleError}</span>
+        </div>
+      ) : null}
+
+      {adding && onAddDependency ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[12px]">
+          <div className="w-52">
+            <StudioSelect
+              value={upstreamId}
+              onChange={setUpstreamId}
+              ariaLabel="前置任务"
+              size="sm"
+              options={[
+                { value: "", label: "选择前置任务…" },
+                ...items.map((it) => ({
+                  value: it.id,
+                  label: `${formatWorkItemKey(it)} ${it.title}`,
+                })),
+              ]}
+            />
+          </div>
+          <span className="text-[var(--gs-text-muted)]">→</span>
+          <div className="w-52">
+            <StudioSelect
+              value={downstreamId}
+              onChange={setDownstreamId}
+              ariaLabel="后续任务"
+              size="sm"
+              options={[
+                { value: "", label: "选择后续任务…" },
+                ...items.map((it) => ({
+                  value: it.id,
+                  label: `${formatWorkItemKey(it)} ${it.title}`,
+                })),
+              ]}
+            />
+          </div>
+          <Button variant="primary" size="sm" onClick={() => void handleSubmitDep()}>
+            保存依赖
+          </Button>
+          {addError ? (
+            <span className="text-[11px] text-[var(--gs-danger)]">{addError}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="gs-v3-dep-canvas flex-1">
+        <div className="relative" style={{ width: `${width}px`, height: `${height}px` }}>
+          <svg
+            aria-hidden="true"
+            width={width}
+            height={height}
+            className="pointer-events-none absolute inset-0"
+          >
+            {visibleDeps.map((dep) => {
+              const from = nodePosById.get(dep.dependsOnItemId);
+              const to = nodePosById.get(dep.itemId);
+              if (!from || !to) return null;
+              const x1 = from.x + NODE_W;
+              const y1 = from.y + NODE_H / 2;
+              const x2 = to.x;
+              const y2 = to.y + NODE_H / 2;
+              const cOffset = Math.max(28, Math.abs(x2 - x1) * 0.45);
+              const isCritical = criticalEdgeSet.has(`${dep.dependsOnItemId}->${dep.itemId}`);
+              return (
+                <path
+                  key={`${dep.dependsOnItemId}->${dep.itemId}`}
+                  d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
+                  fill="none"
+                  stroke={isCritical ? "var(--gs-accent)" : "var(--gs-border-strong)"}
+                  strokeWidth={isCritical ? 2 : 1.25}
+                  data-critical={isCritical ? "true" : "false"}
+                />
+              );
+            })}
+          </svg>
+
+          {nodes.map(({ item, x, y }) => {
+            const isCritical = criticalNodeSet.has(item.id);
+            const isBlocked = item.status === "blocked";
+            const dur = resolveWorkItemDurationHours(item);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`dependency-node-${item.id}`}
+                data-critical={isCritical ? "true" : "false"}
+                data-blocked={isBlocked ? "true" : "false"}
+                onClick={() => onOpenWorkItem(item.id)}
+                className="gs-v3-dep-node"
+                style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--gs-text-muted)]">
+                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                    <StatusDot
+                      tone={STATUS_TONE[item.status] ?? "neutral"}
+                      size={6}
+                      pulse={item.status === "in_progress"}
+                    />
+                    {formatWorkItemKey(item)}
+                  </span>
+                  <span className="tabular-nums">{dur}h</span>
+                </div>
+                <div className="truncate text-[12.5px] font-medium text-[var(--gs-text-strong)]">
+                  {item.title}
+                </div>
+                <div className="flex items-center justify-between text-[10.5px] text-[var(--gs-text-subtle)]">
+                  <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                  {isCritical ? (
+                    <span className="text-[var(--gs-accent-text,var(--gs-accent))]">关键</span>
+                  ) : null}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -3,13 +3,12 @@ import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
   useOptionalStudio,
-  type ProjectViewMode,
 } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { StudioIcon, type StudioIconName } from "../../icons";
+import { StudioIcon } from "../../icons";
 import { Button, IconButton } from "../../ui/Button";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
-import { StatusDot } from "../../ui/StatusDot";
+import { BoardSidebar } from "../board/BoardSidebar";
 import { GlobalSidebar } from "../global/GlobalSidebar";
 import { ModeSwitcher } from "./ModeSwitcher";
 
@@ -20,22 +19,6 @@ const ENGINE_LABELS: Record<string, string> = {
   web: "Web",
   custom: "工具/其他",
 };
-
-interface BoardNavItem {
-  id: string;
-  mode: ProjectViewMode;
-  label: string;
-  icon: StudioIconName;
-  testId: string;
-}
-
-const BOARD_NAV_ITEMS: ReadonlyArray<BoardNavItem> = [
-  { id: "overview", mode: "overview", label: "概览与看板", icon: "kanban", testId: "project-view-tab-board" },
-  { id: "reports", mode: "reports", label: "任务报告", icon: "file-text", testId: "project-view-tab-reports" },
-  { id: "knowledge", mode: "knowledge", label: "Wiki", icon: "book-open", testId: "project-view-tab-kb" },
-  { id: "skills", mode: "skills", label: "项目能力", icon: "sliders", testId: "project-view-tab-skills" },
-  { id: "team", mode: "team", label: "成员与权限", icon: "users", testId: "project-view-tab-team" },
-];
 
 export interface ProjectSidebarProps {
   onResizeStart: () => void;
@@ -75,7 +58,6 @@ export function ProjectSidebar({
     openSettings,
     setActiveTab,
     isProjectSubviewUnread,
-    openRightDockPane,
   } = studio;
 
   const activeProject =
@@ -155,65 +137,7 @@ export function ProjectSidebar({
 
           {/* Mode body */}
           {workspaceMode === "board" ? (
-            <nav aria-label="项目看板导航" className="flex flex-col gap-0.5 pt-1">
-              <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
-                项目视图
-              </div>
-              {BOARD_NAV_ITEMS.map((item) => {
-                const isActive =
-                  item.mode === "overview"
-                    ? projectViewMode === "overview" || projectViewMode === "board"
-                    : projectViewMode === item.mode;
-                const unread = isProjectSubviewUnread(activeProject.id, item.mode);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={item.testId}
-                    data-active={isActive ? "true" : undefined}
-                    data-unread={unread ? "true" : "false"}
-                    onClick={() => {
-                      if (item.mode === "preview") {
-                        openRightDockPane?.({
-                          kind: "game_preview",
-                          singletonKey: "game_preview",
-                          title: `预览 · ${activeProject.name}`,
-                          payload: { projectId: activeProject.id, mode: null },
-                        });
-                        return;
-                      }
-                      openProjectView(activeProject.id, item.mode, {
-                        navigationMode: "peer",
-                      });
-                    }}
-                    className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
-                      isActive
-                        ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
-                        : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                    }`}
-                  >
-                    <StudioIcon
-                      name={item.icon}
-                      size="sm"
-                      className={
-                        isActive
-                          ? "shrink-0 text-[var(--gs-accent-text,var(--gs-accent))]"
-                          : "shrink-0 text-[var(--gs-text-muted)]"
-                      }
-                    />
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                    {unread ? (
-                      <span
-                        data-testid={`project-view-unread-${item.mode}`}
-                        className="inline-flex shrink-0 items-center"
-                      >
-                        <StatusDot tone="warning" size={6} />
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </nav>
+            <BoardSidebar project={activeProject} />
           ) : (
             <nav aria-label="项目沟通导航" className="flex flex-col gap-1 pt-1">
               <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">

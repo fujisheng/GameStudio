@@ -138,8 +138,8 @@
       "target": "apps/web/src/components/v3/board/ProjectOverviewHome.tsx + lib/v3/use-project-overview-data.ts（抽自 ProjectOverviewRightDockPane）",
       "gaps": "G-03,G-04",
       "notes": "启动默认页：里程碑概览 + 5 列状态计数 + 重点任务 + 最近报告 + 快捷操作；右栏 项目动态/待拍板",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-overview-default.png"
     },
     {
       "id": "core-board-overview-light",
@@ -155,8 +155,8 @@
       "target": "apps/web/src/components/v3/board/ProjectOverviewHome.tsx + lib/v3/use-project-overview-data.ts（抽自 ProjectOverviewRightDockPane）",
       "gaps": "G-03,G-04",
       "notes": "主题变体（Light Quiet token 自动覆盖）；启动默认页：里程碑概览 + 5 列状态计数 + 重点任务 + 最近报告 + 快捷操作；右栏 项目动态/待拍板",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-overview-light.png"
     },
     {
       "id": "core-board-kanban",
@@ -172,8 +172,8 @@
       "target": "apps/web/src/components/v3/board/BoardKanbanView.tsx（拆自 ProjectTaskKanbanBoard kanban 分支）",
       "gaps": "—",
       "notes": "5 列：planned/in_progress/needs_you/waiting+blocked/done",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-kanban.png"
     },
     {
       "id": "core-board-list",
@@ -189,8 +189,8 @@
       "target": "apps/web/src/components/board/ProjectBoardListView.tsx",
       "gaps": "—",
       "notes": "7 列 编号/标题/状态/优先级/执行人/截止/进度",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-list.png"
     },
     {
       "id": "core-board-gantt",
@@ -206,8 +206,8 @@
       "target": "apps/web/src/components/board/ProjectBoardGanttView.tsx",
       "gaps": "—",
       "notes": "已有 日/周/月、分组、依赖线、未排期托盘；仅换皮",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-gantt.png"
     },
     {
       "id": "core-board-dependency",
@@ -223,8 +223,8 @@
       "target": "apps/web/src/components/v3/board/BoardDependencyView.tsx（DagGraph + work_item_dependencies）",
       "gaps": "G-19",
       "notes": "新增关键路径高亮（客户端计算）",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-dependency.png"
     },
     {
       "id": "core-board-filter-search",
@@ -240,8 +240,8 @@
       "target": "apps/web/src/components/v3/board/BoardFilterBar.tsx",
       "gaps": "—",
       "notes": "关键词高亮 + 优先级/阶段/状态组合标签",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-filter-search.png"
     },
     {
       "id": "core-board-empty",
@@ -257,8 +257,8 @@
       "target": "apps/web/src/components/ui/EmptyState.tsx / ui/Skeleton.tsx",
       "gaps": "—",
       "notes": "空态含『让主管拆解 M1』入口",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-empty.png"
     },
     {
       "id": "core-board-loading",
@@ -274,8 +274,8 @@
       "target": "apps/web/src/components/ui/EmptyState.tsx / ui/Skeleton.tsx",
       "gaps": "—",
       "notes": "空态含『让主管拆解 M1』入口",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-loading.png"
     },
     {
       "id": "core-board-create-work-item-modal",
@@ -291,8 +291,8 @@
       "target": "apps/web/src/components/board/WorkItemCreateModal.tsx（迁到 ui/Dialog）",
       "gaps": "—",
       "notes": "字段不变",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-create-work-item-modal.png"
     },
     {
       "id": "core-board-task-detail-dock",
@@ -308,8 +308,8 @@
       "target": "apps/web/src/components/right-dock/WorkItemRightDockPane.tsx（抽出 WorkItemDetailBody 供移动端复用）",
       "gaps": "—",
       "notes": "内联待拍板/属性/检查项/依赖/评论",
-      "status": "planned",
-      "evidence": null
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/P2/core-board-task-detail-dock.png"
     },
     {
       "id": "core-comm-supervisor-report-dark",

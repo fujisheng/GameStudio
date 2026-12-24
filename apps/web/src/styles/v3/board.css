@@ -1,1 +1,91 @@
 /* UI v3 · 项目看板样式归属（P2）：ProjectOverviewHome、BoardSidebar、Kanban/List/Gantt/Dependency。仅使用 var(--gs-*)。 */
+
+.gs-v3-board-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  color: var(--gs-text);
+  background: var(--gs-bg);
+}
+
+.gs-v3-board-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--gs-text-strong);
+}
+
+.gs-v3-board-kpi-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface);
+}
+
+.gs-v3-board-column {
+  display: flex;
+  min-width: 248px;
+  flex: 1 0 248px;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface-subtle);
+}
+
+.gs-v3-board-column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--gs-border);
+}
+
+.gs-v3-search-mark {
+  border-radius: 3px;
+  background: var(--gs-warning-soft);
+  color: var(--gs-text-strong);
+  padding: 0 2px;
+}
+
+.gs-v3-dep-canvas {
+  position: relative;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-surface);
+}
+
+.gs-v3-dep-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 212px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--gs-border);
+  background: var(--gs-card, var(--gs-surface-elevated));
+  color: var(--gs-text);
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.gs-v3-dep-node:hover {
+  border-color: var(--gs-border-strong);
+  background: var(--gs-surface-hover);
+}
+
+.gs-v3-dep-node[data-critical="true"] {
+  border-color: var(--gs-accent);
+  box-shadow: inset 3px 0 0 var(--gs-accent);
+}
+
+.gs-v3-dep-node[data-blocked="true"] {
+  border-color: var(--gs-danger);
+}

@@ -117,6 +117,31 @@ export const GEOMETRY_SPEC = Object.freeze({
  *   geometry?: boolean,                 // false 时跳过几何断言（如纯弹层截图）
  * }
  */
+function boardRecipe(ctx, view, extra = {}) {
+  const pid = ctx?.projectIdBySlug?.["uiv3-star-survivor"] ?? "";
+  return {
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_project_board",
+      ...(pid ? { gamestudio_selected_project_id: pid, [`gamestudio_v3_board_view:${pid}`]: view } : {}),
+      gamestudio_project_view: "overview",
+      ...(extra.localStorage ?? {}),
+    },
+    settleMs: 600,
+    ...extra,
+    ...(extra.localStorage
+      ? {
+          localStorage: {
+            gamestudio_v3_startup: "last_project_board",
+            ...(pid ? { gamestudio_selected_project_id: pid, [`gamestudio_v3_board_view:${pid}`]: view } : {}),
+            gamestudio_project_view: "overview",
+            ...extra.localStorage,
+          },
+        }
+      : {}),
+  };
+}
+
 export const SCREEN_RECIPES = {
   // P0：头像选择器（P0-B）
   "core-comm-avatar-picker-modal": {
@@ -172,6 +197,111 @@ export const SCREEN_RECIPES = {
     steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
     settleMs: 600,
   },
+  // P2：项目看板 11 屏
+  "core-board-overview-default": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      ready: '[data-testid="project-overview-home"]',
+      steps: [
+        { waitFor: '[data-testid="milestone-summary-card"]' },
+        { waitFor: '[data-testid="key-tasks-list"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-overview-light": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      ready: '[data-testid="project-overview-home"]',
+      steps: [
+        { waitFor: '[data-testid="milestone-summary-card"]' },
+        { waitFor: '[data-testid="key-tasks-list"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-kanban": (ctx) =>
+    boardRecipe(ctx, "kanban", {
+      ready: '[data-testid="project-task-kanban-board"]',
+      steps: [
+        { waitFor: '[data-testid="kanban-column-planned"]' },
+        { waitFor: '[data-testid="kanban-column-needs_you"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-list": (ctx) =>
+    boardRecipe(ctx, "list", {
+      ready: '[data-testid="project-task-kanban-board"]',
+      steps: [{ waitFor: '[data-testid="board-list-view"]' }, { sleep: 300 }],
+    }),
+  "core-board-gantt": (ctx) =>
+    boardRecipe(ctx, "gantt", {
+      ready: '[data-testid="project-task-kanban-board"]',
+      steps: [{ waitFor: '[data-testid="board-gantt-view"]' }, { sleep: 400 }],
+    }),
+  "core-board-dependency": (ctx) =>
+    boardRecipe(ctx, "dependency", {
+      ready: '[data-testid="project-task-kanban-board"]',
+      steps: [
+        { waitFor: '[data-testid="board-dependency-view"]' },
+        { waitFor: '[data-testid="dependency-critical-toggle"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-filter-search": (ctx) =>
+    boardRecipe(ctx, "list", {
+      ready: '[data-testid="kanban-search-input"]',
+      steps: [
+        {
+          eval: `(() => {
+            const input = document.querySelector('[data-testid="kanban-search-input"]');
+            if (!input) return false;
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+            setter?.call(input, "武器");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            return true;
+          })()`,
+        },
+        { waitFor: '[data-testid="search-highlight"]' },
+        { waitFor: '[data-testid="board-active-filter-chips"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-empty": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      path: "/?qaBoardState=empty",
+      ready: '[data-testid="project-overview-home"]',
+      steps: [
+        { waitFor: '[data-testid="board-empty-state"]' },
+        { waitFor: '[data-testid="board-empty-ask-director-btn"]' },
+        { sleep: 300 },
+      ],
+    }),
+  "core-board-loading": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      path: "/?qaBoardState=loading",
+      ready: '[data-testid="project-overview-home"]',
+      steps: [{ waitFor: '[data-testid="board-loading-skeleton"]' }, { sleep: 200 }],
+      settleMs: 300,
+    }),
+  "core-board-create-work-item-modal": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      ready: '[data-testid="board-overview-create-btn"]',
+      steps: [
+        { waitFor: '[data-testid="milestone-summary-card"]' },
+        { click: '[data-testid="board-overview-create-btn"]' },
+        { waitFor: '[data-testid="work-item-create-modal"]' },
+        { sleep: 300 },
+      ],
+      geometry: false,
+    }),
+  "core-board-task-detail-dock": (ctx) =>
+    boardRecipe(ctx, "overview", {
+      ready: '[data-testid="key-tasks-list"]',
+      steps: [
+        { waitFor: '[data-testid^="key-task-row-"]' },
+        { click: '[data-testid^="key-task-row-"]' },
+        { waitFor: '[data-testid="work-item-right-dock-pane"]' },
+        { waitFor: '[data-testid="work-item-needs-you-card"]' },
+        { sleep: 300 },
+      ],
+    }),
 };
 
 export function resolveRecipe(screen, ctx) {

@@ -876,10 +876,10 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     });
 
     const tabExpectations: Array<{ testId: string; exactLabel: string; mode: string }> = [
-      { testId: "project-view-tab-board", exactLabel: "概览与看板", mode: "overview" },
+      { testId: "project-view-tab-board", exactLabel: "看板", mode: "overview" },
       { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
-      { testId: "project-view-tab-kb", exactLabel: "Wiki", mode: "knowledge" },
-      { testId: "project-view-tab-skills", exactLabel: "项目能力", mode: "skills" },
+      { testId: "project-view-tab-kb", exactLabel: "项目 Wiki", mode: "knowledge" },
+      { testId: "project-view-tab-skills", exactLabel: "能力与插件", mode: "skills" },
     ];
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
@@ -970,9 +970,9 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     expect(within(sidebar).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
 
     // Still zero permanent numbers on every sub-item
-    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("概览与看板");
+    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("看板");
     expect(within(sidebar).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告");
-    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("Wiki");
+    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("项目 Wiki");
 
     // Unchanged "项目能力" stays clean
     expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
@@ -1033,7 +1033,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "true");
     });
     expect(within(sidebar).getByTestId("project-view-unread-skills")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("项目能力");
+    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("能力与插件");
 
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     await waitFor(() => {

@@ -4,11 +4,21 @@ import { MediaLightbox } from "./media";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
-import { GenericDagGraph } from "./DagGraph";
 import { WorkItemCard } from "./board/WorkItemCard";
 import { WorkItemCreateModal } from "./board/WorkItemCreateModal";
 import { ProjectBoardListView } from "./board/ProjectBoardListView";
 import { ProjectBoardGanttView } from "./board/ProjectBoardGanttView";
+import { BoardDependencyView } from "./v3/board/BoardDependencyView";
+import {
+  mapWorkItemToFiveColumn,
+  type KanbanFiveColumnKey,
+} from "./v3/board/BoardKanbanView";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import {
+  clearBoardSidebarFilters,
+  setBoardPhaseFilter,
+  useBoardFilterState,
+} from "../lib/v3/use-project-overview-data";
 import {
   MobileActionOverflowMenu,
   type MobileOverflowActionItem,
@@ -25,7 +35,6 @@ import {
   evaluateDagTaskStaleness,
   evaluateWorkerJobStaleness,
   groupCompletedByTimeBucket,
-  mapWorkItemToKanbanColumn,
   projectBoardWorkEntries,
   type BatchCleanupPreset,
   type BoardTimelineResponse,
@@ -35,6 +44,7 @@ import {
   type TaskBoardDeleteMode,
   type TaskStalenessResult,
   type WorkItem,
+  type WorkItemDependency,
   type WorkItemPriority,
   type WorkItemStatus,
 } from "@gamestudio/protocol";
@@ -58,7 +68,7 @@ import {
   type DoneEntry,
 } from "../lib/task-board";
 
-type KanbanColumnKey = "queued" | "running" | "attention" | "done";
+type KanbanColumnKey = KanbanFiveColumnKey;
 type BoardQuickFilter = "all" | "active" | "stale";
 
 export interface BoardDeleteOptions {
@@ -198,30 +208,42 @@ const COLUMNS: ReadonlyArray<{
   title: string;
   accentStyle: string;
   emptyText: string;
+  targetWorkItemStatus: WorkItemStatus;
 }> = [
   {
-    key: "queued",
-    title: "待执行",
+    key: "planned",
+    title: "待办",
     accentStyle: "var(--gs-border-strong)",
-    emptyText: "暂无排队任务",
+    emptyText: "暂无待办任务",
+    targetWorkItemStatus: "planned",
   },
   {
-    key: "running",
-    title: "执行中",
-    accentStyle: "var(--gs-success)",
-    emptyText: "当前无运行中任务",
+    key: "in_progress",
+    title: "进行中",
+    accentStyle: "var(--gs-accent)",
+    emptyText: "当前无进行中任务",
+    targetWorkItemStatus: "in_progress",
   },
   {
-    key: "attention",
-    title: "待确认 / 受阻",
+    key: "needs_you",
+    title: "待我拍板",
     accentStyle: "var(--gs-warning)",
-    emptyText: "无阻塞或待拍板项",
+    emptyText: "暂无待拍板项",
+    targetWorkItemStatus: "needs_you",
+  },
+  {
+    key: "waiting_blocked",
+    title: "阻塞/等待",
+    accentStyle: "var(--gs-danger)",
+    emptyText: "无阻塞或等待项",
+    targetWorkItemStatus: "blocked",
   },
   {
     key: "done",
     title: "已完成",
     accentStyle: "var(--gs-border)",
     emptyText: "尚无已完成任务",
+    targetWorkItemStatus: "done",
   },
 ];
 
@@ -259,18 +281,19 @@ function formatDurationMs(ms: number): string {
 
 function mapJobToColumn(job: WorkerJob): KanbanColumnKey {
   if (job.status === "queued" && job.blockedReason) {
-    return "attention";
+    return "waiting_blocked";
   }
   switch (job.status) {
     case "queued":
-      return "queued";
+      return "planned";
     case "starting":
     case "running":
-      return "running";
+      return "in_progress";
     case "needs_input":
+      return "needs_you";
     case "failed":
     case "stopped":
-      return "attention";
+      return "waiting_blocked";
     case "done":
       return "done";
   }
@@ -280,14 +303,15 @@ function mapDagTaskToColumn(status: Task["status"]): KanbanColumnKey {
   switch (status) {
     case "backlog":
     case "ready":
-      return "queued";
+      return "planned";
     case "in_progress":
     case "queued":
-      return "running";
-    case "blocked":
+      return "in_progress";
     case "in_review":
+      return "needs_you";
+    case "blocked":
     case "changes_requested":
-      return "attention";
+      return "waiting_blocked";
     case "done":
     case "cancelled":
       return "done";
@@ -389,9 +413,34 @@ export function ProjectTaskKanbanBoard({
     items: MediaLightboxItem[];
     index: number;
   } | null>(null);
+  const v3 = useOptionalWorkspaceV3();
+  const sidebarFilter = useBoardFilterState(projectId ?? "");
+  const phaseOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const wi of workItems) {
+      if (wi.archivedAt != null) continue;
+      names.add(wi.phaseName?.trim() || "未分阶段");
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }, [workItems]);
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<BoardQuickFilter>("all");
-  const [viewMode, setViewMode] = useState<"kanban" | "list" | "gantt" | "dep_graph">("kanban");
+  const [localViewMode, setLocalViewMode] = useState<"kanban" | "list" | "gantt" | "dep_graph">("kanban");
+  const viewMode: "kanban" | "list" | "gantt" | "dep_graph" =
+    v3 && v3.boardView !== "overview"
+      ? v3.boardView === "dependency"
+        ? "dep_graph"
+        : v3.boardView
+      : localViewMode;
+  const setViewMode = useCallback(
+    (next: "kanban" | "list" | "gantt" | "dep_graph") => {
+      setLocalViewMode(next);
+      if (v3) {
+        v3.setBoardView(next === "dep_graph" ? "dependency" : next);
+      }
+    },
+    [v3],
+  );
   const [expandLinkedTickets, setExpandLinkedTickets] = useState(false);
   const [memberFilter, setMemberFilter] = useState<string>("all");
   const memberFilterOptions = useMemo(
@@ -445,7 +494,7 @@ export function ProjectTaskKanbanBoard({
   }, [projectId, ganttEnabled]);
 
   useEffect(() => {
-    if (viewMode === "gantt" && ganttEnabled) {
+    if ((viewMode === "gantt" || viewMode === "dep_graph") && ganttEnabled) {
       void loadTimeline();
     }
   }, [viewMode, ganttEnabled, loadTimeline, workItems.length]);
@@ -625,6 +674,33 @@ export function ProjectTaskKanbanBoard({
       if (priorityFilter !== "all" && item.priority !== priorityFilter) {
         return false;
       }
+      if (
+        sidebarFilter.phaseFilter !== "all" &&
+        (item.phaseName?.trim() || "未分阶段") !== sidebarFilter.phaseFilter
+      ) {
+        return false;
+      }
+      if (sidebarFilter.quickFilter === "needs_you" && item.status !== "needs_you") {
+        return false;
+      }
+      if (
+        sidebarFilter.quickFilter === "due_soon" &&
+        (item.status === "done" ||
+          item.status === "canceled" ||
+          item.dueAt == null ||
+          item.dueAt > nowMs + 7 * 86_400_000)
+      ) {
+        return false;
+      }
+      if (sidebarFilter.quickFilter === "running" && item.status !== "in_progress") {
+        return false;
+      }
+      if (
+        sidebarFilter.quickFilter === "unassigned" &&
+        (item.status === "done" || item.status === "canceled" || item.assigneeMemberId != null)
+      ) {
+        return false;
+      }
       if (memberFilter === "mine" && currentMemberId) {
         if (
           item.assigneeMemberId !== currentMemberId &&
@@ -652,6 +728,9 @@ export function ProjectTaskKanbanBoard({
     priorityFilter,
     memberFilter,
     currentMemberId,
+    sidebarFilter.phaseFilter,
+    sidebarFilter.quickFilter,
+    nowMs,
   ]);
 
   const projectedEntries = useMemo(() => {
@@ -700,13 +779,14 @@ export function ProjectTaskKanbanBoard({
 
   const groupedWorkItems = useMemo(() => {
     const map: Record<KanbanColumnKey, WorkItem[]> = {
-      queued: [],
-      running: [],
-      attention: [],
+      planned: [],
+      in_progress: [],
+      needs_you: [],
+      waiting_blocked: [],
       done: [],
     };
     for (const wi of filteredWorkItems) {
-      map[mapWorkItemToKanbanColumn(wi)].push(wi);
+      map[mapWorkItemToFiveColumn(wi.status)].push(wi);
     }
     return map;
   }, [filteredWorkItems]);
@@ -765,14 +845,15 @@ export function ProjectTaskKanbanBoard({
   // 全量分组统计（用于顶部进度条，不受搜索干扰）
   const rawCounts = useMemo(() => {
     const counts: Record<KanbanColumnKey, number> = {
-      queued: 0,
-      running: 0,
-      attention: 0,
+      planned: 0,
+      in_progress: 0,
+      needs_you: 0,
+      waiting_blocked: 0,
       done: 0,
     };
     const allWorkItemIds = new Set(workItems.map((w) => w.id));
     for (const wi of orgBoardEnabled ? workItems : []) {
-      counts[mapWorkItemToKanbanColumn(wi)] += 1;
+      counts[mapWorkItemToFiveColumn(wi.status)] += 1;
     }
     for (const job of jobs) {
       if (orgBoardEnabled && !expandLinkedTickets && job.itemId && allWorkItemIds.has(job.itemId)) {
@@ -785,11 +866,17 @@ export function ProjectTaskKanbanBoard({
   }, [jobs, dagTasks, workItems, orgBoardEnabled, expandLinkedTickets]);
 
   const totalCount =
-    rawCounts.queued + rawCounts.running + rawCounts.attention + rawCounts.done;
+    rawCounts.planned +
+    rawCounts.in_progress +
+    rawCounts.needs_you +
+    rawCounts.waiting_blocked +
+    rawCounts.done;
   const doneCount = rawCounts.done;
-  const runningCount = rawCounts.running;
-  const queuedCount = rawCounts.queued;
-  const attentionCount = rawCounts.attention;
+  const runningCount = rawCounts.in_progress;
+  const queuedCount = rawCounts.planned;
+  const needsYouCount = rawCounts.needs_you;
+  const blockedCount = rawCounts.waiting_blocked;
+  const attentionCount = needsYouCount + blockedCount;
   const activeCount = totalCount - doneCount;
   const progressPct =
     totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
@@ -800,9 +887,10 @@ export function ProjectTaskKanbanBoard({
       KanbanColumnKey,
       { jobs: WorkerJob[]; dagTasks: Task[] }
     > = {
-      queued: { jobs: [], dagTasks: [] },
-      running: { jobs: [], dagTasks: [] },
-      attention: { jobs: [], dagTasks: [] },
+      planned: { jobs: [], dagTasks: [] },
+      in_progress: { jobs: [], dagTasks: [] },
+      needs_you: { jobs: [], dagTasks: [] },
+      waiting_blocked: { jobs: [], dagTasks: [] },
       done: { jobs: [], dagTasks: [] },
     };
 
@@ -814,7 +902,7 @@ export function ProjectTaskKanbanBoard({
     }
 
     // 受阻/过期区优先把过期条目排前面便于第一时间清理
-    map.attention.jobs.sort((a, b) => {
+    map.waiting_blocked.jobs.sort((a, b) => {
       const aStale = jobStalenessMap.get(a.id)?.isStale ? 1 : 0;
       const bStale = jobStalenessMap.get(b.id)?.isStale ? 1 : 0;
       if (bStale !== aStale) return bStale - aStale;
@@ -823,6 +911,35 @@ export function ProjectTaskKanbanBoard({
 
     return map;
   }, [visibleJobs, visibleDagTasks, jobStalenessMap]);
+
+  const dependencyEdges = useMemo<WorkItemDependency[]>(() => {
+    const byKey = new Map<string, WorkItemDependency>();
+    for (const wi of filteredWorkItems) {
+      for (const upId of wi.dependsOnItemIds ?? []) {
+        const key = `${upId}->${wi.id}`;
+        byKey.set(key, {
+          dependsOnItemId: upId,
+          itemId: wi.id,
+          depType: "finish_to_start",
+          lagHours: 0,
+          createdAt: wi.createdAt,
+        });
+      }
+    }
+    for (const link of timeline?.links ?? []) {
+      const key = `${link.fromItemId}->${link.toItemId}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          dependsOnItemId: link.fromItemId,
+          itemId: link.toItemId,
+          depType: link.depType ?? "finish_to_start",
+          lagHours: 0,
+          createdAt: Date.now(),
+        });
+      }
+    }
+    return Array.from(byKey.values());
+  }, [filteredWorkItems, timeline?.links]);
 
   // 已完成区：按时间分组 + 智能默认折叠 + 虚拟列表数据
   const doneEntries = useMemo<DoneEntry[]>(() => {
@@ -1723,6 +1840,21 @@ export function ProjectTaskKanbanBoard({
                   />
                 </div>
 
+                {projectId && phaseOptions.length > 1 && (
+                  <div className="w-28">
+                    <StudioSelect
+                      value={sidebarFilter.phaseFilter}
+                      onChange={(v) => setBoardPhaseFilter(projectId, v)}
+                      options={[
+                        { value: "all", label: "全部阶段" },
+                        ...phaseOptions.map((p) => ({ value: p, label: p })),
+                      ]}
+                      size="sm"
+                      testId="board-phase-filter"
+                    />
+                  </div>
+                )}
+
                 <label className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] cursor-pointer">
                   <input
                     type="checkbox"
@@ -1792,6 +1924,103 @@ export function ProjectTaskKanbanBoard({
             )}
           </div>
         </div>
+
+        {(searchQuery.trim() ||
+          quickFilter !== "all" ||
+          memberFilter !== "all" ||
+          priorityFilter !== "all" ||
+          sidebarFilter.phaseFilter !== "all" ||
+          sidebarFilter.quickFilter !== "none") && (
+          <div
+            data-testid="board-active-filter-chips"
+            className="flex flex-wrap items-center gap-1.5 border-t border-[var(--gs-border)] pt-2"
+          >
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>搜索: {searchQuery.trim()}</span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            {quickFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setQuickFilter("all")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>{quickFilter === "active" ? "活跃" : "已过期"}</span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            {memberFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setMemberFilter("all")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>
+                  成员: {memberFilterOptions.find((m) => m.value === memberFilter)?.label ?? memberFilter}
+                </span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            {priorityFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setPriorityFilter("all")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>优先级: {priorityFilter.toUpperCase()}</span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            {sidebarFilter.phaseFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => projectId && setBoardPhaseFilter(projectId, "all")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>阶段: {sidebarFilter.phaseFilter}</span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            {sidebarFilter.quickFilter !== "none" && (
+              <button
+                type="button"
+                onClick={() => projectId && clearBoardSidebarFilters(projectId)}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              >
+                <span>
+                  {sidebarFilter.quickFilter === "needs_you"
+                    ? "待我拍板"
+                    : sidebarFilter.quickFilter === "due_soon"
+                      ? "本周截止"
+                      : sidebarFilter.quickFilter === "running"
+                        ? "运行中"
+                        : "未指派"}
+                </span>
+                <StudioIcon name="close" size="xs" />
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="board-clear-all-filters"
+              onClick={() => {
+                setSearchQuery("");
+                setQuickFilter("all");
+                setMemberFilter("all");
+                setPriorityFilter("all");
+                if (projectId) clearBoardSidebarFilters(projectId);
+              }}
+              className="h-6 px-1.5 text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text-strong)]"
+            >
+              清空筛选
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 按需展开的执行中 Worker 精炼列表（默认收起，保持看板简洁克制） */}
@@ -2046,6 +2275,7 @@ export function ProjectTaskKanbanBoard({
           items={filteredWorkItems}
           projectMembers={projectMembers}
           currentMemberId={effectiveCurrentMemberId}
+          searchQuery={searchQuery}
           onOpen={(id) => onOpenWorkItem?.(id)}
           onClaim={(item) => void handleClaimWorkItem(item)}
           onStatusChange={(item, next) => void handleWorkItemStatusChange(item, next)}
@@ -2063,21 +2293,19 @@ export function ProjectTaskKanbanBoard({
           onOpenJob={(jobId) => onSelectJob(jobId)}
         />
       ) : orgBoardEnabled && viewMode === "dep_graph" ? (
-        <GenericDagGraph
-          nodes={filteredWorkItems.map((wi) => ({
-            id: wi.id,
-            title: `#${wi.number} ${wi.title}`,
-            subtitle: `${wi.priority.toUpperCase()} · ${wi.status}`,
-            status: wi.status,
-            progressPct: wi.progressPct,
-          }))}
-          edges={filteredWorkItems.flatMap((wi) =>
-            (wi.dependsOnItemIds ?? []).map((upId) => ({
-              fromId: upId,
-              toId: wi.id,
-            })),
-          )}
-          onSelect={(id) => onOpenWorkItem?.(id)}
+        <BoardDependencyView
+          items={filteredWorkItems}
+          dependencies={dependencyEdges}
+          onOpenWorkItem={(id) => onOpenWorkItem?.(id)}
+          onAddDependency={
+            projectId
+              ? async (upId, downId) => {
+                  await api.addWorkItemDependency(projectId, downId, upId, "finish_to_start");
+                  await onRefreshWorkItems?.();
+                  await loadTimeline();
+                }
+              : undefined
+          }
         />
       ) : totalCount === 0 ? (
         <div className="gs-surface rounded-2xl border border-dashed p-10 text-center space-y-3">
@@ -2124,9 +2352,10 @@ export function ProjectTaskKanbanBoard({
             {(
               [
                 { key: "all", label: "全部", count: totalCount },
-                { key: "running", label: "执行中", count: runningCount },
-                { key: "attention", label: "待确认", count: attentionCount },
-                { key: "queued", label: "待执行", count: queuedCount },
+                { key: "planned", label: "待办", count: queuedCount },
+                { key: "in_progress", label: "进行中", count: runningCount },
+                { key: "needs_you", label: "待拍板", count: needsYouCount },
+                { key: "waiting_blocked", label: "阻塞/等待", count: blockedCount },
                 { key: "done", label: "已完成", count: doneCount },
               ] as const
             ).map((pill) => {
@@ -2151,17 +2380,18 @@ export function ProjectTaskKanbanBoard({
 
           {(() => {
             const allActiveColsEmpty =
-              grouped.queued.jobs.length + grouped.queued.dagTasks.length === 0 &&
-              grouped.running.jobs.length + grouped.running.dagTasks.length === 0 &&
-              grouped.attention.jobs.length + grouped.attention.dagTasks.length === 0 &&
-              grouped.done.jobs.length + grouped.done.dagTasks.length > 0;
+              grouped.planned.jobs.length + grouped.planned.dagTasks.length + groupedWorkItems.planned.length === 0 &&
+              grouped.in_progress.jobs.length + grouped.in_progress.dagTasks.length + groupedWorkItems.in_progress.length === 0 &&
+              grouped.needs_you.jobs.length + grouped.needs_you.dagTasks.length + groupedWorkItems.needs_you.length === 0 &&
+              grouped.waiting_blocked.jobs.length + grouped.waiting_blocked.dagTasks.length + groupedWorkItems.waiting_blocked.length === 0 &&
+              grouped.done.jobs.length + grouped.done.dagTasks.length + groupedWorkItems.done.length > 0;
             return (
           <div
             data-all-completed={allActiveColsEmpty ? "true" : "false"}
             className={`grid gap-3 items-start ${
               allActiveColsEmpty
                 ? "gs-kanban-compact-grid gs-kanban-all-done-grid"
-                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]"
+                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
             }`}
           >
           {COLUMNS.map((col) => {
@@ -2190,15 +2420,7 @@ export function ProjectTaskKanbanBoard({
                   const dragged = draggedWorkItemRef.current;
                   draggedWorkItemRef.current = null;
                   if (!dragged) return;
-                  const targetStatus: WorkItemStatus =
-                    col.key === "queued"
-                      ? "planned"
-                      : col.key === "running"
-                        ? "in_progress"
-                        : col.key === "attention"
-                          ? "blocked"
-                          : "done";
-                  void handleWorkItemStatusChange(dragged, targetStatus);
+                  void handleWorkItemStatusChange(dragged, col.targetWorkItemStatus);
                 }}
                 className={`rounded-xl border p-2.5 space-y-2.5 ${
                   hiddenOnMobile ? "hidden md:block" : ""
@@ -2215,7 +2437,7 @@ export function ProjectTaskKanbanBoard({
                   className="gs-board-lane-accent w-full opacity-75"
                   style={{
                     backgroundColor:
-                      col.key === "running" && colCount === 0
+                      col.key === "in_progress" && colCount === 0
                         ? "var(--gs-border)"
                         : col.accentStyle,
                   }}
@@ -2224,15 +2446,17 @@ export function ProjectTaskKanbanBoard({
                 {/* 泳道标题头 */}
                 <div className="flex items-center justify-between gap-2 px-0.5">
                   <div className="flex items-center gap-2 min-w-0">
-                    {col.key === "running" && colCount > 0 ? (
+                    {col.key === "in_progress" && colCount > 0 ? (
                       <span className="h-2 w-2 rounded-full shrink-0 gs-dot gs-dot-success gs-dot-breathe" />
-                    ) : col.key === "attention" && colCount > 0 ? (
+                    ) : col.key === "needs_you" && colCount > 0 ? (
                       <span className="h-2 w-2 rounded-full shrink-0 gs-dot gs-dot-warning" />
+                    ) : col.key === "waiting_blocked" && colCount > 0 ? (
+                      <span className="h-2 w-2 rounded-full shrink-0 gs-dot gs-dot-danger" />
                     ) : col.key === "done" ? (
                       <StudioIcon name="check-circle" size="xs" tone="muted" />
-                    ) : col.key === "queued" ? (
+                    ) : col.key === "planned" ? (
                       <StudioIcon name="clock" size="xs" tone="muted" />
-                    ) : col.key === "running" ? (
+                    ) : col.key === "in_progress" ? (
                       <StudioIcon name="cpu" size="xs" tone="muted" />
                     ) : (
                       <StudioIcon name="alert-triangle" size="xs" tone="muted" />
@@ -2249,7 +2473,7 @@ export function ProjectTaskKanbanBoard({
                     </span>
                   </div>
 
-                  {col.key === "attention" &&
+                  {col.key === "waiting_blocked" &&
                     colCount > 0 &&
                     onBatchCleanup &&
                     defaultCleanupCandidates.totalCount > 0 && (
@@ -2306,6 +2530,7 @@ export function ProjectTaskKanbanBoard({
                               item={wi}
                               linkedJobs={linkedJobsByWorkItemId.get(wi.id) ?? []}
                               currentMemberId={currentMemberId}
+                              searchQuery={searchQuery}
                               onOpen={(id) => onOpenWorkItem?.(id)}
                               onOpenJob={(job) => onSelectJob(job.id)}
                             />
@@ -2470,6 +2695,7 @@ export function ProjectTaskKanbanBoard({
                         item={wi}
                         linkedJobs={linkedJobsByWorkItemId.get(wi.id) ?? []}
                         currentMemberId={currentMemberId}
+                        searchQuery={searchQuery}
                         onOpen={(id) => onOpenWorkItem?.(id)}
                         onClaim={(item) => void handleClaimWorkItem(item)}
                         onComplete={(item) => void handleCompleteWorkItem(item)}

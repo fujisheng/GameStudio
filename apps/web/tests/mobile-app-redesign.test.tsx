@@ -629,8 +629,8 @@ describe("MobileNavDrawer & MobileGlobalHomeView Components", () => {
 
     const mobileFilter = screen.getByTestId("kanban-mobile-lane-filter");
     expect(mobileFilter.className).toContain("md:hidden");
-    await user.click(within(mobileFilter).getByTestId("kanban-mobile-lane-running"));
-    expect(screen.getByTestId("kanban-column-running").className).not.toContain("hidden md:block");
+    await user.click(within(mobileFilter).getByTestId("kanban-mobile-lane-in_progress"));
+    expect(screen.getByTestId("kanban-column-in_progress").className).not.toContain("hidden md:block");
     expect(screen.getByTestId("kanban-column-done").className).toContain("hidden md:block");
   });
 });

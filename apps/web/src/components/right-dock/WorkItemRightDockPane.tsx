@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   OrgMemberSummary,
   ProjectOrgMember,
@@ -16,6 +16,18 @@ import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "../board/WorkItemCard";
+import { formatWorkItemKey } from "../../lib/v3/key-tasks";
+import { StatusDot } from "../ui/StatusDot";
+
+export interface WorkItemDetailBodyProps {
+  projectId: string;
+  itemId: string;
+  layout?: "dock" | "page";
+  onOpenTicket?: (jobId: string) => void;
+  onOpenWorkItem?: (itemId: string) => void;
+  onTitleChange?: (title: string) => void;
+  onClosed?: () => void;
+}
 
 const STATUS_OPTIONS = [
   { value: "planned", label: "待办" },
@@ -45,6 +57,45 @@ export function WorkItemRightDockPane({
   updateTab,
   closeTab,
 }: RightDockPaneRenderContext<WorkItemPanePayload>) {
+  return (
+    <WorkItemDetailBody
+      projectId={payload.projectId}
+      itemId={payload.itemId}
+      layout="dock"
+      onOpenTicket={(jobId) =>
+        openPane({
+          kind: "worker_session",
+          payload: { projectId: payload.projectId, jobId },
+        })
+      }
+      onOpenWorkItem={(nextItemId) =>
+        openPane({
+          kind: "work_item",
+          payload: { projectId: payload.projectId, itemId: nextItemId },
+        })
+      }
+      onTitleChange={(title) => updateTab({ title })}
+      onClosed={closeTab}
+    />
+  );
+}
+
+export function WorkItemDetailBody({
+  projectId,
+  itemId,
+  layout = "dock",
+  onOpenTicket,
+  onOpenWorkItem,
+  onTitleChange,
+  onClosed,
+}: WorkItemDetailBodyProps) {
+  const payload = { projectId, itemId };
+  const onTitleChangeRef = useRef(onTitleChange);
+  onTitleChangeRef.current = onTitleChange;
+  const openPane = (pane: { kind: string; payload: { projectId: string; jobId: string } }) => {
+    if (pane.kind === "worker_session") onOpenTicket?.(pane.payload.jobId);
+  };
+  const closeTab = () => onClosed?.();
   const studio = useOptionalStudio();
   const [detail, setDetail] = useState<WorkItemDetail | null>(null);
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
@@ -68,13 +119,13 @@ export function WorkItemRightDockPane({
       ]);
       setDetail(dRes);
       setMembers(mRes.members);
-      updateTab({ title: `#${dRes.item.number} ${dRes.item.title}` });
+      onTitleChangeRef.current?.(`#${dRes.item.number} ${dRes.item.title}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载任务详情失败");
     } finally {
       setLoading(false);
     }
-  }, [payload.projectId, payload.itemId, updateTab]);
+  }, [payload.projectId, payload.itemId]);
 
   useEffect(() => {
     void load();
@@ -252,14 +303,17 @@ export function WorkItemRightDockPane({
 
   return (
     <div
-      className="flex h-full flex-col overflow-y-auto p-4 space-y-4 text-xs"
+      className={`flex h-full flex-col overflow-y-auto p-4 space-y-4 text-xs ${
+        layout === "page" ? "mx-auto w-full max-w-[820px]" : ""
+      }`}
       data-testid="work-item-right-dock-pane"
+      data-layout={layout}
     >
       {/* Header */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="font-mono text-[11px] text-[var(--gs-text-muted)]">
-            #{item.number} · {item.itemType} · {item.priority.toUpperCase()} · v{item.version}
+            {formatWorkItemKey(item)} · {item.itemType} · {item.priority.toUpperCase()} · v{item.version}
           </span>
           <button
             type="button"
@@ -287,9 +341,12 @@ export function WorkItemRightDockPane({
 
       {/* Needs You decision card */}
       {item.status === "needs_you" && item.needsYouPayload && (
-        <div className="rounded-xl border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] p-3 space-y-2">
-          <div className="flex items-center gap-1.5 font-medium text-[var(--gs-warning)]">
-            <StudioIcon name="alert-triangle" className="h-3.5 w-3.5" />
+        <div
+          data-testid="work-item-needs-you-card"
+          className="rounded-[10px] border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] p-3 space-y-2"
+        >
+          <div className="flex items-center gap-1.5 font-medium text-[var(--gs-text-strong)]">
+            <StatusDot tone="warning" size={7} />
             需要你拍板
           </div>
           <p className="text-[var(--gs-text)]">{item.needsYouPayload.question}</p>
@@ -576,6 +633,44 @@ export function WorkItemRightDockPane({
               >
                 <span className="truncate text-[var(--gs-text)]">{t.title}</span>
                 <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{t.status}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Dependencies */}
+      <section
+        data-testid="work-item-dependencies-section"
+        className="space-y-2 border-t border-[var(--gs-border)] pt-3"
+      >
+        <h4 className="font-medium text-[var(--gs-text-strong)]">
+          前后置依赖 ({detail.dependencies.length + detail.dependents.length})
+        </h4>
+        {detail.dependencies.length === 0 && detail.dependents.length === 0 ? (
+          <div className="text-[11px] text-[var(--gs-text-muted)]">暂无前后置依赖关系。</div>
+        ) : (
+          <div className="space-y-1">
+            {detail.dependencies.map((dep) => (
+              <button
+                key={`up-${dep.dependsOnItemId}`}
+                type="button"
+                onClick={() => onOpenWorkItem?.(dep.dependsOnItemId)}
+                className="flex w-full items-center justify-between rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--gs-border-strong)]"
+              >
+                <span className="truncate text-[var(--gs-text)]">前置 · {dep.dependsOnItemId}</span>
+                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{dep.depType}</span>
+              </button>
+            ))}
+            {detail.dependents.map((dep) => (
+              <button
+                key={`down-${dep.itemId}`}
+                type="button"
+                onClick={() => onOpenWorkItem?.(dep.itemId)}
+                className="flex w-full items-center justify-between rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--gs-border-strong)]"
+              >
+                <span className="truncate text-[var(--gs-text)]">阻塞 · {dep.itemId}</span>
+                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{dep.depType}</span>
               </button>
             ))}
           </div>
