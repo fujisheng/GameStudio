@@ -8,10 +8,13 @@ import {
 } from "../lib/api";
 import { ENGINE_TYPE_LABELS } from "../lib/format";
 import { StudioIcon } from "./icons";
+import { ProgressBar } from "./ui/ProgressBar";
+import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { WorkspaceDirectoryPicker } from "./WorkspaceDirectoryPicker";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
+import "../styles/v3/pages.css";
 
 interface ProjectStructureStandardizationPanelProps {
   projectId: string;
@@ -190,6 +193,22 @@ export function ProjectStructureStandardizationPanel({
               <p className="text-xs gs-text-muted leading-relaxed">
                 {audit.summary}
               </p>
+            )}
+            {audit && (
+              <div className="pt-1.5 max-w-xs">
+                <ProgressBar
+                  value={audit.complianceScore}
+                  max={100}
+                  size="sm"
+                  tone={
+                    audit.grade === "standard"
+                      ? "success"
+                      : audit.grade === "needs_attention"
+                        ? "warning"
+                        : "danger"
+                  }
+                />
+              </div>
             )}
             {audit?.workspaceRoot && (
               <p className="text-[11px] gs-text-muted font-mono truncate">
@@ -464,14 +483,17 @@ export function ProjectStructureStandardizationPanel({
                     key={chk.id}
                     className="gs-doc-entry py-1 flex items-start gap-2.5"
                   >
-                    <span className="mt-0.5 shrink-0">
-                      {chk.status === "pass" ? (
-                        <StudioIcon name="check-circle" size="sm" tone="muted" />
-                      ) : chk.status === "warn" ? (
-                        <StudioIcon name="alert-triangle" size="sm" tone="muted" />
-                      ) : (
-                        <StudioIcon name="alert-circle" size="sm" tone="muted" />
-                      )}
+                    <span className="mt-1.5 shrink-0">
+                      <StatusDot
+                        tone={
+                          chk.status === "pass"
+                            ? "success"
+                            : chk.status === "warn"
+                              ? "warning"
+                              : "danger"
+                        }
+                        size={7}
+                      />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-[var(--gs-text)]">

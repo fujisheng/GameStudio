@@ -1650,9 +1650,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/QuickTriageView.tsx（使用 lib/v3/needs-you.ts）",
       "gaps": "G-02",
-      "notes": "收件箱并入待我拍板",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-triage-needs-you.png"
     },
     {
       "id": "ext-triage-empty",
@@ -1667,9 +1667,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/QuickTriageView.tsx（使用 lib/v3/needs-you.ts）",
       "gaps": "G-02",
-      "notes": "收件箱并入待我拍板",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-triage-empty.png"
     },
     {
       "id": "ext-wiki-list",
@@ -1684,9 +1684,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectKnowledgeBaseView.tsx + ui/EmbeddedScrollRegion.tsx",
       "gaps": "—",
-      "notes": "保留 v0.7.0 滚动修复",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-wiki-list.png"
     },
     {
       "id": "ext-wiki-doc",
@@ -1701,9 +1701,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectKnowledgeBaseView.tsx + ui/EmbeddedScrollRegion.tsx",
       "gaps": "—",
-      "notes": "保留 v0.7.0 滚动修复",
-      "status": "planned",
-      "evidence": null
+      "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-wiki-doc.png"
     },
     {
       "id": "ext-wiki-doc-light",
@@ -1718,9 +1718,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectKnowledgeBaseView.tsx + ui/EmbeddedScrollRegion.tsx",
       "gaps": "—",
-      "notes": "主题变体（Light Quiet token 自动覆盖）；保留 v0.7.0 滚动修复",
-      "status": "planned",
-      "evidence": null
+      "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-wiki-doc-light.png"
     },
     {
       "id": "ext-wiki-empty",
@@ -1735,9 +1735,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectKnowledgeBaseView.tsx + ui/EmbeddedScrollRegion.tsx",
       "gaps": "—",
-      "notes": "保留 v0.7.0 滚动修复",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-wiki-empty.png"
     },
     {
       "id": "ext-reports-list",
@@ -1752,9 +1752,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectTaskReportsView.tsx + TaskReportTypedBody + ReportAnnotationsPanel",
       "gaps": "G-21",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-reports-list.png"
     },
     {
       "id": "ext-report-detail",
@@ -1769,9 +1769,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectTaskReportsView.tsx + TaskReportTypedBody + ReportAnnotationsPanel",
       "gaps": "G-21",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-report-detail.png"
     },
     {
       "id": "ext-report-detail-light",
@@ -1786,9 +1786,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectTaskReportsView.tsx + TaskReportTypedBody + ReportAnnotationsPanel",
       "gaps": "G-21",
-      "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-report-detail-light.png"
     },
     {
       "id": "ext-report-annotations",
@@ -1803,9 +1803,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectTaskReportsView.tsx + TaskReportTypedBody + ReportAnnotationsPanel",
       "gaps": "G-21",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "live QA screenshot (P5B/report.json PASS) + 富内容/批注交互由 ui-v3-secondary-pages.test.tsx、wiki-experience.test.tsx 与 report-annotations-ui.test.tsx 覆盖",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-report-annotations.png"
     },
     {
       "id": "ext-reports-empty-error",
@@ -1820,9 +1820,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectTaskReportsView.tsx + TaskReportTypedBody + ReportAnnotationsPanel",
       "gaps": "G-21",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-reports-empty-error.png"
     },
     {
       "id": "ext-project-capabilities",
@@ -1837,9 +1837,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectCapabilitiesView.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-capabilities.png"
     },
     {
       "id": "ext-project-team",
@@ -1854,9 +1854,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/team/ProjectTeamPanel.tsx（成员与权限页；讨论区移交沟通模式）",
       "gaps": "—",
-      "notes": "移除『团队与机器人』旧文案",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-team.png"
     },
     {
       "id": "ext-project-org-graph",
@@ -1871,9 +1871,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/team/OrgGraphPanel.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-org-graph.png"
     },
     {
       "id": "ext-project-turns-cost",
@@ -1888,9 +1888,9 @@
       "baseType": "E",
       "target": "apps/web/src/components/TurnExecutionStatusCard.tsx + team/OrgCostAndGuardrailsPanel.tsx",
       "gaps": "G-22",
-      "notes": "7 日趋势若无日桶则降级",
-      "status": "planned",
-      "evidence": null
+      "notes": "客户端按 createdAt 聚合 7/14/30 日趋势柱状图与 CSV 导出（G-22），保留 P5-A OrgCostAndGuardrailsPanel 原样；live QA PASS",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-turns-cost.png"
     },
     {
       "id": "ext-wiki-structure-check",
@@ -1905,9 +1905,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/ProjectStructureStandardizationPanel.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-wiki-structure-check.png"
     },
     {
       "id": "ext-project-create-new",
@@ -1922,9 +1922,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/CreateProjectModal.tsx + WorkspaceDirectoryPicker.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-create-new.png"
     },
     {
       "id": "ext-project-import-error",
@@ -1939,9 +1939,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/CreateProjectModal.tsx + WorkspaceDirectoryPicker.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-project-import-error.png"
     },
     {
       "id": "ext-global-dispatch",
@@ -1956,9 +1956,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/StudioGlobalDispatcherChatView.tsx + right-dock/GlobalQueueRightDockPane.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-dispatch.png"
     },
     {
       "id": "ext-global-inbox",
@@ -1973,9 +1973,9 @@
       "baseType": "D",
       "target": "apps/web/src/components/InboxView.tsx → 路由别名到 triage",
       "gaps": "G-02",
-      "notes": "v3 并入待我拍板；保留路由不回退",
-      "status": "planned",
-      "evidence": null
+      "notes": "旧收件箱已合并为待我拍板消息页签并保留 inbox tab 别名入口；live QA 截图 + apps/web/tests/ui-v3-secondary-pages.test.tsx",
+      "status": "merged",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-inbox.png"
     },
     {
       "id": "ext-global-discussions",
@@ -1990,9 +1990,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/DiscussionsView.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-discussions.png"
     },
     {
       "id": "ext-global-workflows",
@@ -2007,9 +2007,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/WorkflowsView.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-workflows.png"
     },
     {
       "id": "ext-global-workflow-launch",
@@ -2024,9 +2024,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/WorkflowsView.tsx#LaunchWorkflowModal",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-workflow-launch.png"
     },
     {
       "id": "ext-global-creator-studio",
@@ -2041,9 +2041,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/GameCreatorStudioView.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-creator-studio.png"
     },
     {
       "id": "ext-global-nodes",
@@ -2058,9 +2058,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/NodesAndGovernanceView.tsx",
       "gaps": "—",
-      "notes": "",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-nodes.png"
     },
     {
       "id": "ext-dock-browser",
@@ -3690,9 +3690,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/QuickTriageView.tsx（使用 lib/v3/needs-you.ts）",
       "gaps": "G-02",
-      "notes": "主题变体（Light Quiet token 自动覆盖）；收件箱并入待我拍板",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-triage-needs-you-light.png"
     },
     {
       "id": "ext-settings-models-light",
@@ -3724,9 +3724,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/StudioGlobalDispatcherChatView.tsx + right-dock/GlobalQueueRightDockPane.tsx",
       "gaps": "—",
-      "notes": "主题变体（Light Quiet token 自动覆盖）",
-      "status": "planned",
-      "evidence": null
+      "notes": "P5-B live QA PASS (/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/report.json)",
+      "status": "implemented",
+      "evidence": "/Volumes/FData/GameStudio/artifacts/ui-v3-qa/P5B/ext-global-dispatch-light.png"
     },
     {
       "id": "ext-toasts-notifications-light",

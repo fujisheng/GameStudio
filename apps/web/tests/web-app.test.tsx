@@ -3088,7 +3088,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await toggleProModeViaSettings(user);
     await user.click(await screen.findByTestId("project-rail-global"));
     await user.click(await screen.findByTestId("nav-nodes"));
-    const skillTabButtons = await screen.findAllByRole("button", {
+    const skillTabButtons = await screen.findAllByRole("tab", {
       name: "Skill 共享仓库",
     });
     await user.click(skillTabButtons[skillTabButtons.length - 1]!);

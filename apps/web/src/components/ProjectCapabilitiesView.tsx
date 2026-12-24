@@ -6,6 +6,7 @@ import {
   type FormEvent,
 } from "react";
 import { StudioIcon } from "./icons";
+import "../styles/v3/pages.css";
 import {
   CAPABILITY_ENGINE_ROLE_META,
   CAPABILITY_OWNER_ROLE_META,

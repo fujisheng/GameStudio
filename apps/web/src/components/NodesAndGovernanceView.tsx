@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { StudioIcon, type StudioIconName } from "./icons";
+import { PageHeader } from "./v3/pages";
 import type {
   MemberKind,
   Project,
@@ -487,28 +488,34 @@ export function NodesAndGovernanceView() {
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-1.5">
-        {subTabs.map(({ id, label, icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setGovernanceSection(id)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              governanceSection === id
-                ? "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)] border border-[var(--gs-accent)]"
-                : "gs-text-muted hover:text-[var(--gs-text)]"
-            }`}
-          >
-            <StudioIcon
-              name={icon}
-              size="sm"
-              weight={governanceSection === id ? "duotone" : "regular"}
-            />
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
+    <div data-testid="nodes-governance-view" className="gs-v3-page-shell">
+      <PageHeader
+        title="节点与治理"
+        subtitle="管理计算节点、互斥锁与令牌、项目登记安全移除及工作室共享资产"
+        tabs={
+          <div className="gs-v3-page-tabs" role="tablist" aria-label="治理分区">
+            {subTabs.map(({ id, label, icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={governanceSection === id}
+                data-active={governanceSection === id ? "true" : undefined}
+                onClick={() => setGovernanceSection(id)}
+                className="gs-v3-page-tab"
+              >
+                <StudioIcon
+                  name={icon}
+                  size="sm"
+                  weight={governanceSection === id ? "duotone" : "regular"}
+                />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        }
+      />
+      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-6">
 
       {banner && (
         <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
@@ -1456,6 +1463,7 @@ export function NodesAndGovernanceView() {
           </section>
         </div>
       )}
+      </div>
     </div>
   );
 }
