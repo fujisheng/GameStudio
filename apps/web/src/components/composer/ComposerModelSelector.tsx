@@ -9,8 +9,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  filterProvidersToSelectedPool,
+  isModelSelectedInPool,
   parseModelDisplayMeta,
   type DiscoveredModelEffortOption,
+  type ModelPoolConfig,
   type ModelSwitchMode,
 } from "@gamestudio/protocol";
 import { hasVisionModelHint } from "../../lib/capability-dispatch-labels";
@@ -38,6 +41,8 @@ export interface ComposerModelSelectorProps {
   modelLabel: string;
   modelEffort?: string | null;
   providers: ReadonlyArray<DiscoveredProviderInfo>;
+  modelPool?: ModelPoolConfig | null;
+  showAutoOption?: boolean;
   canSwitch: boolean;
   disabledReason?: string | null;
   switching?: boolean;
@@ -45,6 +50,7 @@ export interface ComposerModelSelectorProps {
   compact?: boolean;
   onOpenMenu?: () => void;
   onSwitch: (target: {
+    mode?: "manual" | "auto";
     providerId: string;
     modelId: string;
     modelEffort: string;
@@ -110,6 +116,8 @@ export function ComposerModelSelector({
   modelLabel,
   modelEffort = null,
   providers,
+  modelPool = null,
+  showAutoOption = true,
   canSwitch,
   disabledReason = null,
   switching = false,
@@ -160,12 +168,21 @@ export function ComposerModelSelector({
     }, 2400);
   }, []);
 
+  const scopedProviders = useMemo(() => {
+    if (!modelPool) return providers;
+    return filterProvidersToSelectedPool(providers, modelPool);
+  }, [providers, modelPool]);
+
   const effectiveProviders = useMemo(() => {
+    const withModels = scopedProviders.filter(
+      (p) => Array.isArray(p.models) && p.models.length > 0,
+    );
+    const baseList = withModels.length > 0 ? withModels : scopedProviders;
     const byId = new Map<string, DiscoveredProviderInfo>();
-    for (const p of providers) {
+    for (const p of baseList) {
       byId.set(p.id, p);
     }
-    if (providerId && !byId.has(providerId)) {
+    if (providerId && !byId.has(providerId) && !modelPool) {
       byId.set(providerId, {
         id: providerId,
         displayName: providerId,
@@ -178,7 +195,12 @@ export function ComposerModelSelector({
       });
     }
     return Array.from(byId.values());
-  }, [providers, providerId]);
+  }, [scopedProviders, providerId, modelPool]);
+
+  const isCurrentBindingStale = useMemo(() => {
+    if (!modelPool || !modelId.trim() || !providerId.trim()) return false;
+    return !isModelSelectedInPool(modelPool, providerId, modelId);
+  }, [modelPool, providerId, modelId]);
 
   const currentProvider = useMemo(
     () =>
@@ -328,6 +350,7 @@ export function ComposerModelSelector({
   const triggerDisabled = !canSwitch || isBusy;
 
   const invokeSwitch = async (target: {
+    mode?: "manual" | "auto";
     providerId: string;
     modelId: string;
     modelEffort: string;
@@ -336,6 +359,7 @@ export function ComposerModelSelector({
     setEffortMenuOpen(false);
     setSearchQuery("");
     if (
+      target.mode !== "auto" &&
       target.providerId === providerId &&
       target.modelId.trim() === modelId.trim() &&
       target.modelEffort.trim() === (modelEffort ?? "").trim()
@@ -345,7 +369,9 @@ export function ComposerModelSelector({
     setLocalSwitching(true);
     try {
       const res = await onSwitch(target);
-      if (res && typeof res === "object") {
+      if (target.mode === "auto") {
+        showFeedback("已切回自动调度");
+      } else if (res && typeof res === "object") {
         if (res.switchMode === "same_cli_hot_switch") {
           showFeedback("已无损热切换");
         } else if (
@@ -516,30 +542,57 @@ export function ComposerModelSelector({
             )}
 
             <div className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto gs-scroll-pane ${isCompactViewport ? "" : "pr-0.5"}`}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={isSameTabAsCurrent && !modelId.trim()}
-                disabled={isTabUnavailable}
-                onClick={() => {
-                  if (isTabUnavailable) return;
-                  void invokeSwitch({
-                    providerId: selectedTabProvider?.id ?? providerId,
-                    modelId: "",
-                    modelEffort: "",
-                  });
-                }}
-                className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition disabled:opacity-45 disabled:cursor-not-allowed ${
-                  isSameTabAsCurrent && !modelId.trim()
-                    ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                    : ""
-                }`}
-              >
-                <span className="min-w-0 truncate">默认模型（优先已认证订阅）</span>
-                {isSameTabAsCurrent && !modelId.trim() && (
-                  <StudioIcon name="check" size="xs" className="shrink-0" />
-                )}
-              </button>
+              {showAutoOption && (
+                <button
+                  type="button"
+                  role="option"
+                  data-testid="worker-model-auto-option"
+                  aria-selected={!modelId.trim()}
+                  onClick={() => {
+                    void invokeSwitch({
+                      mode: "auto",
+                      providerId: "",
+                      modelId: "",
+                      modelEffort: "",
+                    });
+                  }}
+                  className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition ${
+                    !modelId.trim()
+                      ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                      : ""
+                  }`}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <StudioIcon name="sparkles" size="xs" className="shrink-0 opacity-75" />
+                    <span className="truncate">自动（按能力矩阵调度）</span>
+                  </span>
+                  {!modelId.trim() && (
+                    <StudioIcon name="check" size="xs" className="shrink-0" />
+                  )}
+                </button>
+              )}
+              {isCurrentBindingStale && (
+                <div className="mx-1 my-1 flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2.5 py-1.5 text-[10.5px]">
+                  <span data-testid="composer-model-stale-badge" className="text-[var(--gs-warning)]">
+                    已移出我的模型
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="composer-model-reset-auto"
+                    onClick={() =>
+                      void invokeSwitch({
+                        mode: "auto",
+                        providerId: "",
+                        modelId: "",
+                        modelEffort: "",
+                      })
+                    }
+                    className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+                  >
+                    切回自动
+                  </button>
+                </div>
+              )}
 
               {groupedTabModels.flat.map((item) =>
                 renderModelOptionRow(item.model, item.displayName),
@@ -691,6 +744,33 @@ export function ComposerModelSelector({
           <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-65" />
         )}
       </button>
+
+      {isCurrentBindingStale && (
+        <span
+          data-testid="composer-model-stale-badge-inline"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--gs-warning)]"
+        >
+          <span>已移出我的模型</span>
+          {canSwitch && (
+            <button
+              type="button"
+              data-testid="composer-model-reset-auto-inline"
+              disabled={isBusy}
+              onClick={() =>
+                void invokeSwitch({
+                  mode: "auto",
+                  providerId: "",
+                  modelId: "",
+                  modelEffort: "",
+                })
+              }
+              className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+            >
+              切回自动
+            </button>
+          )}
+        </span>
+      )}
 
       {supportedEfforts.length > 0 && (
         <button

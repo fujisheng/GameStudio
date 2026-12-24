@@ -51,6 +51,7 @@ export function ProjectWorkerLiveSessionView({
     projects,
     skills,
     runtimeStatus,
+    studioSettings,
     sendShortcut,
     workerSessionReturnView,
     openProjectView,
@@ -438,6 +439,7 @@ export function ProjectWorkerLiveSessionView({
 
   const handleSwitchModel = useCallback(
     async (target: {
+      mode?: "manual" | "auto";
       providerId: string;
       modelId: string;
       modelEffort: string;
@@ -448,11 +450,17 @@ export function ProjectWorkerLiveSessionView({
       setSwitchingModel(true);
       setError(null);
       try {
-        const res = await api.manualHandoffTicket(projectId, jobId, {
-          providerId: target.providerId,
-          modelId: target.modelId,
-          modelEffort: target.modelEffort,
-        });
+        const res =
+          target.mode === "auto"
+            ? await api.manualHandoffTicket(projectId, jobId, {
+                mode: "auto",
+              })
+            : await api.manualHandoffTicket(projectId, jobId, {
+                mode: "manual",
+                providerId: target.providerId,
+                modelId: target.modelId,
+                modelEffort: target.modelEffort,
+              });
         await Promise.all([loadLogs(), onRefreshDispatch?.()]);
         bumpProjectDispatchVersion?.(projectId);
         return {
@@ -766,6 +774,10 @@ export function ProjectWorkerLiveSessionView({
                   "默认模型",
                 modelEffort: activeJob.modelEffort ?? null,
                 providers: availableProviders,
+                modelPool:
+                  studioSettings?.dispatchSchemaVersion === 3
+                    ? studioSettings.modelPool ?? null
+                    : null,
                 canSwitch: canSwitchModel,
                 disabledReason: canSwitchModel
                   ? null

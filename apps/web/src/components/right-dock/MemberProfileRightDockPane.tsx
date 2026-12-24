@@ -28,6 +28,10 @@ import {
   TASK_TYPE_OPTIONS,
 } from "../../lib/org-labels";
 import type { MemberProfilePanePayload, RightDockPaneRenderContext } from "../../lib/right-dock";
+import {
+  buildSelectedModelSelectOptions,
+  isBindingStaleInPool,
+} from "../../lib/model-pool-ui";
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
@@ -114,6 +118,7 @@ export function MemberProfileRightDockPane({
   const [behaviorDraft, setBehaviorDraft] = useState("specialist");
   const [autonomyDraft, setAutonomyDraft] = useState("key_decisions");
   const [readScopeDraft, setReadScopeDraft] = useState<"R0" | "R1" | "R2">("R1");
+  const studioCtx = useOptionalStudio();
   const [providerIdDraft, setProviderIdDraft] = useState("");
   const [modelIdDraft, setModelIdDraft] = useState("");
   const [modelEffortDraft, setModelEffortDraft] = useState("");
@@ -904,34 +909,71 @@ export function MemberProfileRightDockPane({
                     模型与调度偏好
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">
-                        偏好 CLI / 提供商（留空随全局）
-                      </span>
-                      <input
-                        type="text"
-                        data-testid="profile-provider-input"
-                        disabled={!canEditCharter || saving}
-                        value={providerIdDraft}
-                        onChange={(e) => setProviderIdDraft(e.target.value)}
-                        placeholder="如 claude / codex / gemini"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">
-                        偏好模型 ID（留空随全局）
-                      </span>
-                      <input
-                        type="text"
-                        data-testid="profile-model-input"
-                        disabled={!canEditCharter || saving}
-                        value={modelIdDraft}
-                        onChange={(e) => setModelIdDraft(e.target.value)}
-                        placeholder="如 claude-sonnet-4-5"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
-                      />
-                    </label>
+                    {(() => {
+                      const pool = studioCtx?.studioSettings?.modelPool ?? null;
+                      const schemaVer = studioCtx?.studioSettings?.dispatchSchemaVersion;
+                      const isStale = isBindingStaleInPool(
+                        pool,
+                        schemaVer,
+                        providerIdDraft,
+                        modelIdDraft,
+                      );
+                      const options = buildSelectedModelSelectOptions({
+                        providers: studioCtx?.runtimeStatus?.providers ?? [],
+                        pool,
+                        dispatchSchemaVersion: schemaVer,
+                        emptyLabel: "跟随全局自动调度",
+                      });
+                      const currentKey =
+                        !isStale && providerIdDraft.trim() && modelIdDraft.trim()
+                          ? `${providerIdDraft.trim()}::${modelIdDraft.trim()}`
+                          : "";
+                      return (
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <span className="text-[10.5px] text-[var(--gs-text-muted)]">
+                            专属模型（仅展示已选模型，留空随全局自动调度）
+                          </span>
+                          {isStale && (
+                            <div className="gs-stale-binding-bar">
+                              <span data-testid="profile-model-stale-badge">
+                                已移出我的模型
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="profile-model-reset-auto"
+                                disabled={!canEditCharter || saving}
+                                onClick={() => {
+                                  setProviderIdDraft("");
+                                  setModelIdDraft("");
+                                }}
+                                className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+                              >
+                                切回自动
+                              </button>
+                            </div>
+                          )}
+                          <StudioSelect
+                            testId="profile-model-select"
+                            ariaLabel="专属模型"
+                            value={currentKey}
+                            disabled={!canEditCharter || saving}
+                            size="sm"
+                            options={options}
+                            onChange={(val) => {
+                              if (!val) {
+                                setProviderIdDraft("");
+                                setModelIdDraft("");
+                                return;
+                              }
+                              const sep = val.indexOf("::");
+                              if (sep <= 0) return;
+                              setProviderIdDraft(val.slice(0, sep));
+                              setModelIdDraft(val.slice(sep + 2));
+                            }}
+                          />
+                        </div>
+                      );
+                    })()}
                     <div className="space-y-1">
                       <span className="text-[10.5px] text-[var(--gs-text-muted)]">推理强度</span>
                       <StudioSelect

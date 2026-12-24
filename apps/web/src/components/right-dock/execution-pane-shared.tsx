@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatQuote } from "@gamestudio/protocol";
+import {
+  filterProvidersToSelectedPool,
+  type ChatQuote,
+} from "@gamestudio/protocol";
 import {
   api,
   type DiscoveredProviderInfo,
@@ -301,11 +304,11 @@ export function ManualHandoffForm({
   onClose,
   onError,
 }: ManualHandoffFormProps) {
-  const { runtimeStatus, refreshAll } = useStudio();
+  const { runtimeStatus, studioSettings, refreshAll } = useStudio();
   const [discoveredProviders, setDiscoveredProviders] = useState<
     DiscoveredProviderInfo[]
   >([]);
-  const providerOptions = useMemo(() => {
+  const rawProviderOptions = useMemo(() => {
     const list =
       runtimeStatus?.providers && runtimeStatus.providers.length > 0
         ? runtimeStatus.providers
@@ -323,9 +326,21 @@ export function ManualHandoffForm({
     }));
   }, [discoveredProviders, runtimeStatus?.agents, runtimeStatus?.providers]);
 
+  const isV3Pool =
+    studioSettings?.dispatchSchemaVersion === 3 && Boolean(studioSettings?.modelPool);
+  const providerOptions = useMemo(() => {
+    if (!isV3Pool || !studioSettings?.modelPool) return rawProviderOptions;
+    const filtered = filterProvidersToSelectedPool(
+      rawProviderOptions,
+      studioSettings.modelPool,
+    );
+    const nonEmpty = filtered.filter((p) => (p.models?.length ?? 0) > 0);
+    return nonEmpty.length > 0 ? nonEmpty : filtered;
+  }, [isV3Pool, rawProviderOptions, studioSettings?.modelPool]);
+
   const preferred =
     providerOptions.find((p) => p.id !== currentProviderId) ?? providerOptions[0];
-  const [providerId, setProviderId] = useState(preferred?.id ?? "antigravity");
+  const [providerId, setProviderId] = useState(preferred?.id ?? "");
   const [modelId, setModelId] = useState("");
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -345,18 +360,51 @@ export function ManualHandoffForm({
     }
   }, [discoveredProviders.length, runtimeStatus?.providers?.length]);
 
+  useEffect(() => {
+    if (
+      providerId &&
+      providerOptions.length > 0 &&
+      !providerOptions.some((p) => p.id === providerId)
+    ) {
+      setProviderId(providerOptions[0]!.id);
+      setModelId("");
+    }
+  }, [providerOptions, providerId]);
+
   const selectedMeta = providerOptions.find((p) => p.id === providerId);
-  const modelListId = `handoff-models-${ticketId}`;
+  const modelSelectOptions = useMemo(() => {
+    if (!providerId.trim()) {
+      return [{ value: "", label: "自动（按能力矩阵调度）" }];
+    }
+    return [
+      { value: "", label: "该 CLI 默认已选模型" },
+      ...(selectedMeta?.models ?? []).map((m) => ({
+        value: m.id,
+        label: m.displayName?.trim() || m.name?.trim() || m.id,
+      })),
+    ];
+  }, [providerId, selectedMeta?.models]);
 
   const handleSubmit = async () => {
-    if (!providerId.trim() || submitting) return;
+    if (submitting) return;
+    const trimmedProvider = providerId.trim();
     setSubmitting(true);
     try {
-      await api.manualHandoffTicket(projectId, ticketId, {
-        providerId: providerId.trim(),
-        modelId: modelId.trim(),
-        note: note.trim(),
-      });
+      await api.manualHandoffTicket(
+        projectId,
+        ticketId,
+        !trimmedProvider
+          ? {
+              mode: "auto",
+              note: note.trim(),
+            }
+          : {
+              mode: "manual",
+              providerId: trimmedProvider,
+              modelId: modelId.trim(),
+              note: note.trim(),
+            },
+      );
       await Promise.all([onSuccess(), refreshAll()]);
       onClose();
     } catch (err) {
@@ -390,26 +438,27 @@ export function ManualHandoffForm({
           testId="drawer-manual-handoff-provider"
           size="sm"
           value={providerId}
-          onChange={setProviderId}
-          options={providerOptions.map((p) => ({
-            value: p.id,
-            label: p.displayName || p.id,
-          }))}
+          onChange={(nextProv) => {
+            setProviderId(nextProv);
+            setModelId("");
+          }}
+          options={[
+            { value: "", label: "自动（按能力矩阵调度）" },
+            ...providerOptions.map((p) => ({
+              value: p.id,
+              label: p.displayName || p.id,
+            })),
+          ]}
         />
-        <input
-          type="text"
-          list={modelListId}
-          data-testid="drawer-manual-handoff-model"
+        <StudioSelect
+          ariaLabel="目标模型"
+          testId="drawer-manual-handoff-model"
+          size="sm"
+          disabled={!providerId.trim()}
           value={modelId}
-          onChange={(e) => setModelId(e.target.value)}
-          placeholder="模型 ID（可选）"
-          className="gs-input h-7 rounded-lg px-2 text-[11px]"
+          onChange={setModelId}
+          options={modelSelectOptions}
         />
-        <datalist id={modelListId}>
-          {(selectedMeta?.models ?? []).map((m) => (
-            <option key={m.id} value={m.id} />
-          ))}
-        </datalist>
       </div>
       <input
         type="text"
@@ -423,7 +472,7 @@ export function ManualHandoffForm({
         <button
           type="button"
           data-testid="drawer-manual-handoff-submit"
-          disabled={submitting || !providerId.trim()}
+          disabled={submitting}
           onClick={() => void handleSubmit()}
           className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
         >
