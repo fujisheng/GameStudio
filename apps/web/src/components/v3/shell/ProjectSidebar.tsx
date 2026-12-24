@@ -10,7 +10,6 @@ import { StudioIcon } from "../../icons";
 import { IconButton } from "../../ui/Button";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
-import { StatusDot } from "../../ui/StatusDot";
 import { useToast } from "../../ui/Toast";
 import { BoardSidebar } from "../board/BoardSidebar";
 import { GlobalSidebar } from "../global/GlobalSidebar";
@@ -92,7 +91,6 @@ export function ProjectSidebar({
     openSettings,
     setActiveTab,
     isProjectSubviewUnread,
-    openRightDockPane,
     can,
     refreshAll,
   } = studio;
