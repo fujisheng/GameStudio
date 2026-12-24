@@ -1171,6 +1171,7 @@ export const SCREEN_RECIPES = {
         steps: [
           { click: '[data-testid="login-mode-pairing"]' },
           { waitFor: '[data-testid="lan-auto-discovery-card"]' },
+          { waitFor: '[data-testid="login-pairing-qr-section"]' },
           { sleep: 400 },
         ],
       },
@@ -1843,7 +1844,7 @@ export const SCREEN_RECIPES = {
       "ext-m-login-light": mAuth(),
       "ext-m-login-pairing": mAuth([
         { click: '[data-testid="login-mode-pairing"]' },
-        { waitFor: '[data-testid="login-pairing-qr-degraded-notice"]' },
+        { waitFor: '[data-testid="login-pairing-qr-section"]' },
         { sleep: 350 },
       ]),
       "ext-m-server-error": mGallery("ext-m-server-error"),

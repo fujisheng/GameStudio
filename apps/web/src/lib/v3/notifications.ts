@@ -187,3 +187,145 @@ export function resetNotificationsStoreForTests(): void {
     listener();
   }
 }
+
+export interface MergeNotificationsInput {
+  storeItems: ReadonlyArray<NotificationEntry>;
+  readExternalIds: ReadonlyArray<string>;
+  extraItems?: ReadonlyArray<NotificationEntry>;
+  needsYouItems?: ReadonlyArray<{
+    id: string;
+    title: string;
+    summary?: string;
+    createdAt?: number;
+    projectId?: string | null;
+    projectName?: string | null;
+  }>;
+  orgInbox?: {
+    deliveries?: ReadonlyArray<{
+      delivery: { id: string; projectId?: string | null };
+      message: { subject?: string | null; bodyMd?: string | null; createdAt?: number };
+      threadTitle?: string | null;
+      projectName?: string | null;
+    }>;
+    pendingMemberProposals?: ReadonlyArray<{
+      id: string;
+      displayName: string;
+      purposeMd?: string | null;
+      createdAt?: number;
+      projectId?: string | null;
+      projectName?: string | null;
+    }>;
+  } | null;
+  pendingLanPairings?: ReadonlyArray<{
+    id: string;
+    deviceName: string;
+    verificationCode: string;
+    clientIp?: string | null;
+    createdAt?: number;
+  }>;
+}
+
+/**
+ * Merges persisted store notifications with derived Needs-You, Org Inbox, and LAN pairing entries.
+ * Deduplicates by ID and sorts newest-first.
+ */
+export function mergeNotificationEntries(
+  input: MergeNotificationsInput,
+): NotificationEntry[] {
+  const readExternalSet = new Set(input.readExternalIds);
+  const byId = new Map<string, NotificationEntry>();
+
+  for (const item of input.storeItems) {
+    byId.set(item.id, item);
+  }
+
+  if (input.extraItems) {
+    for (const item of input.extraItems) {
+      if (!byId.has(item.id)) {
+        byId.set(item.id, {
+          ...item,
+          read: item.read || readExternalSet.has(item.id),
+        });
+      }
+    }
+  }
+
+  if (input.needsYouItems) {
+    for (const ny of input.needsYouItems) {
+      const id = `needs-you-${ny.id}`;
+      if (byId.has(id)) continue;
+      byId.set(id, {
+        id,
+        category: "needs_you",
+        title: ny.title,
+        description: ny.summary,
+        tone: "warning",
+        createdAt: ny.createdAt || Date.now(),
+        read: readExternalSet.has(id),
+        projectId: ny.projectId ?? undefined,
+        projectName: ny.projectName ?? undefined,
+        actionLabel: "去处理",
+        source: "external",
+      });
+    }
+  }
+
+  if (input.orgInbox?.deliveries) {
+    for (const item of input.orgInbox.deliveries) {
+      const id = `org-inbox-${item.delivery.id}`;
+      if (byId.has(id)) continue;
+      byId.set(id, {
+        id,
+        category: "mention",
+        title: item.message.subject || item.threadTitle || "团队消息提及",
+        description: item.message.bodyMd ?? undefined,
+        tone: "info",
+        createdAt: item.message.createdAt || Date.now(),
+        read: readExternalSet.has(id),
+        projectId: item.delivery.projectId ?? undefined,
+        projectName: item.projectName ?? undefined,
+        source: "external",
+      });
+    }
+  }
+
+  if (input.orgInbox?.pendingMemberProposals) {
+    for (const prop of input.orgInbox.pendingMemberProposals) {
+      const id = `org-proposal-${prop.id}`;
+      if (byId.has(id)) continue;
+      byId.set(id, {
+        id,
+        category: "needs_you",
+        title: `新成员提案：${prop.displayName}`,
+        description: prop.purposeMd ?? undefined,
+        tone: "warning",
+        createdAt: prop.createdAt || Date.now(),
+        read: readExternalSet.has(id),
+        projectId: prop.projectId ?? undefined,
+        projectName: prop.projectName ?? undefined,
+        actionLabel: "去审批",
+        source: "external",
+      });
+    }
+  }
+
+  if (input.pendingLanPairings) {
+    for (const pairing of input.pendingLanPairings) {
+      const id = `lan-pairing-${pairing.id}`;
+      if (byId.has(id)) continue;
+      byId.set(id, {
+        id,
+        category: "pairing",
+        title: `配对请求：${pairing.deviceName}`,
+        description: `核对码 ${pairing.verificationCode}${pairing.clientIp ? ` · ${pairing.clientIp}` : ""}`,
+        tone: "info",
+        createdAt: pairing.createdAt || Date.now(),
+        read: readExternalSet.has(id),
+        actionLabel: "去授权",
+        source: "external",
+      });
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+}

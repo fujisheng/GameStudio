@@ -37,7 +37,7 @@ scope: ui-v3-acceptance
 | 来源（`source`） | `core`: **62** · `extended`: **162** | 224 |
 | 平台（`platform`） | `desktop`: **122** · `mobile`: **101** · `flow`: **1** | 224 |
 | 主题（`theme`） | `dark`: **196** · `light`: **28** | 224 |
-| 状态（`status`） | `implemented`: **222** · `merged`: **1** · `degraded`: **1** | 224 |
+| 状态（`status`） | `implemented`: **223** · `merged`: **1** · `degraded`: **0** | 224 |
 
 ### 1.3 按 P7-B 最终证据类型
 
@@ -54,8 +54,8 @@ scope: ui-v3-acceptance
 
 | Screen ID | 阶段 | 状态 | Gap | 说明与兼容措施 | 证据 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ext-m-login-pairing` | P6 | `degraded` | G-15 | 移动扫码配对降级为「粘贴配置串（`gsrelay://pair?...`）+ 局域网自动发现」，不引入原生相机插件，保持 Mobile OTA `minNativeVersion=0.5.0`。 | `artifacts/ui-v3-qa/P7/ext-m-login-pairing.png; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
-| `ext-m-notifications` | P6 | `implemented`（范围受限） | G-14 | 仅提供前端本地应用内前台通知横幅 + `NotificationCenter` Sheet（本地最多保留 100 条并与 `org inbox` 合并），**未接入 APNs/FCM 系统级推送**。 | `artifacts/ui-v3-qa/P7/ext-m-notifications.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx` |
+| `ext-m-login-pairing` | P6 | `implemented`（v0.8.1 补齐） | G-15 | **已实现纯 Web 二维码配对**：桌面端（设置中心「网络与中转」及已有配对配置登录页）通过动态加载 `qrcode`（MIT）渲染可扫 SVG 二维码；移动端通过 `<input type="file" accept="image/*" capture="environment">`、相册选图及可选 `getUserMedia` 实时相机本地解码（优先 `BarcodeDetector`，回退动态加载 `jsqr`），零上传、零新增原生插件，保持 Mobile OTA `minNativeVersion=0.5.0`。 | `artifacts/ui-v3-qa/v081-qr-notify/ext-m-login-pairing.png; apps/web/tests/ui-v3-qr-pairing.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
+| `ext-m-notifications` | P6 | `implemented`（v0.8.1 扩展本地通知） | G-14 | **应用内通知中心 + 原生本地通知已实现**：复用既有 `@capacitor/local-notifications`（零新增原生插件 / `minNativeVersion=0.5.0`），提供用户手势触发授权开关（`gamestudio_v3_native_notifications`，默认关闭）、固定整数 ID 去重同步（上限 12 条）、已读/关闭自动取消与点击路由；Web/桌面优雅显示「使用应用内通知」。**远程 APNs/FCM 推送仍未做**（需推送凭证与原生推送配置）。 | `artifacts/ui-v3-qa/v081-qr-notify/ext-m-notifications.png; apps/web/tests/ui-v3-native-notifications.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
 | `ext-global-inbox` | P5 | `merged` | G-02 | 旧版全局收件箱卡片流已并入 `QuickTriageView`「消息」页签，保留 `inbox` tab 别名入口以兼容历史链接与单测。 | `artifacts/ui-v3-qa/P7/ext-global-inbox.png; apps/web/tests/ui-v3-secondary-pages.test.tsx` |
 
 ---
@@ -177,5 +177,5 @@ scope: ui-v3-acceptance
 1. **真机 / 模拟器 Capacitor 原生行为**：本轮仅覆盖 Chromium `390×844` 触控仿真，未在 Android/iOS 真机上复核物理返回键、软键盘顶起与 OTA 热更流程。
 2. **真实 Unity Editor 与 Electron 打包壳**：预览/浏览器已通过隔离生产组件与 dev gallery 验证，未连接真实运行的 Unity 6000.x Editor 进程或打包后的 Electron Windows `titleBarOverlay` 实机窗体。
 3. **预存测试环境耦合**：`apps/desktop-electron/tests/updater.test.ts:150` 直接读取宿主机 `/Volumes/FData/MacStorage/GameStudioData/releases/stable/latest.json` 并与旧版 `GameStudio_0.4.17_aarch64.app.tar.gz` 比对签名，后续建议改为隔离夹具或按版本匹配包文件。
-4. **范围收窄与后置能力**：G-14（APNs/FCM 系统级推送）、G-15（移动扫码配对原生相机插件，维持粘贴配置串 + 局域网发现）、G-13（跨项目全文检索 `GET /api/search`）与 G-23（组织级自动化规则引擎）仍维持既定后置决策。
+4. **范围收窄与后置能力（v0.8.1 更新）**：G-15（纯 Web 二维码展示 + 拍照/相册/可选实时相机本地扫描）**已实现**（零新增原生插件，门禁保持 `0.5.0`）；G-14 **应用内通知中心 + 原生本地通知已实现**（复用 `@capacitor/local-notifications`），**远程 APNs/FCM 系统级推送仍未做**（需推送凭证与原生推送配置）；G-13（跨项目全文检索 `GET /api/search`）与 G-23（组织级自动化规则引擎）由并行轨道跟进或维持既定决策。
 5. **P2 视觉打磨建议**：盲审 `REPORT.md` 所列 P2-01..P2-09 属非阻断体验打磨项，可在后续版本排期按需处理。

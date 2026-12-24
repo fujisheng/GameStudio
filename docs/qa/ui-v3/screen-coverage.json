@@ -1123,9 +1123,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/LoginView.tsx",
       "gaps": "—",
-      "notes": "配对/中转/错误诊断 既有；换皮",
+      "notes": "配对/中转/错误诊断 + Web 纯本地二维码拍照/选图/实时相机识别与当前配置二维码展示（G-15，零新原生插件，minNativeVersion=0.5.0）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-auth-login-pairing.png"
+      "evidence": "artifacts/ui-v3-qa/v081-qr-notify/ext-auth-login-pairing.png; apps/web/tests/ui-v3-qr-pairing.test.tsx"
     },
     {
       "id": "ext-auth-login-relay",
@@ -2466,9 +2466,9 @@
       "baseType": "N",
       "target": "apps/web/src/components/ui/Toast.tsx host + v3/overlays/NotificationCenter.tsx",
       "gaps": "G-14",
-      "notes": "",
+      "notes": "应用内通知中心 + 原生 Capacitor LocalNotifications 本地通知已实现（Web/桌面显示应用内通知提示）；APNs/FCM 远程推送仍未接入（需推送凭证与原生推送配置）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-toasts-notifications.png; gallery/test"
+      "evidence": "artifacts/ui-v3-qa/v081-qr-notify/ext-toasts-notifications.png; apps/web/tests/ui-v3-native-notifications.test.tsx"
     },
     {
       "id": "ext-confirm-delete",
@@ -2601,10 +2601,10 @@
       "type": "R",
       "baseType": "R",
       "target": "apps/web/src/components/LoginView.tsx（移动）",
-      "gaps": "G-15",
-      "notes": "移动扫码配对降级为粘贴配置串（gsrelay://pair?...）+ 局域网自动发现（不引入原生相机插件，保持 minNativeVersion=0.5.0）",
-      "status": "degraded",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-m-login-pairing.png; apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "gaps": "—",
+      "notes": "G-15 已实现：纯 Web 二维码展示（qrcode 动态分块）+ 拍照/相册/可选实时相机本地识别（BarcodeDetector/jsQR 动态分块）+ 粘贴配置串 + 局域网发现；不新增原生插件，保持 minNativeVersion=0.5.0",
+      "status": "implemented",
+      "evidence": "artifacts/ui-v3-qa/v081-qr-notify/ext-m-login-pairing.png; apps/web/tests/ui-v3-qr-pairing.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx"
     },
     {
       "id": "ext-m-server-error",
@@ -3554,9 +3554,9 @@
       "baseType": "N",
       "target": "apps/web/src/components/v3/overlays/NotificationCenter.tsx（移动）",
       "gaps": "G-14",
-      "notes": "前端本地应用内通知横幅 + 通知中心 Sheet，未接入 APNs/FCM（G-14）",
+      "notes": "应用内通知横幅 + 通知中心 Sheet + 原生 Capacitor LocalNotifications 本地通知（开关/授权/去重同步/点击路由）已实现；APNs/FCM 远程推送仍未接入（G-14 边界）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-m-notifications.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx"
+      "evidence": "artifacts/ui-v3-qa/v081-qr-notify/ext-m-notifications.png; apps/web/tests/ui-v3-native-notifications.test.tsx; apps/web/tests/ui-v3-mobile-extended.test.tsx"
     },
     {
       "id": "ext-m-member-actions",
@@ -3741,9 +3741,9 @@
       "baseType": "N",
       "target": "apps/web/src/components/ui/Toast.tsx host + v3/overlays/NotificationCenter.tsx",
       "gaps": "G-14",
-      "notes": "主题变体（Light Quiet token 自动覆盖）",
+      "notes": "主题变体（Light Quiet token 自动覆盖）；含本地通知说明条（APNs/FCM 远程推送未接入）",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-toasts-notifications-light.png; gallery/test"
+      "evidence": "artifacts/ui-v3-qa/v081-qr-notify/ext-toasts-notifications-light.png; apps/web/tests/ui-v3-native-notifications.test.tsx"
     },
     {
       "id": "ext-m-triage-light",
