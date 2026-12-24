@@ -42,3 +42,4 @@ export * from "./org-phase2.js";
 export * from "./org-phase3.js";
 export * from "./studio-overview.js";
 export * from "./search.js";
+export * from "./milestone-progress.js";

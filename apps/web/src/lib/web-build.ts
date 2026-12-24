@@ -7,6 +7,16 @@ declare const __GS_APP_VERSION__: string | undefined;
 export const SW_CACHE_VERSION_PLACEHOLDER = "__GS_SW_CACHE_VERSION__";
 export const SW_CACHE_PREFIX = "gamestudio-shell-";
 export const GS_WEB_UPDATE_READY_EVENT = "gs:web-update-ready";
+export const QA_SUPPRESS_UPDATE_TOAST_KEY = "gamestudio_qa_suppress_update_toast";
+
+export function isQaUpdateToastSuppressed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(QA_SUPPRESS_UPDATE_TOAST_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export interface FrontendFreshnessState {
   /** Current browser tab is executing an older JS/CSS bundle than server's webBuildId */

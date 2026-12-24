@@ -59,6 +59,7 @@ import {
 import {
   evaluateFrontendFreshness,
   getClientWebBuildId,
+  isQaUpdateToastSuppressed,
 } from "../lib/web-build";
 import { AccountSecurityModal } from "./AccountSecurityModal";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
@@ -368,7 +369,8 @@ export function AppShell() {
   );
   // 仅浏览器 / PWA 走页面刷新提示；桌面端与手机端由 NativeUpdateToast 走真自更新闭环，杜绝原生壳空转刷新
   const showFrontendUpdateToast = Boolean(
-    !isNativeApp &&
+    !isQaUpdateToastSuppressed() &&
+      !isNativeApp &&
       frontendFreshness.clientBundleStale &&
       frontendFreshness.latestWebBuildId &&
       dismissedUpdateBuildId !== frontendFreshness.latestWebBuildId,

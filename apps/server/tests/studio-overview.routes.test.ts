@@ -846,4 +846,152 @@ describe("GET /api/studio/overview", () => {
     StudioOverviewResponseSchema.parse(resAttn.json());
     expect(elapsedAttn).toBeLessThan(300);
   });
+
+  it("reports work-item needs_you without dispatch decisions, includes dispatchMessageId, counts pending org proposals, and invalidates watermark", async () => {
+    const {
+      server,
+      adminToken,
+      adminMemberId,
+      createProject,
+      createWorkItem,
+      ensureBotMember,
+    } = await bootServer();
+    const now = Date.now();
+
+    const star = await createProject({ slug: "uiv3-star", name: "星际幸存者", engineType: "unity" });
+    const tide = await createProject({ slug: "uiv3-tide", name: "潮汐工坊", engineType: "custom" });
+    ensureBotMember(star.id, "bot-star-dir", "星领");
+
+    const ms = await createWorkItem(star.id, {
+      title: "M2 核心战斗闭环",
+      itemType: "milestone",
+      isMilestone: true,
+      phaseName: "M2 核心战斗闭环",
+      progressPct: 64,
+    });
+    for (let i = 0; i < 8; i++) {
+      const child = await createWorkItem(star.id, {
+        title: `战斗任务 ${i + 1}`,
+        phaseName: "M2 核心战斗闭环",
+        milestoneId: ms.id,
+        ...(i === 0 ? { priority: "p0" } : {}),
+      });
+      if (i === 0) {
+        await server.app.inject({
+          method: "POST",
+          url: `/api/projects/${star.id}/work-items/${child.id}/transition`,
+          headers: { authorization: `Bearer ${adminToken}` },
+          payload: { expectedVersion: child.version, toStatus: "done" },
+        });
+      }
+      if (i === 1 || i === 2) {
+        await server.app.inject({
+          method: "POST",
+          url: `/api/projects/${star.id}/work-items/${child.id}/ask-human`,
+          headers: { authorization: `Bearer ${adminToken}` },
+          payload: {
+            expectedVersion: child.version,
+            question: `请拍板战斗任务 ${i + 1}`,
+            options: [{ id: "a", label: "采用方案 A" }],
+          },
+        });
+      }
+    }
+
+    // Link one needs_you item to a decision_card to confirm dispatchMessageId round-trips
+    server.db
+      .prepare(
+        `INSERT INTO dispatch_messages (id, project_id, role, kind, content_md, status, created_at)
+         VALUES ('dm-star-linked', ?, 'dispatcher', 'decision_card', '关联卡片', 'pending_decision', ?)`,
+      )
+      .run(star.id, now);
+    server.db
+      .prepare(
+        `UPDATE work_items SET needs_you_payload_json = ? WHERE project_id = ? AND status = 'needs_you' LIMIT 1`,
+      )
+      .run(
+        JSON.stringify({
+          question: "请拍板关联任务",
+          options: [{ id: "a", label: "采用方案 A" }],
+          dispatchMessageId: "dm-star-linked",
+        }),
+        star.id,
+      );
+
+    // Zero-progress milestone on tide falls back to 1/8 = 13%
+    const tideMs = await createWorkItem(tide.id, {
+      title: "T1 初始里程碑",
+      itemType: "milestone",
+      isMilestone: true,
+      phaseName: "T1",
+      progressPct: 0,
+    });
+    for (let i = 0; i < 8; i++) {
+      const child = await createWorkItem(tide.id, {
+        title: `工坊任务 ${i + 1}`,
+        phaseName: "T1",
+        milestoneId: tideMs.id,
+      });
+      if (i === 0) {
+        await server.app.inject({
+          method: "POST",
+          url: `/api/projects/${tide.id}/work-items/${child.id}/transition`,
+          headers: { authorization: `Bearer ${adminToken}` },
+          payload: { expectedVersion: child.version, toStatus: "done" },
+        });
+      }
+    }
+
+    const r1 = await server.app.inject({
+      method: "GET",
+      url: "/api/studio/overview",
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(r1.statusCode).toBe(200);
+    const b1 = StudioOverviewResponseSchema.parse(r1.json());
+    const starCard1 = b1.projects.find((c) => c.pulse.id === star.id)!;
+    const tideCard1 = b1.projects.find((c) => c.pulse.id === tide.id)!;
+    expect(starCard1.needsYouCount).toBe(2);
+    expect(starCard1.health).toBe("attention");
+    expect(starCard1.milestone?.progressPct).toBe(64);
+    expect(tideCard1.needsYouCount).toBe(0);
+    expect(tideCard1.health).toBe("idle");
+    expect(tideCard1.milestone?.progressPct).toBe(13);
+    expect(b1.needsYouWorkItems.some((wi) => wi.dispatchMessageId === "dm-star-linked")).toBe(true);
+
+    // Insert pending org_member_proposal -> watermark must invalidate immediately & needsYouCount becomes 3
+    server.db
+      .prepare(
+        `INSERT INTO org_member_proposals (
+           id, project_id, proposed_by_member_id, kind, display_name, title, org_role,
+           status, version, created_at, updated_at
+         ) VALUES ('prop-1', ?, 'bot-star-dir', 'bot', '音效师', 'Audio Bot', 'specialist', 'pending', 1, ?, ?)`,
+      )
+      .run(star.id, now, now);
+
+    const r2 = await server.app.inject({
+      method: "GET",
+      url: "/api/studio/overview",
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(r2.statusCode).toBe(200);
+    const b2 = StudioOverviewResponseSchema.parse(r2.json());
+    expect(b2.projects.find((c) => c.pulse.id === star.id)?.needsYouCount).toBe(3);
+    expect(b2.totals.needsYou).toBe(3);
+
+    // Resolve proposal -> watermark invalidates back to 2
+    server.db
+      .prepare(`UPDATE org_member_proposals SET status = 'approved', decided_by_member_id = ?, updated_at = ? WHERE id = 'prop-1'`)
+      .run(adminMemberId, now + 10);
+
+    const r3 = await server.app.inject({
+      method: "GET",
+      url: "/api/studio/overview",
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(r3.statusCode).toBe(200);
+    const b3 = StudioOverviewResponseSchema.parse(r3.json());
+    expect(b3.projects.find((c) => c.pulse.id === star.id)?.needsYouCount).toBe(2);
+    expect(b3.totals.needsYou).toBe(2);
+  });
 });

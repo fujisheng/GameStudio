@@ -6,6 +6,7 @@ import type { DispatchProjectOverviewItem } from "../lib/api";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { triggerHapticFeedback } from "../lib/runtime";
 import { useScrollFeather } from "../lib/use-scroll-feather";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import type {
   ProjectDagState,
   ProjectViewMode,
@@ -132,6 +133,7 @@ export function MobileNavDrawer({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const { scrollRef: drawerNavScrollRef } = useScrollFeather<HTMLElement>();
+  const v3 = useOptionalWorkspaceV3();
 
   useEffect(() => {
     if (!open) {
@@ -370,11 +372,17 @@ export function MobileNavDrawer({
                 {filteredProjects.map((p) => {
                   const isCurrentProject = inProjectScope && effectiveProjectId === p.id;
                   const overview = overviewByProjectId.get(p.id);
+                  const attn = v3?.projectAttentionById?.[p.id];
                   const projectDags = dagByProject[p.id]?.tasks ?? [];
-                  const runningCount =
+                  const runningCount = Math.max(
                     (overview?.runningCount ?? overview?.activeWorkersCount ?? 0) +
-                    projectDags.filter((t) => t.status === "in_progress").length;
-                  const pendingCount = overview?.pendingDecisionCount ?? 0;
+                      projectDags.filter((t) => t.status === "in_progress").length,
+                    attn?.runningCount ?? 0,
+                  );
+                  const pendingCount = Math.max(
+                    overview?.pendingDecisionCount ?? 0,
+                    attn?.needsYouCount ?? 0,
+                  );
                   const initial = (p.name.trim()[0] || p.slug[0] || "P").toUpperCase();
                   const engineLabel = ENGINE_LABELS[p.engineType] ?? p.engineType;
                   const statusText =

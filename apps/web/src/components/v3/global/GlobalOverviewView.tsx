@@ -283,6 +283,10 @@ export function GlobalOverviewView() {
                   key={card.pulse.projectId || card.pulse.id}
                   card={card}
                   expandedAttention={filter === "attention"}
+                  needsYouCountOverride={
+                    v3?.projectAttentionById?.[card.pulse.projectId || card.pulse.id]
+                      ?.needsYouCount
+                  }
                   onEnterBoard={handleEnterBoard}
                   onEnterComm={handleEnterComm}
                 />

@@ -1429,9 +1429,9 @@
       "baseType": "R",
       "target": "apps/web/src/components/team/OrgAutomationsPanel.tsx + OrgCostAndGuardrailsPanel.tsx",
       "gaps": "G-23",
-      "notes": "后端为项目级 → 加项目选择器降级",
+      "notes": "已实现项目范围选择器（RBAC 过滤 + gamestudio_v3_automation_project 持久化 + 空/无权限/错误重试态）；规则本身仍为项目级，不提供跨项目规则引擎后端",
       "status": "implemented",
-      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-automations.png"
+      "evidence": "artifacts/ui-v3-qa/P7/ext-settings-automations.png; apps/web/tests/ui-v3-g23-settings-project-scope.test.tsx"
     },
     {
       "id": "ext-settings-quotas",
