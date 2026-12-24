@@ -56,6 +56,8 @@ const MOBILE_FULLSCREEN_PANE_KINDS = new Set([
   "file_diff",
   "worker_session",
   "trace",
+  "creative_plan",
+  "connectors",
 ]);
 
 /**

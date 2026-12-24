@@ -145,7 +145,12 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
     }
   };
 
+  const isMobileApkRequired =
+    outcome.platform === "mobile" &&
+    outcome.mobilePlan?.action === "native_apk_required";
+
   const card = (
+    <>
     <div
       data-testid="native-update-toast"
       role="status"
@@ -153,7 +158,7 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
       className={
         stackSlot
           ? "gs-v3-toast-card gs-floating w-[min(24rem,calc(100vw-24px))] flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
-          : "gs-v3-toast-card gs-floating fixed bottom-[calc(env(safe-area-inset-bottom,0px)+36px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
+          : "gs-v3-toast-card gs-floating gs-mobile-toast-clearance fixed bottom-[calc(env(safe-area-inset-bottom,0px)+36px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
       }
     >
       <div className="flex items-center gap-2">
@@ -206,6 +211,38 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
         <div className="text-[11px] text-[var(--gs-danger)]">{errorMsg}</div>
       )}
     </div>
+    {isMobileApkRequired ? (
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="需要升级客户端"
+        data-testid="native-force-update-dialog"
+        className="gs-modal-scrim fixed inset-0 z-[90] flex items-center justify-center p-4"
+      >
+        <div className="gs-surface-elevated w-full max-w-sm rounded-2xl border border-[var(--gs-border)] p-5 space-y-3">
+          <div className="flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="download" size="sm" tone="accent" />
+            <span>发现必需更新</span>
+          </div>
+          <p className="text-xs leading-relaxed gs-text-secondary">
+            当前客户端版本过低，需要安装新版 Android 壳 v
+            {outcome.mobilePlan?.androidApk?.version ?? ""} 后继续连接工作台。
+          </p>
+          {errorMsg ? (
+            <div className="text-[11px] text-[var(--gs-danger)]">{errorMsg}</div>
+          ) : null}
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => void handleApply()}
+            className="gs-btn-primary min-h-[44px] w-full rounded-xl text-xs font-semibold disabled:opacity-60"
+          >
+            {applying ? "正在下载安装包…" : "立即下载并安装"}
+          </button>
+        </div>
+      </div>
+    ) : null}
+    </>
   );
 
   return stackSlot ? <ToastStackPortal>{card}</ToastStackPortal> : card;

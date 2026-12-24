@@ -53,9 +53,9 @@ export function ConnectionBanner({
       data-reconnected={isReconnected ? "true" : "false"}
       role="status"
       aria-live="polite"
-      className="gs-v3-recovery-banner flex shrink-0 items-center justify-between gap-2 px-3.5 py-1.5 text-[11.5px]"
+      className="gs-v3-recovery-banner flex shrink-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-2 sm:py-1.5 text-[11.5px]"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         {isReconnected ? (
           <StudioIcon name="check-circle" size="xs" tone="success" />
         ) : isSpinning ? (
@@ -63,7 +63,7 @@ export function ConnectionBanner({
         ) : (
           <StudioIcon name="alert-triangle" size="xs" tone="warning" />
         )}
-        <span className="truncate">
+        <span className="min-w-0 break-words sm:truncate">
           {staleVersionMessage
             ? staleVersionMessage
             : serverRestartState.phase !== "idle" && serverRestartState.message

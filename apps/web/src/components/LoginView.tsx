@@ -48,7 +48,13 @@ interface ActiveLanPairingState {
   status: "pending" | "rejected" | "expired";
 }
 
-export function LoginView() {
+export interface LoginViewProps {
+  initialServerErrorDiagnostics?: string | null;
+}
+
+export function LoginView({
+  initialServerErrorDiagnostics = null,
+}: LoginViewProps = {}) {
   const {
     login,
     loginWithSessionToken,
@@ -551,7 +557,7 @@ export function LoginView() {
 
       <div
         data-testid="login-card"
-        className="gs-card gs-v3-login-card gs-view-enter w-full max-w-[440px] rounded-[14px] border p-7 sm:p-8 my-auto"
+        className="gs-card gs-v3-login-card gs-view-enter w-full max-w-[440px] rounded-[14px] border p-5 sm:p-8 my-auto"
       >
         <div className="flex items-center gap-3 mb-5">
           <div className="gs-brand-mark h-10 w-10 shrink-0">
@@ -736,6 +742,64 @@ export function LoginView() {
           </div>
         )}
 
+        {!isDesktopRuntime() &&
+          connectionMode === "direct" &&
+          (initialServerErrorDiagnostics ||
+            (errorMsg &&
+              /无法连接|连接失败|网络错误|fetch|timeout|ECONNREFUSED|unreachable/i.test(
+                errorMsg,
+              ))) && (
+            <div
+              data-testid="login-server-error-diagnostics"
+              role="status"
+              className="gs-v3-login-diagnostics mb-4 rounded-xl px-3.5 py-3 text-xs space-y-2.5"
+            >
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                <span aria-hidden="true" className="gs-v3-login-diagnostics-dot" />
+                <span>无法连接到 GameStudio 服务端</span>
+              </div>
+              <div className="leading-relaxed gs-text-secondary break-words">
+                {initialServerErrorDiagnostics || errorMsg}
+              </div>
+              <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-2 text-[11px] font-mono gs-text-muted break-all">
+                目标地址：{serverUrl.trim() || (typeof window !== "undefined" ? window.location.origin : "当前源")}
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-[11px] gs-text-muted leading-relaxed">
+                <li>确认桌面端或控制面服务已启动并监听端口</li>
+                <li>确认手机与服务端处于同一局域网，未被防火墙拦截</li>
+                <li>不在同一局域网时，可切换至「外网中转」接入</li>
+              </ul>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="login-server-error-retry"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    void runLanAutoDiscovery(true);
+                  }}
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-medium"
+                >
+                  <StudioIcon name="refresh" size="xs" />
+                  <span>重新检测连接</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="login-server-error-switch-relay"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setPairingTabActive(false);
+                    setConnectionMode("relay");
+                    setShowServerUrl(true);
+                  }}
+                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[11.5px] font-medium"
+                >
+                  <StudioIcon name="radio" size="xs" />
+                  <span>切换外网中转</span>
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* 局域网自发现直连卡片（手机 App 启动自动触发；无需手动输入地址端口，手动配置折叠为兜底） */}
         {(isMobileNative ||
           pairingTabActive ||
@@ -869,6 +933,20 @@ export function LoginView() {
             {lanPairingError && (
               <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[11px]">
                 {lanPairingError}
+              </div>
+            )}
+
+            {pairingTabActive && (
+              <div
+                data-testid="login-pairing-qr-degraded-notice"
+                role="note"
+                className="gs-callout gs-callout-neutral rounded-xl px-3 py-2 text-[11px] leading-relaxed"
+              >
+                <span className="font-semibold text-[var(--gs-text)]">扫码配对已降级（G-15）：</span>
+                <span>
+                  当前版本未内置原生相机扫码插件，已改用局域网自动发现与粘贴{" "}
+                  <code className="font-mono">gsrelay://pair?...</code> 配对串连接（无需升级原生壳）。
+                </span>
               </div>
             )}
 

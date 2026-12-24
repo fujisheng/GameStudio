@@ -187,7 +187,13 @@ const STALL_TIMEOUT_OPTIONS = [
   { value: 7200, label: "2 小时" },
 ];
 
-export function StudioSettingsView() {
+export interface StudioSettingsViewProps {
+  onBackToSettingsHome?: () => void;
+}
+
+export function StudioSettingsView({
+  onBackToSettingsHome,
+}: StudioSettingsViewProps = {}) {
   const {
     user,
     setUser,
@@ -1734,6 +1740,17 @@ export function StudioSettingsView() {
       <div className="gs-settings-layout">
         {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
         <aside className="gs-settings-sidebar md:sticky md:top-0">
+          {onBackToSettingsHome ? (
+            <button
+              type="button"
+              data-testid="settings-mobile-back-home"
+              onClick={onBackToSettingsHome}
+              className="gs-btn-ghost mb-1 inline-flex min-h-[38px] items-center gap-1 self-start rounded-lg px-2 py-1 text-[12.5px] font-medium text-[var(--gs-text-secondary)] md:hidden"
+            >
+              <StudioIcon name="chevron-left" size="xs" />
+              <span>返回设置首页</span>
+            </button>
+          ) : null}
           <div className="hidden md:flex flex-col gap-1.5 pb-1">
             <button
               type="button"

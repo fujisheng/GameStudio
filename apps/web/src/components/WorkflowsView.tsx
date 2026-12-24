@@ -109,9 +109,10 @@ export function LaunchWorkflowModal() {
       aria-modal="true"
       aria-label="启动工作流流水线"
       data-testid="launch-workflow-modal"
-      className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
     >
-      <div className="gs-surface-elevated gs-modal-panel w-full max-w-xl max-h-[90vh] overflow-y-auto gs-scroll-pane rounded-2xl border">
+      <div className="gs-surface-elevated gs-modal-panel w-full lg:max-w-xl max-h-[92dvh] overflow-y-auto gs-scroll-pane rounded-t-2xl lg:rounded-2xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0">
+        <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
           <div className="flex items-center gap-2">
             <StudioIcon name="play" size="md" className="text-[var(--gs-accent)]" />
@@ -667,9 +668,10 @@ export function WorkflowsView() {
         <div
           role="dialog"
           aria-modal="true"
-          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
         >
-          <div className="gs-surface-elevated gs-modal-panel w-full max-w-3xl max-h-[92vh] overflow-y-auto gs-scroll-pane rounded-2xl border">
+          <div className="gs-surface-elevated gs-modal-panel w-full lg:max-w-3xl max-h-[92dvh] overflow-y-auto gs-scroll-pane rounded-t-2xl lg:rounded-2xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0">
+            <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
             <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
               <h2 className="text-sm font-bold text-[var(--gs-text)]">
                 {editingTpl ? `编辑模板 · ${editingTpl.name}` : "自定义游戏研发工作流"}

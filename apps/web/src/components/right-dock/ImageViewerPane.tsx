@@ -47,6 +47,8 @@ export function ImageViewerPane({
   );
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapRef = useRef<number>(0);
   const [stageSize, setStageSize] = useState({ width: 380, height: 420 });
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
@@ -314,6 +316,42 @@ export function ImageViewerPane({
       <div
         ref={stageRef}
         data-testid="image-viewer-stage"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (t) {
+            touchStartRef.current = { x: t.clientX, y: t.clientY };
+          }
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          const t = e.changedTouches[0];
+          if (!start || !t) return;
+          const dx = t.clientX - start.x;
+          const dy = Math.abs(t.clientY - start.y);
+          if (gallery.length > 1 && activeGalleryIdx >= 0 && Math.abs(dx) > 56 && dy < 44) {
+            if (dx < 0) {
+              handleSelectGalleryItem((activeGalleryIdx + 1) % gallery.length);
+            } else {
+              handleSelectGalleryItem((activeGalleryIdx - 1 + gallery.length) % gallery.length);
+            }
+            return;
+          }
+          if (Math.abs(dx) < 12 && dy < 12) {
+            const now = Date.now();
+            if (now - lastTapRef.current < 280) {
+              lastTapRef.current = 0;
+              if (zoomMode === "fit") {
+                setZoomMode("custom");
+                setScale(Math.min(zoomBounds.maxScale, Math.max(fitScale * 2, 1.5)));
+              } else {
+                setZoomMode("fit");
+              }
+            } else {
+              lastTapRef.current = now;
+            }
+          }
+        }}
         onWheel={(e) => {
           if (status !== "loaded") return;
           e.preventDefault();
@@ -398,6 +436,52 @@ export function ImageViewerPane({
             }`}
           />
         )}
+      </div>
+
+      {/* Mobile bottom action bar */}
+      <div
+        data-testid="image-viewer-mobile-actions"
+        className="flex sm:hidden shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-3 py-2 pb-[calc(env(safe-area-inset-bottom,0px)+8px)]"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (zoomMode === "fit") {
+              setZoomMode("actual");
+              setScale(1);
+            } else {
+              setZoomMode("fit");
+            }
+          }}
+          className="gs-btn-ghost flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 text-[11.5px] font-medium"
+        >
+          <StudioIcon name="zoom-in" size="xs" />
+          <span>{zoomMode === "fit" ? "缩放 1:1" : "适配屏幕"}</span>
+        </button>
+        {payload.onSendToChat ? (
+          <button
+            type="button"
+            onClick={() =>
+              payload.onSendToChat?.({
+                src: resolvedSrc,
+                title: displayName,
+                sourcePath: displaySourcePath || payload.sourcePath,
+              })
+            }
+            className="gs-btn-primary flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 text-[11.5px] font-medium"
+          >
+            <StudioIcon name="send" size="xs" />
+            <span>发到会话</span>
+          </button>
+        ) : null}
+        <a
+          href={resolvedSrc}
+          download={extractResourceFileName(payload.sourcePath || resolvedSrc)}
+          className="gs-btn-ghost inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[var(--gs-border)] px-3 text-[11.5px] font-medium"
+        >
+          <StudioIcon name="download" size="xs" />
+          <span>下载</span>
+        </a>
       </div>
 
       {/* Thumbnail strip & footer path */}

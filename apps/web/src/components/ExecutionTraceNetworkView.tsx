@@ -368,7 +368,12 @@ export function ExecutionTraceNetworkView({
   onOpenJobReport,
   onOpenJobLogs,
 }: ExecutionTraceNetworkViewProps) {
-  const [graphView, setGraphView] = useState<GraphViewMode>("svg");
+  const [graphView, setGraphView] = useState<GraphViewMode>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      return "table";
+    }
+    return "svg";
+  });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [stepCategory, setStepCategory] = useState<StepCategoryFilter>("all");
   const [edgeSearch, setEdgeSearch] = useState("");
@@ -778,7 +783,10 @@ export function ExecutionTraceNetworkView({
 
       {/* 2. 完整执行步骤（最新在前，从上往下优先呈现） */}
       <section className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          data-testid="trace-mobile-timeline"
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
           <div className="inline-flex items-center gap-1.5">
             <span className="gs-section-label text-[11.5px] text-[var(--gs-text-strong)]">
               执行轨迹

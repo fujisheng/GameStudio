@@ -102,12 +102,13 @@ export function ConfirmDialog({
       initialFocusRef={needsTyping ? inputRef : undefined}
       footer={
         <>
-          <Button variant="secondary" size="lg" onClick={onCancel} disabled={pending}>
+          <Button variant="secondary" size="lg" className="min-h-[44px] sm:min-h-0 flex-1 sm:flex-none" onClick={onCancel} disabled={pending}>
             {cancelLabel}
           </Button>
           <Button
             variant={tone === "danger" ? "danger" : tone === "warning" ? "warning" : "primary"}
             size="lg"
+            className="min-h-[44px] sm:min-h-0 flex-1 sm:flex-none"
             onClick={() => {
               void handleConfirm();
             }}
