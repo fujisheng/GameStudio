@@ -117,6 +117,12 @@ export const DEMO_PROJECTS = Object.freeze([
         participants: ["dev"],
         messages: ["压测基线：600 单位 58fps，目标 60fps（演示消息）。"],
       },
+      {
+        kind: "dm",
+        title: "WI-198 冲刺无敌帧修复",
+        participants: ["dev"],
+        messages: ["冲刺无敌帧回归全绿，已关单（演示消息）。"],
+      },
     ],
   },
   {
@@ -500,7 +506,7 @@ async function ensureThreads(api, projectId, spec, byRole, log, warnings) {
   for (const t of spec.threads) {
     const participants = t.participants.map((r) => byRole[r]).filter(Boolean);
     let thread = threads.find((x) => x.kind === t.kind && x.title === t.title);
-    if (!thread && t.kind === "dm") {
+    if (!thread && t.kind === "dm" && !t.title) {
       thread = threads.find(
         (x) => x.kind === "dm" && participants.length > 0 && participants.every((p) => (x.participants ?? []).includes(p)),
       );

@@ -1,0 +1,362 @@
+import { useState } from "react";
+import type { OrgMessage } from "@gamestudio/protocol";
+import { api } from "../../../lib/api";
+import { splitDiffFilePath } from "../../../lib/report-diff-utils";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
+import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
+import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+
+export interface OrgMessageCardProps {
+  projectId: string;
+  message: OrgMessage;
+  onOpenWorkItem?: (itemId: string) => void;
+  onOpenDiff?: (taskId: string, filePath: string) => void;
+  onOpenReport?: (taskId: string) => void;
+  onActionDone?: () => void;
+}
+
+interface DiffLine {
+  kind: "add" | "del" | "ctx";
+  text: string;
+}
+
+function readString(obj: Record<string, unknown>, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return null;
+}
+
+function readNumber(obj: Record<string, unknown>, key: string): number | null {
+  const val = obj[key];
+  return typeof val === "number" && Number.isFinite(val) ? val : null;
+}
+
+function parseDiffLines(raw: unknown): DiffLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DiffLine[] = [];
+  for (const entry of raw.slice(0, 8)) {
+    if (typeof entry === "string") {
+      if (entry.startsWith("+")) out.push({ kind: "add", text: entry });
+      else if (entry.startsWith("-")) out.push({ kind: "del", text: entry });
+      else out.push({ kind: "ctx", text: entry });
+    } else if (entry && typeof entry === "object") {
+      const rec = entry as Record<string, unknown>;
+      const text = typeof rec.text === "string" ? rec.text : "";
+      const k = rec.kind === "add" || rec.kind === "del" ? rec.kind : "ctx";
+      if (text) out.push({ kind: k, text });
+    }
+  }
+  return out;
+}
+
+function statusToTone(status: string | null): StatusDotTone {
+  switch ((status ?? "").toLowerCase()) {
+    case "done":
+    case "completed":
+    case "succeeded":
+      return "success";
+    case "needs_you":
+    case "in_review":
+    case "waiting":
+      return "warning";
+    case "blocked":
+    case "failed":
+      return "danger";
+    case "in_progress":
+    case "running":
+      return "accent";
+    default:
+      return "neutral";
+  }
+}
+
+/**
+ * 群聊 / 1v1 消息内嵌结构化卡片（api-gaps G-09）：
+ * - `ticket_merge` / Diff 预览：含 `ticketId` 时支持批准合入/退回修改，否则降级为只读报告/Diff 链接卡
+ * - `work_item`（或 `message.workItemId`）：点击打开右侧工作项详情
+ * - `report`：点击打开任务报告右栏
+ * - `artifact`：关联产物条带
+ */
+export function OrgMessageCard({
+  projectId,
+  message,
+  onOpenWorkItem,
+  onOpenDiff,
+  onOpenReport,
+  onActionDone,
+}: OrgMessageCardProps) {
+  const rightDock = useOptionalRightDockActions();
+  const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
+  const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const payload = (message.payload ?? {}) as Record<string, unknown>;
+  const cardKind = readString(payload, ["card", "cardKind"]);
+  const ticketId = readString(payload, ["ticketId"]);
+  const taskId = readString(payload, ["taskId", "reportTaskId"]);
+  const filePath = readString(payload, ["filePath"]);
+  const diffLines = parseDiffLines(payload.diffLines);
+  const additions = readNumber(payload, "additions");
+  const deletions = readNumber(payload, "deletions");
+
+  const hasDiffCard =
+    cardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
+  const workItemId = message.workItemId || readString(payload, ["workItemId"]);
+  const hasWorkItemCard = cardKind === "work_item" || Boolean(workItemId);
+  const hasReportCard =
+    cardKind === "report" || (!hasDiffCard && Boolean(readString(payload, ["reportTaskId"])));
+  const artifactObj =
+    payload.artifact && typeof payload.artifact === "object"
+      ? (payload.artifact as Record<string, unknown>)
+      : null;
+
+  if (!hasDiffCard && !hasWorkItemCard && !hasReportCard && !artifactObj) {
+    return null;
+  }
+
+  const openWorkItem = (id: string) => {
+    if (onOpenWorkItem) {
+      onOpenWorkItem(id);
+      return;
+    }
+    rightDock?.openRightDockPane({
+      kind: "work_item",
+      payload: { projectId, itemId: id },
+    });
+  };
+
+  const openDiff = (targetTaskId: string, targetPath: string) => {
+    if (onOpenDiff) {
+      onOpenDiff(targetTaskId, targetPath);
+      return;
+    }
+    rightDock?.openRightDockPane({
+      kind: "file_diff",
+      payload: { projectId, taskId: targetTaskId, filePath: targetPath },
+    });
+  };
+
+  const openReport = (targetTaskId: string) => {
+    if (onOpenReport) {
+      onOpenReport(targetTaskId);
+      return;
+    }
+    rightDock?.openRightDockPane({
+      kind: "task_report",
+      payload: { projectId, taskId: targetTaskId },
+    });
+  };
+
+  const handleMergeAction = async (action: "approve" | "discard") => {
+    if (!ticketId || busyAction) return;
+    setBusyAction(action);
+    setActionError(null);
+    try {
+      if (action === "approve") {
+        await api.approveTicketMerge(projectId, ticketId);
+        setResolvedState("approved");
+      } else {
+        await api.discardTicketMerge(projectId, ticketId);
+        setResolvedState("discarded");
+      }
+      onActionDone?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-2" data-testid={`org-msg-card-${message.id}`}>
+      {hasDiffCard ? (
+        <div
+          data-testid={`org-msg-diff-card-${message.id}`}
+          className="overflow-hidden rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))]"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 py-1.5 text-[11px]">
+            <span className="min-w-0 truncate font-mono font-semibold text-[var(--gs-text-strong)]">
+              DIFF · {filePath ? splitDiffFilePath(filePath).name || filePath : "变更审阅"}
+            </span>
+            {(additions !== null || deletions !== null) ? (
+              <span className="shrink-0 font-mono text-[10.5px] text-[var(--gs-text-muted)] tabular-nums">
+                {additions !== null ? `+${additions}` : ""}{" "}
+                {deletions !== null ? `-${deletions}` : ""}
+              </span>
+            ) : null}
+          </div>
+
+          {diffLines.length > 0 ? (
+            <div className="space-y-0.5 px-2.5 py-2 font-mono text-[10.5px] leading-5">
+              {diffLines.map((line, idx) => (
+                <div
+                  key={idx}
+                  className={`truncate rounded-[3px] px-2 ${
+                    line.kind === "add"
+                      ? "gs-comm-diff-add"
+                      : line.kind === "del"
+                        ? "gs-comm-diff-del"
+                        : "text-[var(--gs-text-muted)]"
+                  }`}
+                >
+                  {line.text}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-3 py-2 text-[11px] text-[var(--gs-text-muted)]">
+              {readString(payload, ["summary"]) || "可打开右侧查看完整变更或任务报告。"}
+            </div>
+          )}
+
+          {actionError ? (
+            <div
+              role="alert"
+              className="border-t border-[var(--gs-border)] px-3 py-1.5 text-[11px] text-[var(--gs-danger)]"
+            >
+              {actionError}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--gs-border)] px-3 py-2">
+            {ticketId && !resolvedState ? (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  testId={`org-msg-merge-approve-${message.id}`}
+                  disabled={busyAction !== null}
+                  loading={busyAction === "approve"}
+                  onClick={() => void handleMergeAction("approve")}
+                >
+                  批准合入
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  testId={`org-msg-merge-discard-${message.id}`}
+                  disabled={busyAction !== null}
+                  loading={busyAction === "discard"}
+                  onClick={() => void handleMergeAction("discard")}
+                >
+                  退回修改
+                </Button>
+              </>
+            ) : resolvedState ? (
+              <Badge tone={resolvedState === "approved" ? "success" : "neutral"} size="sm">
+                {resolvedState === "approved" ? "已批准合入" : "已退回修改"}
+              </Badge>
+            ) : null}
+
+            {taskId && filePath ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                testId={`org-msg-open-diff-${message.id}`}
+                onClick={() => openDiff(taskId, filePath)}
+                className="text-[var(--gs-accent-text,var(--gs-accent))]"
+              >
+                在右栏看完整 Diff
+              </Button>
+            ) : taskId ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                testId={`org-msg-open-report-${message.id}`}
+                onClick={() => openReport(taskId)}
+                className="text-[var(--gs-accent-text,var(--gs-accent))]"
+              >
+                打开任务报告
+              </Button>
+            ) : !ticketId ? (
+              <span className="text-[10.5px] text-[var(--gs-text-muted)]">
+                暂无可审批工单，请前往任务报告核查
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {hasWorkItemCard && workItemId ? (
+        <button
+          type="button"
+          data-testid={`org-msg-work-item-${message.id}`}
+          onClick={() => openWorkItem(workItemId)}
+          className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2.5 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+        >
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+              <StatusDot tone={statusToTone(readString(payload, ["itemStatus"]))} size={6} />
+              <span className="truncate">
+                {readString(payload, ["itemKey"]) ? `${readString(payload, ["itemKey"])} · ` : ""}
+                {readString(payload, ["itemTitle"]) || message.subject || "关联工作项"}
+              </span>
+            </div>
+            {(readString(payload, ["summary"]) || readString(payload, ["itemStatus"])) ? (
+              <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+                {readString(payload, ["summary"]) || `状态：${readString(payload, ["itemStatus"])}`}
+              </div>
+            ) : null}
+          </div>
+          <span className="shrink-0 text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+            打开详情 ›
+          </span>
+        </button>
+      ) : null}
+
+      {hasReportCard && taskId ? (
+        <button
+          type="button"
+          data-testid={`org-msg-report-card-${message.id}`}
+          onClick={() => openReport(taskId)}
+          className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+              {readString(payload, ["title"]) || message.subject || "任务报告"}
+            </div>
+            {readString(payload, ["summary"]) ? (
+              <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+                {readString(payload, ["summary"])}
+              </div>
+            ) : null}
+          </div>
+          <span className="shrink-0 text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+            打开任务报告 ›
+          </span>
+        </button>
+      ) : null}
+
+      {artifactObj ? (
+        <div
+          data-testid={`org-msg-artifact-${message.id}`}
+          className="flex max-w-[420px] items-center justify-between gap-2 rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] px-3 py-2 text-[11px]"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text-secondary)]">
+            <StatusDot tone="success" size={6} />
+            <span className="truncate">
+              关联产物：{readString(artifactObj, ["label", "name", "filePath"]) || "已生成产物"}
+            </span>
+          </span>
+          {(readString(artifactObj, ["taskId"]) && readString(artifactObj, ["filePath"])) ? (
+            <button
+              type="button"
+              onClick={() =>
+                openDiff(
+                  readString(artifactObj, ["taskId"])!,
+                  readString(artifactObj, ["filePath"])!,
+                )
+              }
+              className="shrink-0 font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+            >
+              查看 ›
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

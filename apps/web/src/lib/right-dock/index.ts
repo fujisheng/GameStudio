@@ -10,6 +10,7 @@ export type {
   GlobalQueuePanePayload,
   ImageViewerPanePayload,
   NeedsYouQueuePanePayload,
+  OrgThreadPanePayload,
   OpenRightDockPaneInput,
   PluginDockPanePayload,
   ProjectOverviewPanePayload,

@@ -17,6 +17,7 @@ import {
   type GlobalQueuePanePayload,
   type ImageViewerPanePayload,
   type NeedsYouQueuePanePayload,
+  type OrgThreadPanePayload,
   type PluginDockPanePayload,
   type ProjectOverviewPanePayload,
   type TaskReportPanePayload,
@@ -57,6 +58,12 @@ const LazyMemberProfileRightDockPane = lazy(() =>
 const LazyBotTurnReplayRightDockPane = lazy(() =>
   import("./BotTurnReplayRightDockPane").then((m) => ({
     default: m.BotTurnReplayRightDockPane,
+  })),
+);
+
+const LazyThreadRepliesPane = lazy(() =>
+  import("../v3/comm/ThreadRepliesPane").then((m) => ({
+    default: m.ThreadRepliesPane,
   })),
 );
 
@@ -272,6 +279,24 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ariaLabel: "跨项目待我拍板队列",
     resolveSingletonKey: () => "needs_you_queue",
     render: (ctx) => <NeedsYouQueuePane {...ctx} />,
+  });
+
+  registerRightDockPane<OrgThreadPanePayload>({
+    kind: "org_thread",
+    defaultTitle: "话题线程",
+    icon: "message",
+    ariaLabel: "话题线程与关联任务",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.projectId?.trim() && p.threadId?.trim()
+        ? `org_thread:${p.projectId.trim()}:${p.threadId.trim()}:${p.rootMessageId?.trim() || "all"}`
+        : null,
+    resolveTitle: (tab) => tab.title || "话题线程",
+    render: (ctx) => (
+      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+        <LazyThreadRepliesPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<ProjectOverviewPanePayload>({
