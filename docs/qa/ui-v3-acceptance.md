@@ -177,5 +177,6 @@ scope: ui-v3-acceptance
 1. **真机 / 模拟器 Capacitor 原生行为**：本轮仅覆盖 Chromium `390×844` 触控仿真，未在 Android/iOS 真机上复核物理返回键、软键盘顶起与 OTA 热更流程。
 2. **真实 Unity Editor 与 Electron 打包壳**：预览/浏览器已通过隔离生产组件与 dev gallery 验证，未连接真实运行的 Unity 6000.x Editor 进程或打包后的 Electron Windows `titleBarOverlay` 实机窗体。
 3. **预存测试环境耦合**：`apps/desktop-electron/tests/updater.test.ts:150` 直接读取宿主机 `/Volumes/FData/MacStorage/GameStudioData/releases/stable/latest.json` 并与旧版 `GameStudio_0.4.17_aarch64.app.tar.gz` 比对签名，后续建议改为隔离夹具或按版本匹配包文件。
-4. **范围收窄与后置能力**：G-14（APNs/FCM 系统级推送）、G-15（移动扫码配对原生相机插件，维持粘贴配置串 + 局域网发现）、G-13（跨项目全文检索 `GET /api/search`）与 G-23（组织级自动化规则引擎）仍维持既定后置决策。
-5. **P2 视觉打磨建议**：盲审 `REPORT.md` 所列 P2-01..P2-09 属非阻断体验打磨项，可在后续版本排期按需处理。
+4. **范围收窄与后置能力**：G-14（APNs/FCM 系统级推送）、G-15（移动扫码配对原生相机插件，维持粘贴配置串 + 局域网发现）与 G-23（组织级自动化规则引擎）仍维持既定后置决策。
+5. **G-13 跨项目全文搜索已实现（v0.8.1）**：新增只读接口 `GET /api/search`（`packages/protocol/src/search.ts`、`apps/server/src/services/global-search-service.ts`、`apps/server/src/http/routes/search.routes.ts`），覆盖 `project / work_item / report / wiki_doc / member / thread`（RBAC 项目隔离与私聊权限隔离、LIKE 特殊字符转义、工作区路径白名单与有界读取 ≤256KB/64KB）；前端桌面 `⌘K`/`/` 与移动 `ext-m-search`（Sheet，`390×844`）统一防抖接入并在失败/离线时降级本地检索（守护测试：`apps/server/tests/global-search.routes.test.ts`、`apps/web/tests/ui-v3-global-search.test.tsx`）。**仍不在范围**：二进制附件全文检索、图片/音视频内容索引与 OCR。
+6. **P2 视觉打磨建议**：盲审 `REPORT.md` 所列 P2-01..P2-09 属非阻断体验打磨项，可在后续版本排期按需处理。

@@ -1,9 +1,46 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  SEARCH_HIT_KINDS,
+  type SearchHit,
+  type SearchHitKind,
+  type SearchResponse,
+} from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
+import { isAbortError, searchStudio } from "../../../lib/api-v3/search";
 import { useOptionalStudio } from "../../../lib/store";
+import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import type { CommSelection } from "../../../lib/v3/workspace-state";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { Dialog } from "../../ui/Dialog";
+
+const SEARCH_DEBOUNCE_MS = 180;
+
+const SEARCH_GROUP_LABELS: Record<SearchHitKind, string> = {
+  project: "项目",
+  work_item: "工作项",
+  report: "报告",
+  wiki_doc: "Wiki",
+  member: "成员",
+  thread: "线程",
+};
+
+const SEARCH_KIND_ICONS: Record<SearchHitKind, StudioIconName> = {
+  project: "folder-kanban",
+  work_item: "kanban",
+  report: "file-text",
+  wiki_doc: "book-open",
+  member: "user",
+  thread: "message",
+};
+
+const ACTION_LOCAL_GROUPS = new Set([
+  "全局视图",
+  "工作室工具",
+  "右侧查看器",
+  "管理",
+  "快捷操作",
+]);
 
 interface PaletteItem {
   id: string;
@@ -11,6 +48,12 @@ interface PaletteItem {
   label: string;
   hint?: string;
   icon: StudioIconName;
+  keyBadge?: string;
+  kindBadge?: string;
+  projectBadge?: string;
+  snippet?: string;
+  searchKind?: SearchHitKind;
+  searchHitId?: string;
   onSelect: () => void;
   onOpenInDock?: () => void;
 }
@@ -29,6 +72,10 @@ const EMPTY_DYNAMIC: DynamicProjectEntries = {
   members: [],
 };
 
+function sanitizeTestIdPart(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "-");
+}
+
 function renderHighlighted(text: string, query: string) {
   const q = query.trim();
   if (!q) return text;
@@ -46,14 +93,41 @@ function renderHighlighted(text: string, query: string) {
   );
 }
 
+function resolveHitIcon(hit: SearchHit): StudioIconName {
+  if (hit.kind === "member" && hit.meta?.isBot === true) {
+    return "bot";
+  }
+  return SEARCH_KIND_ICONS[hit.kind];
+}
+
+function resolveThreadSelection(hit: SearchHit): CommSelection {
+  const meta = hit.meta ?? {};
+  const threadId = typeof meta.threadId === "string" && meta.threadId ? meta.threadId : hit.id;
+  const threadKind = typeof meta.threadKind === "string" ? meta.threadKind : "";
+  const peerMemberId =
+    typeof meta.peerMemberId === "string" && meta.peerMemberId ? meta.peerMemberId : null;
+
+  if (threadKind === "channel") {
+    return { kind: "group", threadId };
+  }
+  if (threadKind === "home") {
+    return { kind: "supervisor" };
+  }
+  if ((threadKind === "dm" || threadKind === "item") && peerMemberId) {
+    return { kind: "member", memberId: peerMemberId, threadId };
+  }
+  return { kind: "supervisor" };
+}
+
 export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
 }
 
 /**
- * UI v3 全局命令面板（⌘K / Ctrl+K 触发）。
- * 支持搜索项目、视图、当前项目工作项（WI-）、Wiki 文档、任务报告、成员、右栏工具与快捷命令。
+ * UI v3 全局命令面板 / 移动端全局搜索（⌘K / Ctrl+K / `/` 触发）。
+ * 保留本地项目、视图、当前项目工作项与快捷动作即时筛选；
+ * 输入关键词后防抖调用跨项目 GET /api/search（支持项目/工作项/报告/Wiki/成员/线程），离线或失败时平滑降级为本地搜索。
  */
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const studio = useOptionalStudio();
@@ -61,6 +135,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [dynamicEntries, setDynamicEntries] = useState<DynamicProjectEntries>(EMPTY_DYNAMIC);
+  const [remoteResult, setRemoteResult] = useState<SearchResponse | null>(null);
+  const [remoteQuery, setRemoteQuery] = useState("");
+  const [searchStatus, setSearchStatus] = useState<"idle" | "loading" | "ready" | "fallback">("idle");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -73,6 +150,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (open) {
       setQuery("");
       setActiveIndex(0);
+      setRemoteResult(null);
+      setRemoteQuery("");
+      setSearchStatus("idle");
       queueMicrotask(() => inputRef.current?.focus());
     }
   }, [open]);
@@ -121,7 +201,46 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     };
   }, [activeProjectId, open]);
 
-  const items = useMemo<PaletteItem[]>(() => {
+  // Debounced cross-project search via GET /api/search with AbortController cancellation
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setRemoteResult(null);
+      setRemoteQuery("");
+      setSearchStatus("idle");
+      return;
+    }
+
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    setSearchStatus("loading");
+
+    const timer = window.setTimeout(() => {
+      controller = new AbortController();
+      searchStudio(trimmed, { signal: controller.signal })
+        .then((res) => {
+          if (cancelled || controller?.signal.aborted) return;
+          setRemoteResult(res);
+          setRemoteQuery(trimmed);
+          setSearchStatus("ready");
+        })
+        .catch((err) => {
+          if (cancelled || isAbortError(err) || controller?.signal.aborted) return;
+          setRemoteResult(null);
+          setRemoteQuery("");
+          setSearchStatus("fallback");
+        });
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [open, query]);
+
+  const localItems = useMemo<PaletteItem[]>(() => {
     if (!studio) return [];
     const list: PaletteItem[] = [
       {
@@ -243,13 +362,17 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
       for (const doc of dynamicEntries.docs) {
         list.push({
-          id: `doc-${doc.path.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
+          id: `doc-${sanitizeTestIdPart(doc.path)}`,
           group: "文档与报告",
           label: doc.title || doc.name || doc.path,
           hint: doc.category || "Wiki",
           icon: "book-open",
           onSelect: () => {
-            studio.openProjectView(activeProjectId, "knowledge", { navigationMode: "drill" });
+            if (typeof studio.openKnowledgeDoc === "function") {
+              studio.openKnowledgeDoc(doc.path, activeProjectId, { navigationMode: "drill" });
+            } else {
+              studio.openProjectView(activeProjectId, "knowledge", { navigationMode: "drill" });
+            }
             onClose();
           },
         });
@@ -363,6 +486,31 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           onClose();
         },
       },
+      ...(activeProjectId
+        ? [
+            {
+              id: "action-new-work-item",
+              group: "快捷操作",
+              label: "新建工作项",
+              hint: "在当前项目看板创建任务",
+              icon: "plus" as StudioIconName,
+              onSelect: () => {
+                if (v3?.enterProjectBoard) {
+                  v3.enterProjectBoard(activeProjectId, {
+                    view: "kanban",
+                    navigationMode: "peer",
+                  });
+                } else {
+                  studio.openProjectView(activeProjectId, "board", {
+                    navigationMode: "peer",
+                  });
+                }
+                requestBoardCreateWorkItem(activeProjectId);
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-templates",
         group: "管理",
@@ -395,18 +543,190 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       },
     );
     return list;
-  }, [activeProjectId, dynamicEntries, onClose, studio, v3?.needsYouCount]);
+  }, [activeProjectId, dynamicEntries, onClose, studio, v3]);
+
+  const remoteItems = useMemo<PaletteItem[]>(() => {
+    const trimmed = query.trim();
+    if (!studio || !trimmed || searchStatus !== "ready" || !remoteResult || remoteQuery !== trimmed) {
+      return [];
+    }
+
+    const out: PaletteItem[] = [];
+    for (const kind of SEARCH_HIT_KINDS) {
+      const hits = remoteResult.groups[kind];
+      if (!hits || hits.length === 0) continue;
+      const groupName = SEARCH_GROUP_LABELS[kind];
+
+      for (const hit of hits) {
+        const meta = hit.meta ?? {};
+        const targetProjectId = hit.projectId ?? (kind === "project" ? hit.id : activeProjectId);
+        const keyBadge = typeof meta.key === "string" && meta.key ? meta.key : undefined;
+        const kindBadge = SEARCH_GROUP_LABELS[kind];
+        const projectBadge = kind !== "project" ? hit.projectName : undefined;
+
+        let onSelect: () => void = onClose;
+        let onOpenInDock: (() => void) | undefined;
+
+        if (kind === "project" && targetProjectId) {
+          onSelect = () => {
+            if (v3?.enterProjectBoard) {
+              v3.enterProjectBoard(targetProjectId, {
+                view: "overview",
+                navigationMode: "peer",
+              });
+            } else {
+              studio.openProjectView(targetProjectId, "overview", {
+                navigationMode: "peer",
+              });
+            }
+            onClose();
+          };
+          onOpenInDock = () => {
+            studio.openRightDockPane({
+              kind: "project_overview",
+              singletonKey: `overview:${targetProjectId}`,
+              title: `概览 · ${hit.title}`,
+              payload: { projectId: targetProjectId },
+            });
+            onClose();
+          };
+        } else if (kind === "work_item" && targetProjectId) {
+          const openWiDock = () => {
+            studio.openRightDockPane({
+              kind: "work_item",
+              singletonKey: `wi:${hit.id}`,
+              title: keyBadge ? `${keyBadge} · ${hit.title}` : hit.title,
+              payload: { projectId: targetProjectId, itemId: hit.id },
+            });
+          };
+          onSelect = () => {
+            if (v3?.enterProjectBoard) {
+              v3.enterProjectBoard(targetProjectId, {
+                view: "kanban",
+                navigationMode: "drill",
+              });
+            } else {
+              studio.openProjectView(targetProjectId, "board", {
+                navigationMode: "drill",
+              });
+            }
+            openWiDock();
+            onClose();
+          };
+          onOpenInDock = () => {
+            openWiDock();
+            onClose();
+          };
+        } else if (kind === "report" && targetProjectId) {
+          const taskId = typeof meta.taskId === "string" && meta.taskId ? meta.taskId : hit.id;
+          onSelect = () => {
+            if (typeof studio.openTaskReport === "function") {
+              studio.openTaskReport(taskId, targetProjectId, { navigationMode: "drill" });
+            } else {
+              studio.openProjectView(targetProjectId, "reports", { navigationMode: "drill" });
+            }
+            onClose();
+          };
+          onOpenInDock = () => {
+            studio.openRightDockPane({
+              kind: "task_report",
+              singletonKey: `report:${taskId}`,
+              title: `报告 · ${hit.title}`,
+              payload: { projectId: targetProjectId, taskId },
+            });
+            onClose();
+          };
+        } else if (kind === "wiki_doc" && targetProjectId) {
+          const docPath = typeof meta.path === "string" && meta.path ? meta.path : "";
+          onSelect = () => {
+            if (docPath && typeof studio.openKnowledgeDoc === "function") {
+              studio.openKnowledgeDoc(docPath, targetProjectId, { navigationMode: "drill" });
+            } else {
+              studio.openProjectView(targetProjectId, "knowledge", { navigationMode: "drill" });
+            }
+            onClose();
+          };
+        } else if (kind === "member" && targetProjectId) {
+          const memberId =
+            typeof meta.memberId === "string" && meta.memberId ? meta.memberId : hit.id;
+          onSelect = () => {
+            if (v3?.enterProjectComm) {
+              v3.enterProjectComm(targetProjectId, {
+                navigationMode: "drill",
+                selection: { kind: "member", memberId },
+              });
+            } else {
+              studio.openProjectView(targetProjectId, "comm", { navigationMode: "drill" });
+              studio.openRightDockPane({
+                kind: "member_profile",
+                singletonKey: `mprof:${targetProjectId}:${memberId}`,
+                title: hit.title,
+                payload: { projectId: targetProjectId, memberId, initialTab: "profile" },
+              });
+            }
+            onClose();
+          };
+          onOpenInDock = () => {
+            studio.openRightDockPane({
+              kind: "member_profile",
+              singletonKey: `mprof:${targetProjectId}:${memberId}`,
+              title: hit.title,
+              payload: { projectId: targetProjectId, memberId, initialTab: "profile" },
+            });
+            onClose();
+          };
+        } else if (kind === "thread" && targetProjectId) {
+          const selection = resolveThreadSelection(hit);
+          onSelect = () => {
+            if (v3?.enterProjectComm) {
+              v3.enterProjectComm(targetProjectId, {
+                navigationMode: "drill",
+                selection,
+              });
+            } else {
+              studio.openProjectView(targetProjectId, "comm", { navigationMode: "drill" });
+            }
+            onClose();
+          };
+        }
+
+        out.push({
+          id: `search-${kind}-${sanitizeTestIdPart(hit.id)}`,
+          group: groupName,
+          label: hit.title,
+          hint: hit.subtitle,
+          icon: resolveHitIcon(hit),
+          keyBadge,
+          kindBadge,
+          projectBadge,
+          snippet: hit.snippet,
+          searchKind: kind,
+          searchHitId: hit.id,
+          onSelect,
+          onOpenInDock,
+        });
+      }
+    }
+    return out;
+  }, [activeProjectId, onClose, query, remoteQuery, remoteResult, searchStatus, studio, v3]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.group.toLowerCase().includes(q) ||
-        (item.hint?.toLowerCase().includes(q) ?? false),
-    );
-  }, [items, query]);
+    if (!q) return localItems;
+    const matchLocal = (item: PaletteItem) =>
+      item.label.toLowerCase().includes(q) ||
+      item.group.toLowerCase().includes(q) ||
+      (item.hint?.toLowerCase().includes(q) ?? false);
+
+    if (searchStatus === "ready" && remoteResult && remoteQuery === query.trim()) {
+      const actionItems = localItems.filter(
+        (item) => ACTION_LOCAL_GROUPS.has(item.group) && matchLocal(item),
+      );
+      return [...remoteItems, ...actionItems];
+    }
+
+    return localItems.filter(matchLocal);
+  }, [localItems, query, remoteItems, remoteQuery, remoteResult, searchStatus]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, Array<{ item: PaletteItem; flatIndex: number }>>();
@@ -423,11 +743,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }, [query]);
 
   useEffect(() => {
+    setActiveIndex((idx) => (filtered.length === 0 ? 0 : Math.min(idx, filtered.length - 1)));
+  }, [filtered.length]);
+
+  useEffect(() => {
     const el = optionRefs.current[activeIndex];
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ block: "nearest" });
     }
   }, [activeIndex]);
+
+  const trimmedQuery = query.trim();
+  const isUsingRemote =
+    Boolean(trimmedQuery) &&
+    searchStatus === "ready" &&
+    Boolean(remoteResult) &&
+    remoteQuery === trimmedQuery;
 
   return (
     <Dialog
@@ -437,9 +768,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       size="md"
       testId="command-palette-dialog"
     >
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 h-9">
-          <StudioIcon name="search" size="sm" className="text-[var(--gs-text-muted)]" />
+      <div className="flex flex-col gap-2 overflow-x-hidden">
+        <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 h-9">
+          <StudioIcon
+            name={searchStatus === "loading" && trimmedQuery ? "loader" : "search"}
+            size="sm"
+            spin={searchStatus === "loading" && Boolean(trimmedQuery)}
+            className="shrink-0 text-[var(--gs-text-muted)]"
+          />
           <input
             ref={inputRef}
             data-testid="command-palette-input"
@@ -471,7 +807,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 onClose();
               }
             }}
-            placeholder="搜索项目、工作项（WI-）、文档、成员或命令…"
+            placeholder="搜索项目、工作项（WI-）、报告、Wiki、成员或命令…"
             className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--gs-text-strong)] placeholder:text-[var(--gs-text-muted)] outline-none"
           />
           {query ? (
@@ -497,18 +833,40 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           </button>
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto gs-scroll-pane py-1">
+        {trimmedQuery && searchStatus === "loading" ? (
+          <div
+            data-testid="command-palette-search-status"
+            aria-live="polite"
+            className="flex shrink-0 items-center gap-1.5 px-1 text-[11px] text-[var(--gs-text-muted)]"
+          >
+            <span>正在跨项目搜索…</span>
+          </div>
+        ) : trimmedQuery && searchStatus === "fallback" ? (
+          <div
+            data-testid="command-palette-search-fallback"
+            role="status"
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--gs-text-muted)]"
+          >
+            <StudioIcon name="info" size="xs" className="shrink-0" />
+            <span className="truncate">跨项目搜索暂不可用，已切换为本地筛选</span>
+          </div>
+        ) : null}
+
+        <div
+          data-testid="command-palette-results"
+          className="max-h-[min(52dvh,360px)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane py-1"
+        >
           {filtered.length === 0 ? (
             <div className="px-3 py-8 text-center space-y-1.5">
               <div className="text-xs font-medium text-[var(--gs-text)]">没有匹配的结果</div>
               <div className="text-[11px] text-[var(--gs-text-muted)]">
-                尝试搜索项目名、工作项编号（如 WI-12）或操作命令
+                尝试搜索项目名、工作项编号（如 WI-12）、报告、Wiki 或操作命令
               </div>
             </div>
           ) : (
             <div role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-2">
               {grouped.map(([groupName, entries]) => (
-                <div key={groupName} className="flex flex-col gap-0.5">
+                <div key={groupName} className="flex flex-col gap-0.5 min-w-0">
                   <div className="px-2.5 pt-1 text-[10px] font-medium text-[var(--gs-text-subtle)]">
                     {groupName}
                   </div>
@@ -522,28 +880,51 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         }}
                         type="button"
                         data-testid={`palette-item-${item.id}`}
+                        data-search-kind={item.searchKind}
+                        data-search-hit-id={item.searchHitId}
                         role="option"
                         aria-selected={active}
                         onMouseEnter={() => setActiveIndex(flatIndex)}
                         onClick={item.onSelect}
-                        className={`flex min-h-[44px] sm:min-h-0 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                        className={`flex min-h-[44px] sm:min-h-0 w-full min-w-0 max-w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                           active
                             ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text-strong)]"
                             : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                         }`}
                       >
-                        <StudioIcon
-                          name={item.icon}
-                          size="sm"
-                          className="shrink-0 text-[var(--gs-text-muted)]"
-                        />
-                        <span className="min-w-0 flex-1 truncate font-medium">
-                          {renderHighlighted(item.label, query)}
-                        </span>
-                        {item.hint ? (
-                          <span className="shrink-0 text-[11px] text-[var(--gs-text-subtle)]">
-                            {renderHighlighted(item.hint, query)}
+                        <div className="flex w-full min-w-0 items-center gap-2">
+                          <StudioIcon
+                            name={item.icon}
+                            size="sm"
+                            className="shrink-0 text-[var(--gs-text-muted)]"
+                          />
+                          {item.keyBadge ? (
+                            <span className="gs-v3-palette-chip shrink-0 font-mono">
+                              {renderHighlighted(item.keyBadge, query)}
+                            </span>
+                          ) : null}
+                          <span className="min-w-0 flex-1 truncate font-medium">
+                            {renderHighlighted(item.label, query)}
                           </span>
+                          {item.projectBadge ? (
+                            <span className="gs-v3-palette-chip max-w-[110px] shrink-0 truncate">
+                              {item.projectBadge}
+                            </span>
+                          ) : null}
+                          {item.kindBadge ? (
+                            <span className="gs-v3-palette-chip gs-v3-palette-chip-muted shrink-0">
+                              {item.kindBadge}
+                            </span>
+                          ) : item.hint ? (
+                            <span className="max-w-[120px] shrink-0 truncate text-[11px] text-[var(--gs-text-subtle)]">
+                              {renderHighlighted(item.hint, query)}
+                            </span>
+                          ) : null}
+                        </div>
+                        {item.snippet ? (
+                          <div className="gs-v3-palette-snippet pl-6">
+                            {renderHighlighted(item.snippet, query)}
+                          </div>
                         ) : null}
                       </button>
                     );
@@ -554,10 +935,19 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
           <span className="hidden sm:inline font-mono">↑↓ 选择 · ↵ 打开 · ⌘↵ 右侧栏打开 · Esc 关闭</span>
-          <span className="sm:hidden">点击跳转至目标页面</span>
-          <span className="tabular-nums">{filtered.length} 项</span>
+          <span className="sm:hidden truncate">
+            {isUsingRemote && remoteResult?.hasMore
+              ? `已展示前 ${remoteResult.total} 条跨项目命中`
+              : "点击跳转至目标页面"}
+          </span>
+          <span className="shrink-0 tabular-nums">
+            {isUsingRemote && remoteResult?.hasMore
+              ? `前 ${remoteResult.total} 条 · `
+              : ""}
+            {filtered.length} 项
+          </span>
         </div>
       </div>
     </Dialog>

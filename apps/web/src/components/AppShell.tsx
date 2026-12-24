@@ -693,6 +693,22 @@ export function AppShell() {
         return;
       }
       if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === "/" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !isEditableElement(event.target) &&
+        !commandPaletteOpen &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        event.preventDefault();
+        setCommandPaletteOpen(true);
+        return;
+      }
+      if (
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         !event.altKey &&
@@ -791,6 +807,7 @@ export function AppShell() {
     };
   }, [
     closeExecutionDrawer,
+    commandPaletteOpen,
     effectiveProjectId,
     goBackNavigation,
     rightDockTabs?.length,
