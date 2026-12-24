@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import type {
-  BotTurn,
-  DirectorDailyDigest,
-  OrgProjectCostSummary,
-  ProjectOrgMember,
-  WorkItem,
+import {
+  clampProgressPct,
+  computePhaseSummaries,
+  resolveProjectMilestoneSummary,
+  type BotTurn,
+  type DirectorDailyDigest,
+  type OrgProjectCostSummary,
+  type ProjectOrgMember,
+  type WorkItem,
 } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState, type TaskReportRecord } from "../api";
 import { useOptionalStudio } from "../store";
@@ -362,7 +365,6 @@ export function computeOverview(
     running: 0,
     unassigned: 0,
   };
-  const phaseBuckets = new Map<string, { total: number; done: number }>();
 
   for (const it of workItems) {
     const closed = it.status === "done" || it.status === "canceled";
@@ -379,61 +381,20 @@ export function computeOverview(
     if (!closed && it.dueAt != null && it.dueAt <= now + WEEK_MS) quickFilterCounts.due_soon += 1;
     if (it.status === "in_progress") quickFilterCounts.running += 1;
     if (!closed && !it.assigneeMemberId) quickFilterCounts.unassigned += 1;
-
-    const phaseName = it.phaseName?.trim() || "未分阶段";
-    const bucket = phaseBuckets.get(phaseName) ?? { total: 0, done: 0 };
-    bucket.total += 1;
-    if (closed) bucket.done += 1;
-    phaseBuckets.set(phaseName, bucket);
   }
 
   // Pick nearest unfinished explicit milestone, or fallback to all items.
-  const milestoneItems = workItems
-    .filter((it) => it.isMilestone && it.status !== "canceled")
-    .sort((a, b) => (a.dueAt ?? Number.POSITIVE_INFINITY) - (b.dueAt ?? Number.POSITIVE_INFINITY));
-  const activeMilestone =
-    milestoneItems.find((it) => it.status !== "done") ?? milestoneItems[0] ?? null;
-
+  const selectedMilestone = resolveProjectMilestoneSummary(workItems);
   let milestone: MilestoneSummaryData;
-  if (activeMilestone) {
-    const explicitChildren = workItems.filter(
-      (it) =>
-        it.id !== activeMilestone.id &&
-        it.status !== "canceled" &&
-        (it.milestoneId === activeMilestone.id || it.parentItemId === activeMilestone.id),
-    );
-    const phaseName = activeMilestone.phaseName?.trim();
-    const scoped =
-      explicitChildren.length > 0
-        ? explicitChildren
-        : phaseName
-          ? workItems.filter(
-              (it) =>
-                it.id !== activeMilestone.id &&
-                it.phaseName?.trim() === phaseName &&
-                it.status !== "canceled",
-            )
-          : workItems.filter((it) => it.status !== "canceled");
-    const scopedDone = scoped.filter((it) => it.status === "done").length;
-    const totalCount = scoped.length > 0 ? scoped.length : 1;
-    const doneCount = scoped.length > 0 ? scopedDone : activeMilestone.status === "done" ? 1 : 0;
-    const clampPct = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
-    const progressPct =
-      activeMilestone.status === "done"
-        ? 100
-        : activeMilestone.progressMode === "manual" && activeMilestone.progressPct > 0
-          ? clampPct(activeMilestone.progressPct)
-          : scoped.length > 0
-            ? Math.round((scopedDone / scoped.length) * 100)
-            : clampPct(activeMilestone.progressPct ?? 0);
+  if (selectedMilestone) {
     milestone = {
-      id: activeMilestone.id,
-      title: activeMilestone.title,
+      id: selectedMilestone.item.id,
+      title: selectedMilestone.item.title,
       isFallback: false,
-      dueAt: activeMilestone.dueAt,
-      doneCount,
-      totalCount,
-      progressPct,
+      dueAt: selectedMilestone.item.dueAt ?? null,
+      doneCount: selectedMilestone.doneCount,
+      totalCount: selectedMilestone.totalCount,
+      progressPct: selectedMilestone.progressPct,
     };
   } else {
     const nonCanceled = workItems.filter((it) => it.status !== "canceled");
@@ -446,18 +407,18 @@ export function computeOverview(
       dueAt: null,
       doneCount,
       totalCount,
-      progressPct: totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0,
+      progressPct: totalCount > 0 ? clampProgressPct((doneCount / totalCount) * 100) : 0,
     };
   }
 
-  const phases: PhaseSummary[] = Array.from(phaseBuckets.entries())
-    .sort(([a], [b]) => a.localeCompare(b, "zh-CN"))
-    .map(([name, b]) => ({
+  const phases: PhaseSummary[] = computePhaseSummaries(workItems).map(
+    ({ name, total, done, progressPct }) => ({
       name,
-      total: b.total,
-      done: b.done,
-      progressPct: b.total > 0 ? Math.round((b.done / b.total) * 100) : 0,
-    }));
+      total,
+      done,
+      progressPct,
+    }),
+  );
 
   const runningJobOwners = new Set<string>();
   for (const job of snapshot?.dispatchState?.jobs ?? []) {

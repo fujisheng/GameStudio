@@ -9,16 +9,7 @@ const OrgExternalChannelsPanel = lazy(() =>
     default: m.OrgExternalChannelsPanel,
   })),
 );
-const OrgAutomationsPanel = lazy(() =>
-  import("./team/OrgAutomationsPanel").then((m) => ({
-    default: m.OrgAutomationsPanel,
-  })),
-);
-const OrgCostAndGuardrailsPanel = lazy(() =>
-  import("./team/OrgCostAndGuardrailsPanel").then((m) => ({
-    default: m.OrgCostAndGuardrailsPanel,
-  })),
-);
+import { SettingsProjectAutomationsSection } from "./v3/settings/SettingsProjectAutomationsSection";
 const MemberTemplatesView = lazy(() =>
   import("./team/MemberTemplatesView").then((m) => ({
     default: m.MemberTemplatesView,
@@ -243,8 +234,6 @@ export function StudioSettingsView({
     approveLanPairing,
     rejectLanPairing,
     revokePairedDevice,
-    projects,
-    selectedProjectId,
     canGoBackNavigation,
     goBackNavigation,
   } = useStudio();
@@ -267,46 +256,6 @@ export function StudioSettingsView({
     },
     [workspaceV3],
   );
-  const automationProjects = useMemo(
-    () => (projects ?? []).filter((p) => p.status !== "archived"),
-    [projects],
-  );
-  const [automationProjectId, setAutomationProjectId] = useState<string>(() =>
-    selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "",
-  );
-  const effectiveAutomationProjectId =
-    automationProjects.find((p) => p.id === automationProjectId)?.id ??
-    automationProjects[0]?.id ??
-    "";
-  const [automationProjectMembers, setAutomationProjectMembers] = useState<
-    Awaited<ReturnType<typeof api.listProjectOrgMembers>>["members"]
-  >([]);
-
-  useEffect(() => {
-    if (section !== "dispatch" || !effectiveAutomationProjectId) {
-      setAutomationProjectMembers([]);
-      return;
-    }
-    if (typeof api.listProjectOrgMembers !== "function") {
-      setAutomationProjectMembers([]);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .listProjectOrgMembers(effectiveAutomationProjectId)
-      .then((res) => {
-        if (!cancelled) {
-          setAutomationProjectMembers(Array.isArray(res?.members) ? res.members : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setAutomationProjectMembers([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [section, effectiveAutomationProjectId]);
-
   // v3 IA：旧深链锚点（如 members / network 下的旧锚点）仅在锚点变化时切换一次分类，避免覆盖用户后续导航
   const lastRedirectedAnchorRef = useRef<string | null>(null);
   useEffect(() => {
@@ -3545,70 +3494,12 @@ export function StudioSettingsView({
                     </div>
                   </SettingsSection>
 
-                  <SettingsSection
-                    id="settings-org-automations-section"
-                    testId="settings-org-automations-card"
-                    title="自动化与成本护栏"
-                    bare
+                  <SettingsProjectAutomationsSection
+                    active={section === "dispatch"}
                     highlighted={
                       highlightedAnchor === "settings-org-automations-section"
                     }
-                  >
-                    {automationProjects.length === 0 ? (
-                      <div
-                        data-testid="settings-org-automations-empty"
-                        className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
-                      >
-                        暂无项目。自动化与成本护栏按项目生效，创建项目后可在此管理。
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="gs-settings-list">
-                          <SettingsRow
-                            testId="settings-row-automation-project"
-                            label="作用项目"
-                            hint="自动化与成本护栏当前按项目生效（组织级汇总后续开放）"
-                          >
-                            <StudioSelect
-                              ariaLabel="自动化作用项目"
-                              testId="settings-automation-project-select"
-                              value={effectiveAutomationProjectId}
-                              onChange={(next) => setAutomationProjectId(next)}
-                              options={automationProjects.map((p) => ({
-                                value: p.id,
-                                label: p.name,
-                              }))}
-                              className="w-full sm:w-[220px] max-w-full min-w-0"
-                            />
-                          </SettingsRow>
-                        </div>
-                        {effectiveAutomationProjectId ? (
-                          <div
-                            key={effectiveAutomationProjectId}
-                            data-testid="settings-org-automations-panels"
-                            className="gs-v3-settings-embed space-y-3"
-                          >
-                            <Suspense
-                              fallback={
-                                <div className="gs-settings-list p-4">
-                                  <Skeleton variant="rect" height={72} />
-                                </div>
-                              }
-                            >
-                              <OrgAutomationsPanel
-                                projectId={effectiveAutomationProjectId}
-                                members={automationProjectMembers}
-                              />
-                              <OrgCostAndGuardrailsPanel
-                                projectId={effectiveAutomationProjectId}
-                                members={automationProjectMembers}
-                              />
-                            </Suspense>
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-                  </SettingsSection>
+                  />
                 </div>
               )}
 

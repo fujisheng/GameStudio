@@ -57,6 +57,7 @@ scope: ui-v3-acceptance
 | `ext-m-login-pairing` | P6 | `degraded` | G-15 | 移动扫码配对降级为「粘贴配置串（`gsrelay://pair?...`）+ 局域网自动发现」，不引入原生相机插件，保持 Mobile OTA `minNativeVersion=0.5.0`。 | `artifacts/ui-v3-qa/P7/ext-m-login-pairing.png; apps/web/tests/ui-v3-mobile-extended.test.tsx` |
 | `ext-m-notifications` | P6 | `implemented`（范围受限） | G-14 | 仅提供前端本地应用内前台通知横幅 + `NotificationCenter` Sheet（本地最多保留 100 条并与 `org inbox` 合并），**未接入 APNs/FCM 系统级推送**。 | `artifacts/ui-v3-qa/P7/ext-m-notifications.png; gallery/test: apps/web/tests/ui-v3-mobile-extended.test.tsx` |
 | `ext-global-inbox` | P5 | `merged` | G-02 | 旧版全局收件箱卡片流已并入 `QuickTriageView`「消息」页签，保留 `inbox` tab 别名入口以兼容历史链接与单测。 | `artifacts/ui-v3-qa/P7/ext-global-inbox.png; apps/web/tests/ui-v3-secondary-pages.test.tsx` |
+| `ext-settings-automations` | P5 | `implemented`（项目选择器） | G-23 | 设置中心「智能体 → 调度与自动化」已提供项目级自动化与成本护栏的项目范围选择器（RBAC 仅列可访问非归档项目、记住上次选择 `gamestudio_v3_automation_project`、无项目空态/无权限态/成员加载失败重试、标题明确标注「项目级自动化与成本护栏 · 选择项目」并复用既有 `org/automations`、`org/costs`、`org/guardrails` API）。**底层规则仍为项目级，不提供跨项目自动化规则引擎后端。** | `artifacts/ui-v3-qa/P7/ext-settings-automations.png; apps/web/tests/ui-v3-g23-settings-project-scope.test.tsx` |
 
 ---
 
@@ -177,5 +178,15 @@ scope: ui-v3-acceptance
 1. **真机 / 模拟器 Capacitor 原生行为**：本轮仅覆盖 Chromium `390×844` 触控仿真，未在 Android/iOS 真机上复核物理返回键、软键盘顶起与 OTA 热更流程。
 2. **真实 Unity Editor 与 Electron 打包壳**：预览/浏览器已通过隔离生产组件与 dev gallery 验证，未连接真实运行的 Unity 6000.x Editor 进程或打包后的 Electron Windows `titleBarOverlay` 实机窗体。
 3. **预存测试环境耦合**：`apps/desktop-electron/tests/updater.test.ts:150` 直接读取宿主机 `/Volumes/FData/MacStorage/GameStudioData/releases/stable/latest.json` 并与旧版 `GameStudio_0.4.17_aarch64.app.tar.gz` 比对签名，后续建议改为隔离夹具或按版本匹配包文件。
-4. **范围收窄与后置能力**：G-14（APNs/FCM 系统级推送）、G-15（移动扫码配对原生相机插件，维持粘贴配置串 + 局域网发现）、G-13（跨项目全文检索 `GET /api/search`）与 G-23（组织级自动化规则引擎）仍维持既定后置决策。
+4. **范围收窄与后置能力**：G-14（APNs/FCM 系统级推送）、G-15（移动扫码配对原生相机插件，维持粘贴配置串 + 局域网发现）、G-13（跨项目全文检索 `GET /api/search`）维持既定后置决策；**G-23 已实现设置中心项目范围选择器**（支持 RBAC 过滤、`gamestudio_v3_automation_project` 持久化、空/无权限/错误态与现有项目级 CRUD 回调），底层规则仍维持项目级生效，不含跨项目自动化规则引擎后端。
 5. **P2 视觉打磨建议**：盲审 `REPORT.md` 所列 P2-01..P2-09 属非阻断体验打磨项，可在后续版本排期按需处理。
+
+---
+
+## 7. v0.8.1 尾项收口与 G-23 增量验证
+
+- **P1-03（ProjectRail / 跨项目待拍板口径统一）**：`StudioOverviewService` 纳入可管理项目的待审批 `org_member_proposals` 并在 `needsYouWorkItems` 透传 `dispatchMessageId`（水位指纹同步包含 `org_member_proposals`）；前端 `buildProjectAttentionMap` 统一 `ProjectRail`、`GlobalSidebar`、`GlobalOverviewView`/`ProjectPulseCard` 与 `MobileNavDrawer` 状态点与角标口径，确保有 `needs_you` 工作项的项目（如演示数据「星际幸存者」）右上角亮琥珀点，空闲项目（如「潮汐工坊」）不显示点。
+- **P1-05（里程碑与阶段进度口径统一）**：新增共享纯函数 `@gamestudio/protocol` `milestone-progress.ts`（里程碑 `progressPct > 0` 为权威值，为 0/缺省时回退 `done/total`），`studio-overview-service.ts`、`use-project-overview-data.ts`、`MilestoneSummaryCard`、`BoardSidebar` 阶段进度与 `ProjectPulseCard` 全部同值（演示数据「M2 核心战斗闭环」主卡与左栏均为 `64%`）。
+- **P2（QA 更新提示不遮屏）**：新增 `gamestudio_qa_suppress_update_toast=1` 开关（仅 QA 脚本注入，不影响生产更新提示及 dev Gallery `previewOutcome` 预览），重拍 `core-mobile-global-needs-you.png` 确认底部无浮卡遮挡。
+- **G-23（设置中心项目级自动化/成本护栏选择器）**：抽出 `SettingsProjectAutomationsSection.tsx`，加固 `OrgAutomationsPanel` / `OrgCostAndGuardrailsPanel` 切换项目防竞态与成员重置；新增 `apps/web/tests/ui-v3-g23-settings-project-scope.test.tsx`。
+- **隔离视觉 QA 复拍**：端口 `127.0.0.1:3928` + `STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData-uiv3-qa-residual` 重拍 14 张受影响屏并合入 `artifacts/ui-v3-qa/P7/`（最终 4 屏抽检合入后 `totals: PASS 2278 · FAIL 0 · SKIP 563 · WARN 0`，`:3928` 已清理，未触碰 `:3900`/正式数据）。

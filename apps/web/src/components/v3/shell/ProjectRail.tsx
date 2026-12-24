@@ -179,9 +179,15 @@ export function ProjectRail({
         >
           {sortedProjects.map((proj) => {
             const active = activeTab === "chat" && selectedProjectId === proj.id;
+            const attn = v3?.projectAttentionById?.[proj.id];
             const dp = pulseById.get(proj.id);
-            const hasNeedsYou = (dp?.pendingDecisionCount ?? 0) > 0;
-            const isRunning = (dp?.runningCount ?? dp?.activeWorkersCount ?? 0) > 0;
+            const projectNeedsYouCount = attn
+              ? attn.needsYouCount
+              : (dp?.pendingDecisionCount ?? 0);
+            const hasNeedsYou = attn ? attn.hasNeedsYou : projectNeedsYouCount > 0;
+            const isRunning = attn
+              ? attn.isRunning
+              : (dp?.runningCount ?? dp?.activeWorkersCount ?? 0) > 0;
             const initial = (proj.name.trim()[0] || proj.slug[0] || "P").toUpperCase();
 
             return (
@@ -190,8 +196,13 @@ export function ProjectRail({
                 type="button"
                 data-testid={`project-rail-item-${proj.id}`}
                 data-status-signal={hasNeedsYou ? "waiting_for_user" : isRunning ? "running" : "idle"}
+                data-needs-you-count={String(projectNeedsYouCount)}
                 aria-label={proj.name}
-                title={proj.name}
+                title={
+                  hasNeedsYou
+                    ? `${proj.name}（${projectNeedsYouCount} 项待拍板）`
+                    : proj.name
+                }
                 aria-current={active ? "page" : undefined}
                 onClick={() => {
                   const targetView =

@@ -121,6 +121,7 @@ export const StudioOverviewNeedsYouWorkItemSchema = z.object({
   options: z.array(WorkItemNeedsYouOptionSchema).default([]),
   multiSelect: z.boolean().optional(),
   needsYouMemberId: z.string().nullable(),
+  dispatchMessageId: z.string().nullable().optional(),
   assignee: StudioOverviewRunningMemberSchema.nullable(),
   dueAt: z.number().int().nullable(),
   createdAt: z.number().int().nonnegative(),

@@ -3281,7 +3281,7 @@ async function runScreens(opts) {
           });
           const theme = emptyOverviewScreen.theme === "light" ? "light" : "dark";
           const shot = path.join(outDir, `${emptyOverviewScreen.id}.png`);
-          const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+          const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1", gamestudio_qa_suppress_update_toast: "1" };
           const cookie = { name: "studio_session", value: preAuth.sessionValue, url: qa.baseUrl, httpOnly: true, path: "/" };
           const r = await capturePage(browser, {
             url: new URL(recipe.path, qa.baseUrl).href,
@@ -3373,7 +3373,7 @@ async function runScreens(opts) {
       let checks;
       try {
         if (recipe.beforeCapture) await recipe.beforeCapture(hookCtx);
-        const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1" };
+        const qaLocalStorage = { gamestudio_qa_suppress_lan_pairing: "1", gamestudio_qa_suppress_update_toast: "1" };
         let r = await capturePage(browser, { ...baseCapture, localStorage: { ...qaLocalStorage, ...themeStorage(theme), ...(recipe.localStorage ?? {}) } });
         let themeNote = null;
         if (r.audit.theme && r.audit.theme !== theme) {
