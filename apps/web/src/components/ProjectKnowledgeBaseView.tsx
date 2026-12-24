@@ -10,6 +10,9 @@ import {
 import type { ChatQuote } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
+import { EmptyState } from "./ui/EmptyState";
+import { ErrorState } from "./ui/ErrorState";
+import "../styles/v3/pages.css";
 import {
   api,
   type KnowledgeCategory,
@@ -1413,7 +1416,10 @@ export function ProjectKnowledgeBaseView({
       data-mobile-pane={mobilePane}
       className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
     >
-      <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
+      <div
+        data-testid="wiki-v3-layout"
+        className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden"
+      >
       {/* 左侧 Wiki 目录与多维筛选栏（需要转任务时从此处按需划出批注栏） */}
       <aside
         className={`gs-wiki-sidebar gs-split-aside relative w-full lg:w-[320px] xl:w-[344px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
@@ -2037,9 +2043,13 @@ export function ProjectKnowledgeBaseView({
           className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-4"
         >
           {listError && (
-            <div className="gs-callout gs-callout-danger rounded-xl p-3 text-xs">
-              {listError}
-            </div>
+            <ErrorState
+              size="sm"
+              title="Wiki 文档加载失败"
+              message={listError}
+              onRetry={() => void loadKnowledge({ showLoading: true })}
+              testId="wiki-error-state"
+            />
           )}
 
           {loadingList && items.length === 0 ? (
@@ -2071,32 +2081,21 @@ export function ProjectKnowledgeBaseView({
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="px-4 py-12 text-center flex flex-col items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gs-surface)] border border-[var(--gs-border)]">
-                <StudioIcon name="folder-open" size="md" tone="muted" />
-              </div>
-              <div className="flex flex-col gap-1">
-                <div className="text-[13px] font-semibold text-[var(--gs-text)]">
-                  {items.length === 0
-                    ? "项目 Wiki 暂无文档"
-                    : "没有匹配当前条件的文档"}
-                </div>
-                <p className="text-[11.5px] gs-text-muted leading-relaxed max-w-[240px]">
-                  {items.length === 0
-                    ? "点击右上角「新建」沉淀规范，或等待执行 Agent 自动写入 docs/。"
-                    : "当前筛选条件已锁定保留，可移除单项标签或一键清空全部筛选。"}
-                </p>
-              </div>
-              {filtersActive && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium"
-                >
-                  <StudioIcon name="retry" size="xs" />
-                  <span>清空全部筛选</span>
-                </button>
-              )}
+            <div data-testid="wiki-empty-state" className="px-2 py-6">
+              <EmptyState
+                icon="folder-open"
+                title={items.length === 0 ? "项目 Wiki 暂无文档" : "没有匹配当前条件的文档"}
+                description={
+                  items.length === 0
+                    ? "点击「新建」沉淀规范，或等待执行 Agent 自动写入 docs/。"
+                    : "当前筛选条件已锁定保留，可移除单项标签或一键清空全部筛选。"
+                }
+                primaryAction={
+                  filtersActive
+                    ? { label: "清空全部筛选", onClick: resetFilters }
+                    : undefined
+                }
+              />
             </div>
           ) : (
             <>

@@ -15,6 +15,7 @@ import {
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import "../../styles/v3/pages.css";
 
 interface OrgGraphPanelProps {
   projectId: string;

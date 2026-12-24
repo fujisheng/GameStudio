@@ -805,8 +805,22 @@ export function CreateProjectModal() {
                 </div>
 
                 {inspectError && (
-                  <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
-                    {inspectError}
+                  <div
+                    role="alert"
+                    data-testid="import-path-error-state"
+                    className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs space-y-1.5"
+                  >
+                    <div className="font-medium">{inspectError}</div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] gs-text-muted">
+                      <span>请检查目录路径是否存在、具有读取权限，或点击「选择工作区」重新浏览。</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleInspectPath()}
+                        className="gs-btn-ghost rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10.5px] font-medium"
+                      >
+                        重试探测
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -837,8 +851,15 @@ export function CreateProjectModal() {
                     className="gs-card rounded-xl border p-3 space-y-2.5"
                   >
                     {!inspection.exists || !inspection.isDirectory ? (
-                      <div className="gs-status-text-danger">
-                        目录不存在或不是有效文件夹：{inspection.localPath}
+                      <div
+                        role="alert"
+                        data-testid="import-path-error-state"
+                        className="gs-status-text-danger space-y-1"
+                      >
+                        <div>目录不存在或不是有效文件夹：{inspection.localPath}</div>
+                        <div className="text-[11px] gs-text-muted">
+                          请确认路径存在后重试，或点击「选择工作区」浏览本地目录。
+                        </div>
                       </div>
                     ) : (
                       <>

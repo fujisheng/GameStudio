@@ -16,6 +16,7 @@ import {
 import { useStudio } from "../lib/store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { StudioSelect } from "./ui/StudioSelect";
+import { PageHeader } from "./v3/pages";
 
 export function LaunchWorkflowModal() {
   const {
@@ -47,7 +48,7 @@ export function LaunchWorkflowModal() {
           : (projects[0]?.id ?? "");
       setProjectId(pid);
       setTemplateId(
-        launchWorkflowModalState.templateId ?? workflowTemplates[0]?.id ?? "",
+        launchWorkflowModalState.templateId ?? (workflowTemplates ?? [])[0]?.id ?? "",
       );
       setTitle(launchWorkflowModalState.title ?? "");
       setGoalMd(launchWorkflowModalState.goalMd ?? "");
@@ -66,7 +67,7 @@ export function LaunchWorkflowModal() {
     return null;
   }
 
-  const chosenTemplate = workflowTemplates.find((t) => t.id === templateId);
+  const chosenTemplate = (workflowTemplates ?? []).find((t) => t.id === templateId);
 
   const handleLaunch = async (e: FormEvent) => {
     e.preventDefault();
@@ -127,7 +128,7 @@ export function LaunchWorkflowModal() {
           </button>
         </div>
 
-        <form onSubmit={handleLaunch} className="p-5 space-y-4 text-xs">
+        <form onSubmit={handleLaunch} noValidate className="p-5 space-y-4 text-xs">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <span className="text-[11px] gs-text-muted">目标项目 *</span>
@@ -164,7 +165,7 @@ export function LaunchWorkflowModal() {
               value={templateId}
               onChange={(next) => setTemplateId(next)}
               className="w-full"
-              options={workflowTemplates.map((tpl) => ({
+              options={(workflowTemplates ?? []).map((tpl) => ({
                 value: tpl.id,
                 label: `${tpl.name}（${tpl.stages.length} 个阶段）`,
               }))}
@@ -218,7 +219,11 @@ export function LaunchWorkflowModal() {
           </label>
 
           {errorMsg && (
-            <div className="gs-callout gs-callout-danger rounded-lg px-3 py-2 gs-status-text-danger">
+            <div
+              role="alert"
+              data-testid="workflow-launch-validation-error"
+              className="gs-callout gs-callout-danger rounded-lg px-3 py-2 gs-status-text-danger"
+            >
               {errorMsg}
             </div>
           )}
@@ -233,6 +238,7 @@ export function LaunchWorkflowModal() {
             </button>
             <button
               type="submit"
+              data-testid="workflow-launch-submit-btn"
               disabled={launching}
               className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-5 py-2 font-semibold disabled:opacity-50"
             >
@@ -274,7 +280,7 @@ export function WorkflowsView() {
   const canManage = can("capability_manage");
   const canRun = can("task_manage");
 
-  const visibleRuns = workflowRuns.filter(
+  const visibleRuns = (workflowRuns ?? []).filter(
     (r) => selectedProjectId === "all" || r.projectId === selectedProjectId,
   );
 
@@ -416,30 +422,25 @@ export function WorkflowsView() {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-[var(--gs-text)] flex items-center gap-2">
-            <StudioIcon name="layers" size="lg" className="text-[var(--gs-accent)]" />
-            <span>工作流编排与流水线</span>
-          </h1>
-          <p className="text-xs gs-text-muted">
-            把个人高频游戏开发套路固化为可复用流水线：每个阶段自由组合能力包，无相互依赖自动并行、关键节点人工拍板
-          </p>
-        </div>
-
-        {canManage && (
-          <button
-            type="button"
-            data-testid="new-workflow-template-button"
-            onClick={() => openNewTemplate()}
-            className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-3.5 py-2 text-xs font-semibold "
-          >
-            <StudioIcon name="plus" size="md" />
-            <span>编排新工作流</span>
-          </button>
-        )}
-      </div>
+    <div data-testid="workflows-view" className="gs-v3-page-shell">
+      <PageHeader
+        title="工作流编排与流水线"
+        subtitle="将高频游戏开发套路固化为可复用流水线，自动并行推进并在关键节点人工拍板"
+        actions={
+          canManage ? (
+            <button
+              type="button"
+              data-testid="new-workflow-template-button"
+              onClick={() => openNewTemplate()}
+              className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-3 py-1.5 text-xs font-semibold"
+            >
+              <StudioIcon name="plus" size="sm" />
+              <span>编排新工作流</span>
+            </button>
+          ) : undefined
+        }
+      />
+      <div className="gs-v3-page-scroll space-y-5 p-4 sm:p-6">
 
       {banner && (
         <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
@@ -919,6 +920,7 @@ export function WorkflowsView() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

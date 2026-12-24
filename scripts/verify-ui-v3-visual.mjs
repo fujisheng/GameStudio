@@ -172,6 +172,377 @@ export const SCREEN_RECIPES = {
     steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
     settleMs: 600,
   },
+  // P5-B：Extended 项目次级页 + 工作室级页面（27 屏）
+  "ext-triage-needs-you": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="titlebar-command-trigger"]',
+    steps: [
+      { click: '[data-testid="titlebar-command-trigger"]' },
+      { clickText: "待我拍板（工作台）" },
+      { waitFor: '[data-testid="quick-triage-view"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  },
+  "ext-triage-needs-you-light": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="titlebar-command-trigger"]',
+    steps: [
+      { click: '[data-testid="titlebar-command-trigger"]' },
+      { clickText: "待我拍板（工作台）" },
+      { waitFor: '[data-testid="quick-triage-view"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  },
+  "ext-triage-empty": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="titlebar-command-trigger"]',
+    steps: [
+      { click: '[data-testid="titlebar-command-trigger"]' },
+      { clickText: "待我拍板（工作台）" },
+      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="triage-org-tab-assigned"]' },
+      { waitFor: '[data-testid="triage-empty-state"]' },
+      { sleep: 250 },
+    ],
+    settleMs: 500,
+  },
+  "ext-global-inbox": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="titlebar-command-trigger"]',
+    steps: [
+      { click: '[data-testid="titlebar-command-trigger"]' },
+      { clickText: "待我拍板（工作台）" },
+      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="triage-org-tab-mentions"]' },
+      { sleep: 350 },
+    ],
+    settleMs: 600,
+  },
+  "ext-wiki-list": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-knowledge-base-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-wiki-doc": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="wiki-v3-layout"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-wiki-doc-light": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="wiki-v3-layout"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-wiki-empty": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-tide-workshop"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-tide-workshop"] }
+        : {}),
+    },
+    ready: '[data-testid="project-knowledge-base-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-wiki-structure-check": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="wiki-governance-menu-trigger"]',
+    steps: [
+      { click: '[data-testid="wiki-governance-menu-trigger"]' },
+      { click: '[data-testid="wiki-structure-health-trigger"]' },
+      { waitFor: '[data-testid="wiki-structure-panel"]' },
+      { sleep: 350 },
+    ],
+    settleMs: 600,
+  }),
+  "ext-reports-list": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "reports",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-task-reports-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-report-detail": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "reports",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-task-reports-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-report-detail-light": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "reports",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-task-reports-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-report-annotations": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "reports",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-task-reports-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-reports-empty-error": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "reports",
+      ...(ctx.projectIdBySlug["uiv3-tide-workshop"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-tide-workshop"] }
+        : {}),
+    },
+    ready: '[data-testid="project-task-reports-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-project-capabilities": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "skills",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-capabilities-view"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  }),
+  "ext-project-team": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "team",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="project-team-panel"]',
+    steps: [{ sleep: 450 }],
+    settleMs: 600,
+  }),
+  "ext-project-org-graph": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "team",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="team-tab-org-graph"]',
+    steps: [
+      { click: '[data-testid="team-tab-org-graph"]' },
+      { waitFor: '[data-testid="org-graph-panel"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  }),
+  "ext-project-turns-cost": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "team",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="team-tab-costs"]',
+    steps: [
+      { click: '[data-testid="team-tab-costs"]' },
+      { waitFor: '[data-testid="turns-cost-trend-panel"]' },
+      { sleep: 450 },
+    ],
+    settleMs: 600,
+  }),
+  "ext-project-create-new": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="project-rail-create"]',
+    steps: [
+      { click: '[data-testid="project-rail-create"]' },
+      { waitFor: '[data-testid="create-project-tab-idea"]' },
+      { sleep: 300 },
+    ],
+    settleMs: 500,
+  },
+  "ext-project-import-error": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="project-rail-create"]',
+    steps: [
+      { click: '[data-testid="project-rail-create"]' },
+      { waitFor: '[data-testid="create-project-tab-import"]' },
+      { click: '[data-testid="create-project-tab-import"]' },
+      {
+        eval: `(() => {
+          const inp = document.querySelector('input[placeholder*="MyUnityGame"]');
+          if (inp) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            setter.call(inp, "/Volumes/FData/nonexistent-uiv3-qa-path");
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        })()`,
+      },
+      { sleep: 150 },
+      { click: '[data-testid="import-preview-structure-btn"]' },
+      { waitFor: '[data-testid="import-path-error-state"]' },
+      { sleep: 250 },
+    ],
+    settleMs: 500,
+  },
+  "ext-global-dispatch": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "last_location", gamestudio_active_tab: "global_chat" },
+    ready: '[data-testid="studio-global-dispatcher-chat"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  },
+  "ext-global-dispatch-light": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "last_location", gamestudio_active_tab: "global_chat" },
+    ready: '[data-testid="studio-global-dispatcher-chat"]',
+    steps: [{ sleep: 400 }],
+    settleMs: 600,
+  },
+  "ext-global-discussions": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="global-sidebar"]',
+    steps: [
+      { clickText: "方案讨论室" },
+      { waitFor: '[data-testid="discussions-view"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  },
+  "ext-global-workflows": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="global-sidebar"]',
+    steps: [
+      { clickText: "工作流编排" },
+      { waitFor: '[data-testid="workflows-view"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  },
+  "ext-global-workflow-launch": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="global-sidebar"]',
+    steps: [
+      { clickText: "工作流编排" },
+      { waitFor: '[data-testid="workflows-view"]' },
+      { clickText: "一键启动" },
+      { waitFor: '[data-testid="workflow-launch-submit-btn"]' },
+      { click: '[data-testid="workflow-launch-submit-btn"]' },
+      { waitFor: '[data-testid="workflow-launch-validation-error"]' },
+      { sleep: 250 },
+    ],
+    settleMs: 500,
+  },
+  "ext-global-creator-studio": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="global-sidebar"]',
+    steps: [
+      { clickText: "创作工作室" },
+      { waitFor: '[data-testid="game-creator-studio"]' },
+      { sleep: 450 },
+    ],
+    settleMs: 600,
+  },
+  "ext-global-nodes": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="nav-nodes"]',
+    steps: [
+      { click: '[data-testid="nav-nodes"]' },
+      { waitFor: '[data-testid="nodes-governance-view"]' },
+      { sleep: 400 },
+    ],
+    settleMs: 600,
+  },
 };
 
 export function resolveRecipe(screen, ctx) {

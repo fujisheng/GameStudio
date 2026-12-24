@@ -10,6 +10,9 @@ import { isExplorePlanConverted, type ChatQuote, type ExplorePlan } from "@games
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
+import { EmptyState } from "./ui/EmptyState";
+import { ErrorState } from "./ui/ErrorState";
+import "../styles/v3/pages.css";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import {
   api,
@@ -1748,17 +1751,27 @@ export function ProjectTaskReportsView({
           className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-gutter:stable] gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-4"
         >
           {error && (
-            <div className="gs-callout gs-callout-danger shrink-0 rounded-xl p-3 text-xs flex items-start justify-between gap-2">
-              <span className="leading-relaxed">{error}</span>
-              <button
-                type="button"
-                data-testid="task-reports-retry-button"
-                disabled={loading}
-                onClick={() => void loadReports({ showLoading: true })}
-                className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-              >
-                重试
-              </button>
+            <div
+              data-testid="reports-error-state"
+              className="gs-callout gs-callout-danger shrink-0 rounded-xl p-2 space-y-2"
+            >
+              <ErrorState
+                size="sm"
+                title="任务报告加载失败"
+                message={error}
+                testId="reports-error-card"
+              />
+              <div className="flex justify-end px-2 pb-1">
+                <button
+                  type="button"
+                  data-testid="task-reports-retry-button"
+                  disabled={loading}
+                  onClick={() => void loadReports({ showLoading: true })}
+                  className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                >
+                  重试
+                </button>
+              </div>
             </div>
           )}
 
@@ -1880,10 +1893,16 @@ export function ProjectTaskReportsView({
                 ))}
               </div>
             ) : filteredReports.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs gs-text-muted">
-                {reports.length === 0
-                  ? "暂无任务报告，执行任务后自动生成。"
-                  : "没有匹配当前筛选条件的任务报告。"}
+              <div data-testid="reports-empty-state" className="px-2 py-6">
+                <EmptyState
+                  icon="file-text"
+                  title={reports.length === 0 ? "暂无任务报告" : "没有匹配当前筛选条件的报告"}
+                  description={
+                    reports.length === 0
+                      ? "执行任务后将自动生成结构化验收报告与工件列表。"
+                      : "请尝试切换筛选条件或关键词。"
+                  }
+                />
               </div>
             ) : (
               <div className="gs-wiki-doc-list">

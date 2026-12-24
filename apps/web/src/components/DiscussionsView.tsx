@@ -30,6 +30,7 @@ import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { StudioSelect } from "./ui/StudioSelect";
+import { PageHeader } from "./v3/pages";
 
 export function DiscussionsView() {
   const {
@@ -98,8 +99,8 @@ export function DiscussionsView() {
   const filteredDiscussions = useMemo(
     () =>
       selectedProjectId === "all"
-        ? discussions
-        : discussions.filter(
+        ? (discussions ?? [])
+        : (discussions ?? []).filter(
             (d) => d.projectId === selectedProjectId || d.projectId === null,
           ),
     [discussions, selectedProjectId],
@@ -392,29 +393,28 @@ export function DiscussionsView() {
   );
 
   return (
-    <div className="gs-discussions-container space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-[var(--gs-text)] flex items-center gap-2">
-            <StudioIcon name="lightbulb" size="lg" tone="warning" />
-            <span>方案讨论室</span>
-          </h1>
-          <p className="text-xs gs-text-muted">
-            不用建任务表单，直接挂好能力包跟 AI 聊想法、看源码/截图定方案，满意后一键启动工作流
-          </p>
-        </div>
-        {can("discuss") && (
-          <button
-            type="button"
-            data-testid="new-discussion-button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-3.5 py-2 text-xs font-semibold "
-          >
-            <StudioIcon name="plus" size="md" />
-            <span>发起方案讨论</span>
-          </button>
-        )}
-      </div>
+    <div
+      data-testid="discussions-view"
+      className="gs-v3-page-shell gs-discussions-container"
+    >
+      <PageHeader
+        title="方案讨论室"
+        subtitle="无需先建任务表单，直接挂好能力包与 AI 讨论方案、审阅源码/截图并一键启动工作流"
+        actions={
+          can("discuss") ? (
+            <button
+              type="button"
+              data-testid="new-discussion-button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-3 py-1.5 text-xs font-semibold"
+            >
+              <StudioIcon name="plus" size="sm" />
+              <span>发起方案讨论</span>
+            </button>
+          ) : undefined
+        }
+      />
+      <div className="gs-v3-page-scroll space-y-3 p-4 sm:p-5">
 
       {filteredDiscussions.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-10 text-center space-y-3">
@@ -1264,6 +1264,7 @@ export function DiscussionsView() {
         }
         onClose={() => setLightboxState(null)}
       />
+      </div>
     </div>
   );
 }
