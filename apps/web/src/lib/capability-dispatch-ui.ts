@@ -358,6 +358,10 @@ export function buildFallbackCatalogFromProviders(
     dispatchPreset: preset,
     capabilityPools,
     activityRouting,
+    ...(settings?.modelPool ? { modelPool: settings.modelPool } : {}),
+    cooldowns: [],
+    poolBufferExhaustedKeys: [],
+    dailyBudgetExceeded: false,
   };
 }
 

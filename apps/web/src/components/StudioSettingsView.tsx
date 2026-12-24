@@ -37,22 +37,18 @@ import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { resolveConnectionRuntimeSignal } from "../lib/status-signals";
 import {
   OUTPUT_LANGUAGE_META,
+  DEFAULT_MODEL_POOL_CONFIG,
   getOutputLanguageMeta,
-  migrateV1ToV2DispatchConfig,
-  normalizeActivityRoutingConfig,
-  normalizeCapabilityPoolsConfig,
+  migrateV2ToV3ModelPool,
   normalizeModelFallbackPolicy,
+  normalizeModelPoolConfig,
   normalizeOutputLanguage,
-  normalizeTaskTypeRoutingConfig,
   encodeRelayPairingString,
   parseRelayPairingString,
   validateRelayUrl,
   type DispatchActivityId,
-  type DispatchPreset,
-  type ModelCatalogOverride,
   type ModelFallbackPolicy,
-  type NormalizedActivityRoutingConfig,
-  type NormalizedCapabilityPoolsConfig,
+  type ModelPoolConfig,
   type OutputLanguage,
   type PreMergeReviewMode,
   type QuotaPoolCooldown,
@@ -136,14 +132,11 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "./settings/SettingsControls";
-import { ModelCatalogPanel } from "./settings/ModelCatalogPanel";
-import { CapabilityLaddersPanel } from "./settings/CapabilityLaddersPanel";
-import { ActivityRoutingPanel } from "./settings/ActivityRoutingPanel";
-import {
-  DISPATCH_PRESET_OPTIONS,
-  applyPresetToActivityRouting,
-  buildFallbackCatalogFromProviders,
-} from "../lib/capability-dispatch-ui";
+import { CapabilityMatrixPanel } from "./settings/CapabilityMatrixPanel";
+import { GlobalDispatchPreferencesSection } from "./settings/GlobalDispatchPreferencesSection";
+import { MatrixEmptyOnboarding } from "./settings/MatrixEmptyOnboarding";
+import { ModelPickerModal } from "./settings/ModelPickerModal";
+import { buildFallbackCatalogFromProviders } from "../lib/capability-dispatch-ui";
 import { StudioSelect } from "./ui/StudioSelect";
 
 const DispatchSimulatorDialog = lazy(
@@ -399,22 +392,13 @@ export function StudioSettingsView({
         ? 2
         : 1,
   );
-  const [dispatchPreset, setDispatchPreset] = useState<DispatchPreset>(
-    studioSettings?.dispatchPreset ?? "balanced",
+  const [modelPool, setModelPool] = useState<ModelPoolConfig>(() =>
+    studioSettings?.modelPool
+      ? normalizeModelPoolConfig(studioSettings.modelPool)
+      : { ...DEFAULT_MODEL_POOL_CONFIG },
   );
-  const [capabilityPools, setCapabilityPools] = useState<NormalizedCapabilityPoolsConfig>(() =>
-    studioSettings?.capabilityPools
-      ? normalizeCapabilityPoolsConfig(studioSettings.capabilityPools)
-      : normalizeCapabilityPoolsConfig({}),
-  );
-  const [activityRouting, setActivityRouting] = useState<NormalizedActivityRoutingConfig>(() =>
-    studioSettings?.activityRouting
-      ? normalizeActivityRoutingConfig(
-          studioSettings.activityRouting,
-          studioSettings.dispatchPreset ?? "balanced",
-        )
-      : normalizeActivityRoutingConfig({}, studioSettings?.dispatchPreset ?? "balanced"),
-  );
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [matrixSandboxOpen, setMatrixSandboxOpen] = useState(false);
   const [modelCatalog, setModelCatalog] = useState<EffectiveModelCatalogResponse | null>(null);
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [simulatorActivity, setSimulatorActivity] = useState<DispatchActivityId>("code_build");
@@ -443,41 +427,37 @@ export function StudioSettingsView({
   const pendingServerPatchRef = useRef<Record<string, unknown>>({});
   const lastFailedServerActionRef = useRef<
     | { kind: "settings"; payload: Record<string, unknown> }
-    | { kind: "catalog"; body: { overrides: Record<string, ModelCatalogOverride | null> } }
     | null
   >(null);
   const lastHydratedSettingsJsonRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const canManageRef = useRef(false);
 
-  const deriveV2FromSettings = useCallback(
+  const derivePoolFromSettings = useCallback(
     (
       source: NonNullable<typeof studioSettings>,
       availProviders?: ReadonlyArray<DiscoveredProviderInfo>,
-    ) => {
-      const preset: DispatchPreset = source.dispatchPreset ?? "balanced";
-      if (
-        source.dispatchSchemaVersion === 3 ||
-        source.dispatchSchemaVersion === 2 ||
-        source.capabilityPools ||
-        source.activityRouting
-      ) {
+    ): { dispatchSchemaVersion: 1 | 2 | 3; modelPool: ModelPoolConfig } => {
+      const schemaVersion: 1 | 2 | 3 =
+        source.dispatchSchemaVersion === 3
+          ? 3
+          : source.dispatchSchemaVersion === 2
+            ? 2
+            : 1;
+      if (schemaVersion === 3 || (source.modelPool && Array.isArray(source.modelPool.entries))) {
         return {
-          dispatchSchemaVersion: (source.dispatchSchemaVersion === 3
-            ? 3
-            : source.dispatchSchemaVersion === 2
-              ? 2
-              : 1) as 1 | 2 | 3,
-          dispatchPreset: preset,
-          capabilityPools: normalizeCapabilityPoolsConfig(source.capabilityPools ?? {}),
-          activityRouting: normalizeActivityRoutingConfig(
-            source.activityRouting ?? {},
-            preset,
-          ),
+          dispatchSchemaVersion: schemaVersion,
+          modelPool: normalizeModelPoolConfig(source.modelPool ?? {}),
         };
       }
-      const migrated = migrateV1ToV2DispatchConfig(
-        {
+      if (availProviders && availProviders.length > 0) {
+        const migrated = migrateV2ToV3ModelPool({
+          dispatchSchemaVersion: schemaVersion,
+          dispatchPreset: source.dispatchPreset ?? "balanced",
+          providers: availProviders,
+          capabilityPools: source.capabilityPools,
+          activityRouting: source.activityRouting,
+          modelCatalogOverrides: source.modelCatalogOverrides,
           dispatcherAgent: source.dispatcherAgent,
           dispatcherModel: source.dispatcherModel,
           dispatcherEffort: source.dispatcherEffort,
@@ -487,17 +467,17 @@ export function StudioSettingsView({
           tierT1Model: source.tierT1Model,
           tierT2Model: source.tierT2Model,
           tierT3Model: source.tierT3Model,
-          taskRouting: normalizeTaskTypeRoutingConfig(source.taskRouting),
-          modelFallbackPolicy: normalizeModelFallbackPolicy(source.modelFallbackPolicy),
-          availableProviders: availProviders,
-        },
-        preset,
-      );
+          taskRouting: source.taskRouting,
+          modelFallbackPolicy: source.modelFallbackPolicy,
+        });
+        return {
+          dispatchSchemaVersion: schemaVersion,
+          modelPool: migrated.modelPool,
+        };
+      }
       return {
-        dispatchSchemaVersion: 1 as 1 | 2 | 3,
-        dispatchPreset: preset,
-        capabilityPools: migrated.capabilityPools,
-        activityRouting: migrated.activityRouting,
+        dispatchSchemaVersion: schemaVersion,
+        modelPool: { ...DEFAULT_MODEL_POOL_CONFIG },
       };
     },
     [],
@@ -527,12 +507,9 @@ export function StudioSettingsView({
       : studioSettings?.dispatchSchemaVersion === 2
         ? 2
         : 1) as 1 | 2 | 3,
-    dispatchPreset: (studioSettings?.dispatchPreset ?? "balanced") as DispatchPreset,
-    capabilityPools: normalizeCapabilityPoolsConfig(studioSettings?.capabilityPools ?? {}),
-    activityRouting: normalizeActivityRoutingConfig(
-      studioSettings?.activityRouting ?? {},
-      studioSettings?.dispatchPreset ?? "balanced",
-    ),
+    modelPool: studioSettings?.modelPool
+      ? normalizeModelPoolConfig(studioSettings.modelPool)
+      : { ...DEFAULT_MODEL_POOL_CONFIG },
   });
 
   const hydrateFromStudioSettings = useCallback(
@@ -540,7 +517,7 @@ export function StudioSettingsView({
       source: NonNullable<typeof studioSettings>,
       availProviders?: ReadonlyArray<DiscoveredProviderInfo>,
     ) => {
-      const v2 = deriveV2FromSettings(source, availProviders);
+      const derived = derivePoolFromSettings(source, availProviders);
       const normalized = {
         outputLanguage: normalizeOutputLanguage(source.outputLanguage),
         trustLevel: source.trustLevel,
@@ -555,10 +532,8 @@ export function StudioSettingsView({
         modelFallbackPolicy: normalizeModelFallbackPolicy(
           source.modelFallbackPolicy,
         ),
-        dispatchSchemaVersion: v2.dispatchSchemaVersion,
-        dispatchPreset: v2.dispatchPreset,
-        capabilityPools: v2.capabilityPools,
-        activityRouting: v2.activityRouting,
+        dispatchSchemaVersion: derived.dispatchSchemaVersion,
+        modelPool: derived.modelPool,
       };
       serverDraftRef.current = normalized;
       setOutputLanguage(normalized.outputLanguage);
@@ -574,18 +549,15 @@ export function StudioSettingsView({
       setEvolutionMode(normalized.evolutionMode);
       setModelFallbackPolicy(normalized.modelFallbackPolicy);
       setDispatchSchemaVersion(normalized.dispatchSchemaVersion);
-      setDispatchPreset(normalized.dispatchPreset);
-      setCapabilityPools(normalized.capabilityPools);
-      setActivityRouting(normalized.activityRouting);
+      setModelPool(normalized.modelPool);
       lastHydratedSettingsJsonRef.current = JSON.stringify(source);
     },
-    [deriveV2FromSettings],
+    [derivePoolFromSettings],
   );
 
   const [providers, setProviders] = useState<DiscoveredProviderInfo[]>(
     () => runtimeStatus?.providers ?? [],
   );
-  const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [connectInfo, setConnectInfo] = useState<ClientConnectInfo | null>(
     null,
   );
@@ -989,21 +961,20 @@ export function StudioSettingsView({
               !lastFailedServerActionRef.current
             ) {
               setDispatchSchemaVersion(res.dispatchSchemaVersion);
-              setDispatchPreset(res.dispatchPreset);
-              setCapabilityPools(normalizeCapabilityPoolsConfig(res.capabilityPools));
-              setActivityRouting(
-                normalizeActivityRoutingConfig(res.activityRouting, res.dispatchPreset),
-              );
-              serverDraftRef.current = {
-                ...serverDraftRef.current,
-                dispatchSchemaVersion: res.dispatchSchemaVersion,
-                dispatchPreset: res.dispatchPreset,
-                capabilityPools: normalizeCapabilityPoolsConfig(res.capabilityPools),
-                activityRouting: normalizeActivityRoutingConfig(
-                  res.activityRouting,
-                  res.dispatchPreset,
-                ),
-              };
+              if (res.modelPool) {
+                const nextPool = normalizeModelPoolConfig(res.modelPool);
+                setModelPool(nextPool);
+                serverDraftRef.current = {
+                  ...serverDraftRef.current,
+                  dispatchSchemaVersion: res.dispatchSchemaVersion,
+                  modelPool: nextPool,
+                };
+              } else {
+                serverDraftRef.current = {
+                  ...serverDraftRef.current,
+                  dispatchSchemaVersion: res.dispatchSchemaVersion,
+                };
+              }
             }
           }
         })
@@ -1054,29 +1025,18 @@ export function StudioSettingsView({
       return {
         ...modelCatalog,
         dispatchSchemaVersion,
-        dispatchPreset,
-        capabilityPools,
-        activityRouting,
+        modelPool,
       };
     }
     return {
       ...fallback,
       dispatchSchemaVersion,
-      dispatchPreset,
-      capabilityPools,
-      activityRouting,
+      modelPool,
     };
-  }, [
-    modelCatalog,
-    providers,
-    studioSettings,
-    dispatchSchemaVersion,
-    dispatchPreset,
-    capabilityPools,
-    activityRouting,
-  ]);
+  }, [modelCatalog, providers, studioSettings, dispatchSchemaVersion, modelPool]);
 
-  const effectiveCooldowns = cooldownsOverride ?? subscriptionUsage?.quotaCooldowns ?? [];
+  const effectiveCooldowns =
+    cooldownsOverride ?? modelCatalog?.cooldowns ?? subscriptionUsage?.quotaCooldowns ?? [];
 
   const commitServerSettingsPayload = useCallback(
     async (
@@ -1102,7 +1062,7 @@ export function StudioSettingsView({
           if (res?.settings) {
             setStudioSettingsSnapshot(res.settings);
             lastHydratedSettingsJsonRef.current = JSON.stringify(res.settings);
-            const v2 = deriveV2FromSettings(res.settings, providers);
+            const derived = derivePoolFromSettings(res.settings, providers);
             serverDraftRef.current = {
               outputLanguage: normalizeOutputLanguage(res.settings.outputLanguage),
               trustLevel: res.settings.trustLevel,
@@ -1117,10 +1077,8 @@ export function StudioSettingsView({
               modelFallbackPolicy: normalizeModelFallbackPolicy(
                 res.settings.modelFallbackPolicy,
               ),
-              dispatchSchemaVersion: v2.dispatchSchemaVersion,
-              dispatchPreset: v2.dispatchPreset,
-              capabilityPools: v2.capabilityPools,
-              activityRouting: v2.activityRouting,
+              dispatchSchemaVersion: derived.dispatchSchemaVersion,
+              modelPool: derived.modelPool,
             };
           }
           if (mountedRef.current) {
@@ -1140,6 +1098,26 @@ export function StudioSettingsView({
             }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
           }
         }
+        if (typeof api.getRuntimeProviders === "function") {
+          void api
+            .getRuntimeProviders(false)
+            .then((provRes) => {
+              if (mountedRef.current && Array.isArray(provRes?.providers)) {
+                setProviders(provRes.providers);
+              }
+            })
+            .catch(() => undefined);
+        }
+        if (typeof api.getModelCatalog === "function") {
+          void api
+            .getModelCatalog(false)
+            .then((catRes) => {
+              if (mountedRef.current && catRes && Array.isArray(catRes.providers)) {
+                setModelCatalog(catRes);
+              }
+            })
+            .catch(() => undefined);
+        }
         void refreshRuntimeAndDispatch();
       } catch (err) {
         if (seq === serverSaveSeqRef.current) {
@@ -1156,56 +1134,26 @@ export function StudioSettingsView({
         );
       }
     },
-    [deriveV2FromSettings, providers, refreshRuntimeAndDispatch, setStudioSettingsSnapshot],
+    [derivePoolFromSettings, providers, refreshRuntimeAndDispatch, setStudioSettingsSnapshot],
   );
 
-  const commitModelCatalogPatch = useCallback(
-    async (overrides: Record<string, ModelCatalogOverride | null>) => {
-      if (!canManageRef.current || typeof api.patchModelCatalog !== "function") return;
-      const seq = ++serverSaveSeqRef.current;
-      serverSaveInFlightRef.current += 1;
-      if (serverSavedClearTimerRef.current !== null) {
-        window.clearTimeout(serverSavedClearTimerRef.current);
-        serverSavedClearTimerRef.current = null;
-      }
-      if (mountedRef.current) {
-        setServerAutoSave({ status: "saving", error: null });
-      }
-      try {
-        const res = await api.patchModelCatalog({ overrides });
-        if (seq === serverSaveSeqRef.current) {
-          lastFailedServerActionRef.current = null;
-          setModelCatalog(res);
-          if (mountedRef.current) {
-            setError(null);
-            setServerAutoSave({ status: "saved", error: null });
-            serverSavedClearTimerRef.current = window.setTimeout(() => {
-              if (mountedRef.current && seq === serverSaveSeqRef.current) {
-                setServerAutoSave({ status: "idle", error: null });
-              }
-            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
-          }
-        }
-        void refreshRuntimeAndDispatch();
-      } catch (err) {
-        if (seq === serverSaveSeqRef.current) {
-          lastFailedServerActionRef.current = {
-            kind: "catalog",
-            body: { overrides },
-          };
-          const msg = err instanceof Error ? err.message : "保存模型能力覆写失败";
-          if (mountedRef.current) {
-            setServerAutoSave({ status: "error", error: msg });
-          }
-        }
-      } finally {
-        serverSaveInFlightRef.current = Math.max(
-          0,
-          serverSaveInFlightRef.current - 1,
-        );
-      }
+  const commitModelPoolChange = useCallback(
+    (nextPool: ModelPoolConfig) => {
+      const normalized = normalizeModelPoolConfig(nextPool);
+      setDispatchSchemaVersion(3);
+      setModelPool(normalized);
+      serverDraftRef.current = {
+        ...serverDraftRef.current,
+        dispatchSchemaVersion: 3,
+        modelPool: normalized,
+      };
+      if (!canManageRef.current) return;
+      void commitServerSettingsPayload({
+        dispatchSchemaVersion: 3,
+        modelPool: normalized,
+      });
     },
-    [refreshRuntimeAndDispatch],
+    [commitServerSettingsPayload],
   );
 
   const commitServerDraftPatch = useCallback(
@@ -1280,33 +1228,6 @@ export function StudioSettingsView({
       if (mountedRef.current) {
         setSavingOutputLanguage(false);
       }
-    }
-  };
-
-  const handleRefreshProviders = async () => {
-    setRefreshingProviders(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await api.getRuntimeProviders(true);
-      setProviders(res.providers);
-      if (typeof api.getModelCatalog === "function") {
-        try {
-          const cat = await api.getModelCatalog(true);
-          if (cat && Array.isArray(cat.providers)) {
-            setModelCatalog(cat);
-          }
-        } catch {
-          // ignore catalog refresh failure when providers endpoint already succeeded
-        }
-      }
-      await refreshRuntimeAndDispatch();
-      const onlineCount = res.providers.filter((p) => p.available).length;
-      setNotice(`已重新扫描自研 ACP 订阅 CLI，共发现 ${onlineCount} 个可用执行器。`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "刷新 ACP 运行时探测失败");
-    } finally {
-      setRefreshingProviders(false);
     }
   };
 
@@ -1680,8 +1601,6 @@ export function StudioSettingsView({
                 const failed = lastFailedServerActionRef.current;
                 if (failed?.kind === "settings") {
                   void commitServerSettingsPayload(failed.payload);
-                } else if (failed?.kind === "catalog") {
-                  void commitModelCatalogPatch(failed.body.overrides);
                 }
               }}
               className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
@@ -1854,8 +1773,6 @@ export function StudioSettingsView({
                   const failed = lastFailedServerActionRef.current;
                   if (failed?.kind === "settings") {
                     void commitServerSettingsPayload(failed.payload);
-                  } else if (failed?.kind === "catalog") {
-                    void commitModelCatalogPatch(failed.body.overrides);
                   }
                 }}
                 className="gs-btn-ghost rounded-md border px-2.5 py-1 text-[11px] font-medium"
@@ -1963,9 +1880,38 @@ export function StudioSettingsView({
                       {activeSectionMeta.label}
                     </h1>
                   </div>
-                  {(section === "general" ||
-                    SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
-                    renderAutoSaveStatus()}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(section === "general" ||
+                      SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+                      renderAutoSaveStatus()}
+                    {section === "models" && (
+                      <div className="flex items-center gap-2">
+                        {modelPool.entries.length > 0 && (
+                          <button
+                            type="button"
+                            data-testid="settings-matrix-sandbox-toggle"
+                            data-active={matrixSandboxOpen ? "true" : "false"}
+                            aria-pressed={matrixSandboxOpen}
+                            onClick={() => setMatrixSandboxOpen((prev) => !prev)}
+                            className="gs-matrix-btn-quiet"
+                          >
+                            <StudioIcon name="sliders" size="xs" />
+                            <span>试测选模</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="settings-open-model-picker"
+                          disabled={!canManage}
+                          onClick={() => setModelPickerOpen(true)}
+                          className="gs-matrix-btn-primary"
+                        >
+                          <StudioIcon name="plus" size="xs" />
+                          <span>选择模型</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs gs-text-muted">
                   {activeSectionMeta.description}
@@ -2417,128 +2363,65 @@ export function StudioSettingsView({
               )}
 
               {section === "models" && (
-                <div className="space-y-6">
-                  <SettingsSection
-                    id="settings-dispatch-preset-section"
-                    testId="settings-dispatch-preset-card"
-                    title="调度策略预设"
-                    help={UI_HELP_COPY.dispatchPreset}
-                    highlighted={
-                      highlightedAnchor === "settings-dispatch-preset-section"
-                    }
-                    right={
-                      <StudioSelect
-                        testId="settings-dispatch-preset-select"
-                        ariaLabel="调度策略预设"
-                        value={dispatchPreset}
-                        disabled={!canManage}
-                        size="sm"
-                        onChange={(val) => {
-                          const nextPreset = val as DispatchPreset;
-                          const nextActivities =
-                            nextPreset === "custom"
-                              ? serverDraftRef.current.activityRouting
-                              : applyPresetToActivityRouting(
-                                  serverDraftRef.current.activityRouting,
-                                  nextPreset,
-                                );
-                          setDispatchSchemaVersion(2);
-                          setDispatchPreset(nextPreset);
-                          setActivityRouting(nextActivities);
-                          commitServerDraftPatch({
-                            dispatchSchemaVersion: 2,
-                            dispatchPreset: nextPreset,
-                            capabilityPools: serverDraftRef.current.capabilityPools,
-                            activityRouting: nextActivities,
-                          });
+                <div className="space-y-4">
+                  {modelPool.entries.length === 0 ? (
+                    <MatrixEmptyOnboarding
+                      canManage={canManage}
+                      onConfirmPool={commitModelPoolChange}
+                    />
+                  ) : (
+                    <>
+                      <CapabilityMatrixPanel
+                        modelPool={modelPool}
+                        providers={providers}
+                        providerSummaries={effectiveCatalog.providers}
+                        modelFallbackPolicy={modelFallbackPolicy}
+                        cooldowns={effectiveCooldowns}
+                        poolBufferExhaustedKeys={effectiveCatalog.poolBufferExhaustedKeys ?? []}
+                        dailyBudgetExceeded={Boolean(effectiveCatalog.dailyBudgetExceeded)}
+                        canManage={canManage}
+                        highlighted={highlightedAnchor === "settings-capability-matrix-section"}
+                        sandboxOpen={matrixSandboxOpen}
+                        onChangeModelPool={commitModelPoolChange}
+                        onOpenPicker={() => setModelPickerOpen(true)}
+                        onEnableUpwardBorrow={() => {
+                          const next = {
+                            ...serverDraftRef.current.modelFallbackPolicy,
+                            allowUpwardTierBorrow: true,
+                          };
+                          setModelFallbackPolicy(next);
+                          commitServerDraftPatch({ modelFallbackPolicy: next });
                         }}
-                        options={DISPATCH_PRESET_OPTIONS.map((opt) => ({
-                          value: opt.value,
-                          label: opt.label,
-                          hint: opt.description,
-                        }))}
-                        preferredMenuWidth={280}
-                        className="w-40"
                       />
-                    }
-                  >
-                    <div className="px-4 py-2.5 text-[11.5px] gs-text-muted leading-snug">
-                      {DISPATCH_PRESET_OPTIONS.find((p) => p.value === dispatchPreset)
-                        ?.description ?? DISPATCH_PRESET_OPTIONS[0]!.description}
-                    </div>
-                  </SettingsSection>
 
-                  <ModelCatalogPanel
-                    providers={effectiveCatalog.providers}
-                    resolvedPaths={Object.fromEntries(
-                      providers.map((p) => [p.id, p.resolvedPath]),
-                    )}
-                    models={effectiveCatalog.models}
-                    overrides={effectiveCatalog.overrides}
-                    canManage={canManage}
-                    refreshing={refreshingProviders}
-                    highlighted={
-                      highlightedAnchor === "settings-cli-providers-section"
-                    }
-                    onRefresh={() => void handleRefreshProviders()}
-                    onPatchOverride={(key, next) =>
-                      commitModelCatalogPatch({ [key]: next })
-                    }
-                    onResetOverride={(key) =>
-                      commitModelCatalogPatch({ [key]: null })
-                    }
-                  />
+                      <GlobalDispatchPreferencesSection
+                        modelPool={modelPool}
+                        modelFallbackPolicy={modelFallbackPolicy}
+                        providers={providers}
+                        canManage={canManage}
+                        highlighted={highlightedAnchor === "settings-global-dispatch-prefs-section"}
+                        onChangeModelPool={commitModelPoolChange}
+                        onChangeFallbackPolicy={(nextPolicy) => {
+                          setModelFallbackPolicy(nextPolicy);
+                          commitServerDraftPatch({ modelFallbackPolicy: nextPolicy });
+                        }}
+                      />
+                    </>
+                  )}
 
-                  <CapabilityLaddersPanel
-                    providers={providers}
-                    providerSummaries={effectiveCatalog.providers}
-                    catalogModels={effectiveCatalog.models}
-                    capabilityPools={capabilityPools}
-                    canManage={canManage}
-                    highlighted={
-                      highlightedAnchor === "settings-capability-ladders-section"
-                    }
-                    onChangePools={(nextPools) => {
-                      setDispatchSchemaVersion(2);
-                      setDispatchPreset("custom");
-                      setCapabilityPools(nextPools);
-                      commitServerDraftPatch({
-                        dispatchSchemaVersion: 2,
-                        dispatchPreset: "custom",
-                        capabilityPools: nextPools,
-                        activityRouting: serverDraftRef.current.activityRouting,
-                      });
-                    }}
-                  />
-
-                  <ActivityRoutingPanel
-                    providers={providers}
-                    providerSummaries={effectiveCatalog.providers}
-                    catalogModels={effectiveCatalog.models}
-                    capabilityPools={capabilityPools}
-                    activityRouting={activityRouting}
-                    modelFallbackPolicy={modelFallbackPolicy}
-                    quotaCooldowns={effectiveCooldowns}
-                    canManage={canManage}
-                    highlighted={
-                      highlightedAnchor === "settings-activity-routing-section"
-                    }
-                    onChangeActivityRouting={(nextActivities) => {
-                      setDispatchSchemaVersion(2);
-                      setDispatchPreset("custom");
-                      setActivityRouting(nextActivities);
-                      commitServerDraftPatch({
-                        dispatchSchemaVersion: 2,
-                        dispatchPreset: "custom",
-                        capabilityPools: serverDraftRef.current.capabilityPools,
-                        activityRouting: nextActivities,
-                      });
-                    }}
-                    onOpenSimulator={(act) => {
-                      setSimulatorActivity(act ?? "code_build");
-                      setSimulatorOpen(true);
-                    }}
-                  />
+                  {modelPickerOpen && (
+                    <ModelPickerModal
+                      open={modelPickerOpen}
+                      modelPool={modelPool}
+                      canManage={canManage}
+                      pinnedCoordinator={modelPool.pinnedCoordinator}
+                      onChangeModelPool={commitModelPoolChange}
+                      onRefreshDone={() => {
+                        void refreshRuntimeAndDispatch();
+                      }}
+                      onClose={() => setModelPickerOpen(false)}
+                    />
+                  )}
                 </div>
               )}
 
@@ -4009,90 +3892,6 @@ export function StudioSettingsView({
                       </SettingsRow>
 
                       <SettingsRow
-                        label="同款模型跨 CLI 接力"
-                        help={UI_HELP_COPY.crossCliRelay}
-                      >
-                        <SettingsSwitch
-                          testId="settings-failover-cross-cli"
-                          ariaLabel="同款模型跨 CLI 接力"
-                          checked={
-                            modelFallbackPolicy.autoSameModelCrossProvider
-                          }
-                          disabled={!canManage || !modelFallbackPolicy.enabled}
-                          onChange={(checked) => {
-                            const next = {
-                              ...serverDraftRef.current.modelFallbackPolicy,
-                              autoSameModelCrossProvider: checked,
-                            };
-                            setModelFallbackPolicy(next);
-                            commitServerDraftPatch({ modelFallbackPolicy: next });
-                          }}
-                        />
-                      </SettingsRow>
-
-                      <SettingsRow
-                        label="严格能力与档位保护"
-                        help={UI_HELP_COPY.strictTierFloor}
-                      >
-                        <SettingsSwitch
-                          testId="settings-failover-strict-floor"
-                          ariaLabel="严格能力与档位保护"
-                          checked={modelFallbackPolicy.strictCapabilityFloor}
-                          disabled={!canManage || !modelFallbackPolicy.enabled}
-                          onChange={(checked) => {
-                            const next = {
-                              ...serverDraftRef.current.modelFallbackPolicy,
-                              strictCapabilityFloor: checked,
-                            };
-                            setModelFallbackPolicy(next);
-                            commitServerDraftPatch({ modelFallbackPolicy: next });
-                          }}
-                        />
-                      </SettingsRow>
-
-                      <SettingsRow
-                        label="同档耗尽时允许向上借档"
-                        help={UI_HELP_COPY.upwardTierBorrow}
-                      >
-                        <SettingsSwitch
-                          testId="settings-failover-upward-borrow"
-                          ariaLabel="同档耗尽时允许向上借档"
-                          checked={modelFallbackPolicy.allowUpwardTierBorrow}
-                          disabled={!canManage || !modelFallbackPolicy.enabled}
-                          onChange={(checked) => {
-                            const next = {
-                              ...serverDraftRef.current.modelFallbackPolicy,
-                              allowUpwardTierBorrow: checked,
-                            };
-                            setModelFallbackPolicy(next);
-                            commitServerDraftPatch({ modelFallbackPolicy: next });
-                          }}
-                        />
-                      </SettingsRow>
-
-                      <SettingsRow
-                        label="连续 429 限流自动视同冷却"
-                        help={UI_HELP_COPY.repeated429Cooldown}
-                      >
-                        <SettingsSwitch
-                          testId="settings-failover-429-cooldown"
-                          ariaLabel="连续 429 限流自动视同冷却"
-                          checked={
-                            modelFallbackPolicy.treatRepeatedRateLimitAsCooldown
-                          }
-                          disabled={!canManage || !modelFallbackPolicy.enabled}
-                          onChange={(checked) => {
-                            const next = {
-                              ...serverDraftRef.current.modelFallbackPolicy,
-                              treatRepeatedRateLimitAsCooldown: checked,
-                            };
-                            setModelFallbackPolicy(next);
-                            commitServerDraftPatch({ modelFallbackPolicy: next });
-                          }}
-                        />
-                      </SettingsRow>
-
-                      <SettingsRow
                         label="余量预警阈值"
                         help={UI_HELP_COPY.quotaAlertThreshold}
                       >
@@ -4123,19 +3922,19 @@ export function StudioSettingsView({
                       </SettingsRow>
 
                       <SettingsRow
-                        label="能力档位梯队"
-                        hint="首选模型与有序回退链已统一收口至「CLI 与模型」的 5 条能力档位梯队"
+                        label="能力矩阵与调度偏好"
+                        hint="难度底线、向上借档、同款跨 CLI 接力、连续 429 冷却及固定总控已收口至「CLI 与模型」"
                       >
                         <button
                           type="button"
-                          data-testid="settings-goto-capability-ladders"
+                          data-testid="settings-goto-capability-matrix"
                           onClick={() => {
                             setSection("models");
-                            setLocalAnchorId("settings-capability-ladders-section");
+                            setLocalAnchorId("settings-capability-matrix-section");
                           }}
                           className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium"
                         >
-                          <span>前往调整能力梯队</span>
+                          <span>前往能力矩阵与调度偏好</span>
                           <StudioIcon name="arrow-right" size="xs" />
                         </button>
                       </SettingsRow>
@@ -5251,6 +5050,7 @@ export function StudioSettingsView({
             initialActivity={simulatorActivity}
             providers={effectiveCatalog.providers}
             models={effectiveCatalog.models}
+            modelPool={modelPool}
             onClose={() => setSimulatorOpen(false)}
           />
         </Suspense>
