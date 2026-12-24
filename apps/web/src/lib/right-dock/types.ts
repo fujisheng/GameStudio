@@ -37,6 +37,7 @@ export type BuiltinRightDockPaneKind =
   | "member_profile"
   | "bot_turn_replay"
   | "global_queue"
+  | "needs_you_queue"
   | "project_overview"
   | "plugin";
 
@@ -126,6 +127,10 @@ export interface BotTurnReplayPanePayload {
 
 export interface GlobalQueuePanePayload {
   filter?: string;
+}
+
+export interface NeedsYouQueuePanePayload {
+  projectId?: string | null;
 }
 
 export interface ProjectOverviewPanePayload {

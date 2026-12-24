@@ -2,6 +2,7 @@ import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
 import { ChunkErrorBoundary } from "./lib/lazy-with-retry";
 import { StudioProvider, useStudio } from "./lib/store";
+import { WorkspaceV3Provider } from "./lib/v3/workspace-context";
 
 function StudioRoot() {
   const { authStatus, desktopServerStatusNotice } = useStudio();
@@ -25,7 +26,9 @@ export function App() {
   return (
     <ChunkErrorBoundary>
       <StudioProvider>
-        <StudioRoot />
+        <WorkspaceV3Provider>
+          <StudioRoot />
+        </WorkspaceV3Provider>
       </StudioProvider>
     </ChunkErrorBoundary>
   );

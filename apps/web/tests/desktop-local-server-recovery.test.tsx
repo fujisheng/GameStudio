@@ -301,6 +301,10 @@ function installTauriInvokeMock(
 describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-desktop-1");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     RecoveryMockWebSocket.instances = [];
     RecoveryMockWebSocket.autoOpen = true;
     vi.stubGlobal("WebSocket", RecoveryMockWebSocket);

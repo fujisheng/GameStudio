@@ -447,7 +447,8 @@ describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", (
     const user = userEvent.setup();
     render(<App />);
 
-    const refreshBtn = await screen.findByTestId("sidebar-refresh-runtime-button");
+    await user.click(await screen.findByTestId("account-menu-trigger"));
+    const refreshBtn = await screen.findByTestId("menu-refresh-all-button");
     await user.click(refreshBtn);
 
     await waitFor(() => {

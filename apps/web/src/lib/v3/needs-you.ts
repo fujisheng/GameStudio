@@ -1,0 +1,417 @@
+export type NeedsYouSource =
+  | "dispatch_decision"
+  | "org_message"
+  | "org_proposal"
+  | "evolution"
+  | "work_item"
+  | "gate"
+  | "blocker";
+
+export type NeedsYouOptionTone = "primary" | "neutral" | "danger";
+
+export interface NeedsYouOption {
+  label: string;
+  value: string;
+  tone: NeedsYouOptionTone;
+  description?: string;
+}
+
+export interface NeedsYouItem {
+  id: string;
+  source: NeedsYouSource;
+  projectId: string | null;
+  projectName: string;
+  itemKey?: string | null;
+  title: string;
+  summary: string;
+  rationale?: string | null;
+  avatarPresetId?: string | null;
+  options: NeedsYouOption[];
+  createdAt: number;
+  respond: (choice: string, freeText?: string) => Promise<void> | void;
+}
+
+export interface DispatchInboxEntryLike {
+  messageId: string;
+  projectId: string;
+  projectName?: string | null;
+  scope?: "global" | "project" | string;
+  title?: string | null;
+  prompt?: string | null;
+  options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+  createdAt?: number;
+}
+
+export interface WorkItemNeedsYouEntryLike {
+  id: string;
+  projectId: string;
+  projectName?: string | null;
+  number?: number;
+  key?: string | null;
+  title: string;
+  question?: string | null;
+  summary?: string | null;
+  descriptionMd?: string | null;
+  options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+  needsYouPayload?: {
+    question?: string | null;
+    comment?: string | null;
+    dispatchMessageId?: string | null;
+    options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+  } | null;
+  assignee?: { avatar?: Record<string, unknown> | null } | null;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface OrgInboxDeliveryLike {
+  delivery: {
+    id: string;
+    messageId: string;
+    projectId: string;
+    version?: number;
+  };
+  projectName?: string | null;
+  threadTitle?: string | null;
+  message: {
+    id?: string;
+    subject?: string | null;
+    bodyMd?: string | null;
+    createdAt?: number;
+  };
+}
+
+export interface OrgInboxProposalLike {
+  id: string;
+  projectId: string;
+  projectName?: string | null;
+  displayName: string;
+  purposeMd?: string | null;
+  createdAt?: number;
+}
+
+export interface OrgInboxLike {
+  needsYouItems?: ReadonlyArray<WorkItemNeedsYouEntryLike>;
+  deliveries?: ReadonlyArray<OrgInboxDeliveryLike>;
+  pendingMemberProposals?: ReadonlyArray<OrgInboxProposalLike>;
+}
+
+export interface EvolutionProposalEntryLike {
+  id: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  title?: string | null;
+  summary?: string | null;
+  rationale?: string | null;
+  createdAt?: number;
+}
+
+export interface GateEntryLike {
+  id: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  taskTitle?: string | null;
+  summary?: string | null;
+  createdAt?: number;
+}
+
+export interface BlockerEntryLike {
+  id: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  taskTitle?: string | null;
+  reason?: string | null;
+  createdAt?: number;
+}
+
+export interface NeedsYouHandlers {
+  resolveDispatch?: (
+    projectId: string,
+    messageId: string,
+    payload: { choice?: string; freeText?: string },
+  ) => Promise<void> | void;
+  answerWorkItem?: (
+    projectId: string,
+    itemId: string,
+    payload: { choice?: string; freeText?: string },
+  ) => Promise<void> | void;
+  decideEvolution?: (
+    proposalId: string,
+    action: "approve" | "reject",
+  ) => Promise<void> | void;
+  actOrgDelivery?: (
+    messageId: string,
+    action: "read" | "act" | "dismiss",
+    expectedVersion?: number,
+  ) => Promise<void> | void;
+  decideMemberProposal?: (
+    projectId: string,
+    proposalId: string,
+    decision: "approved" | "rejected",
+  ) => Promise<void> | void;
+  decideGate?: (
+    gateId: string,
+    decision: "approved" | "changes_requested" | "rejected",
+  ) => Promise<void> | void;
+  openBlocker?: (projectId: string | null, blockerId: string) => void;
+}
+
+export interface BuildNeedsYouQueueInput {
+  dispatchInbox?: ReadonlyArray<DispatchInboxEntryLike>;
+  orgInbox?: OrgInboxLike | null;
+  evolution?: ReadonlyArray<EvolutionProposalEntryLike>;
+  workItems?: ReadonlyArray<WorkItemNeedsYouEntryLike>;
+  gates?: ReadonlyArray<GateEntryLike>;
+  blockers?: ReadonlyArray<BlockerEntryLike>;
+  handlers?: NeedsYouHandlers;
+}
+
+function mapRawOptions(
+  raw?: ReadonlyArray<{ id?: string; label: string; description?: string }>,
+): NeedsYouOption[] {
+  if (!raw || raw.length === 0) return [];
+  return raw.map((opt, idx) => ({
+    label: opt.label,
+    value: opt.label,
+    tone: idx === 0 ? "primary" : "neutral",
+    ...(opt.description ? { description: opt.description } : {}),
+  }));
+}
+
+function readPresetFromAvatar(avatar?: Record<string, unknown> | null): string | null {
+  if (!avatar) return null;
+  const candidate = avatar.presetId ?? avatar.avatarId;
+  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
+}
+
+function noop(): void {
+  // no-op fallback when handler is omitted
+}
+
+/**
+ * 统一跨项目「待我拍板」队列归并、去重与排序纯函数（plan §3.3 P1-A / api-gaps G-02）。
+ *
+ * - 去重：同一工作项同时出现在 workItems 与 orgInbox.needsYouItems 时仅保留一次；
+ *   被工作项 needsYouPayload.dispatchMessageId 关联的 dispatch 决策卡不再重复展示。
+ * - 排序：createdAt 降序（最新在前），相同时间戳按 id 字典序稳定排序。
+ */
+export function buildNeedsYouQueue(
+  input: BuildNeedsYouQueueInput = {},
+): NeedsYouItem[] {
+  const handlers = input.handlers ?? {};
+  const byId = new Map<string, NeedsYouItem>();
+  const linkedDispatchIds = new Set<string>();
+
+  const registerWorkItem = (item: WorkItemNeedsYouEntryLike) => {
+    const id = `work_item:${item.id}`;
+    const linked = item.needsYouPayload?.dispatchMessageId?.trim();
+    if (linked) {
+      linkedDispatchIds.add(linked);
+    }
+    if (byId.has(id)) return;
+    const rawOptions =
+      item.options && item.options.length > 0
+        ? item.options
+        : item.needsYouPayload?.options ?? [];
+    const key =
+      item.key?.trim() || (typeof item.number === "number" ? `WI-${item.number}` : null);
+    const summary =
+      item.summary?.trim() ||
+      item.needsYouPayload?.comment?.trim() ||
+      item.question?.trim() ||
+      item.needsYouPayload?.question?.trim() ||
+      item.descriptionMd?.trim().slice(0, 140) ||
+      "";
+    byId.set(id, {
+      id,
+      source: "work_item",
+      projectId: item.projectId,
+      projectName: item.projectName?.trim() || item.projectId,
+      itemKey: key,
+      title: item.title,
+      summary,
+      rationale: item.needsYouPayload?.question?.trim() || null,
+      avatarPresetId: readPresetFromAvatar(item.assignee?.avatar) ?? "b01",
+      options: mapRawOptions(rawOptions),
+      createdAt: item.createdAt ?? item.updatedAt ?? 0,
+      respond: (choice, freeText) =>
+        handlers.answerWorkItem
+          ? handlers.answerWorkItem(item.projectId, item.id, {
+              choice: choice || undefined,
+              freeText: freeText?.trim() || undefined,
+            })
+          : noop(),
+    });
+  };
+
+  for (const wi of input.workItems ?? []) {
+    registerWorkItem(wi);
+  }
+  for (const wi of input.orgInbox?.needsYouItems ?? []) {
+    registerWorkItem(wi);
+  }
+
+  for (const dm of input.dispatchInbox ?? []) {
+    if (linkedDispatchIds.has(dm.messageId)) continue;
+    const id = `dispatch:${dm.messageId}`;
+    if (byId.has(id)) continue;
+    const isGlobal = dm.scope === "global" || dm.projectId === "__studio_global__";
+    byId.set(id, {
+      id,
+      source: "dispatch_decision",
+      projectId: isGlobal ? null : dm.projectId,
+      projectName: isGlobal ? "工作室通用" : dm.projectName?.trim() || dm.projectId,
+      itemKey: null,
+      title: dm.title?.trim() || "待拍板决策",
+      summary: dm.prompt?.trim() || "",
+      avatarPresetId: "b01",
+      options: mapRawOptions(dm.options),
+      createdAt: dm.createdAt ?? 0,
+      respond: (choice, freeText) =>
+        handlers.resolveDispatch
+          ? handlers.resolveDispatch(dm.projectId, dm.messageId, {
+              choice: choice || undefined,
+              freeText: freeText?.trim() || undefined,
+            })
+          : noop(),
+    });
+  }
+
+  for (const evo of input.evolution ?? []) {
+    const id = `evolution:${evo.id}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      source: "evolution",
+      projectId: evo.projectId ?? null,
+      projectName: evo.projectName?.trim() || (evo.projectId ?? "工作室通用"),
+      itemKey: "EVO",
+      title: evo.title?.trim() || "自进化提案",
+      summary: evo.summary?.trim() || "",
+      rationale: evo.rationale?.trim() || null,
+      avatarPresetId: "b04",
+      options: [
+        { label: "采纳", value: "approve", tone: "primary" },
+        { label: "忽略", value: "reject", tone: "neutral" },
+      ],
+      createdAt: evo.createdAt ?? 0,
+      respond: (choice) =>
+        handlers.decideEvolution
+          ? handlers.decideEvolution(evo.id, choice === "reject" ? "reject" : "approve")
+          : noop(),
+    });
+  }
+
+  for (const prop of input.orgInbox?.pendingMemberProposals ?? []) {
+    const id = `org_proposal:${prop.id}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      source: "org_proposal",
+      projectId: prop.projectId,
+      projectName: prop.projectName?.trim() || prop.projectId,
+      itemKey: "成员提议",
+      title: `新增成员：${prop.displayName}`,
+      summary: prop.purposeMd?.trim() || "审批后将创建该项目成员。",
+      avatarPresetId: "b02",
+      options: [
+        { label: "批准创建", value: "approved", tone: "primary" },
+        { label: "拒绝", value: "rejected", tone: "neutral" },
+      ],
+      createdAt: prop.createdAt ?? 0,
+      respond: (choice) =>
+        handlers.decideMemberProposal
+          ? handlers.decideMemberProposal(
+              prop.projectId,
+              prop.id,
+              choice === "rejected" ? "rejected" : "approved",
+            )
+          : noop(),
+    });
+  }
+
+  for (const del of input.orgInbox?.deliveries ?? []) {
+    const msgId = del.delivery.messageId || del.message.id || del.delivery.id;
+    const id = `org_message:${msgId}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      source: "org_message",
+      projectId: del.delivery.projectId,
+      projectName: del.projectName?.trim() || del.delivery.projectId,
+      itemKey: del.threadTitle?.trim() || "消息",
+      title: del.message.subject?.trim() || "协作提醒",
+      summary: (del.message.bodyMd ?? "").trim().slice(0, 140),
+      avatarPresetId: "b05",
+      options: [
+        { label: "已处理", value: "act", tone: "primary" },
+        { label: "已读", value: "read", tone: "neutral" },
+        { label: "忽略", value: "dismiss", tone: "neutral" },
+      ],
+      createdAt: del.message.createdAt ?? 0,
+      respond: (choice) => {
+        const action =
+          choice === "act" || choice === "dismiss" ? choice : "read";
+        return handlers.actOrgDelivery
+          ? handlers.actOrgDelivery(msgId, action, del.delivery.version)
+          : noop();
+      },
+    });
+  }
+
+  for (const gate of input.gates ?? []) {
+    const id = `gate:${gate.id}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      source: "gate",
+      projectId: gate.projectId ?? null,
+      projectName: gate.projectName?.trim() || gate.projectId || "工作室",
+      itemKey: "门禁",
+      title: gate.taskTitle?.trim() || "门禁审批",
+      summary: gate.summary?.trim() || "等待人工确认是否放行。",
+      avatarPresetId: "b04",
+      options: [
+        { label: "通过", value: "approved", tone: "primary" },
+        { label: "要求修改", value: "changes_requested", tone: "neutral" },
+        { label: "拒绝", value: "rejected", tone: "danger" },
+      ],
+      createdAt: gate.createdAt ?? 0,
+      respond: (choice) => {
+        const decision =
+          choice === "changes_requested" || choice === "rejected"
+            ? choice
+            : "approved";
+        return handlers.decideGate ? handlers.decideGate(gate.id, decision) : noop();
+      },
+    });
+  }
+
+  for (const blk of input.blockers ?? []) {
+    const id = `blocker:${blk.id}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      source: "blocker",
+      projectId: blk.projectId ?? null,
+      projectName: blk.projectName?.trim() || blk.projectId || "工作室",
+      itemKey: "阻塞",
+      title: blk.taskTitle?.trim() || "任务阻塞",
+      summary: blk.reason?.trim() || "需要人工介入解除阻塞。",
+      avatarPresetId: "b03",
+      options: [{ label: "前往处理", value: "open", tone: "primary" }],
+      createdAt: blk.createdAt ?? 0,
+      respond: () =>
+        handlers.openBlocker
+          ? handlers.openBlocker(blk.projectId ?? null, blk.id)
+          : noop(),
+    });
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    if (b.createdAt !== a.createdAt) {
+      return b.createdAt - a.createdAt;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}

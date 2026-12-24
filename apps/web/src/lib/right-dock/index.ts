@@ -9,6 +9,7 @@ export type {
   GamePreviewPanePayload,
   GlobalQueuePanePayload,
   ImageViewerPanePayload,
+  NeedsYouQueuePanePayload,
   OpenRightDockPaneInput,
   PluginDockPanePayload,
   ProjectOverviewPanePayload,

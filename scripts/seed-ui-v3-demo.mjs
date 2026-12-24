@@ -59,9 +59,38 @@ export const DEMO_PROJECTS = Object.freeze([
     milestone: "M2 核心战斗闭环",
     cast: ["dev", "art", "qa", "design", "human_lin"],
     items: [
-      { ref: "WI-204", title: "武器合成公式与 DPS 曲线平衡表", priority: "p0", status: "needs_you", progressPct: 90, assignee: "director", dueInDays: 1, labels: ["重点"] },
+      {
+        ref: "WI-204",
+        title: "武器合成公式与 DPS 曲线平衡表",
+        priority: "p0",
+        status: "needs_you",
+        progressPct: 90,
+        assignee: "director",
+        dueInDays: 1,
+        labels: ["重点"],
+        question: "武器合成公式二选一？",
+        comment: "方案 A 偏高爆发，方案 B 偏续航节奏；影响 M2 数值基线。",
+        options: [
+          { id: "opt-a", label: "采用方案 A" },
+          { id: "opt-b", label: "采用方案 B" },
+        ],
+      },
       { ref: "WI-211", title: "敌兵波次 600 单位性能压测与对象池", priority: "p0", status: "in_progress", progressPct: 68, assignee: "dev", dueInDays: 2, labels: ["重点"] },
-      { ref: "WI-216", title: "中文字库按需子集裁剪方案确认", priority: "p1", status: "needs_you", progressPct: 45, assignee: "art", dueInDays: 2 },
+      {
+        ref: "WI-216",
+        title: "中文字库按需子集裁剪方案确认",
+        priority: "p1",
+        status: "needs_you",
+        progressPct: 45,
+        assignee: "art",
+        dueInDays: 2,
+        question: "中文字库包体积超标，是否改为按需子集裁剪？",
+        comment: "全量包 24MB，按需子集裁剪后约 4.2MB。",
+        options: [
+          { id: "opt-trim", label: "确认裁剪" },
+          { id: "opt-full", label: "保留全量" },
+        ],
+      },
       { ref: "WI-219", title: "Boss 二阶段弹幕前摇可读性验收", priority: "p1", status: "in_progress", progressPct: 52, assignee: "qa", dueInDays: 3 },
       { ref: "WI-220", title: "伤害飘字合批与零 GC", priority: "p1", status: "in_progress", progressPct: 30, assignee: "dev", dueInDays: 4 },
       { ref: "WI-223", title: "技能升级三选一 UI 动效节奏微调", priority: "p2", status: "planned", progressPct: 15, assignee: "design", dueInDays: 4 },
@@ -291,7 +320,11 @@ async function ensureMembers(api, projectId, spec, log, warnings) {
         displayName: DEMO_CAST.director.displayName,
         title: DEMO_CAST.director.title,
         orgRole: "director",
-        avatar: { avatarId: "bot-1", v3PresetId: DEMO_CAST.director.preset },
+        avatar: {
+          presetId: DEMO_CAST.director.preset,
+          v3PresetId: DEMO_CAST.director.preset,
+          avatarId: "bot-1",
+        },
       });
       members = ((await api("GET", `/api/projects/${projectId}/org/members`)) ?? {}).members ?? [];
       director = members.find(isDirectorMember) ?? members.find((m) => m.displayName === DEMO_CAST.director.displayName);
@@ -316,7 +349,15 @@ async function ensureMembers(api, projectId, spec, log, warnings) {
       kind,
       displayName: cast.displayName,
       title: cast.title,
-      ...(kind === "bot" ? { avatar: { avatarId: cast.avatarId, v3PresetId: cast.preset } } : {}),
+      ...(kind === "bot"
+        ? {
+            avatar: {
+              presetId: cast.preset,
+              v3PresetId: cast.preset,
+              avatarId: cast.avatarId,
+            },
+          }
+        : {}),
     };
     try {
       const created = await api("POST", `/api/projects/${projectId}/org/members`, body);
@@ -385,7 +426,23 @@ async function ensureWorkItems(api, projectId, spec, byRole, log, warnings) {
         warnings.push(`${spec.name}: assign ${it.ref} failed: ${err.message}`);
       }
     }
-    if (item && item.status !== it.status) {
+    if (item && it.status === "needs_you" && it.question) {
+      const hasAsk = Boolean(item.needsYouPayload?.question && item.needsYouPayload?.options?.length);
+      if (!hasAsk) {
+        try {
+          const res = await api("POST", `/api/projects/${projectId}/work-items/${item.id}/ask-human`, {
+            expectedVersion: item.version,
+            question: it.question,
+            comment: it.comment,
+            options: it.options ?? [],
+          });
+          item = res?.item ?? item;
+          log(`  ? ${it.ref} ask-human populated`);
+        } catch (err) {
+          warnings.push(`${spec.name}: ask-human ${it.ref} failed: ${err.message}`);
+        }
+      }
+    } else if (item && item.status !== it.status) {
       try {
         const res = await api("POST", `/api/projects/${projectId}/work-items/${item.id}/transition`, {
           expectedVersion: item.version,

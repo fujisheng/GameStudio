@@ -16,6 +16,7 @@ import {
   type GamePreviewPanePayload,
   type GlobalQueuePanePayload,
   type ImageViewerPanePayload,
+  type NeedsYouQueuePanePayload,
   type PluginDockPanePayload,
   type ProjectOverviewPanePayload,
   type TaskReportPanePayload,
@@ -33,6 +34,7 @@ import { DagTaskRightDockPane } from "./DagTaskRightDockPane";
 import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
 import { GamePreviewRightDockPane } from "./GamePreviewRightDockPane";
 import { GlobalQueueRightDockPane } from "./GlobalQueueRightDockPane";
+import { NeedsYouQueuePane } from "../v3/global/NeedsYouQueuePane";
 import { ImageViewerPane } from "./ImageViewerPane";
 import { PluginRightDockPane } from "./PluginRightDockPane";
 import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
@@ -261,6 +263,15 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ariaLabel: "全工作室执行队列",
     resolveSingletonKey: () => "global_queue",
     render: (ctx) => <GlobalQueueRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<NeedsYouQueuePanePayload>({
+    kind: "needs_you_queue",
+    defaultTitle: "待我拍板",
+    icon: "inbox",
+    ariaLabel: "跨项目待我拍板队列",
+    resolveSingletonKey: () => "needs_you_queue",
+    render: (ctx) => <NeedsYouQueuePane {...ctx} />,
   });
 
   registerRightDockPane<ProjectOverviewPanePayload>({

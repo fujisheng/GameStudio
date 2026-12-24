@@ -118,11 +118,59 @@ export const GEOMETRY_SPEC = Object.freeze({
  * }
  */
 export const SCREEN_RECIPES = {
-  // P0：头像选择器（P0-B）——当前从账户菜单进入；P1 外壳合并后由 P1 更新入口选择器。
+  // P0：头像选择器（P0-B）
   "core-comm-avatar-picker-modal": {
     path: "/",
     ready: '[data-testid="account-menu-trigger"]',
     steps: [{ click: '[data-testid="account-menu-trigger"]' }, { sleep: 200 }],
+  },
+  // P1：全局总览 6 屏
+  "core-global-overview-all": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
+    ready: '[data-testid="global-overview-view"]',
+    steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
+    settleMs: 600,
+  },
+  "core-global-overview-attention": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "attention" },
+    ready: '[data-testid="global-overview-view"]',
+    steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
+    settleMs: 600,
+  },
+  "core-global-overview-running": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "running" },
+    ready: '[data-testid="global-overview-view"]',
+    steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
+    settleMs: 600,
+  },
+  "core-global-overview-cross-needs-you": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
+    ready: '[data-testid="global-overview-view"]',
+    steps: [
+      { waitFor: '[data-testid="global-sidebar-needs-you"]' },
+      { click: '[data-testid="global-sidebar-needs-you"]' },
+      { waitFor: '[data-testid="needs-you-queue-pane"]' },
+      { sleep: 300 },
+    ],
+    settleMs: 600,
+  },
+  "core-global-overview-empty": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
+    ready: '[data-testid="global-overview-empty"]',
+    steps: [{ sleep: 300 }],
+    settleMs: 500,
+  },
+  "core-global-overview-light": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
+    ready: '[data-testid="global-overview-view"]',
+    steps: [{ waitFor: '[data-testid="global-overview-kpis"]' }, { sleep: 300 }],
+    settleMs: 600,
   },
 };
 
@@ -1089,11 +1137,11 @@ async function runSelfTest({ outDir, skipSeed, port, username, password }) {
   return true;
 }
 
-async function ensureQaServer({ baseUrl, port, username, password, startServer }) {
-  assertSafeQaTarget({ baseUrl, port });
+async function ensureQaServer({ baseUrl, port, dataDir, username, password, startServer }) {
+  assertSafeQaTarget({ baseUrl, port, dataDir });
   if (await isServerUp(baseUrl)) return { baseUrl, close: async () => {}, started: false };
   if (!startServer) throw new Error(`No QA server at ${baseUrl} (pass --start-server or run scripts/seed-ui-v3-demo.mjs --start-server --serve).`);
-  const handle = await startIsolatedQaServer({ port, username, password });
+  const handle = await startIsolatedQaServer({ port, dataDir, username, password });
   return { ...handle, started: true };
 }
 
@@ -1182,7 +1230,7 @@ export function selectScreens(coverage, { phase, screens, all }) {
 async function runScreens(opts) {
   const coverage = loadCoverage();
   const selected = selectScreens(coverage, opts);
-  const label = opts.all ? "all" : opts.phase ?? "screens";
+  const label = opts.outSubdir ?? (opts.all ? "all" : opts.phase ?? "screens");
   if (opts.list) {
     for (const s of selected) console.log(`${s.id}\t${s.phase}\t${s.platform}\t${s.theme}\t${SCREEN_RECIPES[s.id] ? "recipe" : "default"}`);
     return true;
@@ -1191,7 +1239,19 @@ async function runScreens(opts) {
   const designDir = resolveDesignDir(opts.designDir);
   const qa = await ensureQaServer(opts);
   const browser = await launchBrowser();
-  const entries = [];
+  const reportFile = path.join(outDir, "report.json");
+  let entries = [];
+  if (opts.merge && fs.existsSync(reportFile)) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(reportFile, "utf8"));
+      if (Array.isArray(prev.entries)) {
+        const incoming = new Set(selected.map((s) => s.id));
+        entries = prev.entries.filter((e) => !incoming.has(e.id));
+      }
+    } catch {
+      entries = [];
+    }
+  }
   let anyFail = false;
   try {
     let seed = null;
@@ -1200,6 +1260,19 @@ async function runScreens(opts) {
     const projectIdBySlug = seed ? Object.fromEntries(Object.entries(seed.projects).map(([k, v]) => [k, v.id])) : {};
     console.log(`verify-ui-v3-visual · ${selected.length} screens · ${qa.baseUrl} · out=${outDir}`);
     for (const screen of selected) {
+      if (screen.platform === "flow") {
+        const checks = [{ id: "flow", status: "SKIP", detail: "IA flow diagram (covered by unit tests)" }];
+        printChecks(screen.id, checks);
+        entries.push({
+          id: screen.id,
+          title: screen.title,
+          checks,
+          screenshotPath: null,
+          svgPath: designDir ? path.join(designDir, screen.file) : null,
+          width: VIEWPORTS.desktop.width,
+        });
+        continue;
+      }
       const recipe = resolveRecipe(screen, { screen, seed, projectIdBySlug, baseUrl: qa.baseUrl });
       const theme = screen.theme === "light" ? "light" : "dark";
       const shot = path.join(outDir, `${screen.id}.png`);
@@ -1297,8 +1370,11 @@ async function main() {
     seed: flags.has("seed"),
     startServer: flags.has("start-server"),
     reportOnly: flags.has("report-only"),
+    merge: flags.has("merge"),
+    outSubdir: values["out-subdir"],
     baseUrl: values["base-url"] ?? `http://127.0.0.1:${port}`,
     port,
+    dataDir: values["data-dir"] ?? process.env.UIV3_QA_DATA_DIR,
     username,
     password,
     outDir,

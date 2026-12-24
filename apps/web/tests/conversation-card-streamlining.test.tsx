@@ -192,6 +192,10 @@ describe("Conversation Card Streamlining (TDD)", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-streamline");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     MockWebSocket.instances = [];
     globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
   });
@@ -1003,7 +1007,7 @@ describe("Conversation Card Streamlining (TDD)", () => {
       expect(
         await within(outcomeTraceDrawer).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.click(screen.getByTestId("right-dock-rail-files"));
 
       // 7. Clicking chat icon opens Worker session tab in right dock while keeping center chat intact; "宽屏打开" enters full canvas
       await user.click(

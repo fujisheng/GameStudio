@@ -627,66 +627,30 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Sidebar global section has all 4 entries and preserves default 252px resizable sidebar + footer avatar
+    // 1. Sidebar global section and default 268px resizable sidebar + footer avatar in ProjectRail
+    const rail = await screen.findByTestId("project-rail");
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
-    const globalSection = within(sidebar).getByTestId("sidebar-global-section");
-    const globalBoardBtn = within(globalSection).getByTestId("nav-global-board");
-    const globalChatBtn = within(globalSection).getByTestId("nav-global-chat");
-    expect(globalBoardBtn).toHaveTextContent("项目总览");
-    expect(globalChatBtn).toHaveTextContent("通用调度");
-    expect(within(globalSection).getByTestId("nav-triage")).toBeInTheDocument();
-    expect(within(globalSection).getByTestId("nav-global-capabilities")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    const globalOverview = await screen.findByTestId("global-overview-view");
+    expect(globalOverview).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("global-sidebar-nav-global-chat")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("global-sidebar-filter-all")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("global-sidebar-needs-you")).toBeInTheDocument();
 
-    // 2. Click 项目总览 -> renders both projects + active/done tasks + reports
-    await user.click(globalBoardBtn);
-    const boardView = await screen.findByTestId("studio-global-board-view");
-    expect(within(boardView).getByText("StarRunner")).toBeInTheDocument();
-    expect(within(boardView).getByText("DungeonCraft")).toBeInTheDocument();
-    expect(within(boardView).getByText("连击音效系统")).toBeInTheDocument();
-    expect(within(boardView).getByText("地牢数值平衡报告")).toBeInTheDocument();
-
-    // Switch to 跨项目看板 & 任务报告 segmented modes
-    await user.click(within(boardView).getByTestId("global-board-mode-kanban"));
-    expect(await within(boardView).findByTestId("global-board-kanban-columns")).toBeInTheDocument();
-
-    await user.click(within(boardView).getByTestId("global-board-mode-reports"));
-    const reportsPane = await within(boardView).findByTestId("global-board-reports-list");
-    expect(within(reportsPane).getByText("地牢平衡报告摘要：曲线平滑，无数值崩坏。")).toBeInTheDocument();
-
-    // 3. Clicking report preview opens right docked inspector on proj-beta WITHOUT leaving global_board
-    await user.click(within(reportsPane).getByTestId("global-report-preview-tkt-beta-1"));
-    const drawer = await screen.findByTestId("execution-inspector-drawer");
-    expect(drawer).toHaveTextContent("DungeonCraft");
-    expect(screen.getByTestId("studio-global-board-view")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(within(drawer).getByText("地牢平衡报告摘要：曲线平滑，无数值崩坏。")).toBeInTheDocument();
-    });
-
-    // Clicking topbar drawer toggle closes it cleanly in 1 click
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    });
-
-    // 4. Drill down into StarRunner single project -> keeps original project views & shows topbar back button
-    await user.click(within(boardView).getByTestId("global-board-mode-by_project"));
-    await user.click(within(boardView).getByTestId("global-project-enter-proj-alpha"));
+    // 2. Drill down into StarRunner project via ProjectRail and back via global button
+    await user.click(within(rail).getByTestId("project-rail-item-proj-alpha"));
+    expect(await screen.findByTestId("workspace-mode-switcher")).toBeInTheDocument();
+    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
     expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
-    const backBtn = await screen.findByTestId("topbar-back-button");
-    expect(backBtn.textContent?.trim()).toBe("");
-    expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("返回 项目总览"));
 
-    // Clicking back returns cleanly to 项目总览
-    await user.click(backBtn);
-    expect(await screen.findByTestId("studio-global-board-view")).toBeInTheDocument();
-
-    // 5. Switch to 通用调度 -> @ multi-project selection, send, decision resolve, and capsule inspector
-    await user.click(globalChatBtn);
+    // 3. Switch to 通用调度 -> @ multi-project selection, send, decision resolve
+    await user.click(within(rail).getByTestId("project-rail-global"));
+    expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+    await user.click(await screen.findByTestId("global-sidebar-nav-global-chat"));
     const globalChat = await screen.findByTestId("studio-global-dispatcher-chat");
-    expect(within(globalChat).getByText("连击音效系统")).toBeInTheDocument();
+    expect(await within(globalChat).findByText("连击音效系统")).toBeInTheDocument();
 
     // Resolve disambiguation decision card
     const disambigOpt = within(globalChat).getByRole("button", { name: "StarRunner" });

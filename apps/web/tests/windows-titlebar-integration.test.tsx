@@ -203,7 +203,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
 
     const titlebar = await screen.findByTestId("windows-titlebar");
     expect(titlebar).toHaveAttribute("data-tauri-drag-region");
-    expect(titlebar.className).toContain("h-[var(--gs-win-caption-h,36px)]");
+    expect(titlebar.className).toContain("h-[var(--gs-win-caption-h,32px)]");
     expect(titlebar.className).toContain("pr-[var(--gs-win-caption-w,138px)]");
 
     expect(titlebar.querySelector(".gs-brand-mark")).not.toBeNull();
@@ -214,12 +214,12 @@ describe("Windows Electron integrated titlebar fusion", () => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
         bgHex: "#141517",
-        titleBarBgHex: "#18191c",
+        titleBarBgHex: "#141517",
       });
     });
   });
 
-  it("preserves macOS hiddenInset sidebar header without rendering windows-titlebar", async () => {
+  it("preserves macOS hiddenInset titlebar without rendering windows-titlebar", async () => {
     const invokeSpy = vi.fn(async (cmd: string) => {
       if (cmd === "get_desktop_runtime_info") {
         return {
@@ -242,9 +242,9 @@ describe("Windows Electron integrated titlebar fusion", () => {
     installFetch(true);
     render(<App />);
 
-    const sidebar = await screen.findByTestId("desktop-sidebar");
+    const titlebar = await screen.findByTestId("titlebar");
     expect(screen.queryByTestId("windows-titlebar")).toBeNull();
-    expect(sidebar.innerHTML).toContain("pl-[78px]");
+    expect(titlebar.className).toContain("pl-[72px]");
     expect(document.documentElement.dataset.desktopPlatform).toBe("darwin");
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {

@@ -185,7 +185,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(indexCss).not.toContain(".gs-sidebar-runtime-pill");
 
     for (const rel of [
-      "src/components/AppShell.tsx",
+      "src/components/v3/shell/TitleBar.tsx",
       "src/components/LoginView.tsx",
       "src/components/MobileNavDrawer.tsx",
       "src/components/ProjectDispatcherChatView.tsx",
@@ -306,8 +306,9 @@ describe("Owner UI polish & avatar system", () => {
 
     render(<App />);
 
-    // Sidebar header: 我的项目 (0), no empty onboarding placeholder, + button preserved
-    expect(await screen.findByText("我的项目 (0)")).toBeInTheDocument();
+    // Global overview empty state (v3): no legacy 我的项目 (0) / 我的游戏 / onboarding box
+    const empty = await screen.findByTestId("global-overview-empty");
+    expect(within(empty).getByText("暂无项目")).toBeInTheDocument();
     expect(screen.queryByText(/我的游戏/)).toBeNull();
     expect(screen.queryByTestId("sidebar-empty-onboarding")).toBeNull();
     expect(screen.getByTestId("sidebar-new-project-button")).toBeInTheDocument();

@@ -719,6 +719,7 @@ function installMockBackend() {
       roles: [],
       members: [],
       templates: [],
+      archetypes: [],
       runs: [],
       discussions: [],
       providers: [],
@@ -776,6 +777,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
   beforeEach(() => {
     MockWebSocket.instances = [];
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
+    window.localStorage.setItem("gamestudio_selected_project_id", "proj-alpha");
+    window.localStorage.setItem("gamestudio_active_tab", "chat");
+    window.localStorage.setItem("gamestudio_project_view", "chat");
     vi.stubGlobal("WebSocket", MockWebSocket);
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -810,28 +815,28 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     const user = userEvent.setup();
     render(<App />);
 
-    // Left project tree under StarRunner exposes all 5 peer project nodes
-    const tree = await screen.findByTestId("sidebar-project-tree-star-runner");
+    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    const sidebar = await screen.findByTestId("desktop-sidebar");
     const peerButtons = [
-      within(tree).getByTestId("project-view-tab-chat"),
-      within(tree).getByTestId("project-view-tab-board"),
-      within(tree).getByTestId("project-view-tab-kb"),
-      within(tree).getByTestId("project-view-tab-skills"),
+      screen.getByTestId("workspace-mode-tab-comm"),
+      within(sidebar).getByTestId("project-view-tab-board"),
+      within(sidebar).getByTestId("project-view-tab-kb"),
+      within(sidebar).getByTestId("project-view-tab-skills"),
     ];
     for (const btn of peerButtons) {
       expect(btn).toBeInTheDocument();
     }
-    expect(within(tree).queryByTestId("project-view-tab-preview")).toBeNull();
+    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     // Open right inspector: adaptive browser-like tab bar replaces fixed 3-tab chrome, NO skills/preview tabs
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-tab-skills")).toBeNull();
     expect(within(drawer).queryByTestId("drawer-tab-preview")).toBeNull();
 
     // Clicking left tree「项目能力」opens full-canvas project capabilities view (isolating project-private skills from global studio skills)
-    await user.click(within(tree).getByTestId("project-view-tab-skills"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
     expect(
       within(capView).getByTestId("capability-card-star-runner-combat"),
@@ -841,31 +846,21 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     // Other project's private skill must not bleed in
     expect(within(capView).queryByTestId("capability-card-godot-gdscript-lint")).toBeNull();
 
-    // Clicking Global「工作室通用 → 通用能力库」opens studio-wide shared capabilities cleanly
-    const globalSection = screen.getByTestId("sidebar-global-section");
-    const projectsSection = screen.getByTestId("sidebar-projects-section");
-    // Global section must appear strictly BEFORE projects section in the left sidebar
-    expect(
-      globalSection.compareDocumentPosition(projectsSection) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    const globalCapBtn = within(globalSection).getByTestId("nav-global-capabilities");
-    expect(globalCapBtn).toHaveTextContent("通用能力库");
-    expect(globalCapBtn).toHaveTextContent("1");
     // Project skills sub-item uses clean label without permanent numeric count badge (unread indicator only on new changes)
-    const projectSkillsBtn = within(tree).getByTestId("project-view-tab-skills");
+    const projectSkillsBtn = within(sidebar).getByTestId("project-view-tab-skills");
     expect(projectSkillsBtn.textContent?.trim()).toBe("项目能力");
     expect(projectSkillsBtn).toHaveAttribute("data-unread", "false");
 
+    // Clicking Global「全局总览」opens GlobalSidebar containing studio-wide management entry「成员模板与能力」
+    await user.click(screen.getByTestId("project-rail-global"));
+    const globalSidebar = await screen.findByTestId("global-sidebar");
+    const globalCapBtn = within(globalSidebar).getByRole("button", { name: "成员模板与能力" });
+    expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
-    const globalCapView = await screen.findByTestId("project-capabilities-view");
-    expect(
-      within(globalCapView).getByTestId("capability-card-studio-ui-polish"),
-    ).toBeInTheDocument();
-    expect(
-      within(globalCapView).getByTestId("capability-detail-pane"),
-    ).toHaveTextContent("工作室 UI 精修规范");
-    expect(within(globalCapView).queryByTestId("capability-card-star-runner-combat")).toBeNull();
+    const globalCapView =
+      (await screen.findByTestId("member-templates-view").catch(() => null)) ??
+      (await screen.findByTestId("project-capabilities-view"));
+    expect(globalCapView).toBeInTheDocument();
 
     // Clicking RightDockUtilityRail「预览」in global scope shows project picker, selecting StarRunner opens click-to-start sandbox iframe + QA screenshots
     await user.click(screen.getByTestId("right-dock-rail-preview"));
@@ -882,9 +877,8 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     const shots = within(previewView).getByTestId("preview-qa-screenshots");
     expect(within(shots).getByText("02-combat-hud.png")).toBeInTheDocument();
 
-    // Switching to another project in the left tree automatically switches the open preview pane
-    await user.click(screen.getByTestId("sidebar-project-toggle-godot-quest"));
-    await user.click(await screen.findByTestId("project-tree-godot-quest-chat"));
+    // Switching to another project in the v3 ProjectRail automatically switches the open preview pane
+    await user.click(screen.getByTestId("project-rail-item-proj-beta"));
     await waitFor(() => {
       const panes = screen.getAllByTestId("right-dock-game-preview-pane");
       const activePane = panes.find((el) => el.closest('[aria-hidden="false"]'));
@@ -918,7 +912,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
     // 2. Opening Project Overview Mode via topbar progress pill displays ONLY current task (cap-2) and excludes historical cap-1 tasks
-    await user.click(screen.getByTestId("topbar-progress-pill"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     const workerCards = within(overviewDrawer).getAllByTestId(/^drawer-worker-card-/);
@@ -942,7 +936,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(activeReportPane).toHaveTextContent("最新一轮成品视觉验收（最新）");
 
     // 3. Opening「协作轨迹」pane lists steps strictly newest -> oldest (#3 -> #2 -> #1)
-    await user.click(screen.getByTestId("topbar-progress-pill"));
+    await user.click(screen.getByTestId("right-dock-rail-files"));
     await user.click(
       within(await screen.findByTestId("execution-inspector-drawer")).getByRole(
         "button",

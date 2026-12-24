@@ -616,8 +616,9 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     const quotaTrigger = await within(statusBar).findByTestId(
       "subscription-quota-trigger",
     );
+    const rail = await screen.findByTestId("project-rail");
     expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
     expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
@@ -634,7 +635,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     await user.click(quotaTrigger);
     expect(await screen.findByTestId("subscription-quota-popover")).toBeInTheDocument();
 
-    await user.click(within(sidebar).getByTestId("account-menu-trigger"));
+    await user.click(within(rail).getByTestId("account-menu-trigger"));
     expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("subscription-quota-popover")).toBeNull();

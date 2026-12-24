@@ -5,7 +5,7 @@ import { SETTINGS_SECTION_LABELS } from "./settings-catalog";
 import type { ProjectViewMode, SettingsSection, StudioTab } from "./store";
 import type { WsConnectionStatus } from "./ws";
 
-export const MOBILE_HOME_MIGRATION_KEY = "gamestudio_mobile_home_v3_init";
+export const MOBILE_HOME_MIGRATION_KEY = "gamestudio_mobile_home_v4_init";
 
 export interface MobileProjectSubviewSpec {
   id: ProjectViewMode;
@@ -16,6 +16,20 @@ export interface MobileProjectSubviewSpec {
 }
 
 export const MOBILE_PROJECT_SUBVIEWS: ReadonlyArray<MobileProjectSubviewSpec> = [
+  {
+    id: "overview",
+    testIdSuffix: "overview",
+    label: "项目概览",
+    icon: "grid-overview",
+    dividerAfter: false,
+  },
+  {
+    id: "comm",
+    testIdSuffix: "comm",
+    label: "沟通",
+    icon: "message",
+    dividerAfter: false,
+  },
   {
     id: "chat",
     testIdSuffix: "chat",
@@ -61,20 +75,22 @@ export const MOBILE_PROJECT_SUBVIEWS: ReadonlyArray<MobileProjectSubviewSpec> = 
   {
     id: "team",
     testIdSuffix: "team",
-    label: "团队与机器人",
+    label: "成员与权限",
     icon: "users",
     dividerAfter: false,
   },
 ];
 
 const PROJECT_VIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
+  overview: "项目概览",
+  comm: "沟通",
   chat: "总控对话",
   board: "任务看板",
   reports: "任务报告",
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
-  team: "团队与机器人",
+  team: "成员与权限",
 };
 
 const GLOBAL_TAB_LABELS: Partial<Record<StudioTab, string>> = {
@@ -101,28 +117,27 @@ export function resolveInitialStudioTab(options: {
   savedTab?: string | null;
   isMobile: boolean;
   mobileHomeMigrated: boolean;
+  startupPref?: string | null;
+  hasSavedProject?: boolean;
 }): StudioTab {
-  const { savedTab, isMobile, mobileHomeMigrated } = options;
-  if (!isMobile) {
-    if (savedTab === "global_board" || savedTab === "global_chat" || savedTab === "chat") {
-      return savedTab;
-    }
-    return "chat";
+  const { savedTab, startupPref, hasSavedProject } = options;
+  if (startupPref === "global_overview") {
+    return "global_board";
   }
-
-  if (!mobileHomeMigrated) {
-    return "global_home";
-  }
-
   if (
-    savedTab === "global_home" ||
-    savedTab === "chat" ||
     savedTab === "global_board" ||
-    savedTab === "global_chat"
+    savedTab === "global_chat" ||
+    savedTab === "chat"
   ) {
     return savedTab;
   }
-  return "global_home";
+  if (savedTab === "global_home") {
+    return "global_board";
+  }
+  if (hasSavedProject) {
+    return "chat";
+  }
+  return "global_board";
 }
 
 export function formatMobileConnectionLabel(
@@ -309,10 +324,15 @@ export function resolveMobileBackAction(
   if (state.canGoBackNavigation) return "navigate_history_back";
   if (state.focusedWorkerSessionJobId) return "close_worker_live_session";
   if (state.activeMobileSubPane === "reader") return "exit_mobile_sub_pane";
-  if (state.activeTab === "chat" && state.projectViewMode !== "chat") {
+  if (
+    state.activeTab === "chat" &&
+    state.projectViewMode !== "chat" &&
+    state.projectViewMode !== "overview" &&
+    state.projectViewMode !== "comm"
+  ) {
     return "return_chat_view";
   }
-  if (state.activeTab !== "global_home") {
+  if (state.activeTab !== "global_home" && state.activeTab !== "global_board") {
     return "return_global_home";
   }
   return "none";

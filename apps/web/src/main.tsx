@@ -8,6 +8,7 @@ import "./styles/v3/comm.css";
 import "./styles/v3/mobile.css";
 import "./styles/v3/overlays.css";
 import { App } from "./App";
+import { ToastProvider } from "./components/ui/Toast";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
@@ -41,6 +42,8 @@ void notifyMobileAppReady();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </StrictMode>,
 );
