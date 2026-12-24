@@ -1331,7 +1331,9 @@ export async function syncWindowAppearance(
       await plugins?.StatusBar?.setOverlaysWebView?.({ overlay: false });
       await plugins?.StatusBar?.setStyle?.({ style: barStyle });
       await plugins?.StatusBar?.setBackgroundColor?.({ color: statusBarBg });
-      await plugins?.Keyboard?.setStyle?.({ style: barStyle });
+      if (getCapacitorPlatform() === "ios") {
+        await plugins?.Keyboard?.setStyle?.({ style: barStyle });
+      }
     } catch {
       // 忽略移动端原生状态栏/键盘插件不可用错误
     }

@@ -462,7 +462,7 @@ function writeStandaloneBridgeFingerprint(
       ? computeUnityProjectContentFingerprint(unityProjectPath)
       : null;
     const payload: StandaloneFingerprintPayload = {
-      runtimeCsSha256: computeUnityBridgeRuntimeSha256(),
+      runtimeCsSha256: computeUnityBridgeRuntimeSha256(unityProjectPath),
       ...(projFp
         ? {
             projectFingerprint: projFp.fingerprint,
@@ -495,7 +495,7 @@ function evaluateStandaloneBuildStaleness(
   })();
 
   const fpPath = resolveBridgeFingerprintPath(storageRoot);
-  const expectedRuntimeSha = computeUnityBridgeRuntimeSha256();
+  const expectedRuntimeSha = computeUnityBridgeRuntimeSha256(unityProjectPath);
   let parsed: StandaloneFingerprintPayload | null = null;
   let bridgeStale = false;
 
