@@ -278,7 +278,7 @@ export function StudioGlobalBoardView() {
                   payload: {},
                 })
               }
-              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium tabular-nums hover:opacity-85"
+              className="inline-flex h-6 shrink-0 items-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
             >
               算力 {board.capacity.used}/{board.capacity.max}
               {board.capacity.queued > 0 ? ` · ${board.capacity.queued} 排队` : ""}
@@ -379,7 +379,7 @@ export function StudioGlobalBoardView() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索项目、工单或报告…"
               data-testid="global-board-search-input"
-              className="gs-input h-8 w-full rounded-lg pl-7 pr-2.5 text-[12px]"
+              className="gs-input h-8 w-full rounded-lg pl-7 pr-2.5 text-base sm:text-[12px]"
             />
           </div>
         </div>

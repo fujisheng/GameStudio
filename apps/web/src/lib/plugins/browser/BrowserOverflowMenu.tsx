@@ -165,7 +165,7 @@ export function BrowserOverflowMenu({
     >
       {/* 1. 视口尺寸 */}
       <div className="px-2 py-1 space-y-1.5">
-        <div className="text-[10.5px] font-medium gs-text-muted">视口尺寸</div>
+        <div className="text-[11px] font-medium gs-text-muted">视口尺寸</div>
         <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--gs-surface-subtle)] p-0.5">
           {VIEWPORT_OPTIONS.map((opt) => {
             const active = viewportPreset === opt.preset;
@@ -207,7 +207,7 @@ export function BrowserOverflowMenu({
           setOpen(false);
           onToggleLoginWindow();
         }}
-        className="gs-select-option text-[11.5px]"
+        className="gs-select-option text-[12px]"
       >
         <span className="inline-flex min-w-0 items-center gap-2">
           <StudioIcon name="external-link" size="xs" tone="muted" className="shrink-0" />
@@ -226,7 +226,7 @@ export function BrowserOverflowMenu({
             setOpen(false);
             (onOpenImport ?? onOpenSettings)?.();
           }}
-          className="gs-select-option text-[11.5px]"
+          className="gs-select-option text-[12px]"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="download" size="xs" tone="muted" className="shrink-0" />
@@ -244,7 +244,7 @@ export function BrowserOverflowMenu({
             setOpen(false);
             (onOpenPasswords ?? onOpenSettings)?.();
           }}
-          className="gs-select-option text-[11.5px]"
+          className="gs-select-option text-[12px]"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="key" size="xs" tone="muted" className="shrink-0" />
@@ -263,7 +263,7 @@ export function BrowserOverflowMenu({
             <span>AI 浏览空间</span>
           </span>
           <span
-            className={`text-[10.5px] tabular-nums ${
+            className={`text-[11px] tabular-nums ${
               pendingHandoffCount > 0 ? "text-[var(--gs-warning)] font-medium" : "gs-text-muted"
             }`}
           >
@@ -327,7 +327,7 @@ export function BrowserOverflowMenu({
             setOpen(false);
             onToggleNativeDevTools();
           }}
-          className="gs-select-option text-[11.5px]"
+          className="gs-select-option text-[12px]"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="terminal" size="xs" tone="muted" className="shrink-0" />
@@ -348,7 +348,7 @@ export function BrowserOverflowMenu({
           setOpen(false);
           onToggleDebugDrawer();
         }}
-        className="gs-select-option text-[11.5px]"
+        className="gs-select-option text-[12px]"
       >
         <span className="inline-flex min-w-0 items-center gap-2">
           <StudioIcon name="code" size="xs" tone="muted" className="shrink-0" />
@@ -373,7 +373,7 @@ export function BrowserOverflowMenu({
             setOpen(false);
             onOpenSettings();
           }}
-          className="gs-select-option text-[11.5px]"
+          className="gs-select-option text-[12px]"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="settings" size="xs" tone="muted" className="shrink-0" />
@@ -392,7 +392,7 @@ export function BrowserOverflowMenu({
             setOpen(false);
             onStop();
           }}
-          className="gs-select-option text-[11.5px] gs-status-text-danger"
+          className="gs-select-option text-[12px] gs-status-text-danger"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="stop" size="xs" tone="danger" className="shrink-0" />

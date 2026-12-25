@@ -45,7 +45,7 @@ export function QuoteSourceBadge({
             ? "已加入当前待发送引用队列"
             : "点击跳转到引用此内容的后续消息"
         }
-        className={`gs-quote-source-badge inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[10px] font-medium transition ${
+        className={`gs-quote-source-badge inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[11px] font-medium transition ${
           summary.state === "draft"
             ? "gs-quote-source-badge-draft"
             : "gs-quote-source-badge-referenced"

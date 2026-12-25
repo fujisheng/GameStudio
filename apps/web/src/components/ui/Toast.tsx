@@ -270,9 +270,9 @@ function ToastItem({ toast, onDismiss }: { toast: ToastRecord; onDismiss: (id: s
         <StatusDot tone={TONE_DOT[toast.tone]} size={7} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="break-words text-[12.5px] font-medium leading-5 text-[var(--gs-text-strong)]">{toast.title}</div>
+        <div className="break-words text-[13px] font-medium leading-5 text-[var(--gs-text-strong)]">{toast.title}</div>
         {toast.description ? (
-          <div className="mt-0.5 break-words text-[11.5px] leading-5 text-[var(--gs-text-muted)]">{toast.description}</div>
+          <div className="mt-0.5 break-words text-[12px] leading-5 text-[var(--gs-text-muted)]">{toast.description}</div>
         ) : null}
       </div>
       {toast.action ? (

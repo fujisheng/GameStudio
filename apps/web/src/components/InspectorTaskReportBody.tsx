@@ -609,11 +609,11 @@ export function InspectorTaskReportBody({
                 >
                   {SOURCE_META[structuredReport.source].label}
                 </span>
-                <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono tabular-nums">
-                  完整度 {structuredReport.completeness.score}/
-                  {structuredReport.completeness.total}
-                </span>
-                <span className="hidden sm:inline-flex">
+                <span className="hidden sm:inline-flex items-center gap-1 shrink-0">
+                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono tabular-nums whitespace-nowrap">
+                    完整度 {structuredReport.completeness.score}/
+                    {structuredReport.completeness.total}
+                  </span>
                   <StudioHelpTip
                     testId="drawer-fivedim-help"
                     title={UI_HELP_COPY.fiveDimReport.title}

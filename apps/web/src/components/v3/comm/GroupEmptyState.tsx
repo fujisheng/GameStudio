@@ -18,7 +18,7 @@ export function GroupEmptyState({ onCreateGroup }: GroupEmptyStateProps) {
         data-v3-title-row="true"
         className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-[var(--gs-border)] px-5"
       >
-        <h2 className="text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+        <h2 className="text-[15px] font-semibold text-[var(--gs-text-strong)]">
           群聊
         </h2>
         <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
@@ -40,7 +40,7 @@ export function GroupEmptyState({ onCreateGroup }: GroupEmptyStateProps) {
           <h3 className="mt-4 text-[16px] font-semibold text-[var(--gs-text-strong)]">
             还没有创建群聊
           </h3>
-          <p className="mt-2 max-w-[380px] text-[11.5px] leading-5 text-[var(--gs-text-muted)]">
+          <p className="mt-2 max-w-[380px] text-[12px] leading-5 text-[var(--gs-text-muted)]">
             GameStudio 默认不自动建群，避免无意义消息打扰。需要多人与 AI 成员联合讨论某专题时，随时创建一个群。
           </p>
           <div className="mt-5">
@@ -54,7 +54,7 @@ export function GroupEmptyState({ onCreateGroup }: GroupEmptyStateProps) {
             </Button>
           </div>
           <div className="my-5 h-px w-full bg-[var(--gs-border)]" />
-          <div className="space-y-1.5 text-[10px] text-[var(--gs-text-subtle)]">
+          <div className="space-y-1.5 text-[11px] text-[var(--gs-text-subtle)]">
             <div>常用群聊建议：M2 核心战斗协作 · 出包前验收 · 数值评审</div>
             <div>Solo 项目无需建群，直接在左侧与单个成员 1v1 沟通即可</div>
           </div>

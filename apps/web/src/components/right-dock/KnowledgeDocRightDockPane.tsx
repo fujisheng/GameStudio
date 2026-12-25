@@ -49,17 +49,18 @@ function resolveRelativeKnowledgePath(currentPath: string, rawHref: string): str
 }
 
 function stripDuplicateLeadingH1(content: string, title?: string | null): string {
+  const stripped = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
   const cleanTitle = (title ?? "").trim().toLowerCase();
-  if (!cleanTitle) return content;
-  const lines = content.split("\n");
+  if (!cleanTitle) return stripped;
+  const lines = stripped.split("\n");
   const firstIdx = lines.findIndex((l) => l.trim().length > 0);
-  if (firstIdx < 0) return content;
+  if (firstIdx < 0) return stripped;
   const match = /^#\s+(.+)$/.exec(lines[firstIdx]!.trim());
-  if (!match) return content;
+  if (!match) return stripped;
   if (match[1]!.trim().toLowerCase() === cleanTitle) {
     return lines.slice(firstIdx + 1).join("\n").replace(/^\s*\n/, "");
   }
-  return content;
+  return stripped;
 }
 
 function formatUpdatedDate(ts?: number | null): string | null {

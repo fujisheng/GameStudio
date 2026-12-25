@@ -334,13 +334,18 @@
     var(--menu-shadow, none);
 }
 
+.gs-v3-wiki-filter-popover {
+  width: 320px;
+  max-height: calc(100vh - 72px);
+}
+
 .gs-v3-popover-option {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  min-height: 24px;
-  padding: 2px 8px;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 6px;
   border: 0;
   border-radius: 6px;
   background-color: transparent;

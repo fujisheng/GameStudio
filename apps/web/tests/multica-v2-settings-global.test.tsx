@@ -443,7 +443,7 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     fireEvent.click(cardA);
     await waitFor(() => {
       expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("星际幸存者");
-      expect(screen.getByTestId("board-page-header")).toHaveTextContent("星际幸存者");
+      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
   });
 

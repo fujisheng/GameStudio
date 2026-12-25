@@ -362,7 +362,7 @@ export function ImageViewerPane({
             }`}
           />
         )}
-        {/* Floating centered bottom zoom bar (zero backdrop-filter!) */}
+        {/* Floating centered bottom zoom bar (solid opaque surface) */}
         <div
           data-testid="image-viewer-floating-bar"
           onClick={(e) => e.stopPropagation()}

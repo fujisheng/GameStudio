@@ -1287,6 +1287,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     expect(mockOpenTaskReport).toHaveBeenCalledWith(
       "tkt-research-1",
       "proj-ann-1",
+      { target: "right_dock" },
     );
 
     const wikiCard = await screen.findByTestId("message-quote-card-qt-wiki-jump");
@@ -1294,6 +1295,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     expect(mockOpenKnowledgeDoc).toHaveBeenCalledWith(
       "docs/design/research-sample.md",
       "proj-ann-1",
+      { target: "right_dock" },
     );
   });
 
@@ -1372,6 +1374,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     expect(mockOpenTaskReport).toHaveBeenCalledWith(
       "tkt-research-1",
       "proj-ann-1",
+      { target: "right_dock" },
     );
   });
 

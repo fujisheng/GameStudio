@@ -32,6 +32,7 @@ import {
   formatTimeShort,
   taskStatusBadgeClass,
 } from "../lib/format";
+import { formatBackShortcut } from "../lib/platform-shortcuts";
 import { useStudio } from "../lib/store";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { ArtifactPreview } from "./ArtifactPreview";
@@ -39,6 +40,7 @@ import { InboxView } from "./InboxView";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { FilterTrigger } from "./ui/FilterTrigger";
+import { IconActionButton } from "./ui/IconActionButton";
 import { StudioSelect } from "./ui/StudioSelect";
 import { RightDockUtilityCluster } from "./right-dock";
 import { InlineMenu } from "./v3/pages/PageHeader";
@@ -147,6 +149,8 @@ export function GameCreatorStudioView() {
     refreshProjectDag,
     refreshWorkflows,
     refreshInbox,
+    navigationBackTarget,
+    goBackNavigation,
     setActiveTab,
     setProMode,
   } = useStudio();
@@ -661,9 +665,18 @@ export function GameCreatorStudioView() {
       {/* 统一 48px 单层页头 */}
       <header
         data-v3-title-row="true"
-        className="gs-v2-page-header h-12 shrink-0 flex items-center justify-between gap-2 px-4"
+        className="gs-v2-page-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4"
       >
         <div className="flex min-w-0 items-center gap-2">
+          {navigationBackTarget ? (
+            <IconActionButton
+              icon="arrow-left"
+              label={`返回 ${navigationBackTarget.label}`}
+              shortcut={formatBackShortcut()}
+              testId="topbar-back-button"
+              onClick={() => goBackNavigation()}
+            />
+          ) : null}
           <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             创作工作室
           </h1>

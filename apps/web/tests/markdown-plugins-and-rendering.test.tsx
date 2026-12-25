@@ -172,6 +172,7 @@ vi.mock("../src/lib/store", () => ({
   MAX_LEFT_SIDEBAR_WIDTH: 420,
   MIN_RIGHT_PANEL_WIDTH: 340,
   MAX_RIGHT_PANEL_WIDTH: 680,
+  useOptionalStudio: () => useContext(MockStudioContext),
   useStudio: () => {
     const ctx = useContext(MockStudioContext);
     return ctx ?? createBaseStudioValue();

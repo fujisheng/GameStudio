@@ -558,13 +558,9 @@ describe("4. StudioGlobalBoardView & QuickTriageView Mobile Ergonomics", () => {
     render(<StudioGlobalBoardView />);
     const view = await screen.findByTestId("studio-global-board-view");
 
-    // Subtitle replaced by compact accessible '?' help tip (closed by default on mobile & desktop)
+    // Subtitle replaced by compact capacity chip (when active) or help tip
     expect(within(view).queryByText(/集中展示所有游戏的推进状态/)).toBeNull();
-    const boardHelpBtn = within(view).getByTestId("global-board-overview-help");
-    await user.click(boardHelpBtn);
-    expect(await screen.findByText(/集中展示所有游戏的推进状态/)).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByText(/集中展示所有游戏的推进状态/)).toBeNull();
+    expect(within(view).getByTestId("global-board-capacity-chip")).toBeInTheDocument();
 
     // Mobile status rail present
     expect(within(view).getByTestId("global-board-mobile-status-rail").className).toContain(

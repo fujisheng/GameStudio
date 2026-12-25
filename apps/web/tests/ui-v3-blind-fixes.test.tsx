@@ -212,8 +212,23 @@ describe("UI v3 blind-review remediation regressions", () => {
     expect(runDotWrap?.className).toContain("-right-0.5");
   });
 
-  it("P1-04: GlobalOverviewView removes duplicate needs-you button and uses container-query grid", () => {
+  it("P1-04: GlobalOverviewView removes duplicate needs-you button and uses container-query grid", async () => {
     const openRightDockPane = vi.fn(() => "");
+    vi.spyOn(overviewApi, "fetchStudioOverview").mockResolvedValue({
+      generatedAt: Date.now(),
+      filter: "all",
+      totals: {
+        totalProjects: 1,
+        activeProjects: 1,
+        attentionProjects: 0,
+        runningProjects: 0,
+        runningAgents: 0,
+        needsYou: 1,
+        todaySpendUsd: null,
+        budgetRemainingPct: null,
+      },
+      projects: [],
+    } as never);
     const studio = makeStudioStub({
       activeTab: "global_board",
       openRightDockPane,
@@ -227,10 +242,10 @@ describe("UI v3 blind-review remediation regressions", () => {
     );
     expect(screen.getByTestId("global-overview-view").className).toContain("gs-v3-global-overview");
     expect(screen.queryByTestId("global-overview-open-needs-you")).toBeNull();
-    fireEvent.click(screen.getByTestId("global-filter-tab-needs_you"));
-    expect(openRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "needs_you_queue" }),
-    );
+    // V-08: clicking needs_you KPI filters in-place without stealing focus to RightDock
+    const needsYouTab = await screen.findByTestId("global-filter-tab-needs_you");
+    fireEvent.click(needsYouTab);
+    expect(openRightDockPane).not.toHaveBeenCalled();
   });
 
   it("P1-05: ModeSwitcher copy uses 项目看板 | 沟通 and milestone progress respects manual mode", () => {

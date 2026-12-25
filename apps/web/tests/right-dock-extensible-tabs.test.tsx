@@ -616,7 +616,8 @@ function installMockBackend(opts: MockBackendOptions = {}) {
       }
       if (
         (p === `${BUILTIN_BROWSER_API_PREFIX}/launch` ||
-          p === `${BUILTIN_BROWSER_API_PREFIX}/navigate`) &&
+          p === `${BUILTIN_BROWSER_API_PREFIX}/navigate` ||
+          p === `${BUILTIN_BROWSER_API_PREFIX}/tabs`) &&
         method === "POST"
       ) {
         const body = init?.body ? (JSON.parse(String(init.body)) as { url?: string }) : {};
@@ -1550,17 +1551,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
 
       const conceptImg = await screen.findByAltText("概念图");
       await user.click(conceptImg);
-      const imgTabs = within(drawer)
-        .getAllByRole("tab")
-        .filter((el) => el.closest("[data-pane-kind='image_viewer']") !== null);
-      expect(imgTabs).toHaveLength(2);
+      // 4 tabs open (browser + report + 2 image viewers); inline tab bar caps visible tabs at 3 and folds the 4th into overflow (+1)
+      const overflowTrigger = within(drawer).getByTestId("right-dock-tab-overflow-trigger");
+      expect(overflowTrigger).toHaveTextContent("+1");
+      await user.click(overflowTrigger);
+      const overflowMenu = await screen.findByTestId("right-dock-tab-overflow-menu");
+      expect(within(overflowMenu).getByText(/shot-one|概念图/)).toBeInTheDocument();
+      await user.keyboard("{Escape}");
 
-      // Re-clicking first attachment focuses existing tab (no duplicate)
+      // Re-clicking first attachment focuses existing tab (no duplicate -> still +1 overflow, not +2)
       await user.click(attImg);
-      const imgTabsAfter = within(drawer)
-        .getAllByRole("tab")
-        .filter((el) => el.closest("[data-pane-kind='image_viewer']") !== null);
-      expect(imgTabsAfter).toHaveLength(2);
+      expect(within(drawer).getByTestId("right-dock-tab-overflow-trigger")).toHaveTextContent("+1");
 
       // 5. Open creative plan tab
       await user.click(await screen.findByTestId("open-creative-report-btn-plan-1"));
@@ -1584,15 +1585,15 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
         expect(browserWs?.closed).toBe(true);
       });
 
-      // 8. Middle-click closes a tab
+      // 8. Middle-click closes a tab (drops from 4 total [3 visible + 1 overflow] to 3 visible, removing +1 overflow)
       const remainingTabs = within(drawer).getAllByRole("tab");
-      const countBeforeMiddle = remainingTabs.length;
       fireEvent(
         remainingTabs[0]!,
         new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
       );
       await waitFor(() => {
-        expect(within(drawer).getAllByRole("tab")).toHaveLength(countBeforeMiddle - 1);
+        expect(within(drawer).queryByTestId("right-dock-tab-overflow-trigger")).toBeNull();
+        expect(within(drawer).getAllByRole("tab")).toHaveLength(3);
       });
     } finally {
       unregisterExt();
@@ -1719,7 +1720,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
     await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await user.click(await within(drawer).findByTestId("drawer-open-worker-chat-job-1"));
+    await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
+    await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));
     await within(drawer).findByTestId("drawer-focused-worker-view");
     expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
 
@@ -1822,7 +1824,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     )!;
     await user.click(reportRow);
     const detail = await screen.findByTestId("task-report-detail-view");
-    await user.click(within(detail).getByTestId("task-report-annotations-toggle"));
+    await user.click(screen.getByTestId("task-report-annotations-toggle"));
     const annSidebar = await screen.findByTestId("task-report-annotations-sidebar");
 
     await user.click(await within(annSidebar).findByTestId("annotation-ticket-report-job-2"));
@@ -1844,7 +1846,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const fileItems = await within(detail).findAllByTestId("report-changed-file-item");
     await user.click(fileItems[0]!);
     const diffPane = await within(drawerAfterAnn).findByTestId("right-dock-file-diff-pane");
-    await user.click(within(diffPane).getByTestId("drawer-diff-back-to-report"));
+    expect(diffPane).toBeInTheDocument();
+    await user.click(within(drawerAfterAnn).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("drawer-diff-back-to-report"));
     await within(drawerAfterAnn).findByTestId("drawer-task-report-view");
     expect(within(drawerAfterAnn).queryByTestId("right-dock-file-diff-pane")).toBeNull();
   });
@@ -1860,20 +1864,22 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       (el) => el.getAttribute("data-task-id") === "job-1",
     )!;
     await user.click(reportRow);
-    const detail = await screen.findByTestId("task-report-detail-view");
+    await screen.findByTestId("task-report-detail-view");
 
     // "右侧栏对比" opens worker_session tab in right dock keeping center report mounted
-    await user.click(within(detail).getByTestId("task-report-open-worker-dock"));
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    await user.click(await screen.findByTestId("task-report-open-worker-dock"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await within(drawer).findByTestId("drawer-focused-worker-view");
     expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
 
     // "会话回看" / "进入实时会话" navigates center to worker live session canvas
-    await user.click(within(detail).getByTestId("task-report-open-worker-center"));
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    await user.click(await screen.findByTestId("task-report-open-worker-center"));
     const canvas = await screen.findByTestId("worker-live-session-canvas");
-    // V-03: opening center worker live session keeps the open right dock intact
+    // R4: promoting worker_session to center canvas closes the duplicate right-dock tab
     expect(canvas).toBeInTheDocument();
-    expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Running capability from Worker live session opens capability_run (NOT task_report)
     const input = await within(canvas).findByTestId("drawer-steer-input");
@@ -1917,7 +1923,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Wiki "查看产出任务报告" opens task_report tab in right dock keeping Wiki in center
-    await user.click(screen.getByTestId("wiki-open-produced-report-btn"));
+    await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
+    await user.click(await screen.findByTestId("wiki-open-produced-report-btn"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await within(drawer).findByTestId("drawer-task-report-view");
     expect(screen.getByTestId("kb-doc-viewer")).toBeInTheDocument();
@@ -1933,8 +1940,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     });
     expect(screen.getByTestId("kb-doc-viewer")).toBeInTheDocument();
 
-    // Close all tabs -> verify Capabilities list & sidebar nav stay center-only
-    await user.click(within(drawer).getByTestId("right-dock-close-all"));
+    // Close all tabs via shell ⋯ menu -> verify Capabilities list & sidebar nav stay center-only
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("right-dock-close-all"));
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
 
     await user.click(screen.getByTestId("v1-section-bots-toggle"));
@@ -1990,8 +1998,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(within(connPane).getByTestId("connectors-empty-acp")).toBeInTheDocument();
     expect(within(connPane).getByTestId("connectors-empty-unity")).toBeInTheDocument();
 
-    // Refresh button triggers reload; Manage opens settings
-    await user.click(within(connPane).getByTestId("connectors-open-settings-btn"));
+    // Refresh button triggers reload; Manage opens settings via RightDock shell header
+    await user.click(screen.getByTestId("connectors-open-settings-btn"));
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
   });
 
@@ -2031,9 +2039,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(innerWrapper.className).toContain("overflow-hidden");
     expect(innerWrapper.className).toContain("rounded-[inherit]");
 
-    // Tab bar height aligned to center header
-    expect(tabBar.className).toContain("h-10");
-    expect(tabBar.className).toContain("lg:h-9");
+    // Unified UI v3 shell header height aligned flush with 48px center PageHeader
+    expect(tabBar.className).toContain("h-[48px]");
 
     const activeTabIcon = within(tabBar)
       .getByRole("tab", { selected: true })

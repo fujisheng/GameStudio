@@ -66,7 +66,7 @@ describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input
     expect(aside!.className).not.toContain("max-h-[44dvh]");
     expect(aside!.className).not.toContain("max-h-[42dvh]");
     // Desktop layout remains untouched
-    expect(aside!.className).toContain("lg:w-[320px]");
+    expect(aside!.className).toContain("lg:w-[248px]");
 
     // Clicking a doc switches mobile pane to reader
     const docBtn = await screen.findByTestId("kb-doc-item");

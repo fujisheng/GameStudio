@@ -500,12 +500,13 @@ export function WorkerSessionRightDockPane({
                           payload: { result },
                         })
                       }
-                      onOpenInCanvas={() =>
+                      onOpenInCanvas={() => {
                         openWorkerLiveSession(jobId, {
                           projectId: projectId ?? undefined,
                           target: "center",
-                        })
-                      }
+                        });
+                        closeTab();
+                      }}
                     />
                   </div>
                 )}
@@ -552,12 +553,13 @@ export function WorkerSessionRightDockPane({
                 payload: { result },
               })
             }
-            onOpenInCanvas={() =>
+            onOpenInCanvas={() => {
               openWorkerLiveSession(jobId, {
                 projectId: projectId ?? undefined,
                 target: "center",
-              })
-            }
+              });
+              closeTab();
+            }}
           />
         </div>
       )}

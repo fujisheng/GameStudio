@@ -378,7 +378,7 @@ export function DagTaskRightDockPane({
                         fromRightDock: true,
                       })
                     }
-                    className="gs-doc-entry flex w-full flex-col rounded-md px-2 py-1.5 text-left space-y-1 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="gs-doc-entry flex w-full flex-col items-stretch overflow-hidden rounded-md px-2 py-1.5 text-left space-y-1 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <div className="flex w-full items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">

@@ -87,7 +87,7 @@ export function BrowserSavePasswordPrompt({
           type="button"
           data-testid="browser-save-password-never"
           onClick={() => onDecision(offer.offerId, "never")}
-          className="gs-btn-ghost rounded-md border px-2 py-1 text-[10.5px] gs-text-muted"
+          className="gs-btn-ghost rounded-md border px-2 py-1 text-[11px] gs-text-muted"
         >
           永不保存此站点
         </button>
@@ -95,7 +95,7 @@ export function BrowserSavePasswordPrompt({
           type="button"
           data-testid="browser-save-password-dismiss"
           onClick={() => onDecision(offer.offerId, "dismiss")}
-          className="gs-btn-ghost rounded-md border px-2 py-1 text-[10.5px]"
+          className="gs-btn-ghost rounded-md border px-2 py-1 text-[11px]"
         >
           忽略
         </button>
@@ -103,7 +103,7 @@ export function BrowserSavePasswordPrompt({
           type="button"
           data-testid="browser-save-password-confirm"
           onClick={() => onDecision(offer.offerId, "save")}
-          className="gs-btn-primary rounded-md px-2.5 py-1 text-[10.5px] font-semibold"
+          className="gs-btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold"
         >
           {isUpdate ? "更新" : "保存"}
         </button>

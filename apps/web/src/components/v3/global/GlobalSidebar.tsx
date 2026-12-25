@@ -31,7 +31,7 @@ function NavRow({
       data-testid={testId}
       data-active={active ? "true" : undefined}
       onClick={onClick}
-      className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
+      className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors ${
         active
           ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
           : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
@@ -96,7 +96,7 @@ export function GlobalSidebar() {
     >
       {/* Header */}
       <div className="px-1.5">
-        <div className="truncate text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+        <div className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
           全局总览
         </div>
         <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
@@ -106,7 +106,7 @@ export function GlobalSidebar() {
 
       {/* Filters */}
       <section className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           视图筛选
         </div>
         <NavRow
@@ -156,7 +156,7 @@ export function GlobalSidebar() {
       {/* Quick project jump */}
       <section className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between px-2 pb-1">
-          <span className="text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+          <span className="text-[11px] font-medium text-[var(--gs-text-subtle)]">
             快速进入项目
           </span>
           {studio.can("project_manage") ? (
@@ -172,7 +172,7 @@ export function GlobalSidebar() {
           ) : null}
         </div>
         {sortedProjects.length === 0 ? (
-          <div className="px-2 py-2 text-[11.5px] text-[var(--gs-text-subtle)]">
+          <div className="px-2 py-2 text-[12px] text-[var(--gs-text-subtle)]">
             暂无项目
           </div>
         ) : (
@@ -210,7 +210,7 @@ export function GlobalSidebar() {
 
       {/* Studio entries */}
       <section className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           工作室
         </div>
         <NavRow
@@ -242,7 +242,7 @@ export function GlobalSidebar() {
 
       {/* Admin entries */}
       <section className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           管理
         </div>
         <NavRow
@@ -276,7 +276,7 @@ export function GlobalSidebar() {
             tone={studio.wsStatus === "connected" ? "success" : "warning"}
             size={7}
           />
-          <span className="text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+          <span className="text-[12px] font-medium text-[var(--gs-text-strong)]">
             工作室总管
           </span>
         </div>

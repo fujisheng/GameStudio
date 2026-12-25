@@ -927,21 +927,62 @@ export function WorkerLiveChatPanel({
         </span>,
       );
     }
-    if (isCanvas && elapsedLabel) {
+    const showExtendedMeta = isCanvas || !modelSwitcher;
+    if (showExtendedMeta && elapsedLabel) {
       parts.push(
         <span key="elapsed" className="hidden md:inline shrink-0 whitespace-nowrap">
           已用 {elapsedLabel}
         </span>,
       );
     }
-    if (!canSendMessage) {
+    if (
+      showExtendedMeta &&
+      (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0)
+    ) {
+      parts.push(
+        <span key="tools" className="shrink-0 whitespace-nowrap">
+          {metrics.totalToolCalls > 0
+            ? `${metrics.totalToolCalls} 步工具`
+            : `${metrics.totalThoughts} 段思考`}
+        </span>,
+      );
+    }
+    if (showExtendedMeta && metrics.planProgress) {
+      parts.push(
+        <span key="plan" className="shrink-0 whitespace-nowrap">
+          进度 {metrics.planProgress.done}/{metrics.planProgress.total}
+        </span>,
+      );
+    }
+    if (showExtendedMeta && metrics.failedToolCalls > 0) {
+      parts.push(
+        <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
+          {metrics.failedToolCalls} 项失败
+        </span>,
+      );
+    }
+    if (selectedRoundLabel) {
+      parts.push(
+        <button
+          key="round"
+          type="button"
+          onClick={onClearRoundFilter}
+          title="点击清除轮次过滤，查看全部轮次"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-[var(--muted-fill)] px-1.5 py-0 text-[11px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)] whitespace-nowrap"
+        >
+          <span>仅看 {selectedRoundLabel}</span>
+          <StudioIcon name="close" size="xs" />
+        </button>,
+      );
+    }
+    if (!canSendMessage && cannotSendReason) {
       parts.push(
         <span
           key="readonly"
           data-testid="worker-composer-readonly-hint"
           className="truncate"
         >
-          {cannotSendReason ?? "会话已结束"}
+          {cannotSendReason}
         </span>,
       );
     }
@@ -954,21 +995,22 @@ export function WorkerLiveChatPanel({
         {parts}
       </span>
     );
-  }, [canSendMessage, cannotSendReason, elapsedLabel, isCanvas, modelSwitcher, runtimeMetaLabel]);
+  }, [
+    canSendMessage,
+    cannotSendReason,
+    elapsedLabel,
+    isCanvas,
+    metrics.failedToolCalls,
+    metrics.planProgress,
+    metrics.totalThoughts,
+    metrics.totalToolCalls,
+    modelSwitcher,
+    onClearRoundFilter,
+    runtimeMetaLabel,
+    selectedRoundLabel,
+  ]);
 
-  const roundFilterBanner = selectedRoundLabel ? (
-    <div className="mb-1.5 flex items-center gap-1.5">
-      <button
-        type="button"
-        onClick={onClearRoundFilter}
-        title="点击清除轮次过滤，查看全部轮次"
-        className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--muted-fill)] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)] whitespace-nowrap"
-      >
-        <span>仅看 {selectedRoundLabel}</span>
-        <StudioIcon name="close" size="xs" />
-      </button>
-    </div>
-  ) : null;
+  const roundFilterBanner = null;
 
   const sessionMetaNode = singleLineMetaNode;
 

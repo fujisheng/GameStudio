@@ -812,7 +812,7 @@ export function ProjectBoardHome() {
         data-v2-page-header="true"
         className="gs-v2-page-header hidden lg:flex"
       >
-        <div className="flex min-w-0 items-center">
+        <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto">
           <QuietTabs
             items={BOARD_VIEW_TABS}
             value={effectiveBoardView}
@@ -853,7 +853,7 @@ export function ProjectBoardHome() {
 
           {/* Expandable inline search ([🔍] -> 200×28 input) */}
           {isSearchVisible ? (
-            <div className="relative flex h-7 w-[200px] shrink-0 items-center">
+            <div className="gs-board-header-search relative flex h-7 w-[200px] shrink-0 items-center">
               <StudioIcon
                 name="search"
                 size="xs"
@@ -947,17 +947,17 @@ export function ProjectBoardHome() {
           {/* Single short primary CTA */}
           <Button
             variant="primary"
-            size="md"
+            size="sm"
             leadingIcon="plus"
             testId="board-header-create-btn"
             onClick={() => setCreateModalOpen(true)}
-            className="ml-1"
+            className="ml-0.5"
           >
             新建
           </Button>
 
           {/* RightDockUtilityCluster with hairline divider (replaces duplicate preview btn) */}
-          <RightDockUtilityCluster showDivider className="ml-1" />
+          <RightDockUtilityCluster showDivider className="ml-0.5" />
         </div>
       </header>
 

@@ -311,15 +311,10 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
     const govToggle = await screen.findByTestId("wiki-governance-toggle");
     expect(govToggle).toHaveTextContent("3");
 
-    // Open governance audit panel, jump to task reports, and promote an excluded doc
+    // Open governance audit panel, promote an excluded doc, jump to task reports, and demote an active doc
     await user.click(govToggle);
     const panel = await screen.findByTestId("wiki-governance-panel");
     expect(panel).toHaveTextContent("会话分页技术实现报告");
-
-    await user.click(within(panel).getByTestId("wiki-goto-task-reports"));
-    expect(mockOpenProjectView).toHaveBeenCalledWith("proj-1", "reports", {
-      navigationMode: "drill",
-    });
 
     const promoteButtons = within(panel).getAllByTestId("wiki-promote-doc-btn");
     await user.click(promoteButtons[0]!);
@@ -331,8 +326,14 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
       );
     });
 
-    // Demote currently active core doc out of Wiki
-    await user.click(screen.getByTestId("kb-exclude-from-wiki-button"));
+    await user.click(within(panel).getByTestId("wiki-goto-task-reports"));
+    expect(mockOpenProjectView).toHaveBeenCalledWith("proj-1", "reports", {
+      navigationMode: "drill",
+    });
+
+    // Demote currently active core doc out of Wiki via header ⋯ menu
+    await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
+    await user.click(await screen.findByTestId("kb-exclude-from-wiki-button"));
     await waitFor(() => {
       expect(api.updateKnowledgeDocAdmission).toHaveBeenCalledWith(
         "proj-1",
@@ -367,8 +368,9 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
     expect(detail).toHaveTextContent("WikiAdmissionEvaluator");
     expect(detail).toHaveTextContent("docs/tech/chat-pagination-report.md");
 
-    // Open inline editor and save updated executive summary
-    await user.click(screen.getByTestId("task-report-edit-btn"));
+    // Open inline editor via header ⋯ menu and save updated executive summary
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    await user.click(await screen.findByTestId("task-report-edit-btn"));
     const form = await screen.findByTestId("task-report-editor-form");
     const summaryInput = within(form).getByTestId("task-report-edit-summary");
     await user.clear(summaryInput);

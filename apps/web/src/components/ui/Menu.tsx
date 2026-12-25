@@ -278,7 +278,7 @@ function MenuRow({
           ev.stopPropagation();
           if (!item.disabled) onSelect();
         }}
-        className={`flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[12.5px] outline-none ${
+        className={`flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none ${
           item.disabled
             ? "cursor-not-allowed text-[var(--gs-text-subtle)]"
             : danger

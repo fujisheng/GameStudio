@@ -706,7 +706,7 @@ export function ExecutionTraceNetworkView({
           <div className="text-[13px] font-semibold text-[var(--gs-text)]">
             暂无协作轨迹
           </div>
-          <p className="text-[11.5px] gs-text-muted leading-relaxed">
+          <p className="text-[12px] gs-text-muted leading-relaxed">
             发起需求后，这里将实时呈现总控与子代理的协作轨迹。
           </p>
         </div>
@@ -735,7 +735,7 @@ export function ExecutionTraceNetworkView({
             <StudioIcon name={isTaskFocused ? "network" : "layers"} size="sm" />
           </span>
           {isTaskFocused ? (
-            <span className="text-[11.5px] font-medium text-[var(--gs-text-secondary)] truncate">
+            <span className="text-[12px] font-medium text-[var(--gs-text-secondary)] truncate">
               当前任务协作步骤
             </span>
           ) : sortedBatches.length > 0 ? (
@@ -766,7 +766,7 @@ export function ExecutionTraceNetworkView({
               />
             </div>
           ) : (
-            <span className="text-[11.5px] font-medium gs-text-secondary">
+            <span className="text-[12px] font-medium gs-text-secondary">
               全项目协作轨迹
             </span>
           )}
@@ -790,7 +790,7 @@ export function ExecutionTraceNetworkView({
           className="flex flex-wrap items-center justify-between gap-2"
         >
           <div className="inline-flex items-center gap-1.5">
-            <span className="gs-section-label text-[11.5px] text-[var(--gs-text-strong)]">
+            <span className="gs-section-label text-[12px] text-[var(--gs-text-strong)]">
               执行轨迹
             </span>
             <StudioHelpTip
@@ -798,7 +798,7 @@ export function ExecutionTraceNetworkView({
               title={UI_HELP_COPY.traceCollabSteps.title}
               content={UI_HELP_COPY.traceCollabSteps.body}
             />
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
               最新在前
             </span>
           </div>
@@ -854,7 +854,7 @@ export function ExecutionTraceNetworkView({
           className={filteredSteps.length > 0 ? "gs-timeline-rail" : ""}
         >
           {filteredSteps.length === 0 ? (
-            <div className="gs-empty-state py-6 text-[11.5px] gs-text-muted">
+            <div className="gs-empty-state py-6 text-[12px] gs-text-muted">
               当前筛选条件下暂无匹配的执行步骤。
             </div>
           ) : (
@@ -883,11 +883,11 @@ export function ExecutionTraceNetworkView({
 
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      <span className="font-mono text-[10px] font-semibold gs-text-muted tabular-nums">
+                      <span className="font-mono text-[11px] font-semibold gs-text-muted tabular-nums">
                         #{step.seq}
                       </span>
                       <span
-                        className={`${kindMeta.badgeClass} px-1.5 py-0.5 text-[10px]`}
+                        className={`${kindMeta.badgeClass} px-1.5 py-0.5 text-[11px]`}
                       >
                         {kindMeta.label}
                       </span>
@@ -895,19 +895,19 @@ export function ExecutionTraceNetworkView({
                         {step.actorRole}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-[10px] gs-text-muted shrink-0 tabular-nums">
+                    <div className="flex items-center gap-1.5 text-[11px] gs-text-muted shrink-0 tabular-nums">
                       <span>{SOURCE_LABELS[step.source]}</span>
                       <span className="opacity-40">·</span>
                       <span className="font-mono">{formatClock(step.timestamp)}</span>
                     </div>
                   </div>
 
-                  <div className="text-[12.5px] font-semibold leading-snug text-[var(--gs-text)] tracking-[-0.01em]">
+                  <div className="text-[13px] font-semibold leading-snug text-[var(--gs-text)] tracking-[-0.01em]">
                     {step.title}
                   </div>
 
                   {(step.agentId || toLabel) && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] gs-text-muted">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted">
                       {step.agentId && (
                         <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 font-mono text-[var(--gs-text-secondary)]">
                           {step.agentId}
@@ -917,7 +917,7 @@ export function ExecutionTraceNetworkView({
                         </span>
                       )}
                       {step.modelTier && (
-                        <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase gs-text-muted">
+                        <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] uppercase gs-text-muted">
                           {step.modelTier}
                         </span>
                       )}
@@ -934,7 +934,7 @@ export function ExecutionTraceNetworkView({
                   )}
 
                   {step.detailMd && (
-                    <p className="text-[11.5px] leading-relaxed gs-text-secondary whitespace-pre-wrap break-words pt-0.5">
+                    <p className="text-[12px] leading-relaxed gs-text-secondary whitespace-pre-wrap break-words pt-0.5">
                       {step.detailMd}
                     </p>
                   )}
@@ -948,7 +948,7 @@ export function ExecutionTraceNetworkView({
       {/* 3. 总控与子代理协作关系网 */}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="gs-section-label text-[11.5px] text-[var(--gs-text)]">
+          <span className="gs-section-label text-[12px] text-[var(--gs-text)]">
             协作关系网
           </span>
 
@@ -1193,7 +1193,7 @@ export function ExecutionTraceNetworkView({
               })}
             </svg>
 
-            <div className="flex flex-wrap items-center gap-3 px-1.5 pt-1 border-t border-[var(--gs-hairline)] text-[10px] gs-text-muted">
+            <div className="flex flex-wrap items-center gap-3 px-1.5 pt-1 border-t border-[var(--gs-hairline)] text-[11px] gs-text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-0.5 w-3 rounded-full bg-[var(--gs-accent)]" />
                 <span>派发</span>
@@ -1231,7 +1231,7 @@ export function ExecutionTraceNetworkView({
             </div>
 
             {filteredEdges.length === 0 ? (
-              <div className="py-5 text-center text-[11.5px] gs-text-muted">
+              <div className="py-5 text-center text-[12px] gs-text-muted">
                 暂无匹配的协作关系边。
               </div>
             ) : (
@@ -1261,7 +1261,7 @@ export function ExecutionTraceNetworkView({
                           {fromNode?.roleLabel ?? edge.fromNodeId}
                         </span>
                         <StudioIcon name="arrow-right" size="xs" tone="muted" className="shrink-0" />
-                        <span className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-1.5 py-0.5 text-[11px]">
                           {edge.label}
                           {edge.count > 1 ? ` ×${edge.count}` : ""}
                         </span>
@@ -1269,7 +1269,7 @@ export function ExecutionTraceNetworkView({
                         <span className="min-w-0 truncate max-w-[140px] font-semibold text-[var(--gs-text)]">
                           {toNode?.roleLabel ?? edge.toNodeId}
                         </span>
-                        <span className="ml-auto text-[10px] gs-text-muted">
+                        <span className="ml-auto text-[11px] gs-text-muted">
                           {getWorkerStatusLabel(edge.status)}
                         </span>
                       </div>
@@ -1290,7 +1290,7 @@ export function ExecutionTraceNetworkView({
       {/* 4. 执行体与模型阵容（主代理 + 子代理按最新在前排布） */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="gs-section-label text-[11.5px] text-[var(--gs-text)]">
+          <span className="gs-section-label text-[12px] text-[var(--gs-text)]">
             参与执行体
           </span>
           <span className="text-[11px] gs-text-muted tabular-nums">
@@ -1329,7 +1329,7 @@ export function ExecutionTraceNetworkView({
               </span>
             </div>
             <span
-              className={`${getStatusBadgeClass(coordinatorTone)} px-2 py-0.5 text-[10px]`}
+              className={`${getStatusBadgeClass(coordinatorTone)} px-2 py-0.5 text-[11px]`}
             >
               {getWorkerStatusLabel(effectiveTrace.coordinator.status)}
             </span>
@@ -1341,7 +1341,7 @@ export function ExecutionTraceNetworkView({
             <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-0.5 font-mono text-[var(--gs-text-secondary)]">
               {effectiveTrace.coordinator.effectiveModelLabel}
             </span>
-            <span className="text-[10px] gs-text-muted ml-auto">
+            <span className="text-[11px] gs-text-muted ml-auto">
               {MODEL_SOURCE_LABELS[effectiveTrace.coordinator.modelSource]}
             </span>
           </div>
@@ -1349,7 +1349,7 @@ export function ExecutionTraceNetworkView({
 
         {/* 子代理列表（最新在前） */}
         {workerNodes.length === 0 ? (
-          <div className="gs-empty-state py-4 text-[11.5px] gs-text-muted">
+          <div className="gs-empty-state py-4 text-[12px] gs-text-muted">
             当前批次暂无后台子代理。
           </div>
         ) : (
@@ -1393,7 +1393,7 @@ export function ExecutionTraceNetworkView({
                         signal={resolveWorkerJobSignal(node.status)}
                         showQuietIcon
                       />
-                      <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gs-text-secondary)] shrink-0">
+                      <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--gs-text-secondary)] shrink-0">
                         {node.roleLabel}
                       </span>
                       <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
@@ -1401,13 +1401,13 @@ export function ExecutionTraceNetworkView({
                       </span>
                     </div>
                     <span
-                      className={`${getStatusBadgeClass(tone)} px-1.5 py-0.5 text-[10px] shrink-0`}
+                      className={`${getStatusBadgeClass(tone)} px-1.5 py-0.5 text-[11px] shrink-0`}
                     >
                       {getWorkerStatusLabel(node.status)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1 min-w-0">
                       <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--gs-text)]">
                         {node.agentId}
@@ -1416,31 +1416,31 @@ export function ExecutionTraceNetworkView({
                         {node.effectiveModelLabel}
                       </span>
                       {node.dispatchDecision?.selected?.poolRank && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] tabular-nums">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] tabular-nums">
                           #{node.dispatchDecision.selected.poolRank}
                         </span>
                       )}
                       {effTierLabel && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                           {effTierLabel}
                         </span>
                       )}
                       {node.dispatchDecision?.selected?.videoGenVia === "native_model" && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                           原生生视频
                         </span>
                       )}
                       {node.dispatchDecision?.selected?.videoGenVia === "cli_tool" && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                           CLI 视频工具
                         </span>
                       )}
                       {effEffort && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                           推理: {effEffort}
                         </span>
                       )}
-                      <span className="text-[10px] gs-text-muted">
+                      <span className="text-[11px] gs-text-muted">
                         {MODEL_SOURCE_LABELS[node.modelSource]}
                       </span>
                       {durationLabel && (
@@ -1463,7 +1463,7 @@ export function ExecutionTraceNetworkView({
                             e.stopPropagation();
                             onOpenJobReport(node.jobId!);
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium"
                         >
                           <StudioIcon name="file-text" size="xs" />
                           <span>报告</span>
@@ -1474,7 +1474,7 @@ export function ExecutionTraceNetworkView({
                             e.stopPropagation();
                             onOpenJobLogs(node.jobId!);
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium"
                         >
                           <StudioIcon name="terminal" size="xs" />
                           <span>日志</span>
@@ -1485,14 +1485,14 @@ export function ExecutionTraceNetworkView({
                   {(matchedCaps.length > 0 || decisionSummary) && (
                     <div
                       data-testid={`trace-worker-decision-${node.jobId ?? node.id}`}
-                      className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[10.5px]"
+                      className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[11px]"
                     >
                       {matchedCaps.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1">
                           {matchedCaps.map((cap) => (
                             <span
                               key={cap}
-                              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] leading-4"
+                              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] leading-4"
                             >
                               {getModelCapabilityShortLabel(cap)}
                             </span>

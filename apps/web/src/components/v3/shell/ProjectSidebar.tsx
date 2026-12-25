@@ -153,7 +153,7 @@ export function ProjectSidebar({
               <LazyCommSidebar projectId={selectedProjectId} />
             </Suspense>
           ) : (
-            <div className="space-y-2 pt-2 text-[11.5px] text-[var(--gs-text-muted)]">
+            <div className="space-y-2 pt-2 text-[12px] text-[var(--gs-text-muted)]">
               正在加载项目…
             </div>
           )}
@@ -165,7 +165,7 @@ export function ProjectSidebar({
           {/* Project header */}
           <div className="flex min-w-0 items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13.5px] font-semibold leading-5 text-[var(--gs-text-strong)]">
+              <div className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
                 {activeProject.name}
               </div>
               <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
@@ -206,7 +206,7 @@ export function ProjectSidebar({
                           setProjectMenuOpen(false);
                           v3.togglePinnedProject(activeProject.id);
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                       >
                         <StudioIcon name="pin" size="xs" tone="muted" />
                         <span>{isPinned ? "取消置顶" : "置顶项目"}</span>
@@ -219,7 +219,7 @@ export function ProjectSidebar({
                         setProjectMenuOpen(false);
                         openProjectScopedSettings(activeProject.id, openSettings);
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                     >
                       <StudioIcon name="settings" size="xs" tone="muted" />
                       <span>项目设置</span>
@@ -235,7 +235,7 @@ export function ProjectSidebar({
                             setProjectMenuOpen(false);
                             setDeleteDialogOpen(true);
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
                         >
                           <StudioIcon name="trash" size="xs" />
                           <span>删除项目…</span>
@@ -277,7 +277,7 @@ export function ProjectSidebar({
               type="button"
               data-testid="sidebar-back-to-global"
               onClick={() => setActiveTab("global_board")}
-              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[11.5px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
             >
               <StudioIcon name="arrow-left" size="xs" />
               <span>返回全局总览</span>
@@ -286,7 +286,7 @@ export function ProjectSidebar({
               type="button"
               data-testid="sidebar-project-settings"
               onClick={() => openProjectScopedSettings(activeProject.id, openSettings)}
-              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[11.5px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
             >
               <StudioIcon name="settings" size="xs" />
               <span>项目设置</span>

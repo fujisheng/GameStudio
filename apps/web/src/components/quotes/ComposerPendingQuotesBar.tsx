@@ -38,7 +38,7 @@ export function ComposerPendingQuotesBar({
       className="mb-2 flex flex-col gap-1.5 min-w-0"
     >
       {quotes.length > 1 && onClearAll && (
-        <div className="flex items-center justify-between px-0.5 text-[10.5px] gs-text-muted">
+        <div className="flex items-center justify-between px-0.5 text-[11px] gs-text-muted">
           <span className="tabular-nums">已引用 {quotes.length} 项</span>
           <button
             type="button"
@@ -85,7 +85,7 @@ export function ComposerPendingQuotesBar({
                       intent: cycleChatQuoteIntent(quote.intent ?? "default"),
                     })
                   }
-                  className="gs-quote-intent-btn inline-flex items-center rounded-full border px-1.5 py-0 text-[10px] font-medium shrink-0 transition"
+                  className="gs-quote-intent-btn inline-flex items-center rounded-full border px-1.5 py-0 text-[11px] font-medium shrink-0 transition"
                 >
                   {intentMeta.shortLabel}
                 </button>
@@ -96,7 +96,7 @@ export function ComposerPendingQuotesBar({
               </div>
 
               {quote.note?.trim() && (
-                <div className="text-[10.5px] text-[var(--gs-text)] font-medium truncate">
+                <div className="text-[11px] text-[var(--gs-text)] font-medium truncate">
                   批注：{quote.note.trim()}
                 </div>
               )}

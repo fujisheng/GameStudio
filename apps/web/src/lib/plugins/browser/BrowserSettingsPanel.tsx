@@ -324,7 +324,7 @@ export function BrowserSettingsPanel({
             data-testid="browser-settings-refresh-btn"
             disabled={loading}
             onClick={() => void loadStatus()}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] disabled:opacity-50"
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] disabled:opacity-50"
           >
             <StudioIcon name="refresh" size="xs" spin={loading} />
             <span>刷新</span>
@@ -343,7 +343,7 @@ export function BrowserSettingsPanel({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="gs-text-muted">运行状态</span>
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
               {runStateLabel}
             </span>
           </div>
@@ -371,7 +371,7 @@ export function BrowserSettingsPanel({
           <div className="font-semibold text-[var(--gs-text)]">
             AI 后台空间共享我的登录态
           </div>
-          <div className="text-[10.5px] gs-text-muted">
+          <div className="text-[11px] gs-text-muted">
             默认开启，AI 可直接访问已登录站点但严禁导出 Cookie 或读取密码库；关闭后 AI 空间默认使用空白隔离会话。
           </div>
         </div>
@@ -405,14 +405,14 @@ export function BrowserSettingsPanel({
             <div className="font-semibold text-[var(--gs-text)]">
               数据导入与加密密码库
             </div>
-            <div className="text-[10.5px] gs-text-muted">
+            <div className="text-[11px] gs-text-muted">
               支持从 Chrome / Edge / Arc（或 CSV / HTML）导入书签、历史、Cookies 与密码；密码仅存于本机桌面端 Keychain / AES-256-GCM 保险库。
             </div>
           </div>
           {vaultStatus && (
             <span
               data-testid="browser-settings-vault-badge"
-              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]"
+              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
             >
               {!vaultStatus.available
                 ? "安全存储不可用"
@@ -467,7 +467,7 @@ export function BrowserSettingsPanel({
       >
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="font-semibold text-[var(--gs-text)]">独立登录窗口</div>
-          <div className="text-[10.5px] gs-text-muted">
+          <div className="text-[11px] gs-text-muted">
             在独立可见窗口完成 2FA / Passkey 登录，关闭或切回后保留同一 Profile 登录态。
           </div>
         </div>
@@ -506,7 +506,7 @@ export function BrowserSettingsPanel({
               ? "独立 Profile 维护"
               : "会话数据导入 / 导出（storageState.json）"}
           </div>
-          <div className="text-[10.5px] gs-text-muted">
+          <div className="text-[11px] gs-text-muted">
             {isMobileCapacitor
               ? "清空服务端内置浏览器的独立 Profile 与缓存；storageState.json 导入导出请在桌面端操作。"
               : "仅限本机用户操作，不对 AI Worker 开放。导出文件含敏感登录态凭证，请妥善保管。"}
@@ -531,7 +531,7 @@ export function BrowserSettingsPanel({
                   data-testid="browser-settings-export-confirm-bar"
                   className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1"
                 >
-                  <span className="text-[10.5px] text-[var(--gs-warning)]">
+                  <span className="text-[11px] text-[var(--gs-warning)]">
                     导出不含密码库，但含明文登录态 Cookie，确认导出？
                   </span>
                   <button
@@ -539,7 +539,7 @@ export function BrowserSettingsPanel({
                     data-testid="browser-settings-export-confirm"
                     disabled={!canManage || busyAction !== null}
                     onClick={() => void handleExportStorage()}
-                    className="gs-btn-primary rounded-md px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+                    className="gs-btn-primary rounded-md px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
                   >
                     确认导出
                   </button>
@@ -547,7 +547,7 @@ export function BrowserSettingsPanel({
                     type="button"
                     data-testid="browser-settings-export-cancel"
                     onClick={() => setConfirmExport(false)}
-                    className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
+                    className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px]"
                   >
                     取消
                   </button>
@@ -587,13 +587,13 @@ export function BrowserSettingsPanel({
             </button>
           ) : (
             <div className="inline-flex items-center gap-1.5">
-              <span className="text-[10.5px] text-[var(--gs-danger)]">确认清空？</span>
+              <span className="text-[11px] text-[var(--gs-danger)]">确认清空？</span>
               <button
                 type="button"
                 data-testid="browser-settings-reset-profile-confirm"
                 disabled={!canManage || busyAction !== null}
                 onClick={() => void handleResetProfile()}
-                className="gs-btn-danger rounded-md border px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+                className="gs-btn-danger rounded-md border px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
               >
                 确认
               </button>
@@ -601,7 +601,7 @@ export function BrowserSettingsPanel({
                 type="button"
                 data-testid="browser-settings-reset-profile-cancel"
                 onClick={() => setConfirmReset(false)}
-                className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
+                className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px]"
               >
                 取消
               </button>

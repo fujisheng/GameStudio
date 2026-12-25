@@ -41,6 +41,7 @@ import { IconActionButton } from "../ui/IconActionButton";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
+import { MobileHyperlinkSheet } from "../v3/mobile/MobileHyperlinkSheet";
 import {
   RIGHT_DOCK_OPEN_MAIN_EVENT,
   RightDockShellBridgeProvider,
@@ -53,23 +54,6 @@ const LazyRightDockEmptyState = lazy(() =>
     default: m.RightDockEmptyState,
   })),
 );
-
-const LazyMobileWorkItemPage = lazy(() =>
-  import("../v3/mobile/MobileWorkItemPage").then((m) => ({
-    default: m.MobileWorkItemPage,
-  })),
-);
-
-const MOBILE_FULLSCREEN_PANE_KINDS = new Set([
-  "game_preview",
-  "browser",
-  "image_viewer",
-  "file_diff",
-  "worker_session",
-  "trace",
-  "creative_plan",
-  "connectors",
-]);
 
 /**
  * Slim fixed desktop utility rail driven by active plugin `rightDockUtility`
@@ -541,8 +525,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const [tabListWidth, setTabListWidth] = useState(0);
-  const [sheetDragY, setSheetDragY] = useState(0);
-  const sheetTouchStartYRef = useRef<number | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
   );
@@ -787,59 +769,29 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     activeTab,
   });
 
+  // Mobile (<1024): delegate unconditionally to the single LIFO MobileHyperlinkSheet
+  // BEFORE checking presence.mounted so mobile-shell fallback never dual-mounts.
+  // Forward resolved state so legacy executionDrawerOpen and gs:v3-open-empty-dock work seamlessly.
+  if (isMobileViewport) {
+    return (
+      <MobileHyperlinkSheet
+        hostSource="right-dock"
+        open={resolvedOpen}
+        tabs={resolvedTabs}
+        activeTabId={effectiveTab?.id ?? activeRightDockTabId ?? null}
+        onPopTab={handleCloseTab}
+        onActivateTab={handleActivateTab}
+        onCloseAll={handleCloseAllTabs}
+        onCollapse={handleCloseDock}
+        onOpenPane={handleOpenPane}
+        onUpdateTab={handleUpdateTab}
+      />
+    );
+  }
+
   if (!presence.mounted) {
     return null;
   }
-
-  // Mobile (<1024): render work_item as dedicated full-screen page reusing WorkItemDetailBody (layout="page")
-  if (isMobileViewport && effectiveTab?.kind === "work_item") {
-    const p = effectiveTab.payload as { projectId?: string; itemId?: string };
-    if (p?.projectId && p?.itemId) {
-      return (
-        <aside
-          id="execution-inspector-drawer"
-          data-testid="execution-inspector-drawer"
-          data-right-dock="true"
-          data-active-pane-kind="work_item"
-          data-mobile-fullscreen="true"
-          data-motion-state={presence.phase}
-          aria-label="任务详情"
-          className="fixed inset-0 z-40 flex h-dvh w-full flex-col bg-[var(--gs-bg)]"
-        >
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center text-xs text-[var(--gs-text-muted)]">
-                正在加载任务详情…
-              </div>
-            }
-          >
-            <LazyMobileWorkItemPage
-              projectId={p.projectId}
-              itemId={p.itemId}
-              initialTitle={effectiveTab.title}
-              onClose={handleCloseDock}
-              onOpenTicket={(jobId) =>
-                handleOpenPane({
-                  kind: "worker_session",
-                  payload: { projectId: p.projectId!, jobId },
-                })
-              }
-              onOpenWorkItem={(nextItemId) =>
-                handleOpenPane({
-                  kind: "work_item",
-                  payload: { projectId: p.projectId!, itemId: nextItemId },
-                })
-              }
-            />
-          </Suspense>
-        </aside>
-      );
-    }
-  }
-
-  const isMobileFullscreen =
-    isMobileViewport &&
-    Boolean(effectiveTab && MOBILE_FULLSCREEN_PANE_KINDS.has(effectiveTab.kind));
 
   const inspectorScope = (() => {
     if (!effectiveTab) return "project";
@@ -940,15 +892,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
 
   return (
     <>
-      <div
-        data-testid="execution-drawer-backdrop"
-        data-motion-state={presence.phase}
-        onClick={() => {
-          void triggerHapticFeedback("light");
-          handleCloseDock();
-        }}
-        className="gs-sheet-backdrop gs-modal-scrim fixed inset-0 z-30 lg:hidden"
-      />
       <aside
         id="execution-inspector-drawer"
         data-testid="execution-inspector-drawer"
@@ -956,32 +899,21 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         data-docked="true"
         data-inspector-scope={inspectorScope}
         data-active-pane-kind={effectiveTab?.kind ?? ""}
-        data-mobile-sheet="true"
         data-motion-state={presence.phase}
         data-resizing={isResizing ? "true" : "false"}
         aria-label={activeDef?.ariaLabel ?? "右侧自适应详情栏"}
         style={
           {
             "--gs-right-panel-w": `${panelWidth}px`,
-            ...(sheetDragY > 0
-              ? {
-                  transform: `translateY(${sheetDragY}px)`,
-                  transition: "none",
-                }
-              : {}),
           } as CSSProperties
         }
-        className={`gs-execution-drawer fixed ${
-          isMobileFullscreen
-            ? "inset-0 z-40 h-dvh max-h-dvh rounded-none pt-safe"
-            : "inset-x-0 bottom-0 z-40 h-[86dvh] max-h-[86dvh] rounded-t-[24px]"
-        } flex w-full flex-col gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto ${
+        className={`gs-execution-drawer lg:relative flex h-full lg:h-full w-[var(--gs-right-panel-w)] shrink-0 flex-col gs-surface ${
           inShellCard
-            ? "lg:my-0 lg:mr-0 lg:h-full lg:max-h-none lg:rounded-none lg:border-l lg:border-[var(--border)] lg:bg-[var(--page-canvas)] lg:shadow-none"
+            ? "my-0 mr-0 max-h-none rounded-none lg:rounded-none border-l lg:border-l border-[var(--border)] bg-[var(--page-canvas)] shadow-none"
             : isWindowsElectron
-              ? "lg:mt-0 lg:mb-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset))] lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:rounded-[var(--gs-shell-radius)] gs-desktop-dock"
-              : "lg:my-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:rounded-[var(--gs-shell-radius)] gs-desktop-dock"
-        } lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:pb-0`}
+              ? "mt-0 mb-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset))] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+              : "my-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset)*2)] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+        }`}
       >
         {resolvedOpen && (
           <PanelResizeHandle
@@ -1002,45 +934,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         )}
 
         <div className="flex h-full w-full min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
-          {/* Mobile sheet drag handle */}
-          {!isMobileFullscreen && (
-          <div
-            data-testid="execution-drawer-sheet-handle"
-            className="flex shrink-0 justify-center pt-2.5 pb-1 lg:hidden touch-none"
-            onTouchStart={(e) => {
-              sheetTouchStartYRef.current = e.touches[0]?.clientY ?? null;
-              setSheetDragY(0);
-            }}
-            onTouchMove={(e) => {
-              const startY = sheetTouchStartYRef.current;
-              const curY = e.touches[0]?.clientY ?? null;
-              if (startY !== null && curY !== null) {
-                const delta = curY - startY;
-                if (delta > 0) {
-                  setSheetDragY(Math.min(delta, 360));
-                }
-              }
-            }}
-            onTouchEnd={(e) => {
-              const startY = sheetTouchStartYRef.current;
-              const endY = e.changedTouches[0]?.clientY ?? null;
-              sheetTouchStartYRef.current = null;
-              setSheetDragY(0);
-              if (startY !== null && endY !== null && endY - startY > 72) {
-                void triggerHapticFeedback("light");
-                handleCloseDock();
-              }
-            }}
-          >
-            <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
-          </div>
-          )}
-
           {/* Unified 48px single-layer shell header aligned flush with center PageHeader */}
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="gs-v3-dock-header flex h-12 shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
+            className="gs-v3-dock-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
           >
             <div
               ref={tabListRef}
@@ -1230,7 +1128,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   icon="external-link"
                   label={resolvedOpenInMain.label}
                   disabled={resolvedOpenInMain.disabled}
-                  testId="right-dock-open-in-main"
+                  testId={resolvedOpenInMain.testId ?? "right-dock-open-in-main"}
                   onClick={() => resolvedOpenInMain.onClick()}
                 />
               ) : null}

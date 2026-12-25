@@ -249,13 +249,15 @@ describe("Phase 3 Org UI components", () => {
     expect(await screen.findByText("Shared QA Lead")).toBeTruthy();
     expect(screen.getByText(/Alpha · lead/)).toBeTruthy();
 
-    fireEvent.change(screen.getByTestId("studio-member-name-input"), {
+    fireEvent.click(screen.getByTestId("studio-member-open-create-btn"));
+    fireEvent.change(await screen.findByTestId("studio-member-name-input"), {
       target: { value: "Design Reviewer" },
     });
     fireEvent.click(screen.getByTestId("studio-member-create-btn"));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByTestId("studio-member-toggle-shared-sbot-qa-1"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "取消跨项目共享" }));
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith("sbot-qa-1", { studioShared: false }),
     );
@@ -344,7 +346,8 @@ describe("Phase 3 Org UI components", () => {
     expect(screen.getByText(/••••1234/)).toBeTruthy();
     expect(container.textContent).not.toContain("whsec_");
 
-    fireEvent.change(screen.getByTestId("channel-name-input"), {
+    fireEvent.click(screen.getByTestId("channel-open-create-btn"));
+    fireEvent.change(await screen.findByTestId("channel-name-input"), {
       target: { value: "Slack Alerts" },
     });
     fireEvent.click(screen.getByTestId("channel-create-btn"));
@@ -353,7 +356,8 @@ describe("Phase 3 Org UI components", () => {
     fireEvent.click(screen.getByTestId("channel-test-chb-1"));
     await waitFor(() => expect(testSpy).toHaveBeenCalledWith("chb-1"));
 
-    fireEvent.change(screen.getByTestId("bridge-token-name-input"), {
+    fireEvent.click(screen.getByTestId("bridge-token-open-create-btn"));
+    fireEvent.change(await screen.findByTestId("bridge-token-name-input"), {
       target: { value: "CLI Bot" },
     });
     fireEvent.click(screen.getByTestId("bridge-token-create-btn"));

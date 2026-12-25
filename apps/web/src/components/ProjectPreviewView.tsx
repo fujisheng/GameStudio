@@ -940,7 +940,7 @@ export function ProjectPreviewView({
         data-testid="preview-toolbar"
         data-v3-title-row={variant === "page" ? "true" : undefined}
         className={`gs-preview-toolbar gs-v2-preview-toolbar gs-hairline-b shrink-0 flex items-center justify-between gap-1.5 min-w-0 max-w-full ${
-          variant === "page" ? "h-12 px-4" : "gs-v2-preview-dock-strip h-8 px-2.5"
+          variant === "page" ? "h-[48px] px-4" : "gs-v2-preview-dock-strip h-8 px-2.5"
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink">

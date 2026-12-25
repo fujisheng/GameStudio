@@ -1229,7 +1229,7 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(
-      await within(overviewDrawer).findByTestId("project-progress-strip"),
+      await within(overviewDrawer).findByTestId("dock-overview-milestone-summary"),
     ).toBeInTheDocument();
     expect(
       within(overviewDrawer).getByTestId("drawer-worker-card-job-sibling-newer"),

@@ -407,7 +407,7 @@ export function FontPickerSelect({
             )}
 
             {flatOptions.length === 0 ? (
-              <div className="px-2.5 py-4 text-center text-[11.5px] gs-text-muted">
+              <div className="px-2.5 py-4 text-center text-[12px] gs-text-muted">
                 无匹配字体
               </div>
             ) : (
@@ -458,7 +458,7 @@ export function FontPickerSelect({
                           style={{
                             fontFamily: buildFontFamilyStack(item.family, domain),
                           }}
-                          className="min-w-0 flex-1 truncate text-left text-[12.5px]"
+                          className="min-w-0 flex-1 truncate text-left text-[13px]"
                         >
                           {item.family}
                         </span>
@@ -529,7 +529,7 @@ export function FontPickerSelect({
               >
                 <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2" />
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3.5 pb-2">
-                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <span className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                     选择{ariaLabel}
                   </span>
                   <button

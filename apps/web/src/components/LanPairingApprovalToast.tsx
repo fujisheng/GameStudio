@@ -90,7 +90,7 @@ export function LanPairingApprovalToast() {
           <button
             type="button"
             onClick={() => openSettings("network")}
-            className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 text-[10px] gs-text-muted hover:text-[var(--gs-text)]"
+            className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
           >
             +{extraCount} 待处理
           </button>
@@ -102,7 +102,7 @@ export function LanPairingApprovalToast() {
           <span className="font-medium text-[var(--gs-text)] truncate">
             {latest.deviceName}
           </span>
-          <span className="shrink-0 rounded-md border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] gs-text-muted">
+          <span className="shrink-0 rounded-md border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] gs-text-muted">
             {PLATFORM_LABELS[latest.devicePlatform] ?? latest.devicePlatform}
           </span>
         </div>

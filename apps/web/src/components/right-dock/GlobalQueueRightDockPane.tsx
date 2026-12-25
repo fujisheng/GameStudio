@@ -155,12 +155,15 @@ export function GlobalQueueRightDockPane({
               </div>
               {filteredTasks.map((task) => {
                 const tone = getWorkerStatusTone(task.status);
-                const openWorker = () =>
+                const openReport = () =>
                   openPane({
-                    kind: "worker_session",
+                    kind: "task_report",
                     fromRightDock: true,
                     title: task.title,
-                    payload: { projectId: task.projectId, jobId: task.id },
+                    payload: {
+                      projectId: task.projectId,
+                      taskId: task.id,
+                    },
                   });
                 return (
                   <div
@@ -168,12 +171,12 @@ export function GlobalQueueRightDockPane({
                     role="button"
                     tabIndex={0}
                     data-testid={`drawer-global-task-${task.id}`}
-                    title="点击查看实时会话"
-                    onClick={openWorker}
+                    title="点击在右侧栏打开任务报告"
+                    onClick={openReport}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        openWorker();
+                        openReport();
                       }
                     }}
                     className="gs-list-item w-full min-w-0 cursor-pointer overflow-hidden rounded-xl gs-ring-hairline p-3 text-left space-y-1.5 transition hover:bg-[var(--gs-surface-hover)]"
@@ -190,7 +193,7 @@ export function GlobalQueueRightDockPane({
                             payload: { projectId: task.projectId },
                           });
                         }}
-                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-medium truncate max-w-[140px] hover:text-[var(--gs-text)]"
+                        className="rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium truncate max-w-[140px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--gs-text)]"
                       >
                         {task.projectName}
                       </button>
@@ -203,23 +206,23 @@ export function GlobalQueueRightDockPane({
                         <button
                           type="button"
                           data-testid={`drawer-global-task-chat-${task.id}`}
-                          aria-label={`查看 ${task.title} 任务报告`}
-                          title="在右侧栏打开任务报告"
+                          aria-label={`查看 ${task.title} 实时会话`}
+                          title="查看实时会话"
                           onClick={(e) => {
                             e.stopPropagation();
                             openPane({
-                              kind: "task_report",
+                              kind: "worker_session",
                               fromRightDock: true,
                               title: task.title,
                               payload: {
                                 projectId: task.projectId,
-                                taskId: task.id,
+                                jobId: task.id,
                               },
                             });
                           }}
                           className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition hover:text-[var(--gs-text)]"
                         >
-                          <StudioIcon name="file-text" size="xs" />
+                          <StudioIcon name="message" size="xs" />
                         </button>
                       </div>
                     </div>

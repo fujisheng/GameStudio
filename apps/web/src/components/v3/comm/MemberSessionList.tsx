@@ -132,7 +132,7 @@ function MemberRowItem({
             ev.stopPropagation();
             onToggleExpand(member.memberId, !isExpanded);
           }}
-          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[10px] text-[var(--gs-text-subtle)] hover:bg-[var(--gs-surface-elevated)] hover:text-[var(--gs-text)]"
+          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[11px] text-[var(--gs-text-subtle)] hover:bg-[var(--gs-surface-elevated)] hover:text-[var(--gs-text)]"
         >
           <span aria-hidden="true">{isExpanded ? "▾" : "▸"}</span>
         </button>
@@ -147,7 +147,7 @@ function MemberRowItem({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1">
-            <span className="truncate text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+            <span className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
               {member.displayName}
             </span>
             {isPinned ? (
@@ -159,17 +159,17 @@ function MemberRowItem({
             ) : null}
             {isMuted ? (
               <span
-                className="shrink-0 text-[9px] text-[var(--gs-text-subtle)]"
+                className="shrink-0 text-[11px] text-[var(--gs-text-subtle)]"
                 title="已静音"
               >
                 静音
               </span>
             ) : null}
-            <span className="min-w-0 truncate text-[9.5px] text-[var(--gs-text-subtle)]">
+            <span className="min-w-0 truncate text-[11px] text-[var(--gs-text-subtle)]">
               {roleText}
             </span>
           </div>
-          <div className="truncate text-[9.5px] text-[var(--gs-text-muted)]">
+          <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
             {snippet}
           </div>
         </div>
@@ -177,7 +177,7 @@ function MemberRowItem({
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           <div className="flex items-center gap-1">
             {timeText ? (
-              <span className="text-[9px] text-[var(--gs-text-subtle)] tabular-nums group-hover:hidden">
+              <span className="text-[11px] text-[var(--gs-text-subtle)] tabular-nums group-hover:hidden">
                 {timeText}
               </span>
             ) : null}
@@ -209,7 +209,7 @@ function MemberRowItem({
           className="gs-comm-session-rail ml-[22px] space-y-0.5 pl-2.5 pt-0.5 pb-1"
         >
           {sessions.length === 0 ? (
-            <div className="px-2 py-1 text-[10px] text-[var(--gs-text-subtle)]">
+            <div className="px-2 py-1 text-[11px] text-[var(--gs-text-subtle)]">
               暂无历史会话
             </div>
           ) : (
@@ -235,11 +235,11 @@ function MemberRowItem({
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[10.5px] font-medium">
+                    <div className="truncate text-[11px] font-medium">
                       {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
                     </div>
                     <div
-                      className={`truncate text-[9px] tabular-nums ${
+                      className={`truncate text-[11px] tabular-nums ${
                         isSessionActive || statusMeta.isRunning
                           ? "text-[var(--gs-accent-text,var(--gs-accent))]"
                           : "text-[var(--gs-text-subtle)]"
@@ -264,7 +264,7 @@ function MemberRowItem({
             type="button"
             data-testid={`comm-member-new-session-${member.memberId}`}
             onClick={() => onNewSession(member)}
-            className="flex h-6 w-full items-center gap-1 rounded-[6px] px-2 text-left text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] transition-colors hover:bg-[var(--gs-surface-hover)]"
+            className="flex h-6 w-full items-center gap-1 rounded-[6px] px-2 text-left text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] transition-colors hover:bg-[var(--gs-surface-hover)]"
           >
             <span>+ 新建会话</span>
           </button>
@@ -316,7 +316,7 @@ export function MemberSessionList({
     return (
       <div
         data-testid="comm-member-list-empty"
-        className="rounded-[8px] border border-[var(--gs-border)] px-3 py-3 text-center text-[10.5px] text-[var(--gs-text-subtle)]"
+        className="rounded-[8px] border border-[var(--gs-border)] px-3 py-3 text-center text-[11px] text-[var(--gs-text-subtle)]"
       >
         暂无其他成员，可点击「+ 添加」邀请
       </div>
@@ -354,7 +354,7 @@ export function MemberSessionList({
           type="button"
           data-testid="comm-member-show-more"
           onClick={() => setShowAll(true)}
-          className="flex h-7 w-full items-center justify-center rounded-[6px] text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:bg-[var(--gs-surface-hover)]"
+          className="flex h-7 w-full items-center justify-center rounded-[6px] text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:bg-[var(--gs-surface-hover)]"
         >
           展开剩余 {hiddenCount} 位成员
         </button>

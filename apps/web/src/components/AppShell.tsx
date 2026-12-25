@@ -1017,7 +1017,7 @@ export function AppShell() {
             externalSidebarNav={!isMobileViewport}
             searchQuery={settingsSearchQuery}
             onSearchQueryChange={setSettingsSearchQuery}
-            onBackToSettingsHome={undefined}
+            onBackToSettingsHome={isMobileViewport ? () => setMobileMeOpen(true) : undefined}
           />
         );
       case "dashboard":
@@ -1358,11 +1358,22 @@ export function AppShell() {
       activeTab === "capabilities" ||
       activeTab === "member_templates" ||
       activeTab === "users" ||
+      activeTab === "studio" ||
+      activeTab === "board" ||
       activeTab === "dashboard"
     );
   })();
 
-  const desktopBackButton = navigationBackTarget && activeTab !== "settings" ? (
+  const legacyToolTabWithOwnHeader =
+    activeTab === "workflows" ||
+    activeTab === "member_templates" ||
+    activeTab === "studio" ||
+    activeTab === "users" ||
+    activeTab === "nodes" ||
+    activeTab === "board";
+
+  const desktopBackButton =
+    navigationBackTarget && activeTab !== "settings" && !legacyToolTabWithOwnHeader ? (
     <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
       <button
         type="button"
@@ -2018,7 +2029,7 @@ export function AppShell() {
               </div>
             </main>
           </WorkspaceOutlet>
-          <div className="pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-12 items-center">
+          <div className="pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
             <RightDockUtilityCluster
               slotMode="shell-fallback"
               className="pointer-events-auto"

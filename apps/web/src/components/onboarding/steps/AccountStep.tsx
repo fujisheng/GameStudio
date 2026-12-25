@@ -170,7 +170,7 @@ export function AccountStep({
                   <span className="font-semibold text-[var(--gs-text)] truncate">
                     {displayName.trim() || user?.displayName || "制作人"}
                   </span>
-                  <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] font-mono">
+                  <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] font-mono">
                     @{user?.username ?? "admin"}
                   </span>
                 </div>
@@ -222,11 +222,11 @@ export function AccountStep({
             <StudioIcon name="key" size="sm" tone="muted" />
             <span className="font-semibold text-[var(--gs-text)]">登录密码</span>
             {user?.mustChangePassword ? (
-              <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
+              <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]">
                 初始默认密码
               </span>
             ) : (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                 已设置自定义密码
               </span>
             )}

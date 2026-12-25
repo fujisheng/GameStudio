@@ -295,7 +295,7 @@ export function DashboardView() {
                           ? "网页可直接试玩"
                           : `${ENGINE_TYPE_LABELS[p.engineType]} 工程`}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                         {PROJECT_STATUS_LABELS[p.status]}
                       </span>
                     </div>

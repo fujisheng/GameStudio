@@ -147,7 +147,7 @@ export function RightDockEmptyState({
             type="button"
             data-testid={card.testId}
             onClick={() => onOpenPane(card.buildInput(projectId, projectName))}
-            className="gs-v3-dock-empty-card gs-ring-hairline flex flex-col items-start rounded-[10px] bg-[var(--surface,var(--gs-surface))] p-3 text-left transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            className="gs-v3-dock-empty-card gs-ring-hairline flex flex-col items-stretch overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] p-3 text-left transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
           >
             <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
               <StudioIcon name={card.icon} size="xs" strokeWidth={1.6} />

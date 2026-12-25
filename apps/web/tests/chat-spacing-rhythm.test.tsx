@@ -341,9 +341,13 @@ describe("2. CSS Token Definitions & Anti-Regression Static Contracts", () => {
     expect(drawerSrc).toContain("clampRightPanelWidth");
     expect(drawerSrc).toContain("lg:relative");
 
-    // Sibling list containers should adopt unified spacing stack classes
-    expect(drawerSrc).toContain("gs-stack-section");
-    expect(drawerSrc).toContain("gs-stack-list");
+    // Sibling list containers live inside ProjectOverviewRightDockPane
+    const overviewPaneSrc = fs.readFileSync(
+      path.join(WEB_ROOT, "src/components/right-dock/ProjectOverviewRightDockPane.tsx"),
+      "utf8",
+    );
+    expect(overviewPaneSrc).toContain("gs-stack-section");
+    expect(overviewPaneSrc).toContain("gs-stack-list");
   });
 });
 

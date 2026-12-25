@@ -3,7 +3,6 @@ import path from "node:path";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { selectStudioOption } from "./helpers/select-helper";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectKnowledgeItem } from "../src/lib/api";
 import {
@@ -284,6 +283,7 @@ describe("1. Wiki Filter, Isolation & Frontmatter Pure Logic", () => {
 
     const saved = {
       category: "tech" as const,
+      docType: "all" as const,
       status: "draft" as const,
       source: "docs" as const,
       kind: "markdown" as const,
@@ -462,11 +462,12 @@ describe("3. Wiki Interactive Component Experience", () => {
       "status: canonical",
     );
 
-    // 存在现行与历史隔离分区
+    // 存在现行与历史隔离分区（历史默认折叠，展开后可见）
     expect(within(view).getByTestId("wiki-section-active")).toBeInTheDocument();
     expect(
       within(view).getByTestId("wiki-section-historical"),
     ).toBeInTheDocument();
+    await user.click(within(view).getByTestId("wiki-section-historical-toggle"));
 
     // 点击历史已替代文档 -> 展示醒目历史隔离警示横幅，并可跳转现行替代文档
     await user.click(within(view).getByText("Phase 1 旧版架构规划"));
@@ -480,19 +481,19 @@ describe("3. Wiki Interactive Component Experience", () => {
       );
     });
 
-    // 展开高阶筛选：组合来源 + 状态筛选 -> 仅保留匹配项 -> 一键清空
+    // 展开高阶筛选：组合来源筛选 -> 仅保留匹配项 -> 一键清空
     await user.click(within(view).getByTestId("wiki-filters-toggle"));
-    await user.click(within(view).getByTestId("wiki-source-superpowers"));
+    await user.click(await screen.findByTestId("wiki-source-superpowers"));
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(2);
 
-    const clearBtn = within(view).getByTestId("wiki-clear-filters");
+    const clearBtn = screen.getByTestId("wiki-popover-clear-filters");
     await user.click(clearBtn);
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
       SAMPLE_ITEMS.length,
     );
 
     // 仅看现行开关隐藏历史分区
-    await user.click(within(view).getByTestId("kb-canonical-only-toggle"));
+    await user.click(screen.getByTestId("kb-canonical-only-toggle"));
     expect(
       within(view).queryByTestId("wiki-section-historical"),
     ).not.toBeInTheDocument();
@@ -510,16 +511,19 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     const view = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
-        SAMPLE_ITEMS.length,
-      );
+      expect(within(view).getAllByTestId("kb-doc-item").length).toBeGreaterThan(0);
     });
+    await user.click(within(view).getByTestId("wiki-section-historical-toggle"));
+    expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
+      SAMPLE_ITEMS.length,
+    );
 
-    // 1. 选中顶部「策划」标签筛选
-    const designTab = within(view).getByTestId("kb-filter-design");
+    // 1. 打开筛选浮层并选中「策划」分类
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
+    const designTab = await screen.findByTestId("kb-filter-design");
     await user.click(designTab);
     expect(designTab).toHaveAttribute("data-active", "true");
-    expect(within(view).getByTestId("kb-filter-all")).toHaveAttribute(
+    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
       "data-active",
       "false",
     );
@@ -534,11 +538,12 @@ describe("3. Wiki Interactive Component Experience", () => {
         "已替代内容。",
       );
     });
-    expect(within(view).getByTestId("kb-filter-design")).toHaveAttribute(
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("kb-filter-all")).toHaveAttribute(
+    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
       "data-active",
       "false",
     );
@@ -551,7 +556,8 @@ describe("3. Wiki Interactive Component Experience", () => {
         "这是现行产品约束正文。",
       );
     });
-    expect(within(view).getByTestId("kb-filter-design")).toHaveAttribute(
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -570,22 +576,20 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     const view = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
-        SAMPLE_ITEMS.length,
-      );
+      expect(within(view).getAllByTestId("kb-doc-item").length).toBeGreaterThan(0);
     });
+    await user.click(within(view).getByTestId("wiki-section-historical-toggle"));
+    expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
+      SAMPLE_ITEMS.length,
+    );
 
     // 组合多维筛选：技术 + 草案 + 项目文档 + Markdown + 搜索关键词 + 排序
-    await user.click(within(view).getByTestId("kb-filter-tech"));
     await user.click(within(view).getByTestId("wiki-filters-toggle"));
-    await user.click(within(view).getByTestId("wiki-status-draft"));
-    await user.click(within(view).getByTestId("wiki-source-docs"));
-    await user.click(within(view).getByTestId("wiki-kind-markdown"));
-    await selectStudioOption(
-      user,
-      within(view).getByTestId("wiki-sort-select"),
-      "title_asc",
-    );
+    await user.click(await screen.findByTestId("kb-filter-tech"));
+    await user.click(screen.getByTestId("wiki-status-draft"));
+    await user.click(screen.getByTestId("wiki-source-docs"));
+    await user.click(screen.getByTestId("wiki-kind-markdown"));
+    await user.click(screen.getByTestId("wiki-sort-title_asc"));
     await user.type(within(view).getByTestId("kb-search-input"), "同步");
 
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(1);
@@ -599,34 +603,36 @@ describe("3. Wiki Interactive Component Experience", () => {
     });
 
     // 触发手动刷新 + dispatchVersion 变更驱动数据重取
-    await user.click(within(view).getByLabelText("刷新 Wiki"));
+    await user.click(within(view).getByTestId("wiki-governance-menu-trigger"));
+    await user.click(await screen.findByText("刷新目录"));
     rerender(
       <ReactiveStudioHarness dispatchVersionByProject={{ "proj-1": 2 }}>
         <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
       </ReactiveStudioHarness>,
     );
 
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
     await waitFor(() => {
-      expect(within(view).getByTestId("kb-filter-tech")).toHaveAttribute(
+      expect(screen.getByTestId("kb-filter-tech")).toHaveAttribute(
         "data-active",
         "true",
       );
     });
-    expect(within(view).getByTestId("wiki-status-draft")).toHaveAttribute(
+    expect(screen.getByTestId("wiki-status-draft")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("wiki-source-docs")).toHaveAttribute(
+    expect(screen.getByTestId("wiki-source-docs")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("wiki-kind-markdown")).toHaveAttribute(
+    expect(screen.getByTestId("wiki-kind-markdown")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("wiki-sort-select")).toHaveAttribute(
-      "data-value",
-      "title_asc",
+    expect(screen.getByTestId("wiki-sort-title_asc")).toHaveAttribute(
+      "data-active",
+      "true",
     );
     expect(within(view).getByTestId("kb-search-input")).toHaveValue("同步");
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(1);
@@ -640,7 +646,8 @@ describe("3. Wiki Interactive Component Experience", () => {
         "硬约束正文内容。",
       );
     });
-    expect(within(view).getByTestId("kb-filter-tech")).toHaveAttribute(
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-tech")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -660,19 +667,17 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     const view1 = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(view1).getAllByTestId("kb-doc-item")).toHaveLength(
-        SAMPLE_ITEMS.length,
-      );
+      expect(within(view1).getAllByTestId("kb-doc-item").length).toBeGreaterThan(0);
     });
-
-    await user.click(within(view1).getByTestId("kb-filter-tech"));
-    await user.click(within(view1).getByTestId("wiki-filters-toggle"));
-    await user.click(within(view1).getByTestId("wiki-status-draft"));
-    await selectStudioOption(
-      user,
-      within(view1).getByTestId("wiki-sort-select"),
-      "updated_desc",
+    await user.click(within(view1).getByTestId("wiki-section-historical-toggle"));
+    expect(within(view1).getAllByTestId("kb-doc-item")).toHaveLength(
+      SAMPLE_ITEMS.length,
     );
+
+    await user.click(within(view1).getByTestId("wiki-filters-toggle"));
+    await user.click(await screen.findByTestId("kb-filter-tech"));
+    await user.click(screen.getByTestId("wiki-status-draft"));
+    await user.click(screen.getByTestId("wiki-sort-updated_desc"));
     await user.type(within(view1).getByTestId("kb-search-input"), "草案");
     expect(within(view1).getAllByTestId("kb-doc-item")).toHaveLength(1);
 
@@ -689,13 +694,14 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(view2).getAllByTestId("kb-doc-item")).toHaveLength(1);
     });
-    expect(within(view2).getByTestId("kb-filter-tech")).toHaveAttribute(
+    await user.click(within(view2).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-tech")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view2).getByTestId("wiki-sort-select")).toHaveAttribute(
-      "data-value",
-      "updated_desc",
+    expect(screen.getByTestId("wiki-sort-updated_desc")).toHaveAttribute(
+      "data-active",
+      "true",
     );
     expect(within(view2).getByTestId("kb-search-input")).toHaveValue("草案");
 
@@ -706,7 +712,7 @@ describe("3. Wiki Interactive Component Experience", () => {
       </ReactiveStudioHarness>,
     );
     await waitFor(() => {
-      expect(within(view2).getByTestId("kb-filter-all")).toHaveAttribute(
+      expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
         "data-active",
         "true",
       );
@@ -719,8 +725,11 @@ describe("3. Wiki Interactive Component Experience", () => {
         <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
       </ReactiveStudioHarness>,
     );
+    if (!screen.queryByTestId("wiki-filter-popover")) {
+      await user.click(within(view2).getByTestId("wiki-filters-toggle"));
+    }
     await waitFor(() => {
-      expect(within(view2).getByTestId("kb-filter-tech")).toHaveAttribute(
+      expect(screen.getByTestId("kb-filter-tech")).toHaveAttribute(
         "data-active",
         "true",
       );
@@ -729,11 +738,13 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     // 只有用户显式点击「清空筛选」才会重置并持久化
     await user.click(within(view2).getByTestId("wiki-clear-filters"));
-    expect(within(view2).getByTestId("kb-filter-all")).toHaveAttribute(
+    await user.click(within(view2).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-all")).toHaveAttribute(
       "data-active",
       "true",
     );
     expect(within(view2).getByTestId("kb-search-input")).toHaveValue("");
+    await user.click(within(view2).getByTestId("wiki-section-historical-toggle"));
     expect(within(view2).getAllByTestId("kb-doc-item")).toHaveLength(
       SAMPLE_ITEMS.length,
     );
@@ -748,11 +759,14 @@ describe("3. Wiki Interactive Component Experience", () => {
     );
     const view3 = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(view3).getAllByTestId("kb-doc-item")).toHaveLength(
-        SAMPLE_ITEMS.length,
-      );
+      expect(within(view3).getAllByTestId("kb-doc-item").length).toBeGreaterThan(0);
     });
-    expect(within(view3).getByTestId("kb-filter-all")).toHaveAttribute(
+    await user.click(within(view3).getByTestId("wiki-section-historical-toggle"));
+    expect(within(view3).getAllByTestId("kb-doc-item")).toHaveLength(
+      SAMPLE_ITEMS.length,
+    );
+    await user.click(within(view3).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-all")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -770,15 +784,17 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     const view = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
-        SAMPLE_ITEMS.length,
-      );
+      expect(within(view).getAllByTestId("kb-doc-item").length).toBeGreaterThan(0);
     });
+    await user.click(within(view).getByTestId("wiki-section-historical-toggle"));
+    expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
+      SAMPLE_ITEMS.length,
+    );
 
     // 1. 同时激活分类「策划」与状态「全部历史」
-    await user.click(within(view).getByTestId("kb-filter-design"));
     await user.click(within(view).getByTestId("wiki-filters-toggle"));
-    await user.click(within(view).getByTestId("wiki-status-historical"));
+    await user.click(await screen.findByTestId("kb-filter-design"));
+    await user.click(screen.getByTestId("wiki-status-historical"));
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(1);
 
     // 2. 点击该历史文档的「查看现行文档」跳转 -> 正文切换到现行文档且出现当前筛选外文档提示，但筛选条件仍全部保持
@@ -794,30 +810,30 @@ describe("3. Wiki Interactive Component Experience", () => {
     expect(
       within(view).getByTestId("wiki-outside-filter-badge"),
     ).toBeInTheDocument();
-    expect(within(view).getByTestId("kb-filter-design")).toHaveAttribute(
+    await user.click(within(view).getByTestId("wiki-filters-toggle"));
+    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("wiki-status-historical")).toHaveAttribute(
+    expect(screen.getByTestId("wiki-status-historical")).toHaveAttribute(
       "data-active",
       "true",
     );
 
     // 3. 显式点「全部」仅重置分类，不误伤状态筛选
-    await user.click(within(view).getByTestId("kb-filter-all"));
-    expect(within(view).getByTestId("kb-filter-all")).toHaveAttribute(
+    await user.click(screen.getByTestId("kb-filter-all"));
+    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(view).getByTestId("wiki-status-historical")).toHaveAttribute(
+    expect(screen.getByTestId("wiki-status-historical")).toHaveAttribute(
       "data-active",
       "true",
     );
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(2);
 
-    // 4. 通过已激活筛选摘要栏单独移除「状态」Chip
-    const statusChip = within(view).getByTestId("wiki-active-chip-status");
-    await user.click(statusChip);
+    // 4. 在筛选浮层中将「状态」重置回「全部」
+    await user.click(screen.getByTestId("wiki-status-all"));
     expect(within(view).getAllByTestId("kb-doc-item")).toHaveLength(
       SAMPLE_ITEMS.length,
     );

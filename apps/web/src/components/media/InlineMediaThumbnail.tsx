@@ -128,13 +128,13 @@ export function InlineMediaThumbnail({
               <StudioIcon name="image" size="sm" tone="warning" className="shrink-0" />
               <span className="truncate">图片加载失败：{caption}</span>
             </span>
-            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[9.5px] font-mono">
+            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px] font-mono">
               {formatLabel}
             </span>
           </div>
 
           {displaySourcePath && (
-            <p className="font-mono text-[10.5px] gs-text-secondary break-all">
+            <p className="font-mono text-[11px] gs-text-secondary break-all">
               {displaySourcePath}
             </p>
           )}
@@ -184,7 +184,7 @@ export function InlineMediaThumbnail({
             data-testid="media-thumbnail-loading"
             className="gs-media-thumb-skeleton pointer-events-none absolute inset-0 flex items-center justify-center"
           >
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-0.5 text-[10.5px] gs-text-muted">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-0.5 text-[11px] gs-text-muted">
               <StudioIcon name="loader" size="xs" spin />
               <span>加载中…</span>
             </span>
@@ -212,7 +212,7 @@ export function InlineMediaThumbnail({
 
         <span
           aria-hidden="true"
-          className="gs-media-thumb-hint pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)]"
+          className="gs-media-thumb-hint pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)]"
         >
           <StudioIcon name="zoom-in" size="xs" />
           <span>放大</span>
@@ -220,14 +220,14 @@ export function InlineMediaThumbnail({
       </button>
 
       {showFooter && (
-        <figcaption className="flex items-center justify-between gap-2 min-w-0 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[10.5px] gs-text-muted">
+        <figcaption className="flex items-center justify-between gap-2 min-w-0 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[11px] gs-text-muted">
           <span
             title={displaySourcePath ? `${caption} (${displaySourcePath})` : caption}
             className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text-secondary)]"
           >
             {caption}
           </span>
-          <span className="inline-flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10px]">
+          <span className="inline-flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[11px]">
             {naturalSize && naturalSize.width > 0 && naturalSize.height > 0 && (
               <span>
                 {naturalSize.width}×{naturalSize.height}
@@ -236,7 +236,7 @@ export function InlineMediaThumbnail({
             {typeof item.sizeBytes === "number" &&
               item.sizeBytes > 0 &&
               !naturalSize && <span>{formatBytes(item.sizeBytes)}</span>}
-            <span className="gs-badge gs-badge-neutral px-1 py-0 text-[9.5px]">
+            <span className="gs-badge gs-badge-neutral px-1 py-0 text-[11px]">
               {formatLabel}
             </span>
           </span>

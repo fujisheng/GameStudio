@@ -308,7 +308,7 @@ export function OnboardingWizard() {
               <div className="truncate text-[13px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
                 GameStudio
               </div>
-              <div className="truncate text-[10.5px] gs-text-muted">首次启动引导</div>
+              <div className="truncate text-[11px] gs-text-muted">首次启动引导</div>
             </div>
           </div>
 
@@ -346,7 +346,7 @@ export function OnboardingWizard() {
                       {step.shortLabel}
                     </span>
                     {step.sidebarHint ? (
-                      <span className="hidden md:block truncate text-[10.5px] gs-text-muted">
+                      <span className="hidden md:block truncate text-[11px] gs-text-muted">
                         {step.sidebarHint}
                       </span>
                     ) : null}
@@ -367,7 +367,7 @@ export function OnboardingWizard() {
             <div className="flex items-center gap-2 min-w-0">
               <span
                 data-testid="onboarding-step-counter"
-                className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] font-medium tabular-nums shrink-0"
+                className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium tabular-nums shrink-0"
               >
                 步骤 {activeIndex + 1} / {steps.length}
               </span>

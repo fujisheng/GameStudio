@@ -286,7 +286,7 @@ export function WorkspaceDirectoryPicker({
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 placeholder="筛选当前目录文件夹..."
-                className="gs-input h-7 w-full rounded-lg border pl-7 pr-2.5 text-[11.5px]"
+                className="gs-input h-7 w-full rounded-lg border pl-7 pr-2.5 text-[12px]"
               />
             </div>
             <div className="flex items-center gap-3 shrink-0">
@@ -409,22 +409,22 @@ export function WorkspaceDirectoryPicker({
                       </span>
                       <span className="flex items-center gap-1 shrink-0">
                         {entry.detectedEngine !== "custom" && (
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                             {ENGINE_TYPE_LABELS[entry.detectedEngine]}
                           </span>
                         )}
                         {entry.isGitRepo && (
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                             Git
                           </span>
                         )}
                         {entry.hasGamestudioDir && (
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono">
                             .gamestudio
                           </span>
                         )}
                         {!entry.readable && (
-                          <span className="gs-badge gs-badge-danger px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-danger px-1.5 py-0 text-[11px]">
                             无权限
                           </span>
                         )}

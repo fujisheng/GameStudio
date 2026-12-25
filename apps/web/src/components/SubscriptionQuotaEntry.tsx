@@ -215,7 +215,7 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
             {item.displayName}
           </span>
           {roleHint && (
-            <span className="shrink-0 text-[10px] gs-text-muted">{roleHint}</span>
+            <span className="shrink-0 text-[11px] gs-text-muted">{roleHint}</span>
           )}
         </div>
         <span
@@ -228,11 +228,11 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
 
       {/* Subtle plan / model line */}
       {(item.planLabel || item.activeModel) && (
-        <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] gs-text-muted">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] gs-text-muted">
           {item.planLabel && <span className="truncate">{item.planLabel}</span>}
           {item.planLabel && item.activeModel && <span aria-hidden="true">·</span>}
           {item.activeModel && (
-            <span className="truncate font-mono text-[10px]">
+            <span className="truncate font-mono text-[11px]">
               {item.activeModel}
             </span>
           )}
@@ -256,13 +256,13 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
                 data-level={winTier}
                 className="space-y-1"
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums gs-text-muted">
+                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums gs-text-muted">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate text-[var(--gs-text-secondary)]">
                       {win.label}
                     </span>
                     {countdown && (
-                      <span className="shrink-0 text-[10px] gs-text-muted">
+                      <span className="shrink-0 text-[11px] gs-text-muted">
                         {countdown}
                       </span>
                     )}
@@ -307,7 +307,7 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
             />
           </div>
           {item.quota.unit !== "percent" && item.quota.limit !== null && (
-            <div className="text-[10px] gs-text-muted tabular-nums">
+            <div className="text-[11px] gs-text-muted tabular-nums">
               周期上限 {formatQuotaValue(item.quota.limit, item.quota.unit)}
             </div>
           )}
@@ -319,14 +319,14 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
             className="gs-quota-bar gs-quota-bar-unknown"
             aria-hidden="true"
           />
-          <div className="text-[10.5px] gs-text-muted">
+          <div className="text-[11px] gs-text-muted">
             额度未知 / 不可用{item.quota.note ? ` · ${item.quota.note}` : ""}
           </div>
         </div>
       )}
 
       {/* Flat inline telemetry & reset time */}
-      <div className="flex items-center justify-between gap-2 text-[10px] gs-text-muted tabular-nums">
+      <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted tabular-nums">
         <span className="inline-flex min-w-0 items-center gap-1">
           <span className="truncate">
             今日 {item.localUsage.todayRuns} 次
@@ -643,7 +643,7 @@ export function SubscriptionQuotaEntry({
         ) : (
           <div>
             {error && (
-              <div className="border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[10.5px] gs-text-muted">
+              <div className="border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[11px] gs-text-muted">
                 刷新失败：{error}（展示上次快照）
               </div>
             )}
@@ -652,7 +652,7 @@ export function SubscriptionQuotaEntry({
             {orderedPopoverItems.length > 1 && (
               <div
                 data-testid="quota-popover-summary-strip"
-                className="flex items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[10.5px] gs-text-muted tabular-nums"
+                className="flex items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 py-1.5 text-[11px] gs-text-muted tabular-nums"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <span>今日调用</span>
@@ -698,7 +698,7 @@ export function SubscriptionQuotaEntry({
                 data-testid="quota-cooldowns-section"
                 className="border-t border-[var(--gs-hairline)] px-3.5 py-2 space-y-1.5"
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] font-medium text-[var(--gs-text-secondary)]">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--gs-text-secondary)]">
                   <span>限额冷却池</span>
                   <span className="gs-text-muted tabular-nums">
                     {usage.quotaCooldowns!.length}
@@ -713,13 +713,13 @@ export function SubscriptionQuotaEntry({
                     return (
                       <div
                         key={cd.quotaPoolKey}
-                        className="flex items-center justify-between gap-2 text-[10.5px]"
+                        className="flex items-center justify-between gap-2 text-[11px]"
                       >
                         <div className="min-w-0">
                           <div className="truncate font-mono text-[var(--gs-text)]">
                             {cd.quotaPoolKey}
                           </div>
-                          <div className="truncate text-[10px] gs-text-muted">
+                          <div className="truncate text-[11px] gs-text-muted">
                             约 {remainMin} 分钟后解除
                             {cd.resetHint ? ` · ${cd.resetHint}` : ""}
                           </div>
@@ -737,7 +737,7 @@ export function SubscriptionQuotaEntry({
                                 setClearingPoolKey(null);
                               }
                             }}
-                            className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-50"
+                            className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-medium disabled:opacity-50"
                           >
                             {clearingPoolKey === cd.quotaPoolKey
                               ? "重置中…"
@@ -756,7 +756,7 @@ export function SubscriptionQuotaEntry({
   );
 
   const quotaPanelFooter = (
-      <div className="gs-quota-popover-footer px-3.5 py-2 flex items-center justify-between gap-2 min-w-0 text-[10.5px] gs-text-muted">
+      <div className="gs-quota-popover-footer px-3.5 py-2 flex items-center justify-between gap-2 min-w-0 text-[11px] gs-text-muted">
         <span className="truncate tabular-nums">
           {usage
             ? `更新于 ${formatUpdatedClock(usage.generatedAt)}`
@@ -769,7 +769,7 @@ export function SubscriptionQuotaEntry({
             closeAll();
             onOpenQuotaSettings();
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
         >
           <span>额度与订阅</span>
           <StudioIcon name="chevron-right" size="xs" tone="muted" />
@@ -800,11 +800,11 @@ export function SubscriptionQuotaEntry({
             loading={loading && !usage}
             size={15}
           />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+          <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
             订阅额度
           </span>
           {usage && (
-            <span className="shrink-0 text-[10.5px] gs-text-muted">
+            <span className="shrink-0 text-[11px] gs-text-muted">
               {usage.overall.label}
             </span>
           )}

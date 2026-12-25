@@ -1005,8 +1005,8 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
         mode: "fullpage",
       });
     });
-    expect(result.current.activePluginDock).toBeNull();
-    expect(result.current.executionDrawerOpen).toBe(false);
+    expect(result.current.activePluginDock?.pluginId).toBe("gs.browser");
+    expect(result.current.executionDrawerOpen).toBe(true);
     expect(result.current.selectedCreativePlanId).toBe("plan-mutex-2");
   });
 });

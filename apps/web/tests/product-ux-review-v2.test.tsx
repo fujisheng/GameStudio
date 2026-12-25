@@ -679,7 +679,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await within(drawer).findByTestId("drawer-worker-card-job-run-1");
 
-    const progressStrip = within(drawer).getByTestId("project-progress-strip");
+    const progressStrip = within(drawer).getByTestId("dock-overview-milestone-summary");
     const firstWorkerCard = within(drawer).getByTestId("drawer-worker-card-job-run-1");
     expect(
       Boolean(
@@ -759,9 +759,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(within(kbView).queryByTestId("wiki-governance-bar")).toBeNull();
     const menuTrigger = within(kbView).getByTestId("wiki-governance-menu-trigger");
     await user.click(menuTrigger);
-    expect(within(kbView).getByTestId("wiki-structure-health-trigger")).toBeInTheDocument();
-    expect(within(kbView).getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
-    expect(within(kbView).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("wiki-structure-health-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
+    expect(screen.getByTestId("wiki-governance-toggle")).toBeInTheDocument();
   });
 
   it("P1-2B: slims ProjectCapabilitiesView header (hides 0-count categories, folds secondary filters & host doctor, removes redundant studio scope tab, prefers Chinese title)", async () => {
@@ -838,9 +838,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const capView = await screen.findByTestId("project-capabilities-view");
 
     expect(within(capView).queryByTestId("cap-scope-filter-studio")).toBeNull();
+    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
     expect(within(capView).getByTestId("cap-category-filter-art")).toBeInTheDocument();
     expect(within(capView).queryByTestId("cap-category-filter-config")).toBeNull();
-    expect(within(capView).queryByTestId("cap-engine-filter-web")).toBeNull();
     expect(within(capView).queryByTestId("capability-doctor-strip")).toBeNull();
     expect(within(capView).getByTestId("capabilities-filter-trigger")).toBeInTheDocument();
     expect(within(capView).getByTestId("capabilities-doctor-pill")).toBeInTheDocument();

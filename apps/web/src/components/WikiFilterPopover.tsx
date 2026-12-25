@@ -224,14 +224,14 @@ export function WikiFilterPopover({
         left: `${coords.left}px`,
         zIndex: 85,
       }}
-      className="gs-v3-filter-popover gs-ring-hairline-menu gs-squircle p-2.5 flex flex-col gap-2 gs-scroll-pane"
+      className="gs-v3-filter-popover gs-v3-wiki-filter-popover gs-ring-hairline-menu gs-squircle p-2 flex flex-col gap-1.5 gs-scroll-pane"
     >
       {/* 1. 领域分类（6 类） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           领域分类（6 类）
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-3 gap-0.5">
           {CATEGORY_OPTIONS.map((opt) => {
             const active = filters.category === opt.key;
             return (
@@ -241,10 +241,10 @@ export function WikiFilterPopover({
                 data-testid={`kb-filter-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("category", opt.key)}
-                className="gs-v3-popover-option px-2 text-[12px]"
+                className="gs-v3-popover-option px-1.5 text-[12px]"
               >
                 <span className="truncate">{opt.label}</span>
-                <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                <span className="text-[12px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                   {categoryCounts[opt.key] ?? 0}
                 </span>
               </button>
@@ -256,11 +256,11 @@ export function WikiFilterPopover({
       <div className="gs-hairline-t" />
 
       {/* 2. 文档类型（6 文档型 + 全部） */}
-      <div className="flex flex-col gap-1.5">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           文档类型（6 文档型）
         </div>
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-0.5">
           {DOC_TYPE_FILTER_OPTIONS.map((opt) => {
             const active = (filters.docType ?? "all") === opt.key;
             return (
@@ -270,10 +270,10 @@ export function WikiFilterPopover({
                 data-testid={`wiki-doctype-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("docType", opt.key)}
-                className="gs-v3-popover-option px-2 text-[12px]"
+                className="gs-v3-popover-option px-1.5 text-[12px]"
               >
                 <span className="truncate">{opt.label}</span>
-                <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                <span className="text-[12px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                   {docTypeCounts[opt.key] ?? 0}
                 </span>
               </button>
@@ -285,9 +285,9 @@ export function WikiFilterPopover({
       <div className="gs-hairline-t" />
 
       {/* 3. 生命周期 + 仅看现行开关 */}
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+          <span className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
             生命周期
           </span>
           <button
@@ -297,7 +297,7 @@ export function WikiFilterPopover({
             data-testid="kb-canonical-only-toggle"
             data-active={canonicalOnly ? "true" : "false"}
             onClick={onToggleCanonicalOnly}
-            className="gs-v3-popover-option min-h-0 h-5 px-1.5 text-[11px] gap-1"
+            className="gs-v3-popover-option min-h-0 h-5 px-1.5 text-[12px] gap-1"
           >
             {canonicalOnly ? (
               <StudioIcon name="check-circle" size="xs" className="shrink-0" />
@@ -310,7 +310,7 @@ export function WikiFilterPopover({
             <span>仅看现行</span>
           </button>
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-3 gap-0.5">
           {STATUS_OPTIONS.map((opt) => {
             const active =
               filters.status === opt.key ||
@@ -328,7 +328,7 @@ export function WikiFilterPopover({
               >
                 <span className="truncate">{opt.label}</span>
                 {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span className="text-[12px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {count}
                   </span>
                 )}
@@ -341,11 +341,11 @@ export function WikiFilterPopover({
       <div className="gs-hairline-t" />
 
       {/* 4. 目录来源 */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           目录来源
         </div>
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-0.5">
           {SOURCE_OPTIONS.map((opt) => {
             const active = filters.source === opt.key;
             const count = opt.key === "all" ? undefined : sourceCounts?.[opt.key];
@@ -356,11 +356,11 @@ export function WikiFilterPopover({
                 data-testid={`wiki-source-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("source", opt.key)}
-                className="gs-v3-popover-option px-2 text-[12px]"
+                className="gs-v3-popover-option px-1.5 text-[12px]"
               >
                 <span className="truncate">{opt.label}</span>
                 {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span className="text-[12px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {count}
                   </span>
                 )}
@@ -373,11 +373,11 @@ export function WikiFilterPopover({
       <div className="gs-hairline-t" />
 
       {/* 5. 文件格式 */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           文件格式
         </div>
-        <div className="grid grid-cols-2 gap-1">
+        <div className="grid grid-cols-3 gap-0.5">
           {KIND_OPTIONS.map((opt) => {
             const active = filters.kind === opt.key;
             const count = opt.key === "all" ? undefined : kindCounts?.[opt.key];
@@ -388,11 +388,11 @@ export function WikiFilterPopover({
                 data-testid={`wiki-kind-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("kind", opt.key)}
-                className="gs-v3-popover-option px-2 text-[12px]"
+                className="gs-v3-popover-option px-1.5 text-[12px]"
               >
                 <span className="truncate">{opt.label}</span>
                 {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span className="text-[12px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {count}
                   </span>
                 )}
@@ -405,11 +405,11 @@ export function WikiFilterPopover({
       <div className="gs-hairline-t" />
 
       {/* 6. 排序方式（5 种） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="flex flex-col gap-0.5">
+        <div className="text-[12px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           排序方式
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="grid grid-cols-2 gap-0.5">
           {SORT_OPTIONS.map((opt) => {
             const active = filters.sortBy === opt.key;
             return (
@@ -419,7 +419,9 @@ export function WikiFilterPopover({
                 data-testid={`wiki-sort-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("sortBy", opt.key)}
-                className="gs-v3-popover-option w-full px-2 text-[12px]"
+                className={`gs-v3-popover-option w-full px-1.5 text-[12px] ${
+                  opt.key === "recommended" ? "col-span-2" : ""
+                }`}
               >
                 <span className="truncate">{opt.label}</span>
                 {active && <StudioIcon name="check" size="xs" className="shrink-0" />}
@@ -430,7 +432,7 @@ export function WikiFilterPopover({
       </div>
 
       {/* 汇总与清空 */}
-      <div className="gs-hairline-t pt-2 flex items-center justify-between gap-2 text-[11px]">
+      <div className="gs-hairline-t pt-1.5 flex items-center justify-between gap-2 text-[12px]">
         <span className="tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
           命中 {filteredCount} / {totalCount} 篇
         </span>
@@ -439,7 +441,7 @@ export function WikiFilterPopover({
           data-testid="wiki-popover-clear-filters"
           disabled={!filtersActive}
           onClick={onReset}
-          className="border-0 bg-transparent px-1.5 py-0.5 rounded-md text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] disabled:opacity-40 disabled:cursor-not-allowed transition"
+          className="border-0 bg-transparent px-1.5 py-0.5 rounded-md text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] disabled:opacity-40 disabled:cursor-not-allowed transition"
         >
           清空筛选
         </button>

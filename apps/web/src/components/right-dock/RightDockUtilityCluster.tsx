@@ -126,9 +126,9 @@ export function RightDockUtilityCluster({
   const activeProjectId =
     studio && studio.selectedProjectId && studio.selectedProjectId !== "all"
       ? studio.selectedProjectId
-      : (studio?.projects[0]?.id ?? null);
+      : (studio?.projects?.[0]?.id ?? null);
   const activeProject = activeProjectId
-    ? studio?.projects.find((p) => p.id === activeProjectId) ?? null
+    ? studio?.projects?.find((p) => p.id === activeProjectId) ?? null
     : null;
 
   const browserUtility = activeUtilities.find(

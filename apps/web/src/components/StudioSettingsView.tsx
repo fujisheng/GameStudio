@@ -1881,7 +1881,7 @@ export function StudioSettingsView({
               <header
                 data-testid="settings-section-header"
                 data-v3-title-row="true"
-                className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-12 -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
+                className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">

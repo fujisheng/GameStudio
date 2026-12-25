@@ -48,7 +48,7 @@ export function WorkspaceOutlet({
         <header
           data-testid="workspace-outlet-header"
           data-v3-title-row="true"
-          className="hidden lg:flex h-12 shrink-0 items-center justify-between gap-3 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4"
+          className="hidden lg:flex h-[48px] shrink-0 items-center justify-between gap-3 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4"
         >
         <div className="flex min-w-0 items-center gap-2">
           {showExpandSidebar && onExpandSidebar ? (

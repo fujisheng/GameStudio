@@ -520,13 +520,15 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
 
     render(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
 
-    // Scope switcher filters between all projects (2) and current project (1); duplicate header pill removed (P2-07)
+    // Scope switcher (inside single filter/sort popover per v3) filters between all projects (2) and current project (1)
     expect(screen.queryByTestId("inbox-scope-count")).toBeNull();
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
-    fireEvent.click(screen.getByTestId("inbox-scope-current"));
+    fireEvent.click(screen.getByTestId("inbox-filter-trigger"));
+    fireEvent.click(await screen.findByTestId("inbox-scope-current"));
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("1");
     expect(screen.queryByTestId("inbox-item-org_proposal:prop-rogue")).toBeNull();
-    fireEvent.click(screen.getByTestId("inbox-scope-all"));
+    fireEvent.click(screen.getByTestId("inbox-filter-trigger"));
+    fireEvent.click(await screen.findByTestId("inbox-scope-all"));
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
 
     // Clicking title / running row / report row opens RightDock

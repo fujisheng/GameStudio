@@ -192,11 +192,11 @@ export function BrowserVaultDialog({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-2">
-              <h3 className="text-[13.5px] font-semibold text-[var(--gs-text)]">
+              <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
                 已保存密码管理
               </h3>
               {status && (
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                   {!status.available
                     ? "安全存储不可用"
                     : status.locked
@@ -321,14 +321,14 @@ export function BrowserVaultDialog({
                   <button
                     type="button"
                     onClick={() => setEditing(null)}
-                    className="gs-btn-ghost rounded-md border px-2 py-1 text-[10.5px]"
+                    className="gs-btn-ghost rounded-md border px-2 py-1 text-[11px]"
                   >
                     取消
                   </button>
                   <button
                     type="submit"
                     data-testid="browser-vault-edit-save"
-                    className="gs-btn-primary rounded-md px-2.5 py-1 text-[10.5px] font-semibold"
+                    className="gs-btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold"
                   >
                     保存
                   </button>
@@ -343,7 +343,7 @@ export function BrowserVaultDialog({
                   <button
                     type="button"
                     onClick={() => setFallbackConfirmId(null)}
-                    className="gs-btn-ghost rounded border px-2 py-0.5 text-[10.5px]"
+                    className="gs-btn-ghost rounded border px-2 py-0.5 text-[11px]"
                   >
                     取消
                   </button>
@@ -351,7 +351,7 @@ export function BrowserVaultDialog({
                     type="button"
                     data-testid="browser-vault-fallback-confirm"
                     onClick={() => void handleReveal(fallbackConfirmId, true)}
-                    className="gs-btn-primary rounded px-2 py-0.5 text-[10.5px] font-semibold"
+                    className="gs-btn-primary rounded px-2 py-0.5 text-[11px] font-semibold"
                   >
                     确认查看
                   </button>
@@ -377,7 +377,7 @@ export function BrowserVaultDialog({
                         <div className="truncate font-medium text-[var(--gs-text)]">
                           {cred.host}
                         </div>
-                        <div className="truncate text-[10.5px] gs-text-muted">
+                        <div className="truncate text-[11px] gs-text-muted">
                           {cred.usernameHint} · <span className="font-mono">{cred.origin}</span>
                         </div>
                         {plain !== undefined && (
@@ -395,7 +395,7 @@ export function BrowserVaultDialog({
                           title="查看明文密码"
                           data-testid={`browser-vault-reveal-${cred.id}`}
                           onClick={() => void handleReveal(cred.id, false, false)}
-                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[10.5px]"
+                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[11px]"
                         >
                           <StudioIcon name="eye" size="xs" />
                         </button>
@@ -403,7 +403,7 @@ export function BrowserVaultDialog({
                           type="button"
                           title="复制密码"
                           onClick={() => void handleReveal(cred.id, false, true)}
-                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[10.5px]"
+                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[11px]"
                         >
                           <StudioIcon name="copy" size="xs" />
                         </button>
@@ -419,7 +419,7 @@ export function BrowserVaultDialog({
                               note: "",
                             })
                           }
-                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[10.5px]"
+                          className="gs-btn-ghost rounded border px-1.5 py-1 text-[11px]"
                         >
                           <StudioIcon name="edit" size="xs" />
                         </button>
@@ -428,7 +428,7 @@ export function BrowserVaultDialog({
                           title="删除"
                           data-testid={`browser-vault-delete-${cred.id}`}
                           onClick={() => void handleDelete(cred.id)}
-                          className="gs-btn-danger rounded border px-1.5 py-1 text-[10.5px]"
+                          className="gs-btn-danger rounded border px-1.5 py-1 text-[11px]"
                         >
                           <StudioIcon name="trash" size="xs" />
                         </button>
@@ -446,7 +446,7 @@ export function BrowserVaultDialog({
                   {neverSave.map((item) => (
                     <div
                       key={item.origin}
-                      className="flex items-center justify-between gap-2 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10.5px]"
+                      className="flex items-center justify-between gap-2 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px]"
                     >
                       <span className="truncate font-mono text-[var(--gs-text)]">
                         {item.origin}
@@ -459,7 +459,7 @@ export function BrowserVaultDialog({
                             onChanged?.();
                           })
                         }
-                        className="gs-btn-ghost shrink-0 rounded border px-1.5 py-0.5 text-[10px]"
+                        className="gs-btn-ghost shrink-0 rounded border px-1.5 py-0.5 text-[11px]"
                       >
                         移除
                       </button>

@@ -305,7 +305,7 @@ export default function DispatchSimulatorDialog({
                 checked={hasImages}
                 onChange={setHasImages}
               />
-              <span className="text-[11.5px]">附带图片附件（自动要求视觉）</span>
+              <span className="text-[12px]">附带图片附件（自动要求视觉）</span>
             </div>
             <div className="flex items-center gap-2">
               <SettingsSwitch
@@ -320,7 +320,7 @@ export default function DispatchSimulatorDialog({
                   setCoolPrimaryPool(checked);
                 }}
               />
-              <span className="text-[11.5px]">
+              <span className="text-[12px]">
                 模拟主池冷却
                 {baselinePrimaryPool ? ` (${baselinePrimaryPool})` : ""}
               </span>
@@ -332,14 +332,14 @@ export default function DispatchSimulatorDialog({
                 checked={dailyBudgetExceeded}
                 onChange={setDailyBudgetExceeded}
               />
-              <span className="text-[11.5px]">模拟超每日预算</span>
+              <span className="text-[12px]">模拟超每日预算</span>
             </div>
             <button
               type="button"
               data-testid="simulator-run-button"
               disabled={loading}
               onClick={() => void runSimulation()}
-              className="gs-btn-primary ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11.5px] font-medium disabled:opacity-50"
+              className="gs-btn-primary ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-medium disabled:opacity-50"
             >
               {loading ? (
                 <StudioIcon name="loader" size="xs" spin />
@@ -378,7 +378,7 @@ export default function DispatchSimulatorDialog({
                             }
                             className="gs-checkbox"
                           />
-                          <span className="font-mono text-[10.5px]">{pool}</span>
+                          <span className="font-mono text-[11px]">{pool}</span>
                         </label>
                       );
                     })}
@@ -406,7 +406,7 @@ export default function DispatchSimulatorDialog({
                             }
                             className="gs-checkbox"
                           />
-                          <span className="font-mono text-[10.5px]">{pool}</span>
+                          <span className="font-mono text-[11px]">{pool}</span>
                         </label>
                       );
                     })}
@@ -453,11 +453,11 @@ export default function DispatchSimulatorDialog({
                           decision.selected.modelId,
                         )}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                         {MODEL_TIER_LABELS[decision.selected.effectiveTier]}档
                       </span>
                       {decision.selected.effort && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                           推理 {decision.selected.effort}
                         </span>
                       )}
@@ -465,7 +465,7 @@ export default function DispatchSimulatorDialog({
                         decision.selected.viaImageTool) && (
                         <span
                           title={decision.selected.imageGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
                         >
                           CLI 生图工具
                         </span>
@@ -478,7 +478,7 @@ export default function DispatchSimulatorDialog({
                       {decision.selected.imageGenVia === "native_model" && (
                         <span
                           title={decision.selected.imageGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
                         >
                           原生生图模型
                         </span>
@@ -486,7 +486,7 @@ export default function DispatchSimulatorDialog({
                       {decision.selected.videoGenVia === "native_model" && (
                         <span
                           title={decision.selected.videoGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
                         >
                           原生生视频模型
                         </span>
@@ -494,28 +494,28 @@ export default function DispatchSimulatorDialog({
                       {decision.selected.videoGenVia === "cli_tool" && (
                         <span
                           title={decision.selected.videoGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
                         >
                           CLI 视频工具
                         </span>
                       )}
                     </div>
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                       {DISPATCH_SOURCE_LABELS[decision.selectionSource]}
                     </span>
                   </div>
 
-                  <p className="text-[11.5px] text-[var(--gs-text)] leading-relaxed">
+                  <p className="text-[12px] text-[var(--gs-text)] leading-relaxed">
                     {decision.reasonSummary}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] gs-text-muted">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted">
                     <span className="font-mono">{decision.selected.poolKey}</span>
                     <span>· 最低档位 {MODEL_TIER_LABELS[decision.effectiveRequirement.minTier]}</span>
                     {decision.effectiveRequirement.requiredCapabilities.map((cap) => (
                       <span
                         key={cap}
-                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]"
+                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
                       >
                         需:{getModelCapabilityShortLabel(cap)}
                       </span>
@@ -531,7 +531,7 @@ export default function DispatchSimulatorDialog({
                     <StudioIcon name="alert-triangle" size="sm" tone="warning" />
                     <span>{DISPATCH_SOURCE_LABELS[decision.selectionSource]}</span>
                   </div>
-                  <p className="text-[11.5px] leading-relaxed">
+                  <p className="text-[12px] leading-relaxed">
                     {decision.reasonSummary}
                   </p>
                 </div>
@@ -546,7 +546,7 @@ export default function DispatchSimulatorDialog({
                     {decision.fallbackPreview.map((fb, idx) => (
                       <span
                         key={`${fb.providerId}-${fb.modelId}-${idx}`}
-                        className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]"
+                        className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
                       >
                         #{idx + 1} {formatProviderShortLabel(fb.providerId, providers)}/
                         {modelDisplayName(fb.providerId, fb.modelId)}
@@ -584,7 +584,7 @@ export default function DispatchSimulatorDialog({
                           className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
                         >
                           <div className="min-w-0 flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[10.5px] text-[var(--gs-text)] truncate max-w-full sm:max-w-[230px]">
+                            <span className="font-mono text-[11px] text-[var(--gs-text)] truncate max-w-full sm:max-w-[230px]">
                               {item.providerId}
                               {item.modelId ? ` / ${item.modelId}` : ""}
                             </span>
@@ -593,7 +593,7 @@ export default function DispatchSimulatorDialog({
                             </span>
                           </div>
                           <span
-                            className={`gs-badge px-1.5 py-0 text-[10px] shrink-0 ${
+                            className={`gs-badge px-1.5 py-0 text-[11px] shrink-0 ${
                               isDanger ? "gs-badge-danger" : "gs-badge-warning"
                             }`}
                           >

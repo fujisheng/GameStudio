@@ -232,7 +232,7 @@ export function ComposerAttachMenu({
         {totalAttachments > 0 && !menuOpen && (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold leading-[14px] text-[var(--gs-accent-fg)] tabular-nums"
+            className="absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-[var(--gs-accent)] px-1 text-[11px] font-semibold leading-[14px] text-[var(--gs-accent-fg)] tabular-nums"
           >
             {totalAttachments}
           </span>
@@ -356,7 +356,7 @@ export function ComposerAttachMenu({
                   <StudioIcon name="image" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                   <span className="truncate font-medium">上传图片</span>
                 </span>
-                <span className="shrink-0 text-[10.5px] gs-text-muted tabular-nums">
+                <span className="shrink-0 text-[11px] gs-text-muted tabular-nums">
                   {imageCount > 0 ? `${imageCount}/${maxImages}` : "参考图"}
                 </span>
               </button>
@@ -376,7 +376,7 @@ export function ComposerAttachMenu({
                   <StudioIcon name="link" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                   <span className="truncate font-medium">添加链接</span>
                 </span>
-                <span className="shrink-0 text-[10.5px] gs-text-muted tabular-nums">
+                <span className="shrink-0 text-[11px] gs-text-muted tabular-nums">
                   {linkCount > 0 ? `${linkCount}/${maxLinks}` : "URL"}
                 </span>
               </button>
@@ -398,7 +398,7 @@ export function ComposerAttachMenu({
                       <StudioIcon name="sparkles" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                       <span className="truncate font-medium">能力指令</span>
                     </span>
-                    <kbd className="shrink-0 rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none gs-text-muted">
+                    <kbd className="shrink-0 rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] leading-none gs-text-muted">
                       /
                     </kbd>
                   </button>

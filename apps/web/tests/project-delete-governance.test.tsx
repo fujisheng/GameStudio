@@ -46,6 +46,7 @@ const SAMPLE_PROJECTS: Project[] = [
 ];
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     governanceSection: "projects",
     setGovernanceSection: mockSetGovernanceSection,

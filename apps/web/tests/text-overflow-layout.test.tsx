@@ -133,6 +133,7 @@ const mockChats = [
 let cachedMockStudio: Record<string, unknown> | null = null;
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () =>
     (cachedMockStudio ??= {
       selectedKnowledgePath: null,
@@ -612,7 +613,7 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
 
     const aside = root.querySelector("aside");
     expect(aside).toBeTruthy();
-    expect(aside!.className).toContain("lg:w-[320px]");
+    expect(aside!.className).toContain("lg:w-[248px]");
     expect(aside!.className).toContain("overflow-hidden");
     expect(aside!.className).toContain("min-w-0");
 
@@ -626,9 +627,7 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
     expect(titleEl.className).toContain("truncate");
     expect(titleEl.getAttribute("title")).toBe(LONG_TITLE);
 
-    const pathEl = within(docBtn).getByText(LONG_PATH);
-    expect(pathEl.className).toContain("truncate");
-    expect(pathEl.getAttribute("title")).toBe(LONG_PATH);
+    expect(docBtn.getAttribute("data-path")).toBe(LONG_PATH);
 
     const readerTitle = await screen.findByRole("heading", {
       level: 2,

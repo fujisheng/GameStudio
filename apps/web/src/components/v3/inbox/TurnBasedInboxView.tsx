@@ -716,7 +716,7 @@ export function TurnBasedInboxView({
       <header
         data-testid="inbox-page-header"
         data-v3-title-row="true"
-        className="gs-v2-inbox-header h-12"
+        className="gs-v2-inbox-header h-[48px]"
       >
         <div className="gs-v2-inbox-header-left">
           <h1>收件箱</h1>

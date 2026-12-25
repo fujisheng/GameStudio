@@ -329,7 +329,7 @@ export function ThreadRepliesPane({
                         },
                       });
                     }}
-                    className="inline-flex max-w-full items-center gap-1 truncate rounded-[6px] bg-[var(--muted-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover)]"
+                    className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-[6px] bg-[var(--muted-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover)]"
                   >
                     <span className="truncate">关联 Diff：{rootFilePath}</span>
                   </button>

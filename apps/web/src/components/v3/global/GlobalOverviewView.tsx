@@ -214,7 +214,7 @@ export function GlobalOverviewView() {
       <header
         data-testid="global-page-header"
         data-v3-title-row="true"
-        className="gs-v2-page-header hidden lg:flex h-12"
+        className="gs-v2-page-header hidden lg:flex h-[48px]"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -336,7 +336,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "all" ? "true" : "false"}
                 aria-pressed={filter === "all"}
                 onClick={() => v3?.setGlobalFilter("all")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
               >
                 <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   全部项目
@@ -351,7 +351,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "running" ? "true" : "false"}
                 aria-pressed={filter === "running"}
                 onClick={() => v3?.setGlobalFilter("running")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
               >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot tone="success" size={6} />
@@ -367,7 +367,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "needs_you" ? "true" : "false"}
                 aria-pressed={filter === "needs_you"}
                 onClick={() => v3?.setGlobalFilter("needs_you")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
               >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot
@@ -387,7 +387,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
                 >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     今日花费
@@ -403,7 +403,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
                 >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     预算剩余
@@ -419,7 +419,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
                 >
                   <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <StatusDot tone={totals.attentionProjects > 0 ? "warning" : "neutral"} size={6} />

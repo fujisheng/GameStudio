@@ -730,6 +730,7 @@ export function MobileHyperlinkSheet({
 
   return (
     <aside
+      id="execution-inspector-drawer"
       data-testid="mobile-hyperlink-sheet"
       data-mobile-hyperlink-sheet="true"
       data-presentation="sheet"

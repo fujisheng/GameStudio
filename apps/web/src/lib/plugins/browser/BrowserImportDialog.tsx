@@ -431,7 +431,7 @@ export function BrowserImportDialog({
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-0.5">
-            <h3 className="text-[13.5px] font-semibold text-[var(--gs-text)]">
+            <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
               导入其他浏览器数据
             </h3>
             <p className="text-[11px] gs-text-muted">
@@ -505,7 +505,7 @@ export function BrowserImportDialog({
                   <button
                     type="button"
                     onClick={handleClose}
-                    className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[10.5px]"
+                    className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[11px]"
                   >
                     取消
                   </button>
@@ -516,7 +516,7 @@ export function BrowserImportDialog({
                     style={{ width: `${Math.max(8, progressPercent)}%` }}
                   />
                 </div>
-                <div className="text-[10px] gs-text-muted">
+                <div className="text-[11px] gs-text-muted">
                   只读枚举目录，不会触发系统钥匙串弹窗或冻结界面。
                 </div>
               </div>
@@ -545,7 +545,7 @@ export function BrowserImportDialog({
                         }`}
                       >
                         <div>{shortBrowserLabel(bid)}</div>
-                        <div className="text-[10px] opacity-80">
+                        <div className="text-[11px] opacity-80">
                           {installed
                             ? selectedCount > 0
                               ? `已选 ${selectedCount}/${entry!.profiles.length}`
@@ -568,7 +568,7 @@ export function BrowserImportDialog({
                           type="button"
                           disabled={busy}
                           onClick={toggleSelectAll}
-                          className="text-[10.5px] text-[var(--gs-accent)] hover:underline disabled:opacity-40"
+                          className="text-[11px] text-[var(--gs-accent)] hover:underline disabled:opacity-40"
                         >
                           {allProfiles.every((p) =>
                             selectedKeys.has(makeProfileKey(p.browserId, p.profileDirName)),
@@ -580,7 +580,7 @@ export function BrowserImportDialog({
                           type="button"
                           disabled={busy}
                           onClick={() => void runDetect()}
-                          className="text-[10.5px] gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-40"
+                          className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-40"
                         >
                           重新扫描
                         </button>
@@ -613,11 +613,11 @@ export function BrowserImportDialog({
                               <span className="truncate font-medium text-[var(--gs-text)]">
                                 {shortBrowserLabel(p.browserId)} · {p.displayName}
                               </span>
-                              <span className="shrink-0 text-[10px] font-mono gs-text-muted">
+                              <span className="shrink-0 text-[11px] font-mono gs-text-muted">
                                 ({p.profileDirName})
                               </span>
                             </span>
-                            <span className="shrink-0 text-[9.5px] gs-text-muted">
+                            <span className="shrink-0 text-[11px] gs-text-muted">
                               {tags.join("/") || "空"}
                             </span>
                           </label>
@@ -631,7 +631,7 @@ export function BrowserImportDialog({
                     <button
                       type="button"
                       onClick={() => void runDetect()}
-                      className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[10.5px]"
+                      className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[11px]"
                     >
                       重新扫描
                     </button>
@@ -701,7 +701,7 @@ export function BrowserImportDialog({
                 {needsKeychainNotice && !busy && (
                   <div
                     data-testid="browser-import-keychain-notice"
-                    className="flex items-start gap-2 rounded-lg bg-[var(--gs-surface-subtle)] p-2.5 text-[10.5px] gs-text-muted leading-relaxed"
+                    className="flex items-start gap-2 rounded-lg bg-[var(--gs-surface-subtle)] p-2.5 text-[11px] gs-text-muted leading-relaxed"
                   >
                     <StudioIcon name="shield" size="xs" tone="warning" className="mt-0.5 shrink-0" />
                     <span>
@@ -725,7 +725,7 @@ export function BrowserImportDialog({
                           </span>
                         )}
                       </span>
-                      <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
+                      <span className="font-mono text-[11px] gs-text-muted tabular-nums">
                         {progressPercent}%
                       </span>
                     </div>
@@ -744,7 +744,7 @@ export function BrowserImportDialog({
                     </div>
                     <div
                       data-testid="browser-import-progress-message"
-                      className="text-[10.5px] gs-text-muted truncate"
+                      className="text-[11px] gs-text-muted truncate"
                     >
                       {cancelling ? "正在取消并清理临时文件…" : progress.message}
                     </div>
@@ -761,7 +761,7 @@ export function BrowserImportDialog({
                         {browserResult.cancelled ? "已取消导入" : hasPartialFailure ? "导入完成（部分需注意）" : "导入完成"}
                       </span>
                       {(browserResult.reloadedTabs ?? 0) > 0 && (
-                        <span className="text-[10px] text-[var(--gs-accent)]">
+                        <span className="text-[11px] text-[var(--gs-accent)]">
                           已自动刷新当前标签页以应用新导入的登录态
                         </span>
                       )}
@@ -781,7 +781,7 @@ export function BrowserImportDialog({
                       </span>
                     </div>
                     {browserResult.profileResults && browserResult.profileResults.length > 0 && (
-                      <div className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[10.5px]">
+                      <div className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[11px]">
                         {browserResult.profileResults.map((pr) => (
                           <div
                             key={makeProfileKey(pr.browserId, pr.profileDirName)}
@@ -804,7 +804,7 @@ export function BrowserImportDialog({
                       </div>
                     )}
                     {browserResult.warnings.map((w, idx) => (
-                      <div key={idx} className="text-[10.5px] text-[var(--gs-warning)] leading-snug">
+                      <div key={idx} className="text-[11px] text-[var(--gs-warning)] leading-snug">
                         {w}
                       </div>
                     ))}
@@ -815,7 +815,7 @@ export function BrowserImportDialog({
                           data-testid="browser-import-retry"
                           disabled={busy}
                           onClick={() => void handleRunBrowserImport()}
-                          className="gs-btn-ghost rounded-md border px-2 py-1 text-[10.5px]"
+                          className="gs-btn-ghost rounded-md border px-2 py-1 text-[11px]"
                         >
                           重试
                         </button>
@@ -824,7 +824,7 @@ export function BrowserImportDialog({
                         <button
                           type="button"
                           onClick={() => setTab("files")}
-                          className="gs-btn-ghost rounded-md border px-2 py-1 text-[10.5px]"
+                          className="gs-btn-ghost rounded-md border px-2 py-1 text-[11px]"
                         >
                           前往文件导入兜底
                         </button>
@@ -840,7 +840,7 @@ export function BrowserImportDialog({
                       data-testid="browser-import-cancel"
                       disabled={cancelling}
                       onClick={handleCancelActiveJob}
-                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[11.5px] disabled:opacity-50"
+                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px] disabled:opacity-50"
                     >
                       {cancelling ? "正在取消…" : "取消导入"}
                     </button>
@@ -848,7 +848,7 @@ export function BrowserImportDialog({
                     <button
                       type="button"
                       onClick={handleClose}
-                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[11.5px]"
+                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px]"
                     >
                       关闭
                     </button>
@@ -858,7 +858,7 @@ export function BrowserImportDialog({
                     data-testid="browser-import-submit"
                     disabled={busy || selectedTargets.length === 0}
                     onClick={() => void handleRunBrowserImport()}
-                    className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-50"
+                    className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50"
                   >
                     {busy && <StudioIcon name="loader" size="xs" spin />}
                     <span>
@@ -882,7 +882,7 @@ export function BrowserImportDialog({
                 data-testid="browser-import-csv-btn"
                 disabled={busy}
                 onClick={() => csvInputRef.current?.click()}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-50"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
               >
                 <StudioIcon name="key" size="xs" />
                 <span>选择密码 CSV 文件</span>
@@ -892,7 +892,7 @@ export function BrowserImportDialog({
                 data-testid="browser-import-html-btn"
                 disabled={busy}
                 onClick={() => htmlInputRef.current?.click()}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-50"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
               >
                 <StudioIcon name="bookmark-plus" size="xs" />
                 <span>选择书签 HTML 文件</span>
@@ -902,7 +902,7 @@ export function BrowserImportDialog({
                 data-testid="browser-import-storage-json-btn"
                 disabled={busy}
                 onClick={() => storageJsonInputRef.current?.click()}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-50"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium disabled:opacity-50"
               >
                 <StudioIcon name="file-up" size="xs" />
                 <span>导入 storageState.json</span>
@@ -944,7 +944,7 @@ export function BrowserImportDialog({
                     ` · Cookie：${fileResult.cookiesImported ?? 0} 条 · localStorage：${fileResult.originsImported ?? 0} 个站点`}
                 </div>
                 {fileResult.warnings.map((w, idx) => (
-                  <div key={idx} className="text-[10.5px] text-[var(--gs-warning)]">
+                  <div key={idx} className="text-[11px] text-[var(--gs-warning)]">
                     {w}
                   </div>
                 ))}

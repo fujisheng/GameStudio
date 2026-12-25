@@ -324,7 +324,7 @@ export function ProjectOverviewRightDockPane({
             </span>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="gs-stack-list">
             {currentTaskJobs.map((job, idx) => {
               const isExpanded = expandedJobId === job.id;
               const ticket = ticketById.get(job.id);
@@ -346,11 +346,18 @@ export function ProjectOverviewRightDockPane({
                 dependencyBlocked:
                   ticket?.dependencyBlocked ?? job.dependencyBlocked,
               });
+              const liveActivity = ticket?.liveActivity ?? job.liveActivity ?? null;
               const phaseHint =
                 job.status === "running" || job.status === "starting"
-                  ? formatLiveActivityHeadline(
-                      ticket?.liveActivity ?? job.liveActivity ?? null,
-                    )
+                  ? liveActivity?.phase === "tool_running" && liveActivity.currentToolTitle
+                    ? `执行工具: ${liveActivity.currentToolTitle}${liveActivity.toolCallCount > 0 ? ` · ${liveActivity.toolCallCount} 次工具` : ""}`
+                    : (() => {
+                        const headline = formatLiveActivityHeadline(liveActivity);
+                        if (!headline) return null;
+                        return liveActivity && liveActivity.toolCallCount > 0
+                          ? `${headline} · ${liveActivity.toolCallCount} 次工具`
+                          : headline;
+                      })()
                   : null;
               const canSend = [
                 "queued",
@@ -570,7 +577,7 @@ export function ProjectOverviewRightDockPane({
                             {job.taskTitle}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate">
+                        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           <span>{job.roleLabel}</span>
                           <span>·</span>
                           <span className="truncate font-mono">
@@ -580,7 +587,12 @@ export function ProjectOverviewRightDockPane({
                           {phaseHint ? (
                             <>
                               <span>·</span>
-                              <span className="truncate">{phaseHint}</span>
+                              <span
+                                data-testid={`job-live-phase-${job.id}`}
+                                className="truncate"
+                              >
+                                {phaseHint}
+                              </span>
                             </>
                           ) : null}
                         </div>
@@ -622,6 +634,43 @@ export function ProjectOverviewRightDockPane({
                       />
                     </div>
                   </div>
+
+                  {(ticket?.branchName || mergeItem || recovery) && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 min-w-0">
+                      {ticket?.branchName && (
+                        <span
+                          data-testid={`job-branch-${job.id}`}
+                          title={ticket.worktreePath ?? ticket.branchName}
+                          className="inline-flex min-w-0 max-w-[180px] overflow-hidden items-center gap-1 font-mono text-[11px] gs-text-muted"
+                        >
+                          <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                          <span className="truncate">{ticket.branchName}</span>
+                        </span>
+                      )}
+                      {mergeItem && (
+                        <span
+                          data-testid={`job-merge-badge-${job.id}`}
+                          className={`gs-badge px-1.5 py-0 text-[11px] font-mono shrink-0 ${
+                            mergeItem.status === "needs_human"
+                              ? "gs-badge-warning"
+                              : "gs-badge-neutral"
+                          }`}
+                        >
+                          {mergeItem.tier} · {mergeItem.status === "needs_human" ? "待人工确认" : mergeItem.status}
+                        </span>
+                      )}
+                      {recovery && (
+                        <span
+                          data-testid={`job-recovery-badge-${job.id}`}
+                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px] shrink-0"
+                        >
+                          {recovery.state === "waiting_network"
+                            ? `等待网络恢复 · 第 ${recovery.attempt} 次`
+                            : `自动自愈中 · #${recovery.attempt}`}
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {(recovery?.reason || (job.status === "failed" && job.lastError)) && (
                     <div

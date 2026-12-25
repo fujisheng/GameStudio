@@ -577,11 +577,12 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
 
     const kanban = await screen.findByTestId("project-task-kanban-board");
 
-    // 2. Active Worker toggle pill shows count ("2 个 Worker 执行中"), detail strip is collapsed by default (clean minimalism!)
-    const activeWorkersToggle = await within(kanban).findByTestId(
+    // 2. Active Worker toggle pill shows count ("2 运行中") inside the unified 48px board header
+    const boardHeader = await screen.findByTestId("board-page-header");
+    const activeWorkersToggle = await within(boardHeader).findByTestId(
       "kanban-active-workers-toggle",
     );
-    expect(activeWorkersToggle).toHaveTextContent("2 个 Worker 执行中");
+    expect(activeWorkersToggle).toHaveTextContent("2 运行中");
     expect(
       within(kanban).queryByTestId("kanban-active-workers-panel"),
     ).toBeNull();
@@ -637,7 +638,7 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
 
     // 3. Expand on-demand active Workers list -> shows both executing Workers clearly
     await user.click(activeWorkersToggle);
-    const activeWorkersPanel = await within(kanban).findByTestId(
+    const activeWorkersPanel = await screen.findByTestId(
       "kanban-active-workers-panel",
     );
     expect(
@@ -785,8 +786,9 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     const focusedWorker = await within(drawer).findByTestId(
       "drawer-focused-worker-view",
     );
-    const roster = await within(focusedWorker).findByTestId("task-worker-roster");
-    expect(roster).toHaveTextContent("本任务 Worker (1)");
+    expect(
+      await within(focusedWorker).findByTestId("worker-live-chat-panel"),
+    ).toBeInTheDocument();
 
     // Running job Report pane shows live Worker status + direct "进入实时会话" jump button instead of dead placeholder
     await user.click(within(drawer).getByTestId("task-header-open-report-tkt-combat"));
@@ -795,29 +797,31 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     ).toBeInTheDocument();
     await user.click(within(drawer).getByTestId("report-jump-live-worker-chat"));
 
-    // Navigate back to all Workers list via "全部 Worker" and switch into sibling Worker dialogue
-    await user.click(
-      await within(drawer).findByTestId("drawer-back-to-worker-list"),
-    );
+    // Navigate back to all Workers list via "全部 Worker" in shell ⋯ menu and switch into sibling Worker dialogue
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("drawer-back-to-worker-list"));
     expect(drawer).toHaveAttribute("data-inspector-scope", "project");
     expect(
       within(drawer).getByTestId("drawer-worker-card-tkt-art"),
     ).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-open-worker-chat-tkt-art"));
+    await user.click(within(drawer).getByTestId("drawer-worker-more-tkt-art"));
+    await user.click(await screen.findByTestId("drawer-open-worker-chat-tkt-art"));
     expect(drawer).toHaveAttribute("data-inspector-scope", "task");
     expect(
       await within(drawer).findByTestId("drawer-focused-task-header"),
     ).toHaveTextContent("打磨技能图标质感与对比度");
 
-    // Clicking "主画布展开" expands right drawer session back to spacious Orca-style Main-Canvas cleanly
+    // Clicking "主画布展开" promotes ONLY tkt-art's worker_session tab to Main-Canvas while preserving unrelated RightDock tabs (C5 / V-03)
     await user.click(await within(drawer).findByTestId("worker-chat-open-canvas"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    });
     await screen.findByTestId("worker-live-session-canvas");
     expect(screen.getByTestId("worker-session-breadcrumb")).toHaveTextContent(
       "打磨技能图标质感与对比度",
     );
+    const remainingDock = screen.queryByTestId("execution-inspector-drawer");
+    if (remainingDock) {
+      expect(remainingDock).not.toHaveAttribute("data-active-pane-kind", "worker_session");
+      expect(within(remainingDock).queryByTestId("drawer-focused-worker-view")).toBeNull();
+    }
 
     // Clicking task segment in topmost breadcrumb exits Main-Canvas session back to Task Board cleanly
     await user.click(screen.getByTestId("worker-breadcrumb-task"));

@@ -644,7 +644,7 @@ export function EmbeddedIframeScrollRegion({
             data-testid="embedded-iframe-interactive-toggle"
             aria-pressed={interactive}
             onClick={() => setInteractive((v) => !v)}
-            className={`absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition ${
+            className={`absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
               interactive
                 ? "border-[var(--gs-accent)] bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]"
                 : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"

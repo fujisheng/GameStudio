@@ -954,7 +954,7 @@ export function ProjectCapabilitiesView({
         <div
           data-testid="capabilities-page-header"
           data-v3-title-row="true"
-          className="hidden lg:flex h-12 items-center justify-between gap-2 px-4"
+          className="hidden lg:flex h-[48px] items-center justify-between gap-2 px-4"
         >
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -980,7 +980,7 @@ export function ProjectCapabilitiesView({
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     placeholder="搜索能力…"
-                    className="w-full bg-transparent px-1.5 text-[12px] text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
+                    className="w-full bg-transparent px-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
                   />
                   {searchText && (
                     <button

@@ -621,19 +621,23 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer.className).toContain("lg:relative");
-    // No independent dock-collapse close button (per-tab close buttons in right-dock-tab-bar are allowed)
+    // Unified UI v3 exposes only the single shell close button (right-dock-close-btn)
     const nonTabCloseButtons = within(drawer)
       .queryAllByRole("button", { name: /关闭|收起/ })
       .filter((el) => {
         const tid = el.getAttribute("data-testid") ?? "";
-        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+        return (
+          !tid.startsWith("right-dock-tab-close-") &&
+          tid !== "right-dock-close-all" &&
+          tid !== "right-dock-close-btn"
+        );
       });
     expect(nonTabCloseButtons).toHaveLength(0);
 
     const diffPanel = await within(drawer).findByTestId(
       "task-report-file-diff-panel",
     );
-    expect(diffPanel).toHaveTextContent("src/ui/HudOverlay.tsx");
+    expect(diffPanel).toHaveTextContent("HudOverlay.tsx");
     expect(diffPanel).toHaveTextContent("renderEveryFrame();");
     expect(diffPanel).toHaveTextContent("renderOnStateChange();");
     expect(fileButtons[0]).toHaveAttribute("data-active", "true");
@@ -646,7 +650,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     await user.click(within(diffPanel).getByTestId("diff-next-file"));
     await waitFor(() => {
       expect(within(drawer).getByTestId("task-report-file-diff-panel")).toHaveTextContent(
-        "src/audio/audio-sfx.ts",
+        "audio-sfx.ts",
       );
     });
     expect(
@@ -658,7 +662,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     await user.click(within(drawer).getByTestId("diff-prev-file"));
     await waitFor(() => {
       expect(within(drawer).getByTestId("task-report-file-diff-panel")).toHaveTextContent(
-        "src/ui/HudOverlay.tsx",
+        "HudOverlay.tsx",
       );
     });
 
@@ -669,12 +673,13 @@ describe("Task report changed files -> right docked diff inspector", () => {
     await user.click(optionSfx);
     await waitFor(() => {
       expect(within(drawer).getByTestId("task-report-file-diff-panel")).toHaveTextContent(
-        "src/audio/audio-sfx.ts",
+        "audio-sfx.ts",
       );
     });
 
-    // Click "返回报告" -> returns to InspectorTaskReportBody inside drawer while keeping drawer open
-    await user.click(within(drawer).getByTestId("drawer-diff-back-to-report"));
+    // Click "返回任务报告" inside shell ⋯ menu -> returns to InspectorTaskReportBody inside drawer while keeping drawer open
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("drawer-diff-back-to-report"));
     await within(drawer).findByTestId("drawer-task-report-view");
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
@@ -714,7 +719,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const diffPanel = await within(drawer).findByTestId(
       "task-report-file-diff-panel",
     );
-    expect(diffPanel).toHaveTextContent("src/ui/HudOverlay.tsx");
+    expect(diffPanel).toHaveTextContent("HudOverlay.tsx");
     expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
   });
 

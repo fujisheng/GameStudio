@@ -1,8 +1,19 @@
 import { useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { formatBackShortcut } from "../../../lib/platform-shortcuts";
+import { useOptionalStudio } from "../../../lib/store";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { RightDockUtilityCluster } from "../../right-dock";
 import "../../../styles/v3/pages.css";
+
+const LEGACY_STUDIO_TOOL_TABS = new Set([
+  "workflows",
+  "member_templates",
+  "studio",
+  "users",
+  "nodes",
+  "board",
+]);
 
 export interface InlineMenuTriggerProps {
   ref: RefObject<HTMLButtonElement | null>;
@@ -92,18 +103,34 @@ export function PageHeader({
   testId,
   className = "",
 }: PageHeaderProps) {
+  const studio = useOptionalStudio();
+  const legacyBackTarget =
+    !onBack &&
+    studio?.navigationBackTarget &&
+    LEGACY_STUDIO_TOOL_TABS.has(studio.activeTab)
+      ? studio.navigationBackTarget
+      : null;
+
   return (
     <header
       data-testid={testId}
       className={`gs-v3-page-header gs-v2-page-header shrink-0 ${className.includes("hidden") ? "" : "flex flex-col"} ${className}`.trim()}
     >
-      <div className="gs-v3-page-header-row flex h-12 w-full items-center justify-between gap-2" data-v3-title-row="true">
+      <div className="gs-v3-page-header-row flex h-[48px] w-full items-center justify-between gap-2" data-v3-title-row="true">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {onBack ? (
             <IconActionButton
               icon="arrow-left"
               label={backLabel ?? "返回"}
               onClick={onBack}
+            />
+          ) : legacyBackTarget && studio ? (
+            <IconActionButton
+              icon="arrow-left"
+              label={`返回 ${legacyBackTarget.label}`}
+              shortcut={formatBackShortcut()}
+              testId="topbar-back-button"
+              onClick={() => studio.goBackNavigation()}
             />
           ) : null}
           {breadcrumbParent ? (

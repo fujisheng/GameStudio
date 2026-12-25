@@ -426,7 +426,7 @@ function UnityGamePreviewStage({
           <span className="gs-empty-medallion h-10 w-10">
             <StudioIcon name="gamepad" size="md" tone="warning" />
           </span>
-          <h2 className="text-[13.5px] font-semibold text-[var(--gs-text)]">
+          <h2 className="text-[14px] font-semibold text-[var(--gs-text)]">
             「Unity 游戏预览」已禁用
           </h2>
           <button
@@ -483,7 +483,7 @@ function UnityGamePreviewStage({
         ? createPortal(
             <span
               data-testid="unity-preview-telemetry-badge"
-              className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono tabular-nums"
+              className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-mono tabular-nums"
             >
               <span>WASM v{telemetry.wasmVersion}</span>
               <span>·</span>
@@ -505,7 +505,7 @@ function UnityGamePreviewStage({
               setBindPathOpen((prev) => !prev);
               toolbarSlots.closeOverflowMenu();
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
           >
             <StudioIcon name="folder-open" size="xs" tone="muted" />
             <span className="truncate">切换构建目录</span>
@@ -526,13 +526,13 @@ function UnityGamePreviewStage({
           } ${bezelSizeClass}`}
         >
           {!isFullscreen && !toolbarSlots?.modeEl && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-terminal-border)] px-2.5 py-1 text-[10.5px]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-terminal-border)] px-2.5 py-1 text-[11px]">
               {modeSwitcher}
               <button
                 type="button"
                 data-testid="unity-preview-toggle-bind-path"
                 onClick={() => setBindPathOpen((prev) => !prev)}
-                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
               >
                 <StudioIcon name="folder-open" size="xs" />
                 <span>目录</span>
@@ -628,10 +628,10 @@ function UnityGamePreviewStage({
               <StudioIcon name="gamepad" size="md" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-[13.5px] font-semibold text-[var(--gs-text)] truncate">
+              <h2 className="text-[14px] font-semibold text-[var(--gs-text)] truncate">
                 WebGL 未就绪
               </h2>
-              <div className="text-[10.5px] font-mono gs-text-muted truncate">
+              <div className="text-[11px] font-mono gs-text-muted truncate">
                 {inspection?.unityVersion ?? "Unity WebGL"}
                 {inspection?.scenes.length
                   ? ` · ${inspection.scenes[0]}`
@@ -673,7 +673,7 @@ function UnityGamePreviewStage({
           (buildJob.status === "building" ||
             buildJob.status === "failed" ||
             buildJob.logTail.length > 0) && (
-            <div className="gs-keep-dark gs-terminal rounded-xl border p-2.5 space-y-1 text-[10.5px] font-mono">
+            <div className="gs-keep-dark gs-terminal rounded-xl border p-2.5 space-y-1 text-[11px] font-mono">
               <div className="flex items-center justify-between gap-2 text-[var(--gs-terminal-muted)]">
                 <span>构建：{buildJob.status}</span>
                 {buildJob.error && (

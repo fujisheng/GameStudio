@@ -599,12 +599,12 @@ export function MediaLightbox({
             {items.length > 1 && (
               <span
                 data-testid="media-lightbox-counter"
-                className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] font-mono tabular-nums"
+                className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[11px] font-mono tabular-nums"
               >
                 {safeIndex + 1} / {items.length}
               </span>
             )}
-            <span className="gs-badge gs-badge-neutral hidden sm:inline-flex shrink-0 px-1.5 py-0 text-[10px] font-mono">
+            <span className="gs-badge gs-badge-neutral hidden sm:inline-flex shrink-0 px-1.5 py-0 text-[11px] font-mono">
               {formatLabel}
             </span>
             {naturalSize && naturalSize.width > 0 && naturalSize.height > 0 && (
@@ -618,7 +618,7 @@ export function MediaLightbox({
               </span>
             )}
             {activeItem.sourceLabel && (
-              <span className="hidden md:inline-flex shrink-0 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] gs-text-secondary">
+              <span className="hidden md:inline-flex shrink-0 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] gs-text-secondary">
                 {activeItem.sourceLabel}
               </span>
             )}
@@ -678,7 +678,7 @@ export function MediaLightbox({
         {infoOpen && (
           <div
             data-testid="media-lightbox-info-panel"
-            className="border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2.5 sm:px-4 text-[11.5px] space-y-1.5"
+            className="border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2.5 sm:px-4 text-[12px] space-y-1.5"
           >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className="font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
@@ -704,7 +704,7 @@ export function MediaLightbox({
                 <button
                   type="button"
                   onClick={handleCopyPath}
-                  className="gs-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px]"
+                  className="gs-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
                 >
                   <StudioIcon name={copiedPath ? "check" : "copy"} size="xs" />
                   <span>{copiedPath ? "已复制" : "复制路径"}</span>
@@ -1006,7 +1006,7 @@ export function MediaLightbox({
               {displaySourcePath && (
                 <span
                   title={displaySourcePath}
-                  className="hidden lg:inline-block max-w-[260px] truncate font-mono text-[10.5px] gs-text-muted"
+                  className="hidden lg:inline-block max-w-[260px] truncate font-mono text-[11px] gs-text-muted"
                 >
                   {displaySourcePath}
                 </span>
@@ -1014,7 +1014,7 @@ export function MediaLightbox({
               <div
                 role="group"
                 aria-label="预览底色切换"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-[10.5px]"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-[11px]"
               >
                 {(
                   [
@@ -1037,7 +1037,7 @@ export function MediaLightbox({
                   </button>
                 ))}
               </div>
-              <span className="hidden xl:inline text-[10.5px] gs-text-muted shrink-0">
+              <span className="hidden xl:inline text-[11px] gs-text-muted shrink-0">
                 滚轮缩放 · 拖拽平移 · Esc 关闭
               </span>
             </div>

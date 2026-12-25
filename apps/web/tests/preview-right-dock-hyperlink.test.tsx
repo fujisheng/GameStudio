@@ -489,9 +489,10 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     expect(railPreview).toHaveTextContent("游戏预览");
     expect(railPreview).not.toHaveAttribute("data-dock-open");
 
+    // Wait for inline RightDockUtilityCluster inside ProjectDispatcherChatView (shell-fallback unmounts)
+    await screen.findByTestId("project-dispatcher-chat-view");
     // Clicking header [▶] opens game_preview in right dock while keeping center chat visible
-    const headerPreview = await screen.findByTestId("header-tool-preview");
-    await user.click(headerPreview);
+    await user.click(await screen.findByTestId("header-tool-preview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
@@ -501,7 +502,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
     await user.click(await screen.findByTestId("outcome-open-report-msg-out-1"));
     await within(drawer).findByTestId("right-dock-task-report-pane");
-    const reportPreviewBtn = within(drawer).getByRole("button", { name: /试玩预览/ });
+    const reportPreviewBtn = within(drawer).getByTestId("report-footer-preview-link");
     await user.click(reportPreviewBtn);
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();

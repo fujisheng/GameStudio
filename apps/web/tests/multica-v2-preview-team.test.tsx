@@ -583,10 +583,11 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
       "team-tab-costs",
       "team-tab-automations",
       "team-tab-channels",
-      "team-tab-skills",
     ]) {
       expect(within(subbar).getByTestId(id)).toBeInTheDocument();
     }
+    // V-14: skills is a peer sidebar item (not a 7th team sub-tab)
+    expect(within(subbar).queryByTestId("team-tab-skills")).toBeNull();
 
     const memberCard = await screen.findByTestId("team-member-card-bot-dir");
     expect(memberCard.className).toContain("gs-ring-hairline");
@@ -598,10 +599,10 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("member-card-menu-bot-dir")).toBeNull();
 
-    // Preserve header actions
+    // Preserve header actions (org-mode toggle lives inside team ⋯ overflow menu in UI v3)
     expect(screen.getByTestId("team-goto-comm-btn")).toBeInTheDocument();
     expect(screen.getByTestId("team-open-add-member-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("team-toggle-org-mode-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("team-overflow-menu-trigger")).toBeInTheDocument();
 
     // Open member profile in right dock
     await user.click(screen.getByTestId("member-open-profile-bot-dir"));
@@ -635,9 +636,5 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
     await user.click(screen.getByTestId("team-tab-channels"));
     expect(await screen.findByTestId("org-external-channels-panel")).toBeInTheDocument();
     expect(mockSetProjectTeamSection).toHaveBeenCalledWith(SAMPLE_WEB_PROJECT.id, "channels");
-
-    await user.click(screen.getByTestId("team-tab-skills"));
-    const capView = await screen.findByTestId("project-capabilities-view");
-    expect(capView.className).toContain("gs-v2-cap-shell");
   });
 });

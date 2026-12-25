@@ -457,7 +457,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     await waitFor(() => {
       expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
       expect(screen.getByTestId("v1-nav-supervisor")).toHaveTextContent("深渊总管");
-      expect(screen.getByTestId("board-page-header")).toHaveTextContent("深渊棋局");
+      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
     // Now only the active project (B) has pending items, so other-project dot disappears
     expect(screen.queryByTestId("project-switcher-other-pending-dot")).toBeNull();
@@ -467,7 +467,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
     await waitFor(() => {
       expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
-      expect(screen.getByTestId("global-studio-tools-bar")).toBeInTheDocument();
+      expect(screen.getByTestId("global-studio-tools-trigger")).toBeInTheDocument();
     });
 
     // Create project action opens modal

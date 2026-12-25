@@ -242,7 +242,7 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     };
 
     render(<MemberProfileRightDockPane {...ctx} />);
-    fireEvent.click(await screen.findByTestId("profile-change-avatar-btn"));
+    fireEvent.click(await screen.findByTestId("profile-avatar-toggle-btn"));
     expect(await screen.findByTestId("avatar-picker-modal")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("avatar-modal-preset-b05"));

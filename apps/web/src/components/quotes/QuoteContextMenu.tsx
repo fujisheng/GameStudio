@@ -142,7 +142,7 @@ export function QuoteContextMenu({
       className="gs-context-menu min-w-[196px] max-w-[280px] rounded-xl border p-1.5"
     >
       {headerLabel && (
-        <div className="gs-context-menu-header px-2.5 py-1 text-[10.5px] font-medium truncate">
+        <div className="gs-context-menu-header px-2.5 py-1 text-[11px] font-medium truncate">
           {headerLabel}
         </div>
       )}
@@ -171,7 +171,7 @@ export function QuoteContextMenu({
               <span className="truncate">{item.label}</span>
             </span>
             {item.hint && (
-              <span className="shrink-0 text-[10px] gs-text-muted">
+              <span className="shrink-0 text-[11px] gs-text-muted">
                 {item.hint}
               </span>
             )}

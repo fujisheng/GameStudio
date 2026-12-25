@@ -215,7 +215,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       <header
         data-testid="team-page-header"
         data-v3-title-row="true"
-        className="gs-v2-team-header h-12 shrink-0 flex items-center justify-between gap-2 px-4"
+        className="gs-v2-team-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4"
       >
         <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
           <div className="flex shrink-0 items-center gap-1.5 min-w-0">

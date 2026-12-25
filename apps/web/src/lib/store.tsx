@@ -5808,6 +5808,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           },
         );
       }
+      const promotedTabs = rightDockRef.current.tabs.filter(
+        (t) =>
+          t.kind === "worker_session" &&
+          (t.payload as { jobId?: string } | null)?.jobId === jobId,
+      );
+      for (const tab of promotedTabs) {
+        closeRightDockTab(tab.id);
+      }
       if (options?.projectId) {
         applySelectedProjectIdOnly(options.projectId);
       }
@@ -5817,6 +5825,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     },
     [
       applySelectedProjectIdOnly,
+      closeRightDockTab,
       openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,

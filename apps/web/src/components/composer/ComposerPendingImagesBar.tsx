@@ -36,7 +36,7 @@ export function ComposerPendingImagesBar({
       {error && (
         <div
           data-testid={`${testIdPrefix}-attachment-error`}
-          className="gs-callout gs-callout-danger mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
+          className="gs-callout gs-callout-danger mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[12px]"
         >
           <span className="min-w-0 break-words">{error}</span>
           <button

@@ -115,7 +115,7 @@ export function MergeConflictCardBody({
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span
             data-testid="merge-conflict-escalation-badge"
-            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${escalationBadge.className}`}
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${escalationBadge.className}`}
           >
             {escalationBadge.label}
           </span>
@@ -138,15 +138,15 @@ export function MergeConflictCardBody({
               <div className="font-semibold text-[var(--gs-text)] break-words">
                 {fcp.featureArea}
               </div>
-              <div className="grid gap-1 text-[11.5px] leading-snug text-[var(--gs-text-secondary)]">
+              <div className="grid gap-1 text-[12px] leading-snug text-[var(--gs-text-secondary)]">
                 <div className="flex items-start gap-2 min-w-0">
-                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[11px] font-medium gs-text-muted mt-0.5">
                     当前分支
                   </span>
                   <span className="min-w-0 break-words">{fcp.incomingBehavior}</span>
                 </div>
                 <div className="flex items-start gap-2 min-w-0">
-                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[11px] font-medium gs-text-muted mt-0.5">
                     主干行为
                   </span>
                   <span className="min-w-0 break-words">{fcp.mainlineBehavior}</span>
@@ -166,7 +166,7 @@ export function MergeConflictCardBody({
       {escalationHistory.length > 0 && (
         <div
           data-testid="merge-conflict-escalation-history"
-          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[10.5px] gs-text-secondary"
+          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
         >
           <span className="font-medium gs-text-muted shrink-0">自动尝试轨迹：</span>
           {escalationHistory.map((step, idx) => {
@@ -186,7 +186,7 @@ export function MergeConflictCardBody({
             return (
               <span key={`${step.stage}-${step.attempt}-${idx}`} className="inline-flex items-center gap-1 min-w-0">
                 {idx > 0 && <span className="gs-text-muted">→</span>}
-                <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)]">
+                <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)]">
                   {stageLabel}
                   {modelHint ? ` (${modelHint})` : ""}
                 </span>
@@ -194,7 +194,7 @@ export function MergeConflictCardBody({
             );
           })}
           <span className="gs-text-muted">→</span>
-          <span className="text-[10px] font-medium gs-status-text-warning">交由制作人</span>
+          <span className="text-[11px] font-medium gs-status-text-warning">交由制作人</span>
         </div>
       )}
 
@@ -227,32 +227,32 @@ export function MergeConflictCardBody({
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {dupTicket && (
-                      <span className="rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium gs-status-text-warning">
+                      <span className="rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[11px] font-medium gs-status-text-warning">
                         主干已合入 · 疑似重复 ({dupTicket.ticketId})
                       </span>
                     )}
                     {!dupTicket && relatedList.length > 0 && (
-                      <span className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium gs-text-secondary">
+                      <span className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium gs-text-secondary">
                         主干关联 {relatedList.map((r) => r.ticketId).join(", ")}
                       </span>
                     )}
                     {fp.files.length > 0 && (
-                      <span className="rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] gs-text-muted tabular-nums">
+                      <span className="rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] gs-text-muted tabular-nums">
                         {fp.files.length} 处变更
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="grid gap-1 text-[11.5px] leading-snug text-[var(--gs-text-secondary)]">
+                <div className="grid gap-1 text-[12px] leading-snug text-[var(--gs-text-secondary)]">
                   <div className="flex items-start gap-2 min-w-0">
-                    <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                    <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[11px] font-medium gs-text-muted mt-0.5">
                       待合入
                     </span>
                     <span className="min-w-0 break-words">{fp.incomingChange}</span>
                   </div>
                   <div className="flex items-start gap-2 min-w-0">
-                    <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                    <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[11px] font-medium gs-text-muted mt-0.5">
                       主干现有
                     </span>
                     <span className="min-w-0 break-words">{fp.mainlineChange}</span>
@@ -294,7 +294,7 @@ export function MergeConflictCardBody({
             data-testid={`merge-conflict-details-toggle-${cardId}`}
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen((prev) => !prev)}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition"
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition"
           >
             <StudioIcon
               name={detailsOpen ? "chevron-down" : "chevron-right"}
@@ -312,7 +312,7 @@ export function MergeConflictCardBody({
           {detailsOpen && (
             <div
               data-testid={`merge-conflict-details-panel-${cardId}`}
-              className="mt-2 rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-3 space-y-2.5 text-[11.5px] min-w-0"
+              className="mt-2 rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-3 space-y-2.5 text-[12px] min-w-0"
             >
               {(brief.branchName || brief.worktreePath) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--gs-hairline)] pb-2 text-[11px] gs-text-muted">
@@ -346,11 +346,11 @@ export function MergeConflictCardBody({
                             {detail.path}
                           </span>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] gs-text-muted">
+                            <span className="text-[11px] gs-text-muted">
                               {detail.featureArea}
                             </span>
                             {detail.stat && (
-                              <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0 text-[10px] font-mono gs-text-secondary tabular-nums">
+                              <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0 text-[11px] font-mono gs-text-secondary tabular-nums">
                                 {detail.stat}
                               </span>
                             )}
@@ -363,7 +363,7 @@ export function MergeConflictCardBody({
                                     [detail.path]: !prev[detail.path],
                                   }))
                                 }
-                                className="text-[10.5px] font-medium text-[var(--gs-accent)] hover:underline"
+                                className="text-[11px] font-medium text-[var(--gs-accent)] hover:underline"
                               >
                                 {diffOpen ? "隐藏片段" : "查看 Diff"}
                               </button>
@@ -372,7 +372,7 @@ export function MergeConflictCardBody({
                         </div>
 
                         {hasDiff && diffOpen && (
-                          <pre className="max-h-60 overflow-x-auto overflow-y-auto rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2 font-mono text-[10.5px] leading-relaxed text-[var(--gs-text-secondary)]">
+                          <pre className="max-h-60 overflow-x-auto overflow-y-auto rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2 font-mono text-[11px] leading-relaxed text-[var(--gs-text-secondary)]">
                             <code>{detail.diffPreview}</code>
                           </pre>
                         )}

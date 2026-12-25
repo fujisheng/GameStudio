@@ -328,6 +328,7 @@ describe("Phase 2 Org & Bot Turn UI components", () => {
     fireEvent.click(screen.getByTestId("replay-ref-work_item-wi-1"));
     expect(openPane).toHaveBeenCalledWith({
       kind: "work_item",
+      fromRightDock: true,
       payload: { projectId: "p-1", itemId: "wi-1" },
     });
   });

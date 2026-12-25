@@ -300,7 +300,7 @@ export function MatrixEmptyOnboarding({
 
       {/* 底部主动作栏 */}
       <div className="flex items-center justify-between gap-3 border-t border-[var(--gs-hairline)] px-5 py-3 bg-[color-mix(in_srgb,var(--gs-surface-subtle)_42%,var(--gs-surface))]">
-        <span className="text-[11.5px] text-[var(--gs-text-muted)] tabular-nums">
+        <span className="text-[12px] text-[var(--gs-text-muted)] tabular-nums">
           已勾选 {selectedKeys.size} 个模型
         </span>
         <button

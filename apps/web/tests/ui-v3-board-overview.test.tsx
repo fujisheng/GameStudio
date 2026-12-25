@@ -277,10 +277,10 @@ describe("ui-v3 project-activity and board overview", () => {
 
     expect(screen.getByTestId("milestone-summary-card").textContent).toContain("未设里程碑 · 按全部工作项统计");
     expect(screen.getByTestId("milestone-summary-card").textContent).toContain("1 项已完成 · 共 3 项");
-    expect(screen.getByTestId("dock-overview-milestone-summary").textContent).toContain("1 项已完成 · 共 3 项");
+    expect(screen.getByTestId("dock-overview-milestone-summary").textContent).toContain("1/3 项完成");
     expect(screen.getByTestId("key-tasks-list").textContent).toContain("WI-1");
     expect(screen.getByTestId("key-tasks-list").textContent).toContain("Boss 三阶段");
-    expect(container.querySelector('[data-testid="project-progress-strip"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="dock-overview-milestone-summary"]')).toBeTruthy();
   });
 
   it("renders error state with retry and empty state with director decomposition action", async () => {

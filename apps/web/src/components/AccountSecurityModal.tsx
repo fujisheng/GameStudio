@@ -390,7 +390,7 @@ function AccountSecurityModalDialog() {
                 </div>
                 <div className="text-[11px] gs-text-muted">本机 · 当前会话</div>
               </div>
-              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">当前</span>
+              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">当前</span>
             </div>
             <div className="text-[11px] gs-text-muted leading-relaxed">
               修改密码后，其他设备（手机 / 中转 / Web）的旧会话会被安全注销，需要重新登录或配对。

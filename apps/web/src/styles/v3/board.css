@@ -10,9 +10,30 @@
   gap: 8px;
 }
 
-@container (max-width: 860px) {
+@container (max-width: 960px) {
   .gs-board-header-progress {
     display: none;
+  }
+}
+
+@container (max-width: 860px) {
+  [data-testid="board-page-header"] {
+    padding-left: 12px;
+    padding-right: 12px;
+    gap: 6px;
+  }
+
+  [data-testid="board-page-header"] .gs-quiet-tabs-underline {
+    gap: 2px;
+  }
+
+  [data-testid="board-page-header"] .gs-quiet-tab-underline {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  [data-testid="board-page-header"] .gs-board-header-search {
+    width: 148px;
   }
 }
 

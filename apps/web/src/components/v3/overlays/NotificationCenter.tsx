@@ -284,7 +284,7 @@ export function NotificationCenter({
           {unreadItems.length > 0 ? (
             <span
               data-testid="notification-center-unread-count"
-              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums"
+              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] tabular-nums"
             >
               {unreadItems.length}
             </span>
@@ -357,10 +357,10 @@ export function NotificationCenter({
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+                <div className="text-[12px] font-medium text-[var(--gs-text-strong)]">
                   系统本地通知
                 </div>
-                <div className="text-[10.5px] text-[var(--gs-text-muted)]">
+                <div className="text-[11px] text-[var(--gs-text-muted)]">
                   {nativeEnabled && nativePermission === "granted"
                     ? "已开启 · 仅应用运行时本地提醒（不含远程推送）"
                     : "点击开关授权并同步未读通知（不含 APNs/FCM 远程推送）"}
@@ -394,7 +394,7 @@ export function NotificationCenter({
               <div
                 data-testid="notification-center-native-status"
                 role="status"
-                className="text-[10.5px] text-[var(--gs-text-muted)]"
+                className="text-[11px] text-[var(--gs-text-muted)]"
               >
                 {nativeStatusNote}
               </div>
@@ -403,7 +403,7 @@ export function NotificationCenter({
         ) : (
           <div
             data-testid="notification-center-native-unsupported"
-            className="flex flex-col gap-0.5 text-[10.5px] text-[var(--gs-text-muted)]"
+            className="flex flex-col gap-0.5 text-[11px] text-[var(--gs-text-muted)]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[var(--gs-text)]">系统本地通知</span>
@@ -449,7 +449,7 @@ export function NotificationCenter({
                   <span className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
                     {item.title}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] text-[var(--gs-text-subtle)] tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--gs-text-subtle)] tabular-nums">
                     {formatRelativeTime(item.createdAt)}
                   </span>
                 </div>
@@ -459,7 +459,7 @@ export function NotificationCenter({
                   </p>
                 ) : null}
                 {(item.projectName || item.actionLabel) ? (
-                  <div className="flex items-center gap-2 pt-0.5 text-[10px] text-[var(--gs-text-subtle)]">
+                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[var(--gs-text-subtle)]">
                     {item.projectName ? (
                       <span className="truncate max-w-[160px]">{item.projectName}</span>
                     ) : null}

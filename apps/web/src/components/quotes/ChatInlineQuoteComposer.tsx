@@ -88,7 +88,7 @@ export function ChatInlineQuoteComposer({
             data-testid="inline-quote-intent-task"
             data-active={intent === "task" ? "true" : "false"}
             onClick={() => setIntent("task")}
-            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
+            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
               intent === "task" ? "gs-wiki-pill-accent" : ""
             }`}
           >
@@ -99,7 +99,7 @@ export function ChatInlineQuoteComposer({
             data-testid="inline-quote-intent-note"
             data-active={intent === "note" ? "true" : "false"}
             onClick={() => setIntent("note")}
-            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
+            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
               intent === "note" ? "gs-wiki-pill-accent" : ""
             }`}
           >
@@ -128,7 +128,7 @@ export function ChatInlineQuoteComposer({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10.5px] gs-text-muted">
+        <span className="text-[11px] gs-text-muted">
           {intent === "note" && sessionKind === "coordinator"
             ? "将附带引用上下文进入只读探讨，不直接改动代码"
             : "随消息附带引用定位一并送达"}

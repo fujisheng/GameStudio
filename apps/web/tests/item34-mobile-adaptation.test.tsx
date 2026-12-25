@@ -287,7 +287,7 @@ function installMinimalAppBackend(options?: {
         producerMemberId: "m-admin",
       });
     }
-    if (p === "/api/studio/plugins") {
+    if (p === "/api/plugins" || p === "/api/studio/plugins") {
       return makeJsonResponse({ plugins });
     }
     if (p === "/api/studio/settings") {
@@ -506,13 +506,13 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
         ).toBe(BUILTIN_BROWSER_PLUGIN_ID);
       }
 
-      // Capacitor mobile
+      // Capacitor mobile: Master Spec §4.3 enables gs.browser via CDP stream sheet (no desktopOnly block)
       setCapacitorMock({ isNative: true, platform: "android" });
       expect(
         resolveActiveRightDockUtilities(defaultStudioToolPluginRegistry, [
           activeBrowserRecord,
-        ]),
-      ).toEqual([]);
+        ]).map((u) => u.plugin.id),
+      ).toContain(BUILTIN_BROWSER_PLUGIN_ID);
       for (const surface of ["chat", "report", "wiki", "composer"] as const) {
         expect(
           resolveActiveLinkHandler(
@@ -520,12 +520,12 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
             [activeBrowserRecord],
             "https://example.com/guide",
             surface,
-          ),
-        ).toBeNull();
+          )?.plugin?.id,
+        ).toBe(BUILTIN_BROWSER_PLUGIN_ID);
       }
     });
 
-    it("hides gs.browser from RightDockHost mobile quick-utility buttons even when not on Capacitor", async () => {
+    it("exposes gs.browser alongside connectors inside MobileHyperlinkSheet empty state on mobile viewports", async () => {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
         value: 390,
@@ -534,10 +534,11 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       render(<App />);
 
       await screen.findByTestId("app-shell-root");
-      fireEvent.keyDown(window, { key: ".", ctrlKey: true });
-      const drawer = await screen.findByTestId("execution-inspector-drawer");
-      expect(within(drawer).queryByRole("button", { name: "内置浏览器" })).toBeNull();
-      expect(within(drawer).getByRole("button", { name: "连接器" })).toBeInTheDocument();
+      window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+      const emptyState = await screen.findByTestId("right-dock-empty", {}, { timeout: 3000 });
+      expect(emptyState.closest('[data-testid="mobile-hyperlink-sheet"]')).not.toBeNull();
+      expect(within(emptyState).getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
+      expect(within(emptyState).getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
     });
 
     it("hides preview-open-browser in ProjectPreviewView on Capacitor", () => {
@@ -557,9 +558,9 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       expect(screen.queryByTestId("preview-open-browser")).toBeNull();
     });
 
-    it("renders desktop-only fallback in BrowserWorkspace on Capacitor with zero fetch/WS and blocks unsafe URLs", () => {
+    it("renders browser-unavailable-fallback when offline/unreachable on Capacitor and blocks unsafe URLs", async () => {
       setCapacitorMock({ isNative: true, platform: "android" });
-      const fetchSpy = vi.fn();
+      const fetchSpy = vi.fn().mockRejectedValue(new Error("offline"));
       globalThis.fetch = fetchSpy as typeof fetch;
 
       const { rerender } = render(
@@ -570,13 +571,11 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
         />,
       );
 
-      expect(screen.getByTestId("browser-desktop-only-fallback")).toBeInTheDocument();
+      expect(await screen.findByTestId("browser-unavailable-fallback")).toBeInTheDocument();
       const extLink = screen.getByTestId("browser-fallback-open-external");
       expect(extLink).toHaveAttribute("href", "https://example.com/docs");
       expect(extLink).toHaveAttribute("target", "_blank");
       expect(extLink).toHaveAttribute("rel", "noopener noreferrer");
-      expect(fetchSpy).not.toHaveBeenCalled();
-      expect(MockWebSocket.instances).toHaveLength(0);
 
       // Unsafe javascript: URL must NOT produce an external anchor
       rerender(
@@ -586,13 +585,11 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
           onClose={() => {}}
         />,
       );
-      expect(screen.getByTestId("browser-desktop-only-fallback")).toBeInTheDocument();
+      expect(await screen.findByTestId("browser-unavailable-fallback")).toBeInTheDocument();
       expect(screen.queryByTestId("browser-fallback-open-external")).toBeNull();
-      expect(fetchSpy).not.toHaveBeenCalled();
-      expect(MockWebSocket.instances).toHaveLength(0);
     });
 
-    it("keeps gs.browser visible in PluginStoreSection with desktop-only note and hides desktop-local settings on Capacitor", async () => {
+    it("keeps gs.browser visible and mobile-enabled in PluginStoreSection without desktop-only block", async () => {
       const record = makeBrowserPluginRecord();
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === "string" ? input : input.toString();
@@ -602,7 +599,7 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
         return makeJsonResponse({});
       }) as typeof fetch;
 
-      // Capacitor mobile
+      // Capacitor mobile: no longer gated by desktopOnly: true
       setCapacitorMock({ isNative: true, platform: "android" });
       const user = userEvent.setup();
       const { unmount } = render(
@@ -614,20 +611,12 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       );
 
       expect(screen.getByTestId(`plugin-store-item-${BUILTIN_BROWSER_PLUGIN_ID}`)).toBeInTheDocument();
-      expect(screen.getByTestId(`plugin-store-desktop-only-${BUILTIN_BROWSER_PLUGIN_ID}`)).toHaveTextContent(
-        "仅桌面端可用",
-      );
-      expect(screen.getByTestId(`plugin-store-desktop-only-note-${BUILTIN_BROWSER_PLUGIN_ID}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`plugin-store-desktop-only-${BUILTIN_BROWSER_PLUGIN_ID}`)).toBeNull();
 
       await user.click(screen.getByTestId(`plugin-store-config-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`));
-      expect(await screen.findByTestId("browser-settings-desktop-only-note")).toBeInTheDocument();
-      expect(screen.getByTestId("browser-settings-runtime-status")).toBeInTheDocument();
+      expect(await screen.findByTestId("browser-settings-runtime-status")).toBeInTheDocument();
       expect(screen.getByTestId("browser-settings-share-session-toggle")).toBeInTheDocument();
       expect(screen.getByTestId("browser-settings-reset-profile")).toBeInTheDocument();
-      expect(screen.queryByTestId("browser-settings-login-window-section")).toBeNull();
-      expect(screen.queryByTestId("browser-settings-vault-import-section")).toBeNull();
-      expect(screen.queryByTestId("browser-settings-export-storage")).toBeNull();
-      expect(screen.queryByTestId("browser-settings-import-storage")).toBeNull();
       unmount();
 
       // Desktop non-regression

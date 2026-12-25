@@ -182,7 +182,7 @@ export function OrgMessageCard({
               DIFF · {filePath ? splitDiffFilePath(filePath).name || filePath : "变更审阅"}
             </span>
             {(additions !== null || deletions !== null) ? (
-              <span className="shrink-0 font-mono text-[10.5px] text-[var(--gs-text-muted)] tabular-nums">
+              <span className="shrink-0 font-mono text-[11px] text-[var(--gs-text-muted)] tabular-nums">
                 {additions !== null ? `+${additions}` : ""}{" "}
                 {deletions !== null ? `-${deletions}` : ""}
               </span>
@@ -190,7 +190,7 @@ export function OrgMessageCard({
           </div>
 
           {diffLines.length > 0 ? (
-            <div className="space-y-0.5 px-2.5 py-2 font-mono text-[10.5px] leading-5">
+            <div className="space-y-0.5 px-2.5 py-2 font-mono text-[11px] leading-5">
               {diffLines.map((line, idx) => (
                 <div
                   key={idx}
@@ -272,7 +272,7 @@ export function OrgMessageCard({
                 打开任务报告
               </Button>
             ) : !ticketId ? (
-              <span className="text-[10.5px] text-[var(--gs-text-muted)]">
+              <span className="text-[11px] text-[var(--gs-text-muted)]">
                 暂无可审批工单，请前往任务报告核查
               </span>
             ) : null}
@@ -288,7 +288,7 @@ export function OrgMessageCard({
           className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2.5 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
         >
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+            <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--gs-text-strong)]">
               <StatusDot tone={statusToTone(readString(payload, ["itemStatus"]))} size={6} />
               <span className="truncate">
                 {readString(payload, ["itemKey"]) ? `${readString(payload, ["itemKey"])} · ` : ""}
@@ -296,12 +296,12 @@ export function OrgMessageCard({
               </span>
             </div>
             {(readString(payload, ["summary"]) || readString(payload, ["itemStatus"])) ? (
-              <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+              <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
                 {readString(payload, ["summary"]) || `状态：${readString(payload, ["itemStatus"])}`}
               </div>
             ) : null}
           </div>
-          <span className="shrink-0 text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+          <span className="shrink-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
             打开详情 ›
           </span>
         </button>
@@ -315,16 +315,16 @@ export function OrgMessageCard({
           className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
         >
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+            <div className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
               {readString(payload, ["title"]) || message.subject || "任务报告"}
             </div>
             {readString(payload, ["summary"]) ? (
-              <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+              <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
                 {readString(payload, ["summary"])}
               </div>
             ) : null}
           </div>
-          <span className="shrink-0 text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+          <span className="shrink-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
             打开任务报告 ›
           </span>
         </button>

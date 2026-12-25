@@ -121,7 +121,7 @@ function CustomGamePreviewStage({
         <span className="gs-empty-medallion h-9 w-9 shrink-0">
           <StudioIcon name="blocks" size="md" />
         </span>
-        <h2 className="text-[13.5px] font-semibold text-[var(--gs-text)] truncate">
+        <h2 className="text-[14px] font-semibold text-[var(--gs-text)] truncate">
           {record.manifest.name} · 未发现构建
         </h2>
       </div>
@@ -130,7 +130,7 @@ function CustomGamePreviewStage({
           {subdirs.map((sub) => (
             <span
               key={sub}
-              className="gs-badge gs-badge-neutral font-mono text-[10.5px] px-2 py-0.5"
+              className="gs-badge gs-badge-neutral font-mono text-[11px] px-2 py-0.5"
             >
               {sub}
             </span>

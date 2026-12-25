@@ -953,10 +953,10 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(drawer).queryByText(/近 4\/6 条已完成/)).toBeNull();
     expect(within(drawer).queryByText(/共 7）/)).toBeNull();
     expect(within(activeWorkerCard).getAllByText(/执行中/)).toHaveLength(1);
-    await user.click(activeWorkerCard);
-    await user.click(await within(activeWorkerCard).findByTestId("worker-chat-expand-focused"));
-    const focusedHeader = await within(drawer).findByTestId("drawer-focused-task-header");
-    expect(within(focusedHeader).getAllByText("执行中")).toHaveLength(1);
+    const workerCardBtn = activeWorkerCard.querySelector<HTMLElement>('[role="button"]') ?? activeWorkerCard;
+    await user.click(workerCardBtn);
+    const focusedView = await within(drawer).findByTestId("drawer-focused-worker-view");
+    expect(focusedView).toBeInTheDocument();
     await user.keyboard("{Control>}.{/Control}");
 
     // (c) Project Task Reports: sidebar rollup tab & KPI cards do not duplicate coverage / complementary synthesized count
@@ -973,7 +973,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
     await waitFor(() => {
-      expect(within(kbView).getByText("共 2 篇")).toBeInTheDocument();
+      expect(within(kbView).getByRole("heading", { level: 1, name: "Wiki" }).parentElement).toHaveTextContent("2");
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
@@ -981,12 +981,13 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
+    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
     const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");
-    expect(scopeToggle).toHaveTextContent("包含通用能力");
+    expect(scopeToggle).toHaveTextContent("仅项目专属");
     expect(scopeToggle).not.toHaveTextContent("+1");
     await user.click(scopeToggle);
     const activeScopeToggle = within(capView).getByTestId("cap-scope-filter-project");
-    expect(activeScopeToggle).toHaveTextContent("已含通用能力");
+    expect(activeScopeToggle).toHaveTextContent("含通用能力");
     expect(activeScopeToggle).not.toHaveTextContent("(2)");
 
     await user.click(within(capView).getByTestId("capabilities-doctor-pill"));

@@ -118,7 +118,7 @@ export function ChatOutlineNav({
           <span className="text-xs font-semibold text-[var(--gs-text-strong)] truncate">
             会话大纲
           </span>
-          <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium gs-text-muted tabular-nums">
+          <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium gs-text-muted tabular-nums">
             {items.length}
           </span>
           <StudioHelpTip
@@ -217,13 +217,13 @@ export function ChatOutlineNav({
                 </span>
 
                 <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center justify-between gap-1 text-[10px] gs-text-muted">
+                  <div className="flex items-center justify-between gap-1 text-[11px] gs-text-muted">
                     <span className="font-mono font-medium text-[var(--gs-text-secondary)] tabular-nums">
                       #{item.turnIndex}
                     </span>
                     <div className="flex items-center gap-1 shrink-0">
                       {!isLoaded && (
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1 py-0 text-[9px] gs-text-muted">
+                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1 py-0 text-[11px] gs-text-muted">
                           历史
                         </span>
                       )}
@@ -232,7 +232,7 @@ export function ChatOutlineNav({
                       </span>
                     </div>
                   </div>
-                  <div className="line-clamp-2 text-[11.5px] leading-snug break-words [overflow-wrap:anywhere] text-[var(--gs-text)]">
+                  <div className="line-clamp-2 text-[12px] leading-snug break-words [overflow-wrap:anywhere] text-[var(--gs-text)]">
                     {item.preview}
                   </div>
                 </div>

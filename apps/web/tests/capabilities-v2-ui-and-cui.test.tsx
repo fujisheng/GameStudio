@@ -244,6 +244,7 @@ const SAMPLE_VFX_RUN: CapabilityRunResult = {
 };
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     skills: V2_SKILLS,
     projects: [UNITY_PROJECT],

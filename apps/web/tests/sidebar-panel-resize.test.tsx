@@ -696,13 +696,16 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     fireEvent.keyDown(rightHandle, { key: "Enter" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("382px");
 
-    // Locked single-click collapse & no independent dock-collapse close button in desktop header
-    // (per-tab close buttons in right-dock-tab-bar remain expected)
+    // Unified UI v3 exposes only the single shell close button (right-dock-close-btn)
     const nonTabCloseButtons = within(drawer)
       .queryAllByRole("button", { name: /关闭|收起/ })
       .filter((el) => {
         const tid = el.getAttribute("data-testid") ?? "";
-        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+        return (
+          !tid.startsWith("right-dock-tab-close-") &&
+          tid !== "right-dock-close-all" &&
+          tid !== "right-dock-close-btn"
+        );
       });
     expect(nonTabCloseButtons).toHaveLength(0);
     fireEvent.keyDown(window, { key: ".", ctrlKey: true });

@@ -173,7 +173,7 @@ export function WorkerSessionBreadcrumb({
       >
         {siblingJobs.length > 1 && (
           <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10.5px] font-medium gs-text-muted">
+            <div className="px-2 py-1 text-[11px] font-medium gs-text-muted">
               运行中 Worker ({siblingJobs.length})
             </div>
             {siblingJobs.map((sib) => {
@@ -229,7 +229,7 @@ export function WorkerSessionBreadcrumb({
 
         {workers.length > 1 && (
           <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10.5px] font-medium gs-text-muted">
+            <div className="px-2 py-1 text-[11px] font-medium gs-text-muted">
               执行轮次 ({workers.length})
             </div>
             <button
@@ -279,7 +279,7 @@ export function WorkerSessionBreadcrumb({
                       : ""}
                   </span>
                   <span className="inline-flex items-center gap-1.5 shrink-0">
-                    <span className={`text-[10.5px] ${roundMeta.textClass}`}>
+                    <span className={`text-[11px] ${roundMeta.textClass}`}>
                       {roundMeta.label}
                     </span>
                     {selected && (
@@ -353,7 +353,7 @@ export function WorkerSessionBreadcrumb({
         >
           <span className="truncate">{workerSeg.label}</span>
           {siblingJobs.length > 1 && (
-            <span className="shrink-0 font-mono text-[10.5px] font-normal gs-text-muted tabular-nums">
+            <span className="shrink-0 font-mono text-[11px] font-normal gs-text-muted tabular-nums">
               ({siblingJobs.length})
             </span>
           )}

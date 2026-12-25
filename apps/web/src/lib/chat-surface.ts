@@ -24,7 +24,7 @@ export const CHAT_COMPOSER_ICON_BTN_CLASS =
   "gs-icon-btn inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-40 transition";
 
 export const CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS =
-  "gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[12.5px] sm:text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";
+  "gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[13px] sm:text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";
 
 export const CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS =
   "gs-btn-primary inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";

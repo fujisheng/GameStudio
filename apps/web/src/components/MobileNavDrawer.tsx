@@ -242,7 +242,7 @@ export function MobileNavDrawer({
           <div className="flex shrink-0 items-center gap-1.5">
             <span
               data-testid="mobile-drawer-connection-pill"
-              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]"
+              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
             >
               {connectionLabel}
             </span>
@@ -297,7 +297,7 @@ export function MobileNavDrawer({
                   />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13.5px] font-semibold leading-tight">
+                  <span className="block truncate text-[14px] font-semibold leading-tight">
                     全局总览
                   </span>
                   <span className="block truncate text-[11px] gs-text-muted leading-tight mt-0.5 tabular-nums">
@@ -309,7 +309,7 @@ export function MobileNavDrawer({
               {triageCount > 0 ? (
                 <span
                   data-testid="drawer-global-needs-you-badge"
-                  className="gs-badge gs-badge-warning px-2 py-0.5 text-[10.5px] font-semibold shrink-0 tabular-nums"
+                  className="gs-badge gs-badge-warning px-2 py-0.5 text-[11px] font-semibold shrink-0 tabular-nums"
                 >
                   {triageCount}
                 </span>
@@ -435,12 +435,12 @@ export function MobileNavDrawer({
                           </span>
                         </span>
                         {p.status === "paused" ? (
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
                             暂停
                           </span>
                         ) : null}
                         {pendingCount > 0 ? (
-                          <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px] font-semibold shrink-0 tabular-nums">
+                          <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px] font-semibold shrink-0 tabular-nums">
                             {pendingCount}
                           </span>
                         ) : null}
@@ -509,7 +509,7 @@ export function MobileNavDrawer({
                   onClose();
                   onCreateProject();
                 }}
-                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-transparent text-[12.5px] font-medium text-[var(--gs-text-muted)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-transparent text-[13px] font-medium text-[var(--gs-text-muted)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
               >
                 <StudioIcon name="plus" size="sm" />
                 <span>新建 / 导入项目</span>
@@ -596,12 +596,12 @@ export function MobileNavDrawer({
                     <div className="truncate font-semibold text-[var(--gs-text)]">
                       {displayName}
                     </div>
-                    <div className="truncate text-[10.5px] gs-text-muted font-mono">
+                    <div className="truncate text-[11px] gs-text-muted font-mono">
                       @{username}
                     </div>
                   </div>
                 </div>
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
                   {roleLabel}
                 </span>
               </div>
@@ -743,7 +743,7 @@ export function MobileNavDrawer({
                   </span>
                   <span
                     title={`@${username}`}
-                    className="block truncate text-[10px] gs-text-muted font-mono leading-tight mt-0.5"
+                    className="block truncate text-[11px] gs-text-muted font-mono leading-tight mt-0.5"
                   >
                     @{username}
                   </span>

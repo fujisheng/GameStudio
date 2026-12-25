@@ -801,7 +801,7 @@ export function LoginView({
                     setErrorMsg(null);
                     void runLanAutoDiscovery(true);
                   }}
-                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-medium"
+                  className="gs-btn-primary inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
                 >
                   <StudioIcon name="refresh" size="xs" />
                   <span>重新检测连接</span>
@@ -815,7 +815,7 @@ export function LoginView({
                     setConnectionMode("relay");
                     setShowServerUrl(true);
                   }}
-                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[11.5px] font-medium"
+                  className="gs-btn-ghost inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[12px] font-medium"
                 >
                   <StudioIcon name="radio" size="xs" />
                   <span>切换外网中转</span>
@@ -875,7 +875,7 @@ export function LoginView({
                       {activeLanPairing.server.reachableUrl}
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 text-[10px] gs-text-muted">
+                  <span className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 text-[11px] gs-text-muted">
                     {activeLanPairing.status === "pending"
                       ? "等待桌面确认"
                       : activeLanPairing.status === "rejected"

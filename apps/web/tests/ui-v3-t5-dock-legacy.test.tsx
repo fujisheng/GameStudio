@@ -329,7 +329,7 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
 
     const tabBar = await screen.findByTestId("right-dock-tab-bar");
     expect(tabBar.className).toContain("gs-v3-dock-header");
-    expect(tabBar.className).toContain("h-12");
+    expect(tabBar.className).toContain("h-[48px]");
 
     expect(screen.getByTestId("right-dock-open-in-main")).toBeInTheDocument();
     expect(screen.getByTestId("right-dock-refresh")).toBeInTheDocument();

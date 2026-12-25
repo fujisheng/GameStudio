@@ -238,7 +238,7 @@ export function MobileAppHeader({
           >
             <span
               title={ctx.primary}
-              className="min-w-0 truncate text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]"
+              className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]"
             >
               {ctx.primary}
             </span>
@@ -252,7 +252,7 @@ export function MobileAppHeader({
                 </span>
                 <span
                   title={ctx.secondary}
-                  className="min-w-0 truncate text-[12.5px] font-medium gs-text-muted"
+                  className="min-w-0 truncate text-[13px] font-medium gs-text-muted"
                 >
                   {ctx.secondary}
                 </span>
@@ -431,12 +431,12 @@ export function MobileAppHeader({
                     <div className="truncate font-semibold text-[var(--gs-text)]">
                       {displayName}
                     </div>
-                    <div className="truncate text-[10.5px] gs-text-muted font-mono">
+                    <div className="truncate text-[11px] gs-text-muted font-mono">
                       @{username} · {ctx.connectionLabel}
                     </div>
                   </div>
                 </div>
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
                   {roleLabel}
                 </span>
               </div>

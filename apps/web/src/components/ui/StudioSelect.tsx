@@ -60,7 +60,7 @@ function SelectOptionAvatarBadge({
   }
   const initial = (avatar.initial || label || "?").slice(0, 1).toUpperCase();
   return (
-    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text)]">
+    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-medium text-[var(--gs-text)]">
       {initial}
     </span>
   );
@@ -497,7 +497,7 @@ export function StudioSelect({
             {opt.label}
           </span>
           {opt.hint && (
-            <span className="ml-1.5 text-[10.5px] gs-text-muted">
+            <span className="ml-1.5 text-[11px] gs-text-muted">
               {opt.hint}
             </span>
           )}
@@ -567,7 +567,7 @@ export function StudioSelect({
               </div>
             )}
             {flatOptions.length === 0 ? (
-              <div className="px-2.5 py-2.5 text-center text-[11.5px] gs-text-muted">
+              <div className="px-2.5 py-2.5 text-center text-[12px] gs-text-muted">
                 {searchQuery.trim() ? "无匹配选项" : "暂无可选项"}
               </div>
             ) : (
@@ -651,7 +651,7 @@ export function StudioSelect({
         >
           <span>{selectedLabel}</span>
           {triggerMeta && (
-            <span className="ml-1 text-[10.5px] font-normal gs-text-muted">
+            <span className="ml-1 text-[11px] font-normal gs-text-muted">
               {triggerMeta}
             </span>
           )}
