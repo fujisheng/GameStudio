@@ -409,11 +409,13 @@ export function CapabilityMatrixPanel({
           <button
             type="button"
             data-testid="matrix-pin-gemini"
+            title="偏好 Gemini 置顶"
+            aria-label="偏好 Gemini 置顶"
             onClick={() => onChangeModelPool(pinPreferredFamily(modelPool, "gemini"))}
-            className="gs-matrix-btn-quiet !h-[26px] !px-2.5 !text-[11px]"
+            className="gs-matrix-btn-quiet !h-[24px] !px-2 !text-[11px]"
           >
             <StudioIcon name="pin" size="xs" />
-            <span>偏好 Gemini 置顶</span>
+            <span>置顶</span>
           </button>
         )}
 

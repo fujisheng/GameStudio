@@ -153,7 +153,7 @@ export function BoardKanbanView({
         <button
           type="button"
           onClick={() => setMobileLane("all")}
-          className={`h-7 shrink-0 rounded-md border px-2.5 text-[12px] ${
+          className={`h-[28px] shrink-0 rounded-md border px-2.5 text-[12px] ${
             mobileLane === "all"
               ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
               : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
@@ -171,7 +171,7 @@ export function BoardKanbanView({
               key={col.key}
               type="button"
               onClick={() => setMobileLane(col.key)}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] ${
+              className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] ${
                 mobileLane === col.key
                   ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
                   : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"

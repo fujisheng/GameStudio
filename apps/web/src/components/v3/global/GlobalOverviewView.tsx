@@ -246,7 +246,7 @@ export function GlobalOverviewView() {
             trigger={(tp) => (
               <FilterTrigger
                 {...tp}
-                icon="layout-grid"
+                icon="wrench"
                 label="工作室工具"
                 testId="global-studio-tools-trigger"
               />

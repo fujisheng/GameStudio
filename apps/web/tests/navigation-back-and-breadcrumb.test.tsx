@@ -1112,7 +1112,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     // Strict 3-column contract: Wiki link inside a report opens knowledge_doc inside MobileHyperlinkSheet
     const wikiSheet = await screen.findByTestId("mobile-hyperlink-sheet");
-    expect(within(wikiSheet).getByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
+    expect(await within(wikiSheet).findByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
 
     // Trigger Android hardware back button -> pops knowledge_doc sheet and returns directly to Task Report reader!
     expect(backListeners.length).toBeGreaterThan(0);

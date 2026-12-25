@@ -897,11 +897,11 @@ export function WorkerLiveChatPanel({
     }, 1500);
   };
 
-  const streamHeightClass = compact
-    ? embedded
-      ? "max-h-[300px] min-h-[140px]"
-      : "max-h-[260px] min-h-[150px]"
-    : "flex-1 min-h-0";
+  const streamHeightClass = embedded
+    ? "flex-1 min-h-0"
+    : compact
+      ? "max-h-[260px] min-h-[150px]"
+      : "flex-1 min-h-0";
 
   const innerColumnClass = isCanvas
     ? "mx-auto w-full max-w-[760px] space-y-4"
@@ -1022,16 +1022,14 @@ export function WorkerLiveChatPanel({
         isCanvas
           ? "flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
           : embedded
-            ? `overflow-hidden rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-bg)] flex flex-col ${
-                compact ? "" : "flex-1 min-h-0"
-              }`
+            ? "flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
             : `gs-card overflow-hidden rounded-2xl border flex flex-col ${
                 compact ? "" : "flex-1 min-h-0"
               }`
       }
     >
-      {/* 画布模式保持顶部纯净（元信息收敛至底部左下角）；抽屉模式仅保留紧凑标题与展开导航 */}
-      {!isCanvas && (
+      {/* 画布与嵌入式 RightDock/MobileSheet 模式保持顶部纯净（壳层 [↗] 独占展开入口，杜绝双头/三头） */}
+      {!isCanvas && !embedded && (
         <div className="flex flex-wrap items-center justify-between gap-2 gap-y-1.5 min-w-0 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-3.5 py-2 text-[11px]">
           <div className="flex items-center gap-2 min-w-[116px] max-w-full flex-1">
             <StudioIcon
@@ -1097,7 +1095,7 @@ export function WorkerLiveChatPanel({
       )}
 
       {/* 主对话流 */}
-      <div className={`relative flex flex-col ${compact ? "" : "flex-1 min-h-0"}`}>
+      <div className={`relative flex flex-col ${compact && !embedded ? "" : "flex-1 min-h-0"}`}>
         <div
           ref={featherScrollRef}
             onScroll={handleScroll}
@@ -1107,7 +1105,7 @@ export function WorkerLiveChatPanel({
               }
             }}
             data-testid="worker-chat-stream"
-            className={`bg-[var(--gs-bg)] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
+            className={`bg-[var(--page-canvas,var(--gs-bg))] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
               isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
             }`}
           >
@@ -1976,7 +1974,9 @@ export function WorkerLiveChatPanel({
                 : hasSlashSkills
                   ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
                   : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
-              : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
+              : cannotSendReason
+                ? "当前会话为只读状态"
+                : "该 Worker 会话已结束，当前为只读回看"
           }
           sendAriaLabel={`发送给 ${roleLabel}`}
           tone={isDraggingImages ? "drag-active" : "default"}

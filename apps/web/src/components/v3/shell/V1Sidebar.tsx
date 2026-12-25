@@ -874,12 +874,11 @@ export function V1Sidebar({
               >
                 <span
                   aria-hidden="true"
+                  data-initial={sidebarProject ? getProjectInitial(sidebarProject) : "G"}
                   className={`gs-v2-proj-badge ${
                     sidebarProject ? getProjectBadgeToneClass(sidebarProject.id) : "gs-v2-proj-badge-brand"
                   }`}
-                >
-                  {sidebarProject ? getProjectInitial(sidebarProject) : "G"}
-                </span>
+                />
                 {hasOtherProjectPending ? (
                   <span
                     data-testid="project-switcher-other-pending-dot"
@@ -1096,12 +1095,11 @@ export function V1Sidebar({
             >
               <span
                 aria-hidden="true"
+                data-initial={sidebarProject ? getProjectInitial(sidebarProject) : "G"}
                 className={`gs-v2-proj-badge ${
                   sidebarProject ? getProjectBadgeToneClass(sidebarProject.id) : "gs-v2-proj-badge-brand"
                 }`}
-              >
-                {sidebarProject ? getProjectInitial(sidebarProject) : "G"}
-              </span>
+              />
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--foreground)]">
                 {sidebarProject?.name ?? "暂无项目"}
               </span>

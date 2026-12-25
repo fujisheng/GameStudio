@@ -4265,7 +4265,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(reportView).getByText("docs/design/plan-td.md")).toBeInTheDocument();
 
     await user.click(within(drawer).getByTestId("task-header-open-worker-job-run"));
-    expect(await within(drawer).findByText("Worker 实时输出")).toBeInTheDocument();
+    expect(await within(drawer).findByTestId("drawer-focused-worker-view")).toBeInTheDocument();
     expect(
       await within(drawer).findByText(/正在实现战斗状态机与波次生成/),
     ).toBeInTheDocument();

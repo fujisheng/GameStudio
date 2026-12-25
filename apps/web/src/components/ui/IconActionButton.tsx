@@ -28,8 +28,8 @@ export interface IconActionButtonProps
 }
 
 const SIZE_CLASS: Record<IconActionButtonSize, string> = {
-  md: "h-7 w-7",
-  sm: "h-6 w-6",
+  md: "h-[28px] w-[28px]",
+  sm: "h-[24px] w-[24px]",
 };
 
 const DOT_BG_CLASS: Record<IconActionDotTone, string> = {

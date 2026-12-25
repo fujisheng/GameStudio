@@ -280,7 +280,7 @@ export function MemberChatView({
             type="button"
             aria-label={`查看 ${member.displayName} 资料`}
             onClick={openProfile}
-            className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+            className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
           >
             <MemberAvatar
               kind={member.kind}
@@ -309,7 +309,7 @@ export function MemberChatView({
                   data-testid="member-chat-sessions-trigger"
                   aria-label="切换历史会话"
                   onClick={() => setSessionsMenuOpen((v) => !v)}
-                  className="hidden h-7 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] sm:inline-flex"
+                  className="hidden h-[28px] items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] sm:inline-flex"
                 >
                   <span>历史</span>
                   <StudioIcon name="chevron-down" size="xs" />

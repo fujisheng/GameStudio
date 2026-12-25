@@ -2636,41 +2636,43 @@ export function ProjectTaskKanbanBoard({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* 移动端专属水平状态筛选条（Linear Mobile 风格，免去翻越空白列） */}
-          <div
-            data-testid="kanban-mobile-lane-filter"
-            role="tablist"
-            aria-label="移动端看板状态筛选"
-            className="gs-mobile-pill-rail flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5"
-          >
-            {(
-              [
-                { key: "all", label: "全部", count: totalCount },
-                { key: "planned", label: "待办", count: queuedCount },
-                { key: "in_progress", label: "进行中", count: runningCount },
-                { key: "needs_you", label: "待拍板", count: needsYouCount },
-                { key: "waiting_blocked", label: "阻塞/等待", count: blockedCount },
-                { key: "done", label: "已完成", count: doneCount },
-              ] as const
-            ).map((pill) => {
-              const active = mobileLaneFilter === pill.key;
-              return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-active={active ? "true" : "false"}
-                  data-testid={`kanban-mobile-lane-${pill.key}`}
-                  onClick={() => setMobileLaneFilter(pill.key)}
-                  className="gs-mobile-filter-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs tabular-nums active:scale-95"
-                >
-                  <span>{pill.label}</span>
-                  <span className="text-[11px] opacity-80">{pill.count}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* 移动端专属水平状态筛选条（独立模式保留；嵌入 ProjectBoardHome 时由顶栏筛选浮层承担以维持 <=2 层顶栏） */}
+          {!hostedInPageHeader && (
+            <div
+              data-testid="kanban-mobile-lane-filter"
+              role="tablist"
+              aria-label="移动端看板状态筛选"
+              className="gs-mobile-pill-rail flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {(
+                [
+                  { key: "all", label: "全部", count: totalCount },
+                  { key: "planned", label: "待办", count: queuedCount },
+                  { key: "in_progress", label: "进行中", count: runningCount },
+                  { key: "needs_you", label: "待拍板", count: needsYouCount },
+                  { key: "waiting_blocked", label: "阻塞/等待", count: blockedCount },
+                  { key: "done", label: "已完成", count: doneCount },
+                ] as const
+              ).map((pill) => {
+                const active = mobileLaneFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-active={active ? "true" : "false"}
+                    data-testid={`kanban-mobile-lane-${pill.key}`}
+                    onClick={() => setMobileLaneFilter(pill.key)}
+                    className="gs-mobile-filter-pill inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs tabular-nums active:scale-95"
+                  >
+                    <span>{pill.label}</span>
+                    <span className="text-[11px] opacity-80">{pill.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {(() => {
             const allActiveColsEmpty =

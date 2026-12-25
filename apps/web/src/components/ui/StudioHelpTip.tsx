@@ -228,7 +228,7 @@ export function StudioHelpTip({
             setOpen(true);
           }
         }}
-        className={`gs-help-trigger inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition ${className}`.trim()}
+        className={`gs-help-trigger inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full transition ${className}`.trim()}
       >
         <StudioIcon name="help-circle" size="xs" />
       </button>

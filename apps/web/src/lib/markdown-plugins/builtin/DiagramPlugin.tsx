@@ -264,7 +264,7 @@ function SequenceSvg({
               textAnchor="middle"
               fontSize={12}
               fontWeight={600}
-              fill="var(--gs-text)"
+              fill="var(--foreground, var(--gs-text-strong))"
             >
               {p.label}
             </text>
@@ -325,7 +325,7 @@ function SequenceSvg({
                 x={x1 + 60}
                 y={y + 8}
                 fontSize={11}
-                fill="var(--gs-text)"
+                fill="var(--foreground, var(--gs-text-strong))"
               >
                 {step.label}
               </text>
@@ -365,7 +365,7 @@ function SequenceSvg({
                   y={y - 9}
                   textAnchor="middle"
                   fontSize={11}
-                  fill="var(--gs-text)"
+                  fill="var(--foreground, var(--gs-text-strong))"
                 >
                   {step.label}
                 </text>
@@ -544,7 +544,7 @@ function LayeredSvg({
                   textAnchor="middle"
                   fontSize={12}
                   fontWeight={600}
-                  fill="var(--gs-text)"
+                  fill="var(--foreground, var(--gs-text-strong))"
                 >
                   {node.lines.map((line, lineIdx) => (
                     <tspan
@@ -561,8 +561,8 @@ function LayeredSvg({
                     x={x + w / 2}
                     y={textStartY + node.lines.length * 16 + 2}
                     textAnchor="middle"
-                    fontSize={10}
-                    fill="var(--gs-text-muted)"
+                    fontSize={11}
+                    fill="var(--muted-foreground, var(--gs-text-secondary))"
                   >
                     {node.subtitle}
                   </text>
@@ -582,9 +582,9 @@ function LayeredSvg({
                         key={mi}
                         x={x + 12}
                         y={y + headerAreaH + 15 + mi * 16}
-                        fontSize={10.5}
+                        fontSize={11}
                         fontFamily="monospace"
-                        fill="var(--gs-text-secondary)"
+                        fill="var(--foreground, var(--gs-text-secondary))"
                       >
                         {mem}
                       </text>

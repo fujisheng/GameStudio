@@ -536,7 +536,7 @@ export function FocusedTaskHeaderBanner({
   const [selectedAddDepId, setSelectedAddDepId] = useState("");
   const [handoffOpen, setHandoffOpen] = useState(false);
 
-  const focusedStatus = job?.status ?? ticket?.status ?? report?.status ?? "queued";
+  const focusedStatus = job?.status ?? ticket?.status ?? report?.status ?? "not_found";
   const focusedTitle =
     job?.taskTitle ?? ticket?.title ?? report?.title ?? `任务 ${taskId}`;
   const focusedAttemptNo = job?.attemptNo ?? report?.attemptNo ?? 1;
@@ -553,6 +553,7 @@ export function FocusedTaskHeaderBanner({
   const canManualHandoff =
     Boolean(projectId) &&
     focusedStatus !== "done" &&
+    focusedStatus !== "not_found" &&
     ticket?.status !== "merged";
 
   const focusedSignal = resolveWorkerJobSignal(focusedStatus, {

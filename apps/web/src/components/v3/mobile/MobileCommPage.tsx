@@ -472,7 +472,48 @@ export function MobileCommPage({
             testId="mobile-comm-subtabs"
           />
         </div>
-        {subTab === "groups" && groupThreads.length > 0 ? (
+        {subTab === "supervisor" ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              data-testid="supervisor-open-overview-dock"
+              aria-label="简报详情"
+              title="简报详情"
+              onClick={() =>
+                rightDock?.openRightDockPane({
+                  kind: "project_overview",
+                  title: "简报详情",
+                  payload: { projectId },
+                })
+              }
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="cpu" size="sm" strokeWidth={1.6} />
+            </button>
+            {directorMember ? (
+              <button
+                type="button"
+                data-testid="supervisor-open-director-profile"
+                aria-label="成员资料"
+                title="成员资料"
+                onClick={() =>
+                  rightDock?.openRightDockPane({
+                    kind: "member_profile",
+                    title: `${directorMember.displayName} · 档案与设置`,
+                    payload: {
+                      projectId,
+                      memberId: directorMember.memberId,
+                      initialTab: "profile",
+                    },
+                  })
+                }
+                className="gs-mob-icon-btn"
+              >
+                <StudioIcon name="user" size="sm" strokeWidth={1.6} />
+              </button>
+            ) : null}
+          </div>
+        ) : subTab === "groups" && groupThreads.length > 0 ? (
           <button
             type="button"
             data-testid="mobile-comm-create-group-btn"
@@ -504,6 +545,7 @@ export function MobileCommPage({
               projectId={projectId}
               directorMember={directorMember}
               chatSlot={supervisorChatSlot}
+              compactMobile
             />
           </Suspense>
         ) : subTab === "groups" ? (

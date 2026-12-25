@@ -20,6 +20,7 @@ export interface SupervisorBriefCardProps {
   needsYouItems?: NeedsYouItem[];
   todaySpendUsd?: number | null;
   defaultCollapsed?: boolean;
+  compactInline?: boolean;
 }
 
 /**
@@ -34,6 +35,7 @@ export function SupervisorBriefCard({
   needsYouItems,
   todaySpendUsd,
   defaultCollapsed = true,
+  compactInline = false,
 }: SupervisorBriefCardProps) {
   const rightDock = useOptionalRightDockActions();
   const v3 = useOptionalWorkspaceV3();
@@ -156,7 +158,11 @@ export function SupervisorBriefCard({
   return (
     <div
       data-testid="supervisor-brief-card"
-      className="gs-v2-digest-bar"
+      className={
+        compactInline
+          ? "gs-v2-digest-inline mx-3 mt-2 shrink-0 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1"
+          : "gs-v2-digest-bar"
+      }
     >
       {digest ? (
         <section data-testid="supervisor-digest-bar">

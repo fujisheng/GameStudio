@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -367,6 +368,18 @@ function RightDockPaneSlot({
     closeRightDockTab(tab.id);
   }, [tab.id, closeRightDockTab]);
 
+  const wrappedOpenPane = useCallback(
+    <TNext = Record<string, unknown>>(
+      input: OpenRightDockPaneInput<TNext>,
+    ) =>
+      openRightDockPane({
+        ...input,
+        fromRightDock: input.fromRightDock ?? true,
+        parentTabId: input.parentTabId ?? tab.id,
+      }),
+    [openRightDockPane, tab.id],
+  );
+
   const ctx = useMemo<RightDockPaneRenderContext<Record<string, unknown>>>(
     () => ({
       tab,
@@ -374,7 +387,7 @@ function RightDockPaneSlot({
       active: isActive,
       wide,
       isMobileViewport,
-      openPane: openRightDockPane,
+      openPane: wrappedOpenPane,
       updateTab,
       closeTab,
       closeDock: closeRightDock,
@@ -385,7 +398,7 @@ function RightDockPaneSlot({
       isActive,
       wide,
       isMobileViewport,
-      openRightDockPane,
+      wrappedOpenPane,
       updateTab,
       closeTab,
       closeRightDock,
@@ -543,10 +556,18 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           if (pid && v3?.enterProjectBoard) {
             v3.enterProjectBoard(pid, {
               view: detail.boardView ?? "kanban",
+              itemId: detail.itemId ?? null,
               navigationMode: "drill",
             });
           } else if (pid) {
             openProjectView?.(pid, "board", { navigationMode: "drill" });
+          }
+          if (pid && detail.itemId && typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("gs:board-highlight-work-item", {
+                detail: { projectId: pid, itemId: detail.itemId },
+              }),
+            );
           }
           break;
         case "reports":
@@ -573,14 +594,24 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           break;
         case "comm_member":
           if (pid && v3?.enterProjectComm) {
-            v3.enterProjectComm(pid, { navigationMode: "drill" });
+            v3.enterProjectComm(pid, {
+              navigationMode: "drill",
+              selection: detail.memberId
+                ? { kind: "member", memberId: detail.memberId }
+                : { kind: "supervisor" },
+            });
           } else if (pid) {
             openProjectView?.(pid, "comm", { navigationMode: "drill" });
           }
           break;
         case "comm_thread":
           if (pid && v3?.enterProjectComm) {
-            v3.enterProjectComm(pid, { navigationMode: "drill" });
+            v3.enterProjectComm(pid, {
+              navigationMode: "drill",
+              selection: detail.threadId
+                ? { kind: "group", threadId: detail.threadId }
+                : { kind: "supervisor" },
+            });
           } else if (pid) {
             openProjectView?.(pid, "comm", { navigationMode: "drill" });
           }
@@ -640,7 +671,10 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
 
   useEffect(() => {
     const el = tabListRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
+    const sync = () => setTabListWidth(Math.round(el.getBoundingClientRect().width));
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const next = Math.round(entries[0]?.contentRect?.width ?? 0);
       setTabListWidth(next);
@@ -657,7 +691,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     return () => window.removeEventListener("resize", syncViewport);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof window === "undefined") return;
     const handleOpenEmpty = () => {
       handleCloseAllTabs();
@@ -722,7 +756,12 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     isMobileViewport,
     openPane: <TNext = Record<string, unknown>>(
       input: OpenRightDockPaneInput<TNext>,
-    ) => handleOpenPane(input),
+    ) =>
+      handleOpenPane({
+        ...input,
+        fromRightDock: input.fromRightDock ?? true,
+        parentTabId: input.parentTabId ?? tab.id,
+      }),
     updateTab: (patch) => handleUpdateTab(tab.id, patch),
     closeTab: () => handleCloseTab(tab.id),
     closeDock: handleCloseDock,
@@ -731,7 +770,13 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
 
   const maxVisibleTabs =
     tabListWidth > 0
-      ? Math.max(1, Math.floor((tabListWidth - 44) / 104))
+      ? Math.max(
+          1,
+          Math.min(
+            rightDockWide ? 4 : 3,
+            Math.floor((tabListWidth - 48) / 98),
+          ),
+        )
       : rightDockWide
         ? 5
         : 3;
@@ -965,7 +1010,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                         data-pane-kind={tab.kind}
                         data-active={isActive ? "true" : "false"}
                         data-tauri-drag-region="false"
-                        className={`group inline-flex h-7 min-w-[84px] max-w-[148px] shrink-0 items-center gap-1 rounded-[6px] pl-2 pr-1 text-[12px] leading-4 transition ${
+                        className={`group inline-flex h-[28px] min-w-[64px] max-w-[148px] shrink items-center gap-1 rounded-[6px] pl-2 pr-1 text-[12px] leading-4 transition ${
                           isActive
                             ? "bg-[var(--surface,var(--gs-surface-elevated))] gs-ring-hairline text-[var(--foreground,var(--gs-text-strong))] font-medium"
                             : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -984,7 +1029,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                               handleCloseTab(tab.id);
                             }
                           }}
-                          className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          className="inline-flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
                         >
                           <StudioIcon
                             name={tabIcon}
@@ -1022,7 +1067,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                         aria-expanded={overflowMenuOpen}
                         title={`展开其余 ${overflowTabs.length} 个标签`}
                         onClick={() => setOverflowMenuOpen((prev) => !prev)}
-                        className="gs-v3-dock-tab-overflow inline-flex h-6 items-center justify-center gap-0.5 rounded-[6px] px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                        className="gs-v3-dock-tab-overflow inline-flex h-[24px] items-center justify-center gap-0.5 rounded-[6px] px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
                         <span>+{overflowTabs.length}</span>
                       </button>

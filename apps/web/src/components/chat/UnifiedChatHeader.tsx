@@ -88,7 +88,9 @@ export function UnifiedChatHeader({
           <div className="flex shrink-0 items-center gap-1">
             {actions}
             {showRightDockTools ? (
-              <RightDockUtilityCluster showDivider={Boolean(actions)} />
+              <div className="hidden lg:inline-flex items-center">
+                <RightDockUtilityCluster showDivider={Boolean(actions)} />
+              </div>
             ) : null}
           </div>
         ) : null}

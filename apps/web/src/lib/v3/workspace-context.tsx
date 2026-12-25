@@ -93,7 +93,7 @@ export interface WorkspaceV3ContextValue {
   switchProjectPreservingView: (projectId: string) => void;
   enterProjectBoard: (
     projectId: string,
-    options?: { navigationMode?: "peer" | "drill"; view?: BoardView },
+    options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
   ) => void;
   enterProjectComm: (
     projectId: string,
@@ -362,7 +362,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const enterProjectBoard = useCallback(
     (
       projectId: string,
-      options?: { navigationMode?: "peer" | "drill"; view?: BoardView },
+      options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
     ) => {
       if (!studio) return;
       if (options?.view) {

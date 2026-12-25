@@ -27,8 +27,8 @@ export interface QuietTabsProps<T extends string = string> {
 
 const UNDERLINE_HEIGHT_CLASS: Record<QuietTabsHeight, string> = {
   header: "h-[48px]",
-  subbar: "h-9",
-  compact: "h-7",
+  subbar: "h-[36px]",
+  compact: "h-[28px]",
 };
 
 /**

@@ -15,15 +15,15 @@ export type ButtonVariant = FlatButtonVariant | "secondary";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-6 gap-1 rounded-[6px] px-2 text-[12px] leading-4",
-  md: "h-7 gap-1.5 rounded-[var(--radius-cta,7px)] px-2.5 text-[12px] leading-4",
-  lg: "h-8 gap-1.5 rounded-[var(--radius-cta,7px)] px-3 text-[13px] leading-[18px]",
+  sm: "h-[24px] gap-1 rounded-[6px] px-2 text-[12px] leading-4",
+  md: "h-[28px] gap-1.5 rounded-[var(--radius-cta,7px)] px-2.5 text-[12px] leading-4",
+  lg: "h-[32px] gap-1.5 rounded-[var(--radius-cta,7px)] px-3 text-[13px] leading-[18px]",
 };
 
 const ICON_BUTTON_SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-6 w-6 rounded-[6px]",
-  md: "h-7 w-7 rounded-[6px]",
-  lg: "h-8 w-8 rounded-[var(--radius-cta,7px)]",
+  sm: "h-[24px] w-[24px] rounded-[6px]",
+  md: "h-[28px] w-[28px] rounded-[6px]",
+  lg: "h-[32px] w-[32px] rounded-[var(--radius-cta,7px)]",
 };
 
 const ICON_SIZE: Record<ButtonSize, "xs" | "sm" | "toolbar"> = {

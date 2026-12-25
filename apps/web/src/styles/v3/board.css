@@ -341,3 +341,8 @@
     0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--destructive, var(--gs-danger)) 55%, transparent),
     var(--surface-shadow, none);
 }
+
+[data-testid^="kanban-work-item-card-"][data-highlighted="true"] {
+  box-shadow: 0 0 0 2px var(--brand, var(--gs-accent));
+  transition: box-shadow 180ms ease;
+}

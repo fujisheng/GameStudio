@@ -315,7 +315,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             type="button"
             data-testid="team-open-add-member-btn"
             onClick={() => setAddModalOpen(true)}
-            className="gs-v2-btn-pri h-7 px-2.5 text-[12px]"
+            className="gs-v2-btn-pri h-[28px] px-2.5 text-[12px]"
           >
             <StudioIcon name="plus" size="xs" />
             <span>添加</span>

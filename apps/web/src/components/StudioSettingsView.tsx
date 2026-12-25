@@ -1627,12 +1627,78 @@ export function StudioSettingsView({
     <div
       data-testid="studio-settings-view"
       data-v3-settings="true"
-      className={`gs-settings-shell gs-v3-settings mx-auto w-full min-w-0 ${
-        externalSidebarNav ? "max-w-[920px]" : "max-w-[1040px]"
+      className={`gs-settings-shell gs-v3-settings w-full min-w-0 ${
+        externalSidebarNav
+          ? "flex flex-1 min-h-0 flex-col overflow-hidden"
+          : "mx-auto max-w-[1040px]"
       }`}
     >
       <SystemThemeSync />
-      <div className="gs-settings-layout">
+      {externalSidebarNav && !isSearchMode ? (
+        <header
+          data-testid="settings-section-header"
+          data-v2-page-header="true"
+          data-v3-title-row="true"
+          className="gs-v2-page-header hidden lg:flex h-[48px] w-full shrink-0 items-center justify-between px-6 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {activeGroupMeta.label}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              /
+            </span>
+            <h1
+              data-testid="settings-section-title"
+              className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              {activeSectionMeta.label}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(section === "general" ||
+              SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+              renderAutoSaveStatus()}
+            {section === "models" && (
+              <div className="flex items-center gap-1.5">
+                {modelPool.entries.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="settings-matrix-sandbox-toggle"
+                    data-active={matrixSandboxOpen ? "true" : "false"}
+                    aria-pressed={matrixSandboxOpen}
+                    aria-label="试测选模"
+                    title="试测选模"
+                    onClick={() => setMatrixSandboxOpen((prev) => !prev)}
+                    className="gs-matrix-btn-quiet"
+                  >
+                    <StudioIcon name="sliders" size="xs" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="settings-open-model-picker"
+                  disabled={!canManage}
+                  onClick={() => setModelPickerOpen(true)}
+                  className="gs-matrix-btn-primary"
+                >
+                  <StudioIcon name="plus" size="xs" />
+                  <span>选择模型</span>
+                </button>
+              </div>
+            )}
+            <RightDockUtilityCluster showDivider />
+          </div>
+        </header>
+      ) : null}
+      <div
+        className={
+          externalSidebarNav
+            ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 py-6"
+            : ""
+        }
+      >
+      <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[920px]" : ""}`}>
         {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
         {!externalSidebarNav ? (
         <aside className="gs-settings-sidebar md:sticky md:top-0">
@@ -1878,60 +1944,62 @@ export function StudioSettingsView({
             </div>
           ) : (
             <div key={section} className="gs-view-enter space-y-6">
-              <header
-                data-testid="settings-section-header"
-                data-v3-title-row="true"
-                className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {activeGroupMeta.label}
-                  </span>
-                  <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    /
-                  </span>
-                  <h1
-                    data-testid="settings-section-title"
-                    className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
-                  >
-                    {activeSectionMeta.label}
-                  </h1>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {(section === "general" ||
-                    SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
-                    renderAutoSaveStatus()}
-                  {section === "models" && (
-                    <div className="flex items-center gap-1.5">
-                      {modelPool.entries.length > 0 && (
+              {!externalSidebarNav ? (
+                <header
+                  data-testid="settings-section-header"
+                  data-v3-title-row="true"
+                  className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {activeGroupMeta.label}
+                    </span>
+                    <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      /
+                    </span>
+                    <h1
+                      data-testid="settings-section-title"
+                      className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    >
+                      {activeSectionMeta.label}
+                    </h1>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(section === "general" ||
+                      SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+                      renderAutoSaveStatus()}
+                    {section === "models" && (
+                      <div className="flex items-center gap-1.5">
+                        {modelPool.entries.length > 0 && (
+                          <button
+                            type="button"
+                            data-testid="settings-matrix-sandbox-toggle"
+                            data-active={matrixSandboxOpen ? "true" : "false"}
+                            aria-pressed={matrixSandboxOpen}
+                            aria-label="试测选模"
+                            title="试测选模"
+                            onClick={() => setMatrixSandboxOpen((prev) => !prev)}
+                            className="gs-matrix-btn-quiet"
+                          >
+                            <StudioIcon name="sliders" size="xs" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          data-testid="settings-matrix-sandbox-toggle"
-                          data-active={matrixSandboxOpen ? "true" : "false"}
-                          aria-pressed={matrixSandboxOpen}
-                          aria-label="试测选模"
-                          title="试测选模"
-                          onClick={() => setMatrixSandboxOpen((prev) => !prev)}
-                          className="gs-matrix-btn-quiet"
+                          data-testid="settings-open-model-picker"
+                          disabled={!canManage}
+                          onClick={() => setModelPickerOpen(true)}
+                          className="gs-matrix-btn-primary"
                         >
-                          <StudioIcon name="sliders" size="xs" />
+                          <StudioIcon name="plus" size="xs" />
+                          <span>选择模型</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        data-testid="settings-open-model-picker"
-                        disabled={!canManage}
-                        onClick={() => setModelPickerOpen(true)}
-                        className="gs-matrix-btn-primary"
-                      >
-                        <StudioIcon name="plus" size="xs" />
-                        <span>选择模型</span>
-                      </button>
-                    </div>
-                  )}
-                  <RightDockUtilityCluster showDivider />
-                </div>
-              </header>
+                      </div>
+                    )}
+                    <RightDockUtilityCluster showDivider />
+                  </div>
+                </header>
+              ) : null}
               <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))] pb-2 lg:pb-3 lg:gs-hairline-b">
                 {activeSectionMeta.description}
               </p>
@@ -5059,6 +5127,7 @@ export function StudioSettingsView({
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {simulatorOpen && (

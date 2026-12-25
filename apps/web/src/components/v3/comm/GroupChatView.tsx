@@ -414,7 +414,7 @@ export function GroupChatView({
         leading={
           <span
             aria-hidden="true"
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             #
           </span>

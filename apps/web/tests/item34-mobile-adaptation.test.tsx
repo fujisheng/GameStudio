@@ -534,7 +534,7 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
       render(<App />);
 
       await screen.findByTestId("app-shell-root");
-      window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+      fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
       const emptyState = await screen.findByTestId("right-dock-empty", {}, { timeout: 3000 });
       expect(emptyState.closest('[data-testid="mobile-hyperlink-sheet"]')).not.toBeNull();
       expect(within(emptyState).getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();

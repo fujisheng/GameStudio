@@ -87,11 +87,11 @@ describe("Button / IconButton", () => {
       </div>,
     );
     const primary = screen.getByRole("button", { name: "主要" });
-    expect(primary).toHaveClass("gs-btn-primary", "h-6");
+    expect(primary).toHaveClass("gs-btn-primary", "h-[24px]");
     expect(primary).toHaveAttribute("data-size", "sm");
     expect(primary).toHaveAttribute("type", "button");
-    expect(screen.getByRole("button", { name: "幽灵" })).toHaveClass("gs-btn-ghost", "h-7");
-    expect(screen.getByRole("button", { name: "删除" })).toHaveClass("gs-btn-danger", "h-8");
+    expect(screen.getByRole("button", { name: "幽灵" })).toHaveClass("gs-btn-ghost", "h-[28px]");
+    expect(screen.getByRole("button", { name: "删除" })).toHaveClass("gs-btn-danger", "h-[32px]");
     expect(screen.getByRole("button", { name: "警告" })).toHaveClass("gs-btn-warning");
     expect(screen.getByRole("button", { name: "成功" })).toHaveClass("gs-btn-success");
     expect(screen.getByRole("button", { name: "次要" })).toHaveAttribute("data-variant", "secondary");
@@ -114,7 +114,7 @@ describe("Button / IconButton", () => {
   it("renders a square IconButton with a required accessible label", () => {
     render(<IconButton icon="more-horizontal" label="更多操作" size="md" />);
     const btn = screen.getByRole("button", { name: "更多操作" });
-    expect(btn).toHaveClass("w-7", "h-7");
+    expect(btn).toHaveClass("w-[28px]", "h-[28px]");
     expect(btn.querySelector("svg[data-studio-icon]")).not.toBeNull();
   });
 });
@@ -206,11 +206,11 @@ describe("SegmentedControl", () => {
     const { rerender } = render(
       <SegmentedControl ariaLabel="m" value="a" onChange={() => {}} options={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} />,
     );
-    expect(screen.getByRole("tablist")).toHaveClass("h-[30px]");
+    expect(screen.getByRole("tablist")).toHaveClass("h-[28px]");
     rerender(
       <SegmentedControl size="lg" ariaLabel="m" value="a" onChange={() => {}} options={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} />,
     );
-    expect(screen.getByRole("tablist")).toHaveClass("h-8");
+    expect(screen.getByRole("tablist")).toHaveClass("h-[32px]");
   });
 });
 

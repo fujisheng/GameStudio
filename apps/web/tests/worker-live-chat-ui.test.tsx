@@ -811,8 +811,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       await within(drawer).findByTestId("drawer-focused-task-header"),
     ).toHaveTextContent("打磨技能图标质感与对比度");
 
-    // Clicking "主画布展开" promotes ONLY tkt-art's worker_session tab to Main-Canvas while preserving unrelated RightDock tabs (C5 / V-03)
-    await user.click(await within(drawer).findByTestId("worker-chat-open-canvas"));
+    // Clicking shell [↗] promotes ONLY tkt-art's worker_session tab to Main-Canvas while preserving unrelated RightDock tabs (C5 / V-03)
+    await user.click(await within(drawer).findByTestId("worker-pane-open-center"));
     await screen.findByTestId("worker-live-session-canvas");
     expect(screen.getByTestId("worker-session-breadcrumb")).toHaveTextContent(
       "打磨技能图标质感与对比度",

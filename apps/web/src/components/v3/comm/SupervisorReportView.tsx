@@ -21,6 +21,8 @@ export interface SupervisorReportViewProps {
   todaySpendUsd?: number | null;
   onBack?: () => void;
   backLabel?: string;
+  /** 移动端沟通页内嵌模式：隐藏重复顶栏，把简报条收敛到滚动容器顶部 */
+  compactMobile?: boolean;
   /** 测试可注入自定义对话区节点以避免拉起完整 Dispatcher。 */
   chatSlot?: React.ReactNode;
 }
@@ -36,6 +38,7 @@ export function SupervisorReportView({
   todaySpendUsd,
   onBack,
   backLabel,
+  compactMobile = false,
   chatSlot,
 }: SupervisorReportViewProps) {
   const studio = useOptionalStudio();
@@ -71,69 +74,81 @@ export function SupervisorReportView({
       data-testid="supervisor-report-view"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <UnifiedChatHeader
-        testId="supervisor-report-header"
-        breadcrumbParent={projectName}
-        title={`主管 · ${directorName}`}
-        onBack={onBack}
-        backLabel={backLabel}
-        leading={
-          <MemberAvatar
-            kind={directorMember?.kind ?? "bot"}
-            avatar={directorMember?.avatar}
-            avatarId={directorMember ? undefined : "b01"}
-            displayName={directorName}
-            size="sm"
-            status="running"
-          />
-        }
-        actions={
-          <>
-            <IconActionButton
-              icon="cpu"
-              size="md"
-              label="简报详情"
-              testId="supervisor-open-overview-dock"
-              onClick={() =>
-                rightDock?.openRightDockPane({
-                  kind: "project_overview",
-                  title: "简报详情",
-                  payload: { projectId },
-                })
-              }
+      {compactMobile ? (
+        <SupervisorBriefCard
+          projectId={projectId}
+          directorMember={directorMember}
+          initialDigest={initialDigest}
+          needsYouItems={needsYouItems}
+          todaySpendUsd={todaySpendUsd}
+          defaultCollapsed
+          compactInline
+        />
+      ) : (
+        <UnifiedChatHeader
+          testId="supervisor-report-header"
+          breadcrumbParent={projectName}
+          title={`主管 · ${directorName}`}
+          onBack={onBack}
+          backLabel={backLabel}
+          leading={
+            <MemberAvatar
+              kind={directorMember?.kind ?? "bot"}
+              avatar={directorMember?.avatar}
+              avatarId={directorMember ? undefined : "b01"}
+              displayName={directorName}
+              size="sm"
+              status="running"
             />
-            {directorMember ? (
+          }
+          actions={
+            <>
               <IconActionButton
-                icon="user"
+                icon="cpu"
                 size="md"
-                label="成员资料"
-                testId="supervisor-open-director-profile"
+                label="简报详情"
+                testId="supervisor-open-overview-dock"
                 onClick={() =>
                   rightDock?.openRightDockPane({
-                    kind: "member_profile",
-                    title: `${directorMember.displayName} · 档案与设置`,
-                    payload: {
-                      projectId,
-                      memberId: directorMember.memberId,
-                      initialTab: "profile",
-                    },
+                    kind: "project_overview",
+                    title: "简报详情",
+                    payload: { projectId },
                   })
                 }
               />
-            ) : null}
-          </>
-        }
-        belowHeader={
-          <SupervisorBriefCard
-            projectId={projectId}
-            directorMember={directorMember}
-            initialDigest={initialDigest}
-            needsYouItems={needsYouItems}
-            todaySpendUsd={todaySpendUsd}
-            defaultCollapsed
-          />
-        }
-      />
+              {directorMember ? (
+                <IconActionButton
+                  icon="user"
+                  size="md"
+                  label="成员资料"
+                  testId="supervisor-open-director-profile"
+                  onClick={() =>
+                    rightDock?.openRightDockPane({
+                      kind: "member_profile",
+                      title: `${directorMember.displayName} · 档案与设置`,
+                      payload: {
+                        projectId,
+                        memberId: directorMember.memberId,
+                        initialTab: "profile",
+                      },
+                    })
+                  }
+                />
+              ) : null}
+            </>
+          }
+          belowHeader={
+            <SupervisorBriefCard
+              projectId={projectId}
+              directorMember={directorMember}
+              initialDigest={initialDigest}
+              needsYouItems={needsYouItems}
+              todaySpendUsd={todaySpendUsd}
+              defaultCollapsed
+            />
+          }
+        />
+      )}
 
       {/* Embedded ProjectDispatcherChatView */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

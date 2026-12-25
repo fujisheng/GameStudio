@@ -522,12 +522,15 @@ export function MemberProfileRightDockPane({
   useRegisterRightDockShell(dockTab.id, {
     openInMain: {
       label: "进入项目沟通",
-      onClick: () =>
+      onClick: () => {
         dispatchRightDockOpenMain({
           target: "comm_member",
           projectId,
           memberId,
-        }),
+          tabId: dockTab.id,
+        });
+        closeTab();
+      },
     },
     onRefresh: () => void loadAll(),
     refreshing: loading,

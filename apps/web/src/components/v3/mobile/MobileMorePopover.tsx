@@ -55,7 +55,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     label: "全局与账户",
     items: [
       { id: "overview", label: "全部项目总览", icon: "grid-overview" },
-      { id: "studio_pages", label: "工作室工具", icon: "layout-grid" },
+      { id: "studio_pages", label: "工作室工具", icon: "wrench" },
       { id: "settings", label: "我的与设置", icon: "settings" },
     ],
   },

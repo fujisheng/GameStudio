@@ -74,7 +74,7 @@ export const TITLE_ROW_SELECTOR =
 export const ALLOWED_HEADER_BUTTON_HEIGHTS = Object.freeze([24, 28, 32, 48]);
 export const HEADER_CENTER_Y_MAX_SPREAD = 4;
 export const HEADER_CONTAINER_SELECTOR =
-  '[data-testid="board-page-header"], [data-v2-page-header="true"], .gs-v2-page-header, [data-testid="mobile-project-header"], [data-testid="mobile-hyperlink-sheet-header"]';
+  '[data-testid="board-page-header"], [data-testid="right-dock-tab-bar"], [data-testid="settings-section-header"], [data-testid="team-page-header"], [data-testid="inbox-page-header"], [data-testid="global-page-header"], [data-testid="reports-page-header"], [data-testid="wiki-page-header"], [data-testid="worker-canvas-header"], [data-v2-page-header="true"], .gs-v2-page-header, [data-testid="mobile-project-header"], [data-testid="mobile-hyperlink-sheet-header"]';
 
 export const STATIC_GATE_PATTERNS = Object.freeze({
   fractionalFontSize: /(?:text-\[|font-size\s*:\s*)\d+\.\d+px/g,
@@ -2839,9 +2839,22 @@ export function buildAuditConfig(platform) {
   };
 }
 
+/**
+ * Explicit allowlist for static banned-hex rule:
+ * - apps/web/src/lib/themes.ts: historical theme preset swatch literals.
+ * - apps/web/src/lib/user-avatars.ts: geometric SVG human avatar fill palette literals.
+ * - apps/web/src/lib/bot-avatars.ts: geometric SVG bot avatar fill palette literals.
+ */
+const BANNED_HEX_ALLOWLIST = new Set([
+  "apps/web/src/lib/themes.ts",
+  "apps/web/src/lib/user-avatars.ts",
+  "apps/web/src/lib/bot-avatars.ts",
+]);
+
 /** Static source-text scanner for UI v3 iron laws (Gates 1 & 2). */
 export function auditStaticSourceText(content, filePath = "<memory>") {
   const hits = [];
+  const normalizedPath = String(filePath).replace(/\\/g, "/");
   const pushMatches = (rule, regex) => {
     const re = new RegExp(regex.source, regex.flags);
     let m;
@@ -2852,13 +2865,15 @@ export function auditStaticSourceText(content, filePath = "<memory>") {
   pushMatches("typography:no-fractional-font-size", STATIC_GATE_PATTERNS.fractionalFontSize);
   pushMatches("typography:min-font-size", STATIC_GATE_PATTERNS.subMinFontSize);
   pushMatches("style:no-backdrop-filter", STATIC_GATE_PATTERNS.backdropFilter);
-  pushMatches("color:banned-hex", BANNED_HEX_RE);
+  if (!BANNED_HEX_ALLOWLIST.has(normalizedPath)) {
+    pushMatches("color:banned-hex", BANNED_HEX_RE);
+  }
   return { ok: hits.length === 0, hits };
 }
 
 export function runStaticSourceGates({
   rootDir = REPO_ROOT,
-  includePaths = ["apps/web/src/components/v3/mobile", "apps/web/src/components/v3/shell/MobileShell.tsx", "apps/web/src/styles/mobile-v2.css", "apps/web/src/styles/mobile-app.css"],
+  includePaths = ["apps/web/src"],
 } = {}) {
   const hits = [];
   const visited = [];
@@ -3163,7 +3178,7 @@ export function evaluateAudit(
       const centers = [];
       for (const b of grp.buttons ?? []) {
         centers.push(b.centerY);
-        const okH = ALLOWED_HEADER_BUTTON_HEIGHTS.some((h) => within(b.height, h, 1));
+        const okH = ALLOWED_HEADER_BUTTON_HEIGHTS.some((h) => within(b.height, h, 0.5));
         if (!okH) badHeights.push(`${b.height.toFixed(1)}px @ ${b.sample}`);
       }
       if (centers.length >= 2) {

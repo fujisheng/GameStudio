@@ -11,15 +11,19 @@ import {
   buildMemberSelectOptions,
   resolveMemberDisplay,
 } from "../../lib/member-display";
-import type { RightDockPaneRenderContext, WorkItemPanePayload } from "../../lib/right-dock";
+import type {
+  RightDockPaneRenderContext,
+  WorkItemPanePayload,
+} from "../../lib/right-dock";
 import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "../board/WorkItemCard";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
 import { MarkdownContent } from "../MarkdownContent";
 import { StatusDot } from "../ui/StatusDot";
-import { useRegisterRightDockShell } from "./RightDockShellBridge";
+import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export interface WorkItemDetailBodyProps {
   projectId: string;
@@ -177,7 +181,12 @@ export function WorkItemDetailBody({
     openInMain: {
       label: "在任务看板高亮",
       onClick: () => {
-        studio?.openProjectView(payload.projectId, "board", { navigationMode: "drill" });
+        dispatchRightDockOpenMain({
+          target: "board",
+          projectId: payload.projectId,
+          itemId: payload.itemId,
+          tabId,
+        });
         onClosed?.();
       },
     },
@@ -763,15 +772,17 @@ export function WorkItemDetailBody({
           <h4 className="font-medium text-[var(--gs-text)]">
             关联 CLI 工单 ({detail.linkedTickets.length})
           </h4>
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon="play"
             disabled={busy}
+            title="派发 CLI 执行"
+            aria-label="派发 CLI 执行"
             onClick={() => void handleDispatchTicket()}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
           >
-            <StudioIcon name="play" className="h-3 w-3" />
-            派发 CLI 执行
-          </button>
+            派发
+          </Button>
         </div>
         {detail.linkedTickets.length === 0 ? (
           <div className="text-[11px] text-[var(--gs-text-muted)]">
@@ -824,7 +835,17 @@ export function WorkItemDetailBody({
                   className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <span className="truncate text-[var(--foreground,var(--gs-text))]">前置 · {label}</span>
-                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{dep.depType}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {dep.depType === "finish_to_start"
+                      ? "完成后开始"
+                      : dep.depType === "start_to_start"
+                        ? "同时开始"
+                        : dep.depType === "finish_to_finish"
+                          ? "同时完成"
+                          : dep.depType === "start_to_finish"
+                            ? "开始后完成"
+                            : dep.depType}
+                  </span>
                 </button>
               );
             })}
@@ -841,7 +862,17 @@ export function WorkItemDetailBody({
                   className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <span className="truncate text-[var(--foreground,var(--gs-text))]">阻塞 · {label}</span>
-                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{dep.depType}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {dep.depType === "finish_to_start"
+                      ? "完成后开始"
+                      : dep.depType === "start_to_start"
+                        ? "同时开始"
+                        : dep.depType === "finish_to_finish"
+                          ? "同时完成"
+                          : dep.depType === "start_to_finish"
+                            ? "开始后完成"
+                            : dep.depType}
+                  </span>
                 </button>
               );
             })}

@@ -260,8 +260,8 @@ export function UnifiedChatComposer({
       : "Enter";
 
   const resolvedWrapperClass = isCanvas
-    ? "shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-3 sm:px-6 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] sm:pb-4"
-    : "shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-2.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]";
+    ? "shrink-0 bg-transparent px-3 sm:px-6 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] sm:pb-4"
+    : "shrink-0 bg-transparent px-2.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]";
 
   const resolvedShellClass = isCanvas
     ? "gs-unified-composer gs-composer gs-mobile-composer-shell gs-squircle rounded-xl mx-auto w-full max-w-[760px] px-[12px] pt-[10px] pb-[8px]"

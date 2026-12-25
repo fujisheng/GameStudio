@@ -577,6 +577,33 @@ export function AppShell() {
     projectViewMode,
   };
 
+  const shortcutStateRef = useRef({
+    rightDockOpen,
+    activeRightDockTab,
+    rightDockTabs,
+    closeRightDock,
+    openRightDockPane,
+    notificationCenterOpen,
+    popRightDockEscape,
+  });
+  shortcutStateRef.current = {
+    rightDockOpen,
+    activeRightDockTab,
+    rightDockTabs,
+    closeRightDock,
+    openRightDockPane,
+    notificationCenterOpen,
+    popRightDockEscape,
+  };
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.dataset.rightDockOpen = rightDockOpen ? "true" : "false";
+    return () => {
+      delete document.body.dataset.rightDockOpen;
+    };
+  }, [rightDockOpen]);
+
   useEffect(() => {
     return () => {
       if (mobileExitTimerRef.current) {
@@ -748,11 +775,12 @@ export function AppShell() {
       }
       if (matchesBrowserShortcut(event)) {
         event.preventDefault();
-        const curRight = rightDockOpen && activeRightDockTab?.kind === "browser";
-        if (curRight && closeRightDock) {
-          closeRightDock();
+        const sc = shortcutStateRef.current;
+        const curRight = sc.rightDockOpen && sc.activeRightDockTab?.kind === "browser";
+        if (curRight && sc.closeRightDock) {
+          sc.closeRightDock();
         } else {
-          openRightDockPane?.({
+          sc.openRightDockPane?.({
             kind: "browser",
             payload: { tabSlot: "default" },
           });
@@ -761,12 +789,13 @@ export function AppShell() {
       }
       if (matchesRightDockShortcut(event)) {
         const cur = backStateRef.current;
+        const sc = shortcutStateRef.current;
         const inGlobalNav =
           cur.activeTab === "global_board" || cur.activeTab === "global_chat";
         if (
           inGlobalNav ||
           cur.executionDrawerOpen ||
-          (rightDockTabs?.length ?? 0) > 0 ||
+          (sc.rightDockTabs?.length ?? 0) > 0 ||
           (effectiveProjectId && cur.activeTab === "chat")
         ) {
           event.preventDefault();
@@ -818,6 +847,7 @@ export function AppShell() {
         !event.isComposing
       ) {
         const cur = backStateRef.current;
+        const sc = shortcutStateRef.current;
         const localChromeOpen =
           cur.mobileDrawerOpen ||
           cur.mobileTopAccountMenuOpen ||
@@ -827,7 +857,7 @@ export function AppShell() {
           cur.mobileQuotaPopoverOpen ||
           cur.createProjectModalOpen ||
           cur.accountModalOpen ||
-          notificationCenterOpen ||
+          sc.notificationCenterOpen ||
           commandPaletteOpen;
         if (!localChromeOpen) {
           const outcome = handleRightDockEscape({
@@ -839,8 +869,8 @@ export function AppShell() {
                 : null,
             dockOpen: cur.executionDrawerOpen,
             popDockEscape: () => {
-              if (popRightDockEscape) {
-                return popRightDockEscape();
+              if (sc.popRightDockEscape) {
+                return sc.popRightDockEscape();
               }
               closeExecutionDrawer();
               return "collapse_dock";
@@ -1209,7 +1239,8 @@ export function AppShell() {
     activeTab === "global_chat" ||
     activeTab === "triage" ||
     activeTab === "inbox" ||
-    activeTab === "capabilities";
+    activeTab === "capabilities" ||
+    (!isMobileViewport && activeTab === "settings");
 
   const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(activeTab, mobileMeOpen);
   const handleSelectMobileRootTab = (next: MobileRootTab) => {
@@ -1333,7 +1364,7 @@ export function AppShell() {
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
   const hideOutletHeader = (() => {
-    if (inWorkerLiveSession) return false;
+    if (inWorkerLiveSession) return true;
     if (activeTab === "global_board" || activeTab === "global_home") {
       return !isMobileViewport;
     }
@@ -1373,7 +1404,10 @@ export function AppShell() {
     activeTab === "board";
 
   const desktopBackButton =
-    navigationBackTarget && activeTab !== "settings" && !legacyToolTabWithOwnHeader ? (
+    navigationBackTarget &&
+    activeTab !== "settings" &&
+    !legacyToolTabWithOwnHeader &&
+    !inWorkerLiveSession ? (
     <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
       <button
         type="button"
@@ -1393,6 +1427,7 @@ export function AppShell() {
   return (
     <div
       data-testid="app-shell-root"
+      data-dock-open={rightDockOpen ? "true" : "false"}
       onTouchStart={(e) => {
         if (typeof window !== "undefined" && window.innerWidth >= 1024) return;
         const t = e.touches[0];

@@ -472,12 +472,21 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
 
     seenJobIds.add(rawJobId);
 
+    const rawRoleLabel = job.roleLabel?.trim() || "";
+    const WORK_ITEM_KIND_LABELS: Record<string, string> = {
+      milestone: "里程碑",
+      task: "任务",
+      epic: "史诗",
+      bug: "缺陷",
+    };
+    const localizedRoleLabel = WORK_ITEM_KIND_LABELS[rawRoleLabel] ?? rawRoleLabel;
+
     const stepSummary =
       job.liveToolTitle?.trim() ||
       (job.livePhase ? LIVE_PHASE_LABELS[job.livePhase] ?? job.livePhase : "") ||
       job.reportSummary?.trim() ||
       job.resultSummary?.trim() ||
-      job.roleLabel?.trim() ||
+      localizedRoleLabel ||
       "正在推进中";
 
     const contextTarget: InboxContextTarget =

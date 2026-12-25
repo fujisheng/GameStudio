@@ -500,13 +500,6 @@ export function WorkerSessionRightDockPane({
                           payload: { result },
                         })
                       }
-                      onOpenInCanvas={() => {
-                        openWorkerLiveSession(jobId, {
-                          projectId: projectId ?? undefined,
-                          target: "center",
-                        });
-                        closeTab();
-                      }}
                     />
                   </div>
                 )}
@@ -515,12 +508,12 @@ export function WorkerSessionRightDockPane({
           })}
         </div>
       ) : (
-        <div className="flex flex-1 min-h-0 flex-col p-3 overflow-hidden">
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
           <WorkerLiveChatPanel
             projectId={projectId}
             taskTitle={job?.taskTitle ?? ticket?.title ?? jobId}
             roleLabel={job?.roleLabel ?? "Worker"}
-            jobStatus={job?.status ?? ticket?.status ?? "queued"}
+            jobStatus={job?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found")}
             entries={streamEntries}
             rawLogs={logs}
             loading={loadingLogs}
@@ -553,13 +546,6 @@ export function WorkerSessionRightDockPane({
                 payload: { result },
               })
             }
-            onOpenInCanvas={() => {
-              openWorkerLiveSession(jobId, {
-                projectId: projectId ?? undefined,
-                target: "center",
-              });
-              closeTab();
-            }}
           />
         </div>
       )}

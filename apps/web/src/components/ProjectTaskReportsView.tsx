@@ -1842,7 +1842,7 @@ export function ProjectTaskReportsView({
               <button
                 type="button"
                 onClick={handleSelectRollup}
-                className="border-0 bg-transparent p-0 text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))] transition shrink-0"
+                className="inline-flex h-[24px] shrink-0 items-center border-0 bg-transparent p-0 text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
               >
                 任务报告
               </button>

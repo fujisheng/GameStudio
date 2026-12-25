@@ -1037,7 +1037,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     expect(within(runDetail).getByTestId("worker-live-chat-panel")).toBeInTheDocument();
     expect(within(runDetail).getByTestId("worker-chat-stream")).toBeInTheDocument();
     expect(within(runDetail).queryByTestId("drawer-raw-logs-toggle")).toBeNull();
-    expect(within(runDetail).getByTestId("worker-chat-open-canvas")).toBeInTheDocument();
+    expect(within(runDetail).queryByTestId("worker-chat-open-canvas")).toBeNull();
     expect(logsCalls.some((c) => c.jobId === "job-running")).toBe(true);
 
     // Only 1 WorkerLiveChatPanel is mounted in the entire drawer (inline inside card 0)

@@ -205,6 +205,12 @@ export function resolveWorkerJobSignal(
         breathing: false,
         quietIcon: "none",
       });
+    case "not_found":
+      return buildSpec("quiet", "neutral", "未找到", {
+        showDot: false,
+        breathing: false,
+        quietIcon: "none",
+      });
     default:
       return buildSpec("quiet", "neutral", status || "排队中", {
         showDot: false,

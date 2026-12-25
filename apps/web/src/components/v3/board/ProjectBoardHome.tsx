@@ -266,6 +266,39 @@ export function ProjectBoardHome() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, loadData, projectId]);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !projectId) return;
+    let highlightTimer: number | null = null;
+    let retryTimer: number | null = null;
+    const onHighlight = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string; itemId?: string }>).detail;
+      if (!detail || detail.projectId !== projectId || !detail.itemId) return;
+      const selector = `[data-testid="kanban-work-item-card-${detail.itemId}"]`;
+      const apply = (attempt: number) => {
+        const el = document.querySelector(selector) as HTMLElement | null;
+        if (!el) {
+          if (attempt < 8) {
+            retryTimer = window.setTimeout(() => apply(attempt + 1), 150);
+          }
+          return;
+        }
+        el.scrollIntoView({ block: "center", inline: "nearest" });
+        el.setAttribute("data-highlighted", "true");
+        if (highlightTimer) window.clearTimeout(highlightTimer);
+        highlightTimer = window.setTimeout(() => {
+          el.removeAttribute("data-highlighted");
+        }, 3500);
+      };
+      apply(0);
+    };
+    window.addEventListener("gs:board-highlight-work-item", onHighlight);
+    return () => {
+      window.removeEventListener("gs:board-highlight-work-item", onHighlight);
+      if (highlightTimer) window.clearTimeout(highlightTimer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [projectId]);
+
   const handleOpenWorkItem = useCallback(
     (itemId: string) => {
       if (!project) return;
@@ -978,7 +1011,7 @@ export function ProjectBoardHome() {
                 data-active={isActive ? "true" : "false"}
                 aria-current={isActive ? "page" : undefined}
                 onClick={() => handleSelectBoardView(tab.value)}
-                className={`h-7 shrink-0 rounded-[6px] px-2.5 text-[12px] font-medium leading-4 transition-colors ${
+                className={`h-[28px] shrink-0 rounded-[6px] px-2.5 text-[12px] font-medium leading-4 transition-colors ${
                   isActive
                     ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
                     : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"

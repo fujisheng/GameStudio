@@ -1135,7 +1135,7 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     const focusedWorker = await within(drawer).findByTestId(
       "drawer-focused-worker-view",
     );
-    expect(focusedWorker).toHaveTextContent("Worker 实时输出");
+    // P1-01: embedded RightDock suppresses the duplicate inner "Worker 实时输出" bar
     expect(focusedWorker).not.toHaveTextContent(
       "Worker 实时输出 (核心战斗 HUD 重构与动效打磨)",
     );

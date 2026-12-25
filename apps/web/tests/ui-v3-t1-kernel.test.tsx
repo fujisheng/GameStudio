@@ -408,8 +408,8 @@ describe("Track 1 · L1–L4 Icon-First Primitives", () => {
 
     const mdBtn = screen.getByTestId("iab-md");
     expect(mdBtn).toHaveAttribute("aria-label", "内置浏览器");
-    expect(mdBtn.className).toContain("h-7");
-    expect(mdBtn.className).toContain("w-7");
+    expect(mdBtn.className).toContain("h-[28px]");
+    expect(mdBtn.className).toContain("w-[28px]");
     expect(mdBtn.querySelector("svg")?.getAttribute("width")).toBe("15");
     expect(screen.getByTestId("iab-dot")).toHaveAttribute("data-dot-tone", "success");
 
@@ -420,8 +420,8 @@ describe("Track 1 · L1–L4 Icon-First Primitives", () => {
     await user.unhover(mdBtn);
 
     const smBtn = screen.getByTestId("iab-sm");
-    expect(smBtn.className).toContain("h-6");
-    expect(smBtn.className).toContain("w-6");
+    expect(smBtn.className).toContain("h-[24px]");
+    expect(smBtn.className).toContain("w-[24px]");
     expect(smBtn.querySelector("svg")?.getAttribute("width")).toBe("14");
     expect(smBtn).toHaveAttribute("data-tone", "danger");
   });

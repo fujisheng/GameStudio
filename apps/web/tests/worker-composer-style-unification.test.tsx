@@ -238,7 +238,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     );
 
     const composerWrapper = screen.getByTestId("worker-chat-composer");
-    expect(composerWrapper.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
+    expect(composerWrapper.className).toContain("bg-transparent");
     expect(composerWrapper.className).not.toContain("border-t");
     expect(composerWrapper.className).not.toContain("bg-[var(--gs-composer)]");
 
@@ -364,7 +364,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     );
 
     const composerWrapper = screen.getByTestId("worker-chat-composer");
-    expect(composerWrapper.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
+    expect(composerWrapper.className).toContain("bg-transparent");
     expect(composerWrapper.className).not.toContain("border-t");
     expect(composerWrapper.className).not.toContain("bg-[var(--gs-composer)]");
 

@@ -683,7 +683,7 @@ export function TaskChatPanel({
           ref={featherScrollRef}
           data-testid="task-chat-scroll-container"
           onScroll={handleScroll}
-          className="gs-scroll-feather flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane bg-[var(--gs-bg)] p-3.5"
+          className="gs-scroll-feather flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] p-3.5"
         >
         <div className="gs-stack-list">
         {(hiddenEarlierCount > 0 || nextCursor) && (

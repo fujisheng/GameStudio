@@ -98,7 +98,7 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
             ev.stopPropagation();
             onClear();
           }}
-          className="gs-icon-action-btn inline-flex h-6 w-6 shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-50"
+          className="gs-icon-action-btn inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <StudioIcon name="close" size="xs" strokeWidth={1.6} aria-hidden />
         </button>
