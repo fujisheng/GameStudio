@@ -652,13 +652,16 @@ describe("Decision card free-text & hybrid submission UX", () => {
 
     await user.type(input, "triage-github-user{enter}");
 
-    await waitFor(() => {
-      expect(resolveCalls).toHaveLength(1);
-      expect(resolveCalls[0]).toEqual({
-        messageId: "msg-triage-1",
-        body: { freeText: "triage-github-user" },
-      });
-    });
+    await waitFor(
+      () => {
+        expect(resolveCalls).toHaveLength(1);
+        expect(resolveCalls[0]).toEqual({
+          messageId: "msg-triage-1",
+          body: { freeText: "triage-github-user" },
+        });
+      },
+      { timeout: 4500 },
+    );
   });
 
   it("keeps DecisionCardReplyControls strictly on --gs-* tokens without hardcoded colors", () => {

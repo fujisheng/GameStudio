@@ -22,6 +22,7 @@ import {
   type OrgInboxLike,
   type ProjectAttentionSummary,
 } from "./needs-you";
+import { useSnoozedInboxIds } from "./inbox-sections";
 import {
   deriveWorkspaceMode,
   readBoardLastSubview,
@@ -530,11 +531,21 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     studio,
   ]);
 
+  const snoozedIds = useSnoozedInboxIds();
+  const snoozedActiveCount = useMemo(() => {
+    if (snoozedIds.length === 0) return 0;
+    const snoozedSet = new Set(snoozedIds);
+    return needsYouItems.reduce(
+      (count, item) => count + (snoozedSet.has(item.id) ? 1 : 0),
+      0,
+    );
+  }, [needsYouItems, snoozedIds]);
+
   const needsYouCount = useMemo(() => {
     const queueCount = needsYouItems.length;
     const overviewCount = overview?.totals.needsYou ?? 0;
-    return Math.max(queueCount, overviewCount);
-  }, [needsYouItems.length, overview?.totals.needsYou]);
+    return Math.max(0, Math.max(queueCount, overviewCount) - snoozedActiveCount);
+  }, [needsYouItems.length, overview?.totals.needsYou, snoozedActiveCount]);
 
   const projectAttentionById = useMemo(
     () =>

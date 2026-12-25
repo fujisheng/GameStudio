@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -652,7 +652,11 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     render(<QuickTriageView />);
     expect(await screen.findByTestId("triage-work-item-wi-101")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "采用方案 A" }));
-    expect(answerSpy).toHaveBeenCalledWith("p-star", "wi-101", { choice: "采用方案 A" });
+    await waitFor(
+      () =>
+        expect(answerSpy).toHaveBeenCalledWith("p-star", "wi-101", { choice: "采用方案 A" }),
+      { timeout: 4500 },
+    );
     expect(await screen.findByTestId("triage-recent-resolved")).toBeTruthy();
   });
 

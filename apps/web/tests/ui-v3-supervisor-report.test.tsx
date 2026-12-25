@@ -126,6 +126,12 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     expect(leafTexts).not.toContain("143/144");
     expect(document.body.textContent).not.toContain("团队与机器人");
 
+    // Collapsed by default to a 1-line progress bar; expand to verify deterministic digest KPIs
+    const toggle = screen.getByTestId("supervisor-brief-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
     // No fabricated dollar amount when todaySpendUsd is null
     const briefCard = screen.getByTestId("supervisor-brief-card");
     expect(briefCard.textContent).not.toContain("$6.40");
