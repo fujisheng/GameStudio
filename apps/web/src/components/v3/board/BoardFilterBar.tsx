@@ -2,36 +2,7 @@ import { useMemo } from "react";
 import { StudioIcon } from "../../icons";
 import { StudioSelect } from "../../ui/StudioSelect";
 
-export interface HighlightedTextProps {
-  text: string;
-  query?: string;
-}
-
-export function HighlightedText({ text, query }: HighlightedTextProps) {
-  const q = query?.trim();
-  if (!q) return <>{text}</>;
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(${escaped})`, "gi");
-  const parts = text.split(re);
-  if (parts.length === 1) return <>{text}</>;
-  return (
-    <>
-      {parts.map((part, idx) =>
-        part.toLowerCase() === q.toLowerCase() ? (
-          <mark
-            key={`${idx}-${part}`}
-            data-testid="search-highlight"
-            className="gs-v3-search-mark"
-          >
-            {part}
-          </mark>
-        ) : (
-          <span key={`${idx}-${part}`}>{part}</span>
-        ),
-      )}
-    </>
-  );
-}
+export { HighlightedText, type HighlightedTextProps } from "../../ui/HighlightedText";
 
 export type LegacyBoardViewMode = "kanban" | "list" | "gantt" | "dep_graph";
 
@@ -309,7 +280,7 @@ export function BoardFilterBar({
               data-testid="board-expand-linked-tickets-toggle"
               aria-pressed={expandLinkedTickets}
               onClick={onToggleExpandLinkedTickets}
-              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11.5px] transition-colors ${
+              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] leading-4 transition-colors ${
                 expandLinkedTickets
                   ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
                   : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"

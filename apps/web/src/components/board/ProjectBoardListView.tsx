@@ -9,9 +9,9 @@ import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-di
 import { useOptionalStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
 import { ProgressBar } from "../ui/ProgressBar";
-import { HighlightedText } from "../v3/board/BoardFilterBar";
+import { HighlightedText } from "../ui/HighlightedText";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
-import { MemberMicroBadge } from "./WorkItemCard";
+import { MemberMicroBadge, PriorityMicroText } from "./WorkItemCard";
 
 interface ProjectBoardListViewProps {
   items: WorkItem[];
@@ -114,8 +114,8 @@ export function ProjectBoardListView({
                   <div className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <span className="font-mono tabular-nums">{formatWorkItemKey(item)}</span>
                     {item.phaseName ? (
-                      <span className="rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px]">
-                        {item.phaseName}
+                      <span className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        ◇ {item.phaseName}
                       </span>
                     ) : null}
                   </div>
@@ -129,9 +129,7 @@ export function ProjectBoardListView({
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="uppercase font-medium text-[var(--foreground,var(--gs-text-secondary))]">
-                    {item.priority}
-                  </span>
+                  <PriorityMicroText priority={item.priority} />
                   <span className="truncate">
                     {resolved && !resolved.isUnknown
                       ? resolved.displayName
@@ -175,16 +173,10 @@ export function ProjectBoardListView({
         <tbody>
           {items.map((item) => {
             const overdue = Boolean(item.healthFlags?.includes("overdue"));
-            const prioColor =
-              item.priority === "p0"
-                ? "text-[var(--destructive,var(--gs-danger))]"
-                : item.priority === "p1"
-                  ? "text-[var(--priority-high,var(--gs-warning))]"
-                  : "text-[var(--muted-foreground,var(--gs-text-secondary))]";
             return (
               <tr
                 key={item.id}
-                className="gs-v2-board-list-row"
+                className="gs-v2-board-list-row group"
               >
                 <td className="h-[38px] px-3 py-1.5 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {formatWorkItemKey(item)}
@@ -198,8 +190,8 @@ export function ProjectBoardListView({
                     <HighlightedText text={item.title} query={searchQuery} />
                   </button>
                   {item.phaseName && (
-                    <span className="ml-2 rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      {item.phaseName}
+                    <span className="ml-2 inline-block whitespace-nowrap text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      ◇ {item.phaseName}
                     </span>
                   )}
                 </td>
@@ -211,8 +203,8 @@ export function ProjectBoardListView({
                     size="sm"
                   />
                 </td>
-                <td className={`h-[38px] px-3 py-1.5 uppercase text-[11px] font-medium leading-[15px] ${prioColor}`}>
-                  {item.priority}
+                <td className="h-[38px] px-3 py-1.5">
+                  <PriorityMicroText priority={item.priority} />
                 </td>
                 <td className="h-[38px] px-3 py-1.5">
                   {item.assignee || item.assigneeMemberId ? (
@@ -251,13 +243,18 @@ export function ProjectBoardListView({
                       );
                     })()
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => onClaim(item)}
-                      className="gs-ring-hairline rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] leading-[15px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                    >
-                      认领
-                    </button>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] leading-[15px]">
+                      <span className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        未指派
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onClaim(item)}
+                        className="rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover:opacity-100 focus-visible:opacity-100"
+                      >
+                        认领
+                      </button>
+                    </div>
                   )}
                 </td>
                 <td

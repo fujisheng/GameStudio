@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkItem, WorkItemDependency } from "@gamestudio/protocol";
 import {
   DependencyCycleError,
@@ -15,6 +15,12 @@ import { StudioSelect } from "../../ui/StudioSelect";
 export interface BoardDependencyViewProps {
   items: ReadonlyArray<WorkItem>;
   dependencies: ReadonlyArray<WorkItemDependency>;
+  hostedInPageHeader?: boolean;
+  highlightCritical?: boolean;
+  onHighlightCriticalChange?: (next: boolean) => void;
+  blockedOnly?: boolean;
+  onBlockedOnlyChange?: (next: boolean) => void;
+  toggleAddSeq?: number;
   onOpenWorkItem: (itemId: string) => void;
   onAddDependency?: (upstreamId: string, downstreamId: string) => Promise<void> | void;
 }
@@ -46,12 +52,35 @@ interface LayoutNode {
 export function BoardDependencyView({
   items,
   dependencies,
+  hostedInPageHeader = false,
+  highlightCritical: controlledHighlightCritical,
+  onHighlightCriticalChange,
+  blockedOnly: controlledBlockedOnly,
+  onBlockedOnlyChange,
+  toggleAddSeq = 0,
   onOpenWorkItem,
   onAddDependency,
 }: BoardDependencyViewProps) {
-  const [highlightCritical, setHighlightCritical] = useState(true);
-  const [blockedOnly, setBlockedOnly] = useState(false);
+  const [localHighlightCritical, setLocalHighlightCritical] = useState(true);
+  const [localBlockedOnly, setLocalBlockedOnly] = useState(false);
+  const highlightCritical = controlledHighlightCritical ?? localHighlightCritical;
+  const setHighlightCritical = (next: boolean) => {
+    setLocalHighlightCritical(next);
+    onHighlightCriticalChange?.(next);
+  };
+  const blockedOnly = controlledBlockedOnly ?? localBlockedOnly;
+  const setBlockedOnly = (next: boolean) => {
+    setLocalBlockedOnly(next);
+    onBlockedOnlyChange?.(next);
+  };
   const [adding, setAdding] = useState(false);
+  const lastToggleAddSeqRef = useRef(toggleAddSeq);
+  useEffect(() => {
+    if (toggleAddSeq > lastToggleAddSeqRef.current) {
+      lastToggleAddSeqRef.current = toggleAddSeq;
+      setAdding((v) => !v);
+    }
+  }, [toggleAddSeq]);
   const [upstreamId, setUpstreamId] = useState("");
   const [downstreamId, setDownstreamId] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
@@ -210,66 +239,68 @@ export function BoardDependencyView({
   }
 
   return (
-    <div data-testid="board-dependency-view" className="flex min-h-0 flex-1 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="dependency-critical-toggle"
-            aria-pressed={highlightCritical}
-            onClick={() => setHighlightCritical((v) => !v)}
-            className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
-              highlightCritical
-                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text-strong))]"
-                : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            }`}
-          >
-            <StatusDot tone="accent" size={6} />
-            <span>关键路径</span>
-            {criticalState.result ? (
-              <span className="tabular-nums text-[11px] opacity-80">
-                {criticalState.result.totalHours}h
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            data-testid="dependency-blocked-only-toggle"
-            aria-pressed={blockedOnly}
-            onClick={() => setBlockedOnly((v) => !v)}
-            className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
-              blockedOnly
-                ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-text-strong))]"
-                : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            }`}
-          >
-            <StatusDot tone="danger" size={6} />
-            <span>仅看受阻链</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
-            关键边
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
-            普通依赖
-          </span>
-          {onAddDependency ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              leadingIcon="plus"
-              onClick={() => setAdding((v) => !v)}
+    <div data-testid="board-dependency-view" className="relative flex min-h-0 flex-1 flex-col gap-3">
+      {!hostedInPageHeader ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="dependency-critical-toggle"
+              aria-pressed={highlightCritical}
+              onClick={() => setHighlightCritical(!highlightCritical)}
+              className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
+                highlightCritical
+                  ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text-strong))]"
+                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              }`}
             >
-              新建依赖
-            </Button>
-          ) : null}
+              <StatusDot tone="accent" size={6} />
+              <span>关键路径</span>
+              {criticalState.result ? (
+                <span className="tabular-nums text-[11px] opacity-80">
+                  {criticalState.result.totalHours}h
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              data-testid="dependency-blocked-only-toggle"
+              aria-pressed={blockedOnly}
+              onClick={() => setBlockedOnly(!blockedOnly)}
+              className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
+                blockedOnly
+                  ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-text-strong))]"
+                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              }`}
+            >
+              <StatusDot tone="danger" size={6} />
+              <span>仅看受阻链</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
+              关键边
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
+              普通依赖
+            </span>
+            {onAddDependency ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon="plus"
+                onClick={() => setAdding((v) => !v)}
+              >
+                新建依赖
+              </Button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {criticalState.cycleError ? (
         <div
@@ -364,14 +395,14 @@ export function BoardDependencyView({
                     pulse={item.status === "in_progress"}
                   />
                   {formatWorkItemKey(item)}
-                  <span className="text-[10px] text-[var(--gs-text-subtle)]">
+                  <span className="text-[11px] leading-[15px] text-[var(--gs-text-subtle)]">
                     L{depth + 1}
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <span>{dur}h</span>
                   {isCritical ? (
-                    <span className="text-[10.5px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+                    <span className="text-[11px] font-medium leading-[15px] text-[var(--gs-accent-text,var(--gs-accent))]">
                       关键
                     </span>
                   ) : null}
@@ -380,7 +411,7 @@ export function BoardDependencyView({
               <div className="text-[13px] font-medium leading-5 text-[var(--gs-text-strong)]">
                 {item.title}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-[var(--gs-text-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] leading-[15px] text-[var(--gs-text-subtle)]">
                 <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
                 {upstreamIds.length > 0 ? (
                   <span className="font-mono">前置: {upstreamIds.join(", ")}</span>
@@ -395,6 +426,30 @@ export function BoardDependencyView({
 
       {/* Desktop horizontal DAG canvas */}
       <div className="gs-v3-dep-canvas gs-squircle hidden flex-1 md:block">
+        {hostedInPageHeader ? (
+          <div
+            data-testid="dependency-floating-legend"
+            className="gs-ring-hairline absolute right-3 top-3 z-20 inline-flex h-7 items-center gap-3 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
+              <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
+              关键路径{criticalState.result ? ` ${criticalState.result.totalHours}h` : ""}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
+              普通依赖
+            </span>
+            {onAddDependency ? (
+              <button
+                type="button"
+                onClick={() => setAdding((v) => !v)}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              >
+                + 新建依赖
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <div className="relative" style={{ width: `${width}px`, height: `${height}px` }}>
           <svg
             aria-hidden="true"

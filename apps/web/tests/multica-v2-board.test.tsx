@@ -293,6 +293,9 @@ function makeStudioValue(overrides: Partial<StudioContextValue> = {}): StudioCon
     openWorkerLiveSession: vi.fn(),
     openTaskInspector: vi.fn(),
     openKnowledgeDoc: vi.fn(),
+    openRightDockPane: vi.fn(),
+    openRightDock: vi.fn(),
+    closeRightDock: vi.fn(),
     isProjectSubviewUnread: vi.fn(() => false),
     isCompletedJobUnread: vi.fn(() => false),
     markCompletedJobSeen: vi.fn(),
@@ -330,7 +333,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
   });
 
   function renderBoardHome(overrides: Partial<StudioContextValue> = {}) {
-    const studio = makeStudioValue(overrides);
+    const studio = makeStudioValue({ openRightDockPane, ...overrides });
     return render(
       <StudioContext.Provider value={studio}>
         <RightDockActionsContext.Provider
@@ -347,7 +350,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     );
   }
 
-  it("unifies 5-view switcher, quick filters, preview, and single create button inside 48px PageHeader", async () => {
+  it("unifies 5-view QuietTabs, FilterTrigger popover, RightDockUtilityCluster, and single short create button inside 48px PageHeader", async () => {
     const user = userEvent.setup();
     renderBoardHome();
 
@@ -363,17 +366,22 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       expect(within(switcher).getByTestId(`board-view-switcher-${key}`)).toBeTruthy();
     }
 
-    const qfilters = within(header).getByTestId("board-header-quick-filters");
-    expect(within(qfilters).getByTestId("board-quick-filter-all")).toHaveTextContent("全部");
-    expect(within(qfilters).getByTestId("board-quick-filter-needs_you")).toHaveTextContent("待我拍板");
-    expect(within(qfilters).getByTestId("board-quick-filter-running")).toHaveTextContent("运行中");
+    // FilterTrigger opens BoardFilterPopover containing quick filters
+    const filterTrigger = within(header).getByTestId("board-header-filter-trigger");
+    await user.click(filterTrigger);
+    const popover = await screen.findByTestId("board-filter-popover");
+    expect(within(popover).getByTestId("board-quick-filter-all")).toHaveTextContent("全部");
+    expect(within(popover).getByTestId("board-quick-filter-needs_you")).toHaveTextContent("待我拍板");
+    expect(within(popover).getByTestId("board-quick-filter-running")).toHaveTextContent("运行中");
+    fireEvent.keyDown(window, { key: "Escape" });
 
-    // Overview must NOT have a duplicate create button
-    expect(within(header).getByTestId("board-header-create-btn")).toBeTruthy();
+    // Overview must NOT have a duplicate create button or duplicate preview button
+    expect(within(header).getByTestId("board-header-create-btn")).toHaveTextContent("新建");
     expect(screen.queryByTestId("board-overview-create-btn")).toBeNull();
+    expect(within(header).queryByTestId("board-header-preview-btn")).toBeNull();
 
-    // Preview action opens right dock game_preview pane
-    await user.click(within(header).getByTestId("board-header-preview-btn"));
+    // Header utility cluster preview icon opens right dock game_preview pane
+    await user.click(within(header).getByTestId("header-tool-preview"));
     expect(openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "game_preview",
@@ -386,16 +394,17 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(await screen.findByTestId("work-item-create-modal")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
 
-    // Switching to kanban keeps single create button and single view switcher in PageHeader
+    // Switching to kanban keeps single create button, single view switcher, and zero second-row toolbar
     await user.click(within(switcher).getByTestId("board-view-switcher-kanban"));
     await waitFor(() => {
       expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
     });
     expect(screen.queryByTestId("kanban-create-work-item-btn")).toBeNull();
     expect(screen.queryByTestId("board-view-switcher")).toBeNull();
+    expect(screen.queryByTestId("project-kanban-summary")).toBeNull();
   });
 
-  it("filters overview, kanban, and list views consistently with header quick filters", async () => {
+  it("filters overview, kanban, and list views consistently with FilterPopover quick filters", async () => {
     const user = userEvent.setup();
     renderBoardHome();
 
@@ -403,8 +412,10 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       expect(screen.getByTestId("key-tasks-list")).toBeTruthy();
     });
 
-    // Overview: filter to 待我拍板
-    await user.click(screen.getByTestId("board-quick-filter-needs_you"));
+    // Open filter popover and filter to 待我拍板
+    await user.click(screen.getByTestId("board-header-filter-trigger"));
+    const popover = await screen.findByTestId("board-filter-popover");
+    await user.click(within(popover).getByTestId("board-quick-filter-needs_you"));
     const keyTasks = screen.getByTestId("key-tasks-list");
     expect(keyTasks.textContent).toContain("武器合成公式拍板");
     expect(keyTasks.textContent).not.toContain("敌兵波次对象池");
@@ -417,8 +428,10 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(screen.queryByTestId("kanban-work-item-card-wi-run")).toBeNull();
     expect(screen.queryByTestId("kanban-job-card-job-1")).toBeNull();
 
-    // Switch filter to 运行中
-    await user.click(screen.getByTestId("board-quick-filter-running"));
+    // Re-open filter popover (outside click on tab closed it) and switch to 运行中
+    await user.click(screen.getByTestId("board-header-filter-trigger"));
+    const kanbanPopover = await screen.findByTestId("board-filter-popover");
+    await user.click(within(kanbanPopover).getByTestId("board-quick-filter-running"));
     expect(screen.getByTestId("kanban-work-item-card-wi-run")).toBeTruthy();
     expect(screen.getByTestId("kanban-job-card-job-1")).toBeTruthy();
     expect(screen.queryByTestId("kanban-work-item-card-wi-ny")).toBeNull();
@@ -432,12 +445,14 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
     expect(screen.getByTestId("board-list-view").textContent).not.toContain("武器合成公式拍板");
 
-    await user.click(screen.getByTestId("board-quick-filter-all"));
+    await user.click(screen.getByTestId("board-header-filter-trigger"));
+    const listPopover = await screen.findByTestId("board-filter-popover");
+    await user.click(within(listPopover).getByTestId("board-quick-filter-all"));
     expect(screen.getByTestId("board-list-view").textContent).toContain("武器合成公式拍板");
     expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
   });
 
-  it("renders Multica 280px 16px-radius board columns, 3-row restrained cards, and board.css tokens", async () => {
+  it("renders Multica 280px 16px-radius board columns, 4-row restrained cards with borderless P0/P1, and board.css tokens", async () => {
     const cssPath = path.resolve(__dirname, "../src/styles/v3/board.css");
     const css = fs.readFileSync(cssPath, "utf8");
     expect(css).toContain("280px");
@@ -445,6 +460,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(css).toContain("var(--board-column-bg");
     expect(css).toContain("var(--surface-border");
     expect(css).toContain("var(--gs-ring-w");
+    expect(css).not.toContain("gs-v2-prio-bar");
 
     mockBoardState.boardView = "kanban";
     renderBoardHome();
@@ -476,7 +492,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     const card = screen.getByTestId("kanban-work-item-card-wi-run");
     expect(card.className).toContain("gs-v2-board-card");
     expect(card.className).toContain("gs-squircle");
-    expect(card.querySelector(".gs-v2-prio-bar")).not.toBeNull();
+    expect(card.querySelector(".gs-v2-prio-bar")).toBeNull();
+    expect(within(card).getByTestId("work-item-priority-label")).toHaveTextContent("P0");
     expect(card.textContent).toContain("WI-202");
     expect(card.textContent).toContain("敌兵波次对象池");
     expect(card.textContent).toContain("周程序");
@@ -625,7 +642,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
   });
 
-  it("splits milestone/phase chip (Row 3) from assignee/claim/meta row (Row 4) and uses @container board grid (NEW-P2-01)", () => {
+  it("splits milestone/phase chip (Row 3) from assignee/claim/meta row (Row 4) and uses @container board grid (NEW-P2-01)", async () => {
     const cssPath = path.resolve(__dirname, "../src/styles/v3/board.css");
     const css = fs.readFileSync(cssPath, "utf8");
     expect(css).toContain(".gs-v2-board-scroll-wrap");
@@ -657,8 +674,9 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(within(assignedMetaRow).getByTestId("work-item-member-name")).toHaveTextContent("周程序");
     expect(assignedMetaRow.textContent).not.toContain("M2 核心战斗闭环");
 
-    // Unassigned milestone card (like WI-9) with claim + due + complete
+    // Unassigned milestone card (like WI-9): zero constant claim/complete buttons on face; moved into ⋯ menu
     cleanup();
+    const user = userEvent.setup();
     render(
       <WorkItemCard
         item={makeItem({
@@ -684,8 +702,11 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(msChipRow.parentElement).toBe(msMetaRow.parentElement);
     expect(msChipRow.textContent).toContain("M2 核心战斗闭环");
     expect(msChipRow.textContent).not.toContain("认领");
-    expect(within(msMetaRow).getByTestId("work-item-claim-wi-milestone-unassigned")).toBeInTheDocument();
-    expect(within(msMetaRow).getByTestId("work-item-complete-wi-milestone-unassigned")).toBeInTheDocument();
+    expect(within(msCard).queryByTestId("work-item-claim-wi-milestone-unassigned")).toBeNull();
+    expect(within(msCard).queryByTestId("work-item-complete-wi-milestone-unassigned")).toBeNull();
     expect(msMetaRow.textContent).not.toContain("M2 核心战斗闭环");
+    await user.click(within(msCard).getByTestId("work-item-menu-trigger-wi-milestone-unassigned"));
+    expect(await screen.findByTestId("work-item-claim-wi-milestone-unassigned")).toBeInTheDocument();
+    expect(screen.getByTestId("work-item-complete-wi-milestone-unassigned")).toBeInTheDocument();
   });
 });

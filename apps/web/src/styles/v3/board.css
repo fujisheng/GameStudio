@@ -1,4 +1,20 @@
-/* Multica UI v2 · Track B1 项目看板样式（仅消费 OKLCH 语义令牌与 var(--gs-*) 回退，无硬编码 hex 与半像素字号） */
+/* Unified UI v3 · Track 3 项目看板样式（仅消费 OKLCH 语义令牌与 var(--gs-*) 回退，零硬编码 hex、零半像素字号、零信号条） */
+
+.gs-board-home-shell {
+  container-type: inline-size;
+}
+
+.gs-board-header-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@container (max-width: 860px) {
+  .gs-board-header-progress {
+    display: none;
+  }
+}
 
 .gs-v3-board-page {
   display: flex;
@@ -150,11 +166,19 @@
 @container (min-width: 1080px) {
   .gs-v2-board-scroll {
     display: grid;
-    grid-template-columns: repeat(5, minmax(206px, 1fr));
+    grid-template-columns: repeat(5, minmax(220px, 1fr));
     gap: 10px;
     align-items: start;
     overflow-x: auto;
     padding: 2px 0 10px;
+  }
+
+  .gs-v2-board-scroll[data-done-folded="true"] {
+    grid-template-columns: repeat(4, minmax(224px, 1fr)) minmax(176px, 200px);
+  }
+
+  .gs-v2-board-scroll[data-all-completed="true"] {
+    grid-template-columns: repeat(4, minmax(156px, 180px)) minmax(280px, 1fr);
   }
 
   .gs-v2-board-column,
@@ -171,7 +195,7 @@
 
 .gs-v2-board-column[data-drag-over="true"],
 .gs-v3-board-column[data-drag-over="true"] {
-  box-shadow: 0 0 0 1.5px var(--brand, var(--gs-accent));
+  box-shadow: 0 0 0 2px var(--brand, var(--gs-accent));
 }
 
 .gs-v2-board-column-header,
@@ -242,57 +266,6 @@
 
 .gs-v2-board-list-row:hover {
   background: var(--surface-hover, var(--gs-surface-hover));
-}
-
-.gs-v2-prio-bar {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 1.5px;
-  height: 10px;
-  flex-shrink: 0;
-}
-
-.gs-v2-prio-bar > i {
-  display: block;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--faint-foreground, var(--gs-text-subtle));
-}
-
-.gs-v2-prio-bar > i:nth-child(1) {
-  height: 4px;
-}
-
-.gs-v2-prio-bar > i:nth-child(2) {
-  height: 7px;
-}
-
-.gs-v2-prio-bar > i:nth-child(3) {
-  height: 10px;
-}
-
-.gs-v2-prio-bar[data-priority="p0"] > i {
-  background: var(--destructive, var(--gs-danger));
-}
-
-.gs-v2-prio-bar[data-priority="p1"] > i {
-  background: var(--priority-high, var(--gs-warning));
-}
-
-.gs-v2-prio-bar[data-priority="p2"] > i:nth-child(-n+2) {
-  background: var(--warning, var(--gs-warning));
-}
-
-.gs-v2-prio-bar[data-priority="p2"] > i:nth-child(3) {
-  opacity: 0.28;
-}
-
-.gs-v2-prio-bar[data-priority="p3"] > i:nth-child(1) {
-  background: var(--info, var(--gs-info));
-}
-
-.gs-v2-prio-bar[data-priority="p3"] > i:nth-child(n+2) {
-  opacity: 0.28;
 }
 
 .gs-v3-search-mark {
