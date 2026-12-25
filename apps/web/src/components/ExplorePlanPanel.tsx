@@ -57,6 +57,7 @@ export interface ExplorePlanPanelProps {
   hasTaskReports?: boolean;
   onQuoteToChat?: (quote: ChatQuote) => void;
   onAnnotationsChanged?: () => void;
+  onOpenKnowledgeDoc?: (path: string) => void;
 }
 
 const LANE_LABEL_MAP: Readonly<Record<IntentLane, string>> = {
@@ -99,6 +100,7 @@ export function ExplorePlanPanel({
   hasTaskReports = false,
   onQuoteToChat,
   onAnnotationsChanged,
+  onOpenKnowledgeDoc,
 }: ExplorePlanPanelProps) {
   const isConverted = isExplorePlanConverted(plan);
   const isRevising = !isConverted && Boolean(plan.revising);
@@ -328,31 +330,31 @@ export function ExplorePlanPanel({
 
           {/* 第 2 行：版本 / 轨道 / 状态徽章独占全宽自然折行 */}
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono tabular-nums">
               v{plan.revision}
             </span>
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
               {LANE_LABEL_MAP[plan.lane]}
             </span>
             {isRevising ? (
-              <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[10px]">
+              <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[11px]">
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
                 <span>正在修订中</span>
               </span>
             ) : isConverted ? (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                 已定稿转工单
               </span>
             ) : plan.status === "ready" ? (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                 待审阅
               </span>
             ) : plan.status === "saved" ? (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                 已保存
               </span>
             ) : (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                 构思中
               </span>
             )}
@@ -360,7 +362,7 @@ export function ExplorePlanPanel({
 
           {/* 第 3 行：简介独占全宽 */}
           {plan.summary.trim() && (
-            <p className="text-[11.5px] leading-relaxed gs-text-secondary break-words">
+            <p className="text-[12px] leading-relaxed gs-text-secondary break-words">
               {plan.summary}
             </p>
           )}
@@ -424,12 +426,12 @@ export function ExplorePlanPanel({
                   </span>
                   <span className="gs-text-secondary">{rev.summary}</span>
                   {rev.addressedAnnotationIds.length > 0 && (
-                    <span className="ml-1.5 gs-badge gs-badge-neutral px-1 py-0 text-[9.5px] tabular-nums">
+                    <span className="ml-1.5 gs-badge gs-badge-neutral px-1 py-0 text-[11px] tabular-nums">
                       已吸纳 {rev.addressedAnnotationIds.length} 条批注
                     </span>
                   )}
                 </div>
-                <span className="font-mono text-[10px] gs-text-muted tabular-nums shrink-0">
+                <span className="font-mono text-[11px] gs-text-muted tabular-nums shrink-0">
                   {formatRevisionTime(rev.createdAt)}
                 </span>
               </div>
@@ -452,7 +454,7 @@ export function ExplorePlanPanel({
               </span>
             </div>
             {plan.expandedAt && (
-              <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
+              <span className="font-mono text-[11px] gs-text-muted tabular-nums">
                 {formatRevisionTime(plan.expandedAt)}
               </span>
             )}
@@ -466,17 +468,17 @@ export function ExplorePlanPanel({
                       type="button"
                       data-testid={`creative-report-linked-ticket-${t.id}`}
                       onClick={() => onOpenTicket?.(t.id)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-left text-[11.5px] hover:border-[var(--gs-border-strong)] transition"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-left text-[12px] hover:border-[var(--gs-border-strong)] transition"
                     >
                       <div className="min-w-0 flex-1 flex items-center gap-2">
                         <span className="truncate font-medium text-[var(--gs-text)]">
                           {t.title}
                         </span>
-                        <span className="shrink-0 font-mono text-[10px] gs-text-muted">
+                        <span className="shrink-0 font-mono text-[11px] gs-text-muted">
                           {t.roleLabel}
                         </span>
                       </div>
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
                         {TICKET_STATUS_SHORT_LABEL[t.status] ?? t.status}
                       </span>
                     </button>
@@ -502,7 +504,7 @@ export function ExplorePlanPanel({
       {isRevising && (
         <div
           data-testid="creative-report-revising-banner"
-          className="flex items-center gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11.5px] text-[var(--gs-text-secondary)]"
+          className="flex items-center gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[12px] text-[var(--gs-text-secondary)]"
         >
           <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
           <span>
@@ -553,7 +555,7 @@ export function ExplorePlanPanel({
             className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 space-y-1"
           >
             <div className="gs-section-label">本轮修订说明</div>
-            <p className="text-[11.5px] leading-relaxed gs-text-secondary whitespace-pre-wrap">
+            <p className="text-[12px] leading-relaxed gs-text-secondary whitespace-pre-wrap">
               {plan.latestExplorerNote}
             </p>
           </section>
@@ -568,10 +570,10 @@ export function ExplorePlanPanel({
             className="gs-doc-section space-y-2 min-w-0"
           >
             <div className="gs-section-label">创意构想与方案说明</div>
-            <div className="gs-selectable min-w-0 text-[12.5px] leading-relaxed">
+            <div className="gs-selectable min-w-0 text-[13px] leading-relaxed">
               <MarkdownContent
                 content={proposalContent}
-                context={{ surface: "report", projectId }}
+                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
               />
             </div>
           </section>
@@ -605,12 +607,12 @@ export function ExplorePlanPanel({
                     data-testid={`creative-report-question-${q.id}`}
                     className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
                   >
-                    <div className="flex items-start justify-between gap-2 text-[11.5px] text-[var(--gs-text)] leading-relaxed">
+                    <div className="flex items-start justify-between gap-2 text-[12px] text-[var(--gs-text)] leading-relaxed">
                       <span className="font-medium">
                         {idx + 1}. {q.question}
                       </span>
                       {q.resolved && (
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[9.5px]">
+                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
                           已确认
                         </span>
                       )}
@@ -636,7 +638,7 @@ export function ExplorePlanPanel({
                             >
                               <span>{opt}</span>
                               {!picked && isRec && !/推荐|★/.test(opt) && (
-                                <span className="ml-1 text-[9.5px] gs-text-muted">
+                                <span className="ml-1 text-[11px] gs-text-muted">
                                   推荐
                                 </span>
                               )}
@@ -659,7 +661,7 @@ export function ExplorePlanPanel({
             className="space-y-1"
           >
             <div className="gs-section-label">核心目标（Goals）</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] text-[var(--gs-text)]">
+            <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-[var(--gs-text)]">
               {plan.goals.map((g, idx) => (
                 <li key={idx}>{g}</li>
               ))}
@@ -674,7 +676,7 @@ export function ExplorePlanPanel({
             className="space-y-1"
           >
             <div className="gs-section-label">非目标与保护边界（Non-Goals）</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
               {plan.nonGoals.map((n, idx) => (
                 <li key={idx}>{n}</li>
               ))}
@@ -689,7 +691,7 @@ export function ExplorePlanPanel({
             className="space-y-1"
           >
             <div className="gs-section-label">已锁定决策</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
               {plan.lockedDecisions.map((d, idx) => (
                 <li key={idx}>{d}</li>
               ))}
@@ -704,7 +706,7 @@ export function ExplorePlanPanel({
             className="space-y-1"
           >
             <div className="gs-section-label">验收标准</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
               {plan.acceptanceCriteria.map((c, idx) => (
                 <li key={idx}>{c}</li>
               ))}
@@ -741,7 +743,7 @@ export function ExplorePlanPanel({
           </div>
 
           {plan.tasks.length === 0 ? (
-            <p className="text-[11.5px] gs-text-muted">
+            <p className="text-[12px] gs-text-muted">
               仍在构思任务蓝图，可先在正文中划词批注并提交修订，或点击「跳过直接派单」。
             </p>
           ) : (
@@ -763,12 +765,12 @@ export function ExplorePlanPanel({
                       onChange={(e) => onToggleTask(task.key, e.target.checked)}
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--gs-accent)]"
                     />
-                    <div className="min-w-0 flex-1 space-y-1 text-[11.5px]">
+                    <div className="min-w-0 flex-1 space-y-1 text-[12px]">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-[var(--gs-text-strong)]">
                           {task.title}
                         </span>
-                        <span className="font-mono text-[10px] gs-text-muted">
+                        <span className="font-mono text-[11px] gs-text-muted">
                           {task.roleLabel} ·{" "}
                           {task.executionGranularity === "substep" ? "子步骤" : "独立工单"}
                         </span>
@@ -777,7 +779,7 @@ export function ExplorePlanPanel({
                         {task.goal}
                       </div>
                       {(task.targetFiles.length > 0 || task.dependsOnKeys.length > 0) && (
-                        <div className="flex flex-wrap gap-2 font-mono text-[10px] gs-text-muted">
+                        <div className="flex flex-wrap gap-2 font-mono text-[11px] gs-text-muted">
                           {task.targetFiles.length > 0 && (
                             <span>文件: {task.targetFiles.join(", ")}</span>
                           )}
@@ -814,7 +816,7 @@ export function ExplorePlanPanel({
               <button
                 type="button"
                 onClick={() => setResolvedOpen((v) => !v)}
-                className="text-[10.5px] gs-text-muted hover:text-[var(--gs-text)] transition"
+                className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] transition"
               >
                 {resolvedOpen
                   ? "收起已吸纳批注"
@@ -836,19 +838,19 @@ export function ExplorePlanPanel({
                   <button
                     type="button"
                     onClick={() => locateAnnotation(ann.id)}
-                    className="mt-0.5 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold text-[var(--gs-accent-fg)] tabular-nums"
+                    className="mt-0.5 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--gs-accent)] px-1 text-[11px] font-semibold text-[var(--gs-accent-fg)] tabular-nums"
                     title="点击定位到正文位置"
                   >
                     {idx + 1}
                   </button>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     {ann.anchor.quoteText && (
-                      <div className="truncate text-[10px] gs-text-muted italic">
+                      <div className="truncate text-[11px] gs-text-muted italic">
                         「{ann.anchor.quoteText}」
                       </div>
                     )}
                     <div className="text-[var(--gs-text)] break-words">
-                      <span className="gs-badge gs-badge-neutral mr-1 px-1 py-0 text-[9.5px]">
+                      <span className="gs-badge gs-badge-neutral mr-1 px-1 py-0 text-[11px]">
                         {ANNOTATION_KIND_META[ann.kind].label}
                       </span>
                       {ann.commentMd}
@@ -872,7 +874,7 @@ export function ExplorePlanPanel({
               {resolvedAnnotations.map((ann) => (
                 <div
                   key={ann.id}
-                  className="text-[10.5px] gs-text-muted flex items-start gap-1.5"
+                  className="text-[11px] gs-text-muted flex items-start gap-1.5"
                 >
                   <StudioIcon name="check" size="xs" className="mt-0.5 shrink-0" />
                   <span className="min-w-0 flex-1 break-words line-through opacity-80">
@@ -891,14 +893,14 @@ export function ExplorePlanPanel({
               disabled={isRevising || busy}
               onChange={(e) => setRevisionNote(e.target.value)}
               placeholder="可选：补充本轮希望调整的整体方向，将与上方批注一起原地更新报告…"
-              className="gs-input flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-[11.5px] leading-relaxed resize-y"
+              className="gs-input flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-[12px] leading-relaxed resize-y"
             />
             <button
               type="button"
               data-testid="creative-report-submit-revision-btn"
               disabled={!canSubmitRevision}
               onClick={() => void handleSubmitRevision()}
-              className="gs-btn-primary inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11.5px] font-semibold disabled:opacity-45 transition"
+              className="gs-btn-primary inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-semibold disabled:opacity-45 transition"
             >
               <StudioIcon name={isRevising || submittingRevision ? "loader" : "refresh"} size="xs" spin={isRevising || submittingRevision} />
               <span>
@@ -927,7 +929,7 @@ export function ExplorePlanPanel({
               data-testid="explore-plan-expand-btn"
               disabled={busy || isRevising || selectedCount === 0}
               onClick={onExpand}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-40 transition"
+              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-semibold disabled:opacity-40 transition"
             >
               <StudioIcon name="send" size="xs" />
               <span>确认定稿 · 转为执行工单</span>
@@ -937,7 +939,7 @@ export function ExplorePlanPanel({
               data-testid="explore-plan-save-btn"
               disabled={busy || isRevising}
               onClick={onSave}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-40 transition"
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-medium disabled:opacity-40 transition"
             >
               <span>保存方案</span>
             </button>
@@ -946,7 +948,7 @@ export function ExplorePlanPanel({
               data-testid="explore-plan-skip-btn"
               disabled={busy || isRevising}
               onClick={onSkip}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-medium disabled:opacity-40 transition"
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-medium disabled:opacity-40 transition"
             >
               <span>跳过直接派单</span>
             </button>

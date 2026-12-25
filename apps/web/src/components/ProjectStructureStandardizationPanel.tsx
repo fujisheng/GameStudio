@@ -294,7 +294,7 @@ export function ProjectStructureStandardizationPanel({
                     content={UI_HELP_COPY.protectedZones.body}
                   />
                 </span>
-                <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                   {ENGINE_TYPE_LABELS[audit.detectedEngine]} ·{" "}
                   {audit.isGitRepo ? "Git 仓库" : "普通目录"}
                 </span>
@@ -310,14 +310,14 @@ export function ProjectStructureStandardizationPanel({
                       <span className="font-mono font-semibold text-[var(--gs-text)]">
                         {zone.path}
                       </span>
-                      <span className="gs-text-muted text-[10px]">
+                      <span className="gs-text-muted text-[11px]">
                         {zone.fileCount > 0 ? `${zone.fileCount} 项` : "受保护"}
                       </span>
                     </span>
                   ))}
                 </div>
               ) : (
-                <div className="text-[11.5px] gs-text-muted">
+                <div className="text-[12px] gs-text-muted">
                   仅作用于文档目录与 <code className="font-mono">.gamestudio/</code>，不触碰源码或引擎资产。
                 </div>
               )}
@@ -354,9 +354,9 @@ export function ProjectStructureStandardizationPanel({
                   </div>
                   <p className="text-[11px] gs-text-muted mt-1 leading-relaxed">
                     原地保留原项目文件，三账本与四域 Wiki 补齐于{" "}
-                    <code className="font-mono text-[10.5px]">docs/</code>
+                    <code className="font-mono text-[11px]">docs/</code>
                     ，清单、门禁与运行态中间产物隔离在{" "}
-                    <code className="font-mono text-[10.5px]">.gamestudio/</code>
+                    <code className="font-mono text-[11px]">.gamestudio/</code>
                     ，并隔离未规范过程文档。
                   </p>
                 </button>
@@ -372,7 +372,7 @@ export function ProjectStructureStandardizationPanel({
                   </div>
                   <p className="text-[11px] gs-text-muted mt-1 leading-relaxed">
                     归位核心文档至{" "}
-                    <code className="font-mono text-[10.5px]">
+                    <code className="font-mono text-[11px]">
                       docs/&#123;design,tech,art,qa&#125;
                     </code>{" "}
                     并补齐 Frontmatter，支持一键回滚。
@@ -380,7 +380,7 @@ export function ProjectStructureStandardizationPanel({
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-x-4 gap-y-2 text-[11.5px] gs-text-secondary">
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-[12px] gs-text-secondary">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -523,18 +523,18 @@ export function ProjectStructureStandardizationPanel({
                           <span className="font-medium text-[var(--gs-text)] truncate">
                             {doc.title}
                           </span>
-                          <span className="font-mono text-[10.5px] gs-text-muted truncate">
+                          <span className="font-mono text-[11px] gs-text-muted truncate">
                             {doc.path}
                           </span>
                         </div>
-                        <div className="text-[10.5px] gs-text-muted mt-0.5 truncate">
+                        <div className="text-[11px] gs-text-muted mt-0.5 truncate">
                           {doc.reason}
                           {doc.targetPath && mode === "organize_docs"
                             ? ` → ${doc.targetPath}`
                             : ""}
                         </div>
                       </div>
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[11px]">
                         {doc.disposition === "admit_core"
                           ? "核心 Wiki"
                           : doc.disposition === "archive_historical"
@@ -564,13 +564,13 @@ export function ProjectStructureStandardizationPanel({
                           <span className="font-mono font-medium text-[var(--gs-text)]">
                             {bk.runId}
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                             {bk.mode === "non_destructive"
                               ? "无损规范化"
                               : "标准目录整理"}
                           </span>
                           {bk.rolledBackAt && (
-                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                               已回滚
                             </span>
                           )}

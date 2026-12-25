@@ -1,0 +1,514 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import {
+  api,
+  type ProjectKnowledgeListing,
+  type ProjectTaskReportsResponse,
+  type ReportAnnotation,
+  type TaskReportRecord,
+} from "../src/lib/api";
+
+const mockOpenRightDockPane = vi.fn();
+const mockOpenReportFileDiff = vi.fn();
+const mockOpenKnowledgeDoc = vi.fn();
+const mockOpenProjectView = vi.fn();
+
+vi.mock("../src/lib/store", () => ({
+  useStudio: () => ({
+    selectedTaskReportId: null,
+    setSelectedTaskReportId: vi.fn(),
+    selectedCreativePlanId: null,
+    setSelectedCreativePlanId: vi.fn(),
+    creativeReportsNavNonce: 0,
+    reportsMobilePane: "list",
+    setReportsMobilePane: vi.fn(),
+    reportsNavNonce: 0,
+    selectedKnowledgePath: null,
+    setSelectedKnowledgePath: vi.fn(),
+    knowledgeMobilePane: "list",
+    setKnowledgeMobilePane: vi.fn(),
+    knowledgeNavNonce: 0,
+    setProjectKnowledgeCount: vi.fn(),
+    openKnowledgeDoc: mockOpenKnowledgeDoc,
+    openRightDockPane: mockOpenRightDockPane,
+    openExecutionDrawer: vi.fn(),
+    openReportFileDiff: mockOpenReportFileDiff,
+    executionDrawerOpen: false,
+    selectedExecutionJobId: null,
+    selectedExecutionDiffFilePath: null,
+    openWorkerLiveSession: vi.fn(),
+    openProjectView: mockOpenProjectView,
+    dispatchVersionByProject: {},
+    reportProjectSubviewSignals: vi.fn(),
+    reportCompletedJobsSnapshot: vi.fn(),
+    isCompletedJobUnread: () => false,
+    markCompletedJobSeen: vi.fn(),
+    stageQuoteToProjectChat: vi.fn(),
+  }),
+  useOptionalStudio: () => null,
+}));
+
+const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const NOW = 1_767_000_000_000;
+
+function makeUiReport(): TaskReportRecord {
+  return {
+    taskId: "tkt-ui-v3-1",
+    projectId: "proj-t4",
+    title: "UI v3 报告与 Wiki 极简打磨",
+    roleLabel: "UI 工程师",
+    status: "done",
+    source: "structured",
+    reportType: "ui_ux_craft",
+    agentId: "antigravity",
+    modelId: "gemini",
+    modelTier: "t2",
+    attemptNo: 1,
+    branchName: "feat/ui-v3-t4",
+    mergeCommitSha: "deadbeef99",
+    durationMs: 15_000,
+    executiveSummary: "移除左侧筛选按钮墙并采用左竖线对照排版。",
+    decisions: [],
+    technicalChoices: [],
+    architecture: {
+      overview: "",
+      modules: [],
+      dataFlow: "",
+      boundaries: [],
+    },
+    implementation: {
+      approach: "最小改动完成 Track 4。",
+      steps: ["替换左侧筛选墙", "补全 Wiki 就地编辑 API"],
+      changedFiles: ["apps/web/src/components/ProjectTaskReportsView.tsx"],
+    },
+    outcome: {
+      achieved: "界面更清爽，无三层套盒",
+      metrics: ["0px overflow"],
+      verification: "Vitest green",
+      risksOrFollowups: [],
+    },
+    typedData: {
+      uiUx: {
+        visualDirection: "IssueStudio 极简排版",
+        interactionChanges: [
+          {
+            area: "报告目录栏",
+            before: "4 排密排筛选按钮墙",
+            after: "单行纯文字筛选触发器 + 弹出式 FilterPopover",
+            rationale: "减少视觉噪音并释放垂直列表高度",
+          },
+        ],
+        designTokensOrStyles: ["--surface-selected"],
+        responsiveAndThemeChecks: ["1440x900 Light/Dark"],
+        visualShowcasePaths: [],
+      },
+    },
+    gateReport: null,
+    processArtifacts: [],
+    wikiDocsUpdated: [
+      {
+        path: "docs/art/ui-design-system.md",
+        name: "ui-design-system.md",
+        title: "UI 设计系统",
+        category: "art",
+        kind: "markdown",
+      },
+    ],
+    completeness: { score: 5, total: 5, missingSections: [] },
+    reportMdPath: ".gamestudio/task-reports/tkt-ui-v3-1.md",
+    markdownContent: "# UI v3 报告与 Wiki 极简打磨\n\n正文",
+    createdAt: NOW,
+    updatedAt: NOW,
+    finishedAt: NOW,
+  };
+}
+
+function makeWikiListing(): ProjectKnowledgeListing {
+  return {
+    workspaceRoot: "/mock/t4",
+    counts: {
+      all: 4,
+      design: 1,
+      tech: 1,
+      art: 0,
+      qa: 0,
+      general: 2,
+    },
+    lifecycleCounts: {
+      canonical: 3,
+      draft: 0,
+      superseded: 1,
+      archived: 0,
+    },
+    items: [
+      {
+        path: "docs/_ledger/CONSTRAINTS.md",
+        name: "CONSTRAINTS.md",
+        title: "硬约束",
+        category: "general",
+        docType: "baseline",
+        docStatus: "canonical",
+        sourceGroup: "ledger",
+        kind: "markdown",
+        sizeBytes: 512,
+        updatedAt: NOW,
+        excerpt: "禁止修改主干",
+        isLedger: true,
+      },
+      {
+        path: "docs/design/combat-spec.md",
+        name: "combat-spec.md",
+        title: "核心战斗策划案",
+        category: "design",
+        docType: "gdd",
+        docStatus: "canonical",
+        sourceGroup: "docs",
+        kind: "markdown",
+        sizeBytes: 1024,
+        updatedAt: NOW - 1000,
+        excerpt: "连击与硬直规则",
+        isLedger: false,
+      },
+      {
+        path: "docs/tech/render-arch.md",
+        name: "render-arch.md",
+        title: "渲染架构规范",
+        category: "tech",
+        docType: "architecture",
+        docStatus: "canonical",
+        sourceGroup: "docs",
+        kind: "markdown",
+        sizeBytes: 2048,
+        updatedAt: NOW - 2000,
+        excerpt: "管线层次",
+        isLedger: false,
+      },
+      {
+        path: "docs/design/old-combat.md",
+        name: "old-combat.md",
+        title: "旧版战斗草案",
+        category: "design",
+        docType: "gdd",
+        docStatus: "superseded",
+        sourceGroup: "docs",
+        kind: "markdown",
+        sizeBytes: 400,
+        updatedAt: NOW - 5000,
+        excerpt: "已废弃方案",
+        isLedger: false,
+        supersededBy: "docs/design/combat-spec.md",
+      },
+    ],
+    governance: {
+      totalScanned: 4,
+      admittedCount: 4,
+      excludedCount: 0,
+      excludedItems: [],
+      excludedByReason: {
+        excluded_directory: 0,
+        task_report_pattern: 0,
+        process_artifact_pattern: 0,
+        explicit_frontmatter: 0,
+        non_core_asset: 0,
+        legacy_unstandardized: 0,
+      },
+    },
+  };
+}
+
+describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    vi.spyOn(api, "getProjectReportAnnotationCounts").mockResolvedValue({
+      counts: [],
+    });
+    vi.spyOn(api, "listReportAnnotations").mockResolvedValue({
+      annotations: [],
+      conversions: [],
+    });
+    vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue({
+      taskId: "tkt-ui-v3-1",
+      projectId: "proj-t4",
+      sourceKind: "no_git_context",
+      baseRef: null,
+      headRef: null,
+      branchName: null,
+      mergeCommitSha: null,
+      unavailableReason: null,
+      totals: { files: 1, additions: 5, deletions: 2 },
+      files: [
+        {
+          path: "apps/web/src/components/ProjectTaskReportsView.tsx",
+          oldPath: null,
+          status: "modified",
+          additions: 5,
+          deletions: 2,
+          isBinary: false,
+          isImage: false,
+          similarity: null,
+          inReport: true,
+          inGit: true,
+        },
+      ],
+    });
+    vi.spyOn(api, "getProjectStandardization").mockResolvedValue({
+      audit: {
+        workspaceRoot: "/mock/t4",
+        exists: true,
+        isDirectory: true,
+        isGitRepo: true,
+        detectedEngine: "web",
+        hasManifest: true,
+        complianceScore: 95,
+        grade: "standard",
+        summary: "结构合规",
+        checks: [],
+        protectedZones: [],
+        legacyDocDirs: [],
+        discoveredSkillsCount: 0,
+        docStats: {
+          total: 4,
+          coreWikiCount: 3,
+          processQuarantineCount: 0,
+          historicalCount: 1,
+          unclassifiedCount: 0,
+          missingFrontmatterCount: 0,
+        },
+        classifiedDocs: [],
+        backups: [],
+        manifest: null,
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("1. passes static UI v3 hygiene rules (0 half-px, 0 <11px, 0 backdrop-filter, 0 hex in reports-wiki-v2.css)", () => {
+    const webFiles = [
+      "src/components/ProjectTaskReportsView.tsx",
+      "src/components/TaskReportTypedBody.tsx",
+      "src/components/TaskReportChangedFilesList.tsx",
+      "src/components/InspectorTaskReportBody.tsx",
+      "src/components/ReportAnnotationsPanel.tsx",
+      "src/components/ReportInlineAnnotationLayer.tsx",
+      "src/components/ExplorePlanPanel.tsx",
+      "src/components/ReportsFilterPopover.tsx",
+      "src/components/ProjectKnowledgeBaseView.tsx",
+      "src/components/ProjectStructureStandardizationPanel.tsx",
+      "src/components/WikiFilterPopover.tsx",
+    ];
+    for (const rel of webFiles) {
+      const src = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
+      expect(src, `${rel} half-pixel font`).not.toMatch(/(?:text-\[|font-size\s*:\s*)\d+\.\d+px/);
+      expect(src, `${rel} sub-11px font`).not.toMatch(/text-\[(?:[0-9]|10)px\]/);
+      expect(src, `${rel} backdrop-filter`).not.toMatch(/backdrop-filter/);
+    }
+    const css = fs.readFileSync(
+      path.join(WEB_ROOT, "src/styles/v3/reports-wiki-v2.css"),
+      "utf8",
+    );
+    expect(css).not.toMatch(/font-size\s*:\s*(?:\d+\.\d+px|(?:[0-9]|10)px)/);
+    expect(css).not.toMatch(/backdrop-filter/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  it("2. renders de-boxed Task Report detail, 268px quiet aside, single metadata line, and conditional convert button", async () => {
+    const user = userEvent.setup();
+    const report = makeUiReport();
+    const res: ProjectTaskReportsResponse = {
+      summary: {
+        totalTasks: 1,
+        completedTasks: 1,
+        runningTasks: 0,
+        attentionTasks: 0,
+        structuredReportsCount: 1,
+        synthesizedReportsCount: 0,
+        coveragePercent: 100,
+        totalDecisionsCount: 0,
+        totalTechChoicesCount: 0,
+        totalProcessArtifactsCount: 0,
+        recentDecisions: [],
+        recentTechChoices: [],
+        architectureHighlights: [],
+      },
+      reports: [report],
+      unlinkedProcessArtifacts: [],
+    };
+    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(res);
+    const ann: ReportAnnotation = {
+      id: "ann-open-1",
+      projectId: "proj-t4",
+      targetKind: "task_report",
+      targetKey: report.taskId,
+      targetTitle: report.title,
+      sourceTaskId: report.taskId,
+      anchor: {
+        quoteText: "移除左侧筛选按钮墙",
+        sectionKey: "executiveSummary",
+        sectionLabel: "执行摘要",
+      },
+      kind: "question",
+      commentMd: "确认一下移动端筛选行为",
+      status: "open",
+      authorName: "制作人",
+      createdAt: NOW,
+      updatedAt: NOW,
+      conversionId: null,
+      resolvedAt: null,
+    };
+    vi.spyOn(api, "listReportAnnotations").mockResolvedValue({
+      annotations: [ann],
+      conversions: [],
+    });
+
+    render(<ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />);
+
+    const aside = (await screen.findByTestId("project-task-reports-view")).querySelector("aside")!;
+    expect(aside.className).toContain("lg:w-[268px]");
+    expect(screen.queryByTestId("reports-type-chip-ui_ux_craft")).toBeNull();
+
+    // Selecting left row must NOT open RightDock
+    await user.click(await screen.findByTestId("task-report-item"));
+    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
+
+    // Header has conditional 转总控 1 CTA and omits double ?
+    expect(await screen.findByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 1");
+    expect(screen.queryByTestId("report-source-help")).toBeNull();
+    expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
+
+    // Before/after comparison uses left vertical bar classes without 3-layer boxes
+    const uiComp = screen.getByTestId("typed-ui-comparison");
+    expect(uiComp.querySelector(".gs-v3-compare-bar")).not.toBeNull();
+    expect(uiComp.querySelector(".gs-v3-compare-bar-accent")).not.toBeNull();
+
+    // Wiki doc link requests target: "right_dock"
+    await user.click(screen.getByTestId("report-wiki-doc-docs/art/ui-design-system.md"));
+    expect(mockOpenKnowledgeDoc).toHaveBeenCalledWith(
+      "docs/art/ui-design-system.md",
+      "proj-t4",
+      { target: "right_dock" },
+    );
+
+    // Overflow menu exposes edit & export options
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    expect(await screen.findByTestId("task-report-edit-btn")).toBeInTheDocument();
+  });
+
+  it("3. renders 248px Wiki tree with docType filter popover, default-collapsed historical group, inline edit PUT, and safe DELETE guard", async () => {
+    const user = userEvent.setup();
+    const listing = makeWikiListing();
+    vi.spyOn(api, "getProjectKnowledge").mockResolvedValue(listing);
+    vi.spyOn(api, "getProjectKnowledgeFile").mockImplementation(async (_pid, p) => {
+      const item = listing.items.find((i) => i.path === p)!;
+      return {
+        item,
+        content:
+          p === "docs/design/combat-spec.md"
+            ? "# 核心战斗策划案（v2）\n\n## 1. 基础连击\n\n正文内容。"
+            : "# 硬约束\n\n不可删除。",
+      };
+    });
+    const updateSpy = vi
+      .spyOn(api, "updateProjectKnowledgeFile")
+      .mockResolvedValue({
+        item: listing.items[1]!,
+        content: "# 核心战斗策划案（v2）\n\n已更新内容。",
+      });
+    const deleteSpy = vi
+      .spyOn(api, "deleteProjectKnowledgeFile")
+      .mockResolvedValue({ ok: true, deletedPath: "docs/design/combat-spec.md" });
+
+    render(<ProjectKnowledgeBaseView projectId="proj-t4" projectName="Track4Demo" />);
+
+    const aside = (await screen.findByTestId("project-knowledge-base-view")).querySelector("aside")!;
+    expect(aside.className).toContain("lg:w-[248px]");
+    expect(screen.queryByTestId("wiki-ledgers-sync-chip")).toBeNull();
+    expect(aside.querySelector(".gs-wiki-ledger-bar")).toBeNull();
+
+    // Historical group defaults to collapsed
+    const histToggle = await screen.findByTestId("wiki-section-historical-toggle");
+    expect(histToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Select regular doc -> duplicate/contained leading H1 stripped
+    const combatRow = screen
+      .getAllByTestId("kb-doc-item")
+      .find((el) => el.getAttribute("data-path") === "docs/design/combat-spec.md")!;
+    await user.click(combatRow);
+    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
+
+    const viewer = await screen.findByTestId("kb-doc-viewer");
+    await waitFor(() => {
+      expect(viewer).toHaveTextContent("1. 基础连击");
+    });
+    expect(viewer.querySelector("h1")).toBeNull();
+
+    // Filter popover filters by docType = architecture
+    await user.click(screen.getByTestId("wiki-filters-toggle"));
+    const pop = await screen.findByTestId("wiki-filter-popover");
+    await user.click(within(pop).getByTestId("wiki-doctype-architecture"));
+    await waitFor(() => {
+      const visible = screen.getAllByTestId("kb-doc-item");
+      expect(visible).toHaveLength(1);
+      expect(visible[0]).toHaveAttribute("data-path", "docs/tech/render-arch.md");
+    });
+    await user.click(within(pop).getByTestId("wiki-popover-clear-filters"));
+    await user.keyboard("{Escape}");
+
+    // Re-select combat-spec.md after clearing the architecture filter, then inline edit + Cmd+S save triggers PUT
+    const combatRowAfterReset = screen
+      .getAllByTestId("kb-doc-item")
+      .find((el) => el.getAttribute("data-path") === "docs/design/combat-spec.md")!;
+    await user.click(combatRowAfterReset);
+    await waitFor(() => {
+      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("1. 基础连击");
+    });
+
+    await user.click(screen.getByTestId("kb-edit-doc-btn"));
+    const textarea = await screen.findByTestId("kb-inline-editor-textarea");
+    await user.clear(textarea);
+    await user.type(textarea, "# 核心战斗策划案（v2）\n\n已更新内容。");
+    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("proj-t4", {
+        path: "docs/design/combat-spec.md",
+        content: "# 核心战斗策划案（v2）\n\n已更新内容。",
+      });
+    });
+
+    // Ledger doc disables delete inside overflow menu
+    const ledgerRow = within(screen.getByTestId("kb-ledgers-strip")).getByRole("button", {
+      name: "硬约束",
+    });
+    await user.click(ledgerRow);
+    await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
+    const ledgerDeleteBtn = await screen.findByTestId("kb-delete-doc-button");
+    expect(ledgerDeleteBtn).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+
+    // Regular doc deletes after ConfirmDialog confirmation
+    await user.click(combatRowAfterReset);
+    await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
+    const deleteBtn = await screen.findByTestId("kb-delete-doc-button");
+    expect(deleteBtn).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(deleteBtn);
+    const confirmDialog = await screen.findByTestId("kb-delete-confirm-dialog");
+    await user.click(within(confirmDialog).getByTestId("kb-delete-confirm-dialog-confirm"));
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("proj-t4", "docs/design/combat-spec.md");
+    });
+  });
+});
