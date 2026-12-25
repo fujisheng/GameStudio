@@ -184,6 +184,7 @@ export function BoardKanbanView({
         })}
       </div>
 
+      <div className="gs-v2-board-scroll-wrap">
       <div className="gs-v2-board-scroll">
         {KANBAN_FIVE_COLUMNS.map((col) => {
           if (mobileLane !== "all" && mobileLane !== col.key) return null;
@@ -367,6 +368,7 @@ export function BoardKanbanView({
             </section>
           );
         })}
+      </div>
       </div>
     </div>
   );

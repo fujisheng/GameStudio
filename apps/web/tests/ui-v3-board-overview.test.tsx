@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, ProjectOrgMember, WorkItem } from "@gamestudio/protocol";
 import { api } from "../src/lib/api";
 import { buildProjectActivity } from "../src/lib/v3/project-activity";
+import { STARTUP_PREFERENCE_OPTIONS } from "../src/lib/v3/settings-startup";
 import {
   clearProjectOverviewCache,
   resetBoardUiState,
@@ -187,6 +188,47 @@ describe("ui-v3 project-activity and board overview", () => {
     });
     expect(entries).toHaveLength(4);
     expect(entries.map((e) => e.id)).toEqual(["digest:d-1", "work_item:w-1", "report:r-1", "turn:t-1"]);
+  });
+
+  it("RES-P2-02: simplifies startup last_location hint and strips raw 【需要你决定】 prefix from digest activity", () => {
+    const lastLocation = STARTUP_PREFERENCE_OPTIONS.find((opt) => opt.value === "last_location");
+    expect(lastLocation?.hint).toBe("恢复上次离开时的项目与视图");
+
+    const structuredEntries = buildProjectActivity({
+      digest: {
+        id: "d-struct",
+        projectId: PROJECT.id,
+        dateKey: "2026-12-25",
+        markdownSummary: "【需要你决定】(2)\n- item:204 武器合成公式二选一\n- item:216 中文字库裁剪\n【已完成】(1)\n- item:198 主角冲刺",
+        needsYou: [
+          { number: 204, title: "武器合成公式二选一" },
+          { number: 216, title: "中文字库裁剪" },
+        ],
+        completed: [{ number: 198, title: "主角冲刺" }],
+        risksAndBlocked: [],
+        inProgressCount: 3,
+        generatedAt: NOW,
+      } as never,
+      limit: 5,
+    });
+    expect(structuredEntries[0]?.summary).toBeDefined();
+    expect(structuredEntries[0]?.summary).not.toContain("【需要你决定】");
+    expect(structuredEntries[0]?.summary).not.toContain("item:");
+
+    const markdownOnlyEntries = buildProjectActivity({
+      digest: {
+        id: "d-md-only",
+        projectId: PROJECT.id,
+        dateKey: "2026-12-25",
+        markdownSummary: "【需要你决定】(1)\n- item:204 武器合成公式二选一",
+        generatedAt: NOW,
+      } as never,
+      limit: 5,
+    });
+    expect(markdownOnlyEntries[0]?.summary).toBeDefined();
+    expect(markdownOnlyEntries[0]?.summary).not.toContain("【需要你决定】");
+    expect(markdownOnlyEntries[0]?.summary).not.toContain("item:");
+    expect(markdownOnlyEntries[0]?.summary).toContain("WI-204");
   });
 
   it("renders fallback milestone summary, key tasks, and keeps dock overview consistent", async () => {

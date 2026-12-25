@@ -624,4 +624,68 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     );
     expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
   });
+
+  it("splits milestone/phase chip (Row 3) from assignee/claim/meta row (Row 4) and uses @container board grid (NEW-P2-01)", () => {
+    const cssPath = path.resolve(__dirname, "../src/styles/v3/board.css");
+    const css = fs.readFileSync(cssPath, "utf8");
+    expect(css).toContain(".gs-v2-board-scroll-wrap");
+    expect(css).toMatch(/\.gs-v2-board-scroll-wrap\s*\{[^}]*container-type:\s*inline-size/);
+    expect(css).toContain("@container (min-width: 1080px)");
+    expect(css).not.toContain("@media (min-width: 1280px)");
+
+    // Assigned card with phase chip
+    render(
+      <WorkItemCard
+        item={makeItem({
+          id: "wi-assigned-chip",
+          number: 211,
+          title: "敌兵波次对象池",
+          phaseName: "M2 核心战斗闭环",
+          dueAt: NOW + 2 * DAY_MS,
+        })}
+        onOpen={vi.fn()}
+        onClaim={vi.fn()}
+        onComplete={vi.fn()}
+      />,
+    );
+    const assignedCard = screen.getByTestId("kanban-work-item-card-wi-assigned-chip");
+    const assignedChipRow = within(assignedCard).getByTestId("work-item-chip-row-wi-assigned-chip");
+    const assignedMetaRow = within(assignedCard).getByTestId("work-item-meta-row-wi-assigned-chip");
+    expect(assignedChipRow.parentElement).toBe(assignedMetaRow.parentElement);
+    expect(assignedChipRow.textContent).toContain("M2 核心战斗闭环");
+    expect(assignedChipRow.textContent).not.toContain("周程序");
+    expect(within(assignedMetaRow).getByTestId("work-item-member-name")).toHaveTextContent("周程序");
+    expect(assignedMetaRow.textContent).not.toContain("M2 核心战斗闭环");
+
+    // Unassigned milestone card (like WI-9) with claim + due + complete
+    cleanup();
+    render(
+      <WorkItemCard
+        item={makeItem({
+          id: "wi-milestone-unassigned",
+          number: 9,
+          title: "M2 核心战斗闭环",
+          isMilestone: true,
+          phaseName: "M2 核心战斗闭环",
+          assigneeMemberId: null,
+          assignee: null,
+          ownerMemberId: "m-owner",
+          owner: null,
+          dueAt: NOW + 4 * DAY_MS,
+        })}
+        onOpen={vi.fn()}
+        onClaim={vi.fn()}
+        onComplete={vi.fn()}
+      />,
+    );
+    const msCard = screen.getByTestId("kanban-work-item-card-wi-milestone-unassigned");
+    const msChipRow = within(msCard).getByTestId("work-item-chip-row-wi-milestone-unassigned");
+    const msMetaRow = within(msCard).getByTestId("work-item-meta-row-wi-milestone-unassigned");
+    expect(msChipRow.parentElement).toBe(msMetaRow.parentElement);
+    expect(msChipRow.textContent).toContain("M2 核心战斗闭环");
+    expect(msChipRow.textContent).not.toContain("认领");
+    expect(within(msMetaRow).getByTestId("work-item-claim-wi-milestone-unassigned")).toBeInTheDocument();
+    expect(within(msMetaRow).getByTestId("work-item-complete-wi-milestone-unassigned")).toBeInTheDocument();
+    expect(msMetaRow.textContent).not.toContain("M2 核心战斗闭环");
+  });
 });

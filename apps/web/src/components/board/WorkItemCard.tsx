@@ -75,7 +75,7 @@ export function MemberMicroBadge({
         <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text-muted)]">
           ?
         </span>
-        <span className="truncate">{fallbackLabel}</span>
+        <span data-testid="work-item-member-name" className="truncate">{fallbackLabel}</span>
       </span>
     );
   }
@@ -101,7 +101,7 @@ export function MemberMicroBadge({
         size="xs"
         className="shrink-0"
       />
-      <span className="truncate">{label}</span>
+      <span data-testid="work-item-member-name" className="truncate">{label}</span>
     </span>
   );
 }
@@ -144,6 +144,12 @@ export function WorkItemCard({
   const atRisk = Boolean(item.healthFlags?.includes("at_risk"));
   const dueLabel = formatDueShort(item.dueAt);
   const displayLabels = visibleWorkItemLabels(item.labels);
+  const singleChip =
+    item.phaseName?.trim() ||
+    displayLabels.find(
+      (lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus",
+    ) ||
+    null;
   const focusItem = isFocusWorkItem(item);
   const activeJobCount = linkedJobs.filter(
     (j) => j.status === "running" || j.status === "starting",
@@ -274,9 +280,27 @@ export function WorkItemCard({
         </div>
       </button>
 
-      {/* Row 3: Assignee/claim + single chip + compact progress/due metadata */}
-      <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* Row 3: Milestone / phase / label chip */}
+      {singleChip && (
+        <div
+          data-testid={`work-item-chip-row-${item.id}`}
+          className="flex min-w-0 items-center gap-1.5"
+        >
+          <span
+            title={singleChip}
+            className="inline-block max-w-full truncate rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            {singleChip}
+          </span>
+        </div>
+      )}
+
+      {/* Row 4: Assignee/claim + compact progress/due/complete metadata */}
+      <div
+        data-testid={`work-item-meta-row-${item.id}`}
+        className="flex items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {item.assignee || item.assigneeMemberId ? (
             <MemberMicroBadge
               member={item.assignee}
@@ -308,19 +332,6 @@ export function WorkItemCard({
               roleHint="负责"
             />
           )}
-          {(() => {
-            const singleChip =
-              item.phaseName?.trim() ||
-              displayLabels.find(
-                (lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus",
-              ) ||
-              null;
-            return singleChip ? (
-              <span className="max-w-[76px] shrink-0 truncate rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {singleChip}
-              </span>
-            ) : null;
-          })()}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">

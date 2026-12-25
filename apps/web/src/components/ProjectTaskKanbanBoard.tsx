@@ -2522,6 +2522,7 @@ export function ProjectTaskKanbanBoard({
               grouped.waiting_blocked.jobs.length + grouped.waiting_blocked.dagTasks.length + groupedWorkItems.waiting_blocked.length === 0 &&
               grouped.done.jobs.length + grouped.done.dagTasks.length + groupedWorkItems.done.length > 0;
             return (
+          <div className="gs-v2-board-scroll-wrap">
           <div
             data-all-completed={allActiveColsEmpty ? "true" : "false"}
             className="gs-v2-board-scroll"
@@ -3310,6 +3311,7 @@ export function ProjectTaskKanbanBoard({
               </section>
             );
           })}
+          </div>
           </div>
             );
           })()}

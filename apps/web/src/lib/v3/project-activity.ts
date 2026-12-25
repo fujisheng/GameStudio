@@ -41,6 +41,49 @@ export interface BuildProjectActivityInput {
   limit?: number;
 }
 
+function sanitizeDigestLine(raw: string): string {
+  return raw
+    .replace(/【(?:需要你决定|已完成|风险与阻塞|进行中)】(?:\(\d+\))?/g, " ")
+    .replace(/(?:^|\n)\s*-\s*暂无\s*/g, " ")
+    .replace(/(?:^|\n)\s*-\s+/g, " · ")
+    .replace(/\bitem:(\d+)\b/g, "WI-$1")
+    .replace(/\s*·\s*(?:·\s*)+/g, " · ")
+    .replace(/\s+/g, " ")
+    .replace(/^[·\s]+|[·\s]+$/g, "")
+    .trim();
+}
+
+function formatDigestActivitySummary(
+  d: Partial<DirectorDailyDigest> & { summaryMd?: string },
+): string | undefined {
+  if (d.summaryMd?.trim()) {
+    const cleaned = sanitizeDigestLine(d.summaryMd);
+    return cleaned || undefined;
+  }
+  const hasStructuredCounts =
+    Array.isArray(d.needsYou) ||
+    Array.isArray(d.completed) ||
+    Array.isArray(d.risksAndBlocked) ||
+    typeof d.inProgressCount === "number";
+  if (hasStructuredCounts) {
+    const parts: string[] = [];
+    if (d.needsYou?.length) parts.push(`${d.needsYou.length} 项待拍板`);
+    if (typeof d.inProgressCount === "number" && d.inProgressCount > 0) {
+      parts.push(`${d.inProgressCount} 项进行中`);
+    }
+    if (d.completed?.length) parts.push(`${d.completed.length} 项已完成`);
+    if (d.risksAndBlocked?.length) parts.push(`${d.risksAndBlocked.length} 项阻塞`);
+    if (parts.length > 0) {
+      return parts.join(" · ");
+    }
+  }
+  if (d.markdownSummary?.trim()) {
+    const cleaned = sanitizeDigestLine(d.markdownSummary);
+    return cleaned || undefined;
+  }
+  return undefined;
+}
+
 export function buildProjectActivity(input: BuildProjectActivityInput): ActivityEntry[] {
   const limit = input.limit ?? 12;
   if (limit <= 0) return [];
@@ -87,11 +130,7 @@ export function buildProjectActivity(input: BuildProjectActivityInput): Activity
     const id = `digest:${rawId}`;
     const ts = d.generatedAt ?? d.createdAt ?? 0;
     if (ts > 0 && !byId.has(id)) {
-      const rawSummary =
-        d.summaryMd?.trim() ||
-        d.markdownSummary?.trim() ||
-        (d.needsYou?.length ? `${d.needsYou.length} 项待拍板` : undefined);
-      const summary = rawSummary?.replace(/\bitem:(\d+)\b/g, "WI-$1");
+      const summary = formatDigestActivitySummary(d);
       byId.set(id, {
         id,
         kind: "digest",

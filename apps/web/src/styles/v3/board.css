@@ -85,6 +85,13 @@
   color: var(--foreground, var(--gs-text-strong));
 }
 
+.gs-v2-board-scroll-wrap {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .gs-v2-board-scroll {
   display: flex;
   flex-direction: column;
@@ -140,7 +147,7 @@
   }
 }
 
-@media (min-width: 1280px) {
+@container (min-width: 1080px) {
   .gs-v2-board-scroll {
     display: grid;
     grid-template-columns: repeat(5, minmax(206px, 1fr));

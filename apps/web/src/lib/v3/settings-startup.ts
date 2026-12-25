@@ -21,7 +21,7 @@ export const STARTUP_PREFERENCE_OPTIONS: ReadonlyArray<{
   {
     value: "last_location",
     label: "上次离开的位置",
-    hint: "恢复上次离开时的项目与看板 / 沟通模式",
+    hint: "恢复上次离开时的项目与视图",
   },
 ];
 
