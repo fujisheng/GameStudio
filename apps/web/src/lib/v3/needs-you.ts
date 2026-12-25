@@ -19,6 +19,9 @@ export interface NeedsYouOption {
 export interface NeedsYouItem {
   id: string;
   source: NeedsYouSource;
+  rawEntityId?: string;
+  threadId?: string | null;
+  priority?: string | null;
   projectId: string | null;
   projectName: string;
   itemKey?: string | null;
@@ -52,6 +55,7 @@ export interface WorkItemNeedsYouEntryLike {
   question?: string | null;
   summary?: string | null;
   descriptionMd?: string | null;
+  priority?: string | null;
   options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
   needsYouPayload?: {
     question?: string | null;
@@ -69,12 +73,14 @@ export interface OrgInboxDeliveryLike {
     id: string;
     messageId: string;
     projectId: string;
+    threadId?: string | null;
     version?: number;
   };
   projectName?: string | null;
   threadTitle?: string | null;
   message: {
     id?: string;
+    threadId?: string | null;
     subject?: string | null;
     bodyMd?: string | null;
     createdAt?: number;
@@ -188,6 +194,20 @@ function noop(): void {
   // no-op fallback when handler is omitted
 }
 
+export function stripRepeatedIdPrefix(prefix: string, rawId: string): string {
+  const token = `${prefix}:`;
+  let core = rawId.trim();
+  while (core.startsWith(token)) {
+    core = core.slice(token.length);
+  }
+  return core;
+}
+
+export function ensurePrefixedId(prefix: string, rawId: string): string {
+  const core = stripRepeatedIdPrefix(prefix, rawId);
+  return `${prefix}:${core}`;
+}
+
 /**
  * 统一跨项目「待我拍板」队列归并、去重与排序纯函数（plan §3.3 P1-A / api-gaps G-02）。
  *
@@ -208,7 +228,8 @@ export interface ProjectAttentionSummary {
 
 export interface BuildProjectAttentionMapInput {
   projects: ReadonlyArray<{ id: string }>;
-  needsYouItems?: ReadonlyArray<Pick<NeedsYouItem, "projectId" | "source">>;
+  needsYouItems?: ReadonlyArray<Pick<NeedsYouItem, "projectId" | "source"> & { id?: string }>;
+  suppressedIds?: ReadonlySet<string> | ReadonlyArray<string>;
   overviewProjects?: ReadonlyArray<{
     pulse: { id?: string; projectId?: string; runningCount?: number; status?: string };
     runningMembers?: ReadonlyArray<unknown>;
@@ -230,13 +251,26 @@ export interface BuildProjectAttentionMapInput {
 export function buildProjectAttentionMap(
   input: BuildProjectAttentionMapInput,
 ): Record<string, ProjectAttentionSummary> {
+  const suppressedSet =
+    input.suppressedIds instanceof Set
+      ? input.suppressedIds
+      : input.suppressedIds
+        ? new Set(input.suppressedIds)
+        : null;
   const queueCountByProject = new Map<string, number>();
+  const suppressedCountByProject = new Map<string, number>();
   for (const item of input.needsYouItems ?? []) {
     if (!item.projectId) continue;
     queueCountByProject.set(
       item.projectId,
       (queueCountByProject.get(item.projectId) ?? 0) + 1,
     );
+    if (suppressedSet && item.id && suppressedSet.has(item.id)) {
+      suppressedCountByProject.set(
+        item.projectId,
+        (suppressedCountByProject.get(item.projectId) ?? 0) + 1,
+      );
+    }
   }
 
   const overviewByProject = new Map<
@@ -266,10 +300,14 @@ export function buildProjectAttentionMap(
   for (const pid of allIds) {
     const card = overviewByProject.get(pid);
     const dp = dispatchByProject.get(pid);
-    const needsYouCount = Math.max(
+    const rawNeedsYouCount = Math.max(
       queueCountByProject.get(pid) ?? 0,
       card?.needsYouCount ?? 0,
       dp?.pendingDecisionCount ?? 0,
+    );
+    const needsYouCount = Math.max(
+      0,
+      rawNeedsYouCount - (suppressedCountByProject.get(pid) ?? 0),
     );
     const hasNeedsYou = needsYouCount > 0;
     const cardBotRunningCount = card?.runningMembers?.length ?? 0;
@@ -308,12 +346,14 @@ export function buildNeedsYouQueue(
   const handlers = input.handlers ?? {};
   const byId = new Map<string, NeedsYouItem>();
   const linkedDispatchIds = new Set<string>();
+  const seenDeliveryIds = new Set<string>();
 
   const registerWorkItem = (item: WorkItemNeedsYouEntryLike) => {
-    const id = `work_item:${item.id}`;
+    const rawId = stripRepeatedIdPrefix("work_item", item.id);
+    const id = ensurePrefixedId("work_item", item.id);
     const linked = item.needsYouPayload?.dispatchMessageId?.trim();
     if (linked) {
-      linkedDispatchIds.add(linked);
+      linkedDispatchIds.add(stripRepeatedIdPrefix("dispatch", linked));
     }
     if (byId.has(id)) return;
     const rawOptions =
@@ -332,6 +372,8 @@ export function buildNeedsYouQueue(
     byId.set(id, {
       id,
       source: "work_item",
+      rawEntityId: rawId,
+      priority: item.priority ?? null,
       projectId: item.projectId,
       projectName: item.projectName?.trim() || item.projectId,
       itemKey: key,
@@ -343,7 +385,7 @@ export function buildNeedsYouQueue(
       createdAt: item.createdAt ?? item.updatedAt ?? 0,
       respond: (choice, freeText) =>
         handlers.answerWorkItem
-          ? handlers.answerWorkItem(item.projectId, item.id, {
+          ? handlers.answerWorkItem(item.projectId, rawId, {
               choice: choice || undefined,
               freeText: freeText?.trim() || undefined,
             })
@@ -359,13 +401,15 @@ export function buildNeedsYouQueue(
   }
 
   for (const dm of input.dispatchInbox ?? []) {
-    if (linkedDispatchIds.has(dm.messageId)) continue;
-    const id = `dispatch:${dm.messageId}`;
+    const rawMsgId = stripRepeatedIdPrefix("dispatch", dm.messageId);
+    if (linkedDispatchIds.has(rawMsgId)) continue;
+    const id = ensurePrefixedId("dispatch", dm.messageId);
     if (byId.has(id)) continue;
     const isGlobal = dm.scope === "global" || dm.projectId === "__studio_global__";
     byId.set(id, {
       id,
       source: "dispatch_decision",
+      rawEntityId: rawMsgId,
       projectId: isGlobal ? null : dm.projectId,
       projectName: isGlobal ? "工作室通用" : dm.projectName?.trim() || dm.projectId,
       itemKey: null,
@@ -376,7 +420,7 @@ export function buildNeedsYouQueue(
       createdAt: dm.createdAt ?? 0,
       respond: (choice, freeText) =>
         handlers.resolveDispatch
-          ? handlers.resolveDispatch(dm.projectId, dm.messageId, {
+          ? handlers.resolveDispatch(dm.projectId, rawMsgId, {
               choice: choice || undefined,
               freeText: freeText?.trim() || undefined,
             })
@@ -385,11 +429,13 @@ export function buildNeedsYouQueue(
   }
 
   for (const evo of input.evolution ?? []) {
-    const id = `evolution:${evo.id}`;
+    const rawId = stripRepeatedIdPrefix("evolution", evo.id);
+    const id = ensurePrefixedId("evolution", evo.id);
     if (byId.has(id)) continue;
     byId.set(id, {
       id,
       source: "evolution",
+      rawEntityId: rawId,
       projectId: evo.projectId ?? null,
       projectName: evo.projectName?.trim() || (evo.projectId ?? "工作室通用"),
       itemKey: "EVO",
@@ -404,17 +450,19 @@ export function buildNeedsYouQueue(
       createdAt: evo.createdAt ?? 0,
       respond: (choice) =>
         handlers.decideEvolution
-          ? handlers.decideEvolution(evo.id, choice === "reject" ? "reject" : "approve")
+          ? handlers.decideEvolution(rawId, choice === "reject" ? "reject" : "approve")
           : noop(),
     });
   }
 
   for (const prop of input.orgInbox?.pendingMemberProposals ?? []) {
-    const id = `org_proposal:${prop.id}`;
+    const rawId = stripRepeatedIdPrefix("org_proposal", prop.id);
+    const id = ensurePrefixedId("org_proposal", prop.id);
     if (byId.has(id)) continue;
     byId.set(id, {
       id,
       source: "org_proposal",
+      rawEntityId: rawId,
       projectId: prop.projectId,
       projectName: prop.projectName?.trim() || prop.projectId,
       itemKey: "成员提议",
@@ -430,7 +478,7 @@ export function buildNeedsYouQueue(
         handlers.decideMemberProposal
           ? handlers.decideMemberProposal(
               prop.projectId,
-              prop.id,
+              rawId,
               choice === "rejected" ? "rejected" : "approved",
             )
           : noop(),
@@ -438,12 +486,25 @@ export function buildNeedsYouQueue(
   }
 
   for (const del of input.orgInbox?.deliveries ?? []) {
-    const msgId = del.delivery.messageId || del.message.id || del.delivery.id;
-    const id = `org_message:${msgId}`;
-    if (byId.has(id)) continue;
+    const rawMsgId = stripRepeatedIdPrefix(
+      "org_message",
+      del.delivery.messageId || del.message.id || del.delivery.id,
+    );
+    const rawDeliveryId = stripRepeatedIdPrefix("org_message", del.delivery.id);
+    const id = ensurePrefixedId("org_message", rawMsgId);
+    if (
+      byId.has(id) ||
+      (rawDeliveryId && seenDeliveryIds.has(rawDeliveryId))
+    ) {
+      continue;
+    }
+    if (rawDeliveryId) seenDeliveryIds.add(rawDeliveryId);
+    seenDeliveryIds.add(rawMsgId);
     byId.set(id, {
       id,
       source: "org_message",
+      rawEntityId: rawMsgId,
+      threadId: del.delivery.threadId ?? del.message.threadId ?? null,
       projectId: del.delivery.projectId,
       projectName: del.projectName?.trim() || del.delivery.projectId,
       itemKey: del.threadTitle?.trim() || "消息",
@@ -460,18 +521,20 @@ export function buildNeedsYouQueue(
         const action =
           choice === "act" || choice === "dismiss" ? choice : "read";
         return handlers.actOrgDelivery
-          ? handlers.actOrgDelivery(msgId, action, del.delivery.version)
+          ? handlers.actOrgDelivery(rawMsgId, action, del.delivery.version)
           : noop();
       },
     });
   }
 
   for (const gate of input.gates ?? []) {
-    const id = `gate:${gate.id}`;
+    const rawId = stripRepeatedIdPrefix("gate", gate.id);
+    const id = ensurePrefixedId("gate", gate.id);
     if (byId.has(id)) continue;
     byId.set(id, {
       id,
       source: "gate",
+      rawEntityId: rawId,
       projectId: gate.projectId ?? null,
       projectName: gate.projectName?.trim() || gate.projectId || "工作室",
       itemKey: "门禁",
@@ -489,17 +552,19 @@ export function buildNeedsYouQueue(
           choice === "changes_requested" || choice === "rejected"
             ? choice
             : "approved";
-        return handlers.decideGate ? handlers.decideGate(gate.id, decision) : noop();
+        return handlers.decideGate ? handlers.decideGate(rawId, decision) : noop();
       },
     });
   }
 
   for (const blk of input.blockers ?? []) {
-    const id = `blocker:${blk.id}`;
+    const rawId = stripRepeatedIdPrefix("blocker", blk.id);
+    const id = ensurePrefixedId("blocker", blk.id);
     if (byId.has(id)) continue;
     byId.set(id, {
       id,
       source: "blocker",
+      rawEntityId: rawId,
       projectId: blk.projectId ?? null,
       projectName: blk.projectName?.trim() || blk.projectId || "工作室",
       itemKey: "阻塞",
@@ -510,7 +575,7 @@ export function buildNeedsYouQueue(
       createdAt: blk.createdAt ?? 0,
       respond: () =>
         handlers.openBlocker
-          ? handlers.openBlocker(blk.projectId ?? null, blk.id)
+          ? handlers.openBlocker(blk.projectId ?? null, rawId)
           : noop(),
     });
   }

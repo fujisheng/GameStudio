@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -572,8 +572,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     render(<App />);
 
     // 1. Switch to Task Board via v3 P-B mode switcher -> open kanban view
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("board-view-switcher-kanban"));
 
     const kanban = await screen.findByTestId("project-task-kanban-board");
 
@@ -826,7 +826,7 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     ).toBeInTheDocument();
 
     // 9. Switch back to Chat view -> TurnExecutionStatusCard task chip opens report drawer, chat button opens live canvas, AND progress capsule opens Worker (2)
-    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
     const turnWorkerChip = await screen.findByTestId(
       "turn-status-worker-chip-tkt-combat",
     );
@@ -837,7 +837,7 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     expect(
       await within(statusReportDrawer).findByTestId("drawer-task-report-view"),
     ).toBeInTheDocument();
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
@@ -856,7 +856,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     await user.click(screen.getByTestId("worker-breadcrumb-project"));
 
     expect(screen.queryByTestId("progress-capsule-cap-live-1")).toBeNull();
-    const rightDockOverviewBtn = await screen.findByTestId("right-dock-rail-files");
+    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+    const rightDockOverviewBtn = await screen.findByTestId("right-dock-empty-open-overview");
     await user.click(rightDockOverviewBtn);
     const reopenedDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(reopenedDrawer).toHaveAttribute("data-inspector-scope", "project");

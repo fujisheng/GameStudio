@@ -11,6 +11,7 @@ import { PreviewDeviceOverlay } from "../src/components/PreviewDeviceOverlay";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { StudioProvider } from "../src/lib/store";
 import { WorkspaceV3Provider } from "../src/lib/v3/workspace-context";
+import { RightDockHost, RightDockUtilityRail } from "../src/components/right-dock";
 import { api } from "../src/lib/api";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -182,7 +183,7 @@ describe("UI v3 P6-A right-dock host & panes", () => {
       </ToastProvider>,
     );
 
-    await screen.findByTestId("right-dock-utility-rail");
+    await screen.findByTestId("desktop-sidebar");
 
     const empty = await waitFor(
       () => {
@@ -209,7 +210,14 @@ describe("UI v3 P6-A right-dock host & panes", () => {
   it("shows multi-tab +N overflow menu when opening more than visible tab budget and activates hidden tab", async () => {
     render(
       <ToastProvider>
-        <App />
+        <StudioProvider>
+          <WorkspaceV3Provider>
+            <div className="flex h-[800px] w-[1440px]">
+              <RightDockHost inShellCard />
+              <RightDockUtilityRail />
+            </div>
+          </WorkspaceV3Provider>
+        </StudioProvider>
       </ToastProvider>,
     );
 

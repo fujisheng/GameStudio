@@ -32,6 +32,7 @@ import {
 } from "../lib/report-annotations-ui";
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { StudioIcon } from "./icons";
+import { formatSendShortcutLabel } from "../lib/platform-shortcuts";
 import {
   copyTextSafely,
   QuoteContextMenu,
@@ -948,7 +949,7 @@ export function ReportInlineAnnotationLayer({
               setDraftComment(e.target.value);
             }}
             onKeyDown={handleDraftTextareaKeyDown}
-            placeholder="写下针对选中文字的批注…（⌘/Ctrl+Enter 保存）"
+            placeholder={`写下针对选中文字的批注…（${formatSendShortcutLabel()} 保存）`}
             className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed resize-y"
           />
 

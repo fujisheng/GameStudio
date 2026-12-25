@@ -9,6 +9,8 @@ import {
   legacyTaskTypeToActivity,
   legacyTierToModelTier,
   modelTierToLegacyTier,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   resolveEffectiveModelCatalogEntry,
@@ -25,6 +27,7 @@ import {
   type ModelCapabilityId,
   type ModelCatalogOverrides,
   type ModelFallbackPolicy,
+  type ModelPoolConfig,
   type NormalizedActivityRoutingConfig,
   type NormalizedCapabilityPoolsConfig,
   type OutputLanguage,
@@ -212,6 +215,8 @@ export function selectConsultPeer(input: {
   catalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  dispatchSchemaVersion?: 1 | 2 | 3;
+  modelPool?: ModelPoolConfig;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
   policy: ModelFallbackPolicy;
@@ -246,6 +251,56 @@ export function selectConsultPeer(input: {
   });
   const expProv = input.explicitTargetProviderId?.trim();
   const expModel = input.explicitTargetModelId?.trim();
+  if (input.dispatchSchemaVersion === 3 && input.modelPool) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: input.targetActivity ?? (needsImageGen ? "image_create" : "verify_review"),
+        difficulty:
+          requiredTier === "t3" ? "high" : requiredTier === "t1" ? "low" : "medium",
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        contextHints: {
+          ...(needsVision ? { hasImages: true } : {}),
+          heterogeneousFrom: {
+            providerId: input.authorProviderId,
+            modelId: input.authorModelId,
+          },
+          ...(expProv
+            ? {
+                explicitOverride: {
+                  providerId: expProv,
+                  modelId: expModel || "",
+                },
+              }
+            : {}),
+        },
+        ...(expProv ? { strictExplicitOverride: true } : {}),
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools ?? normalizeCapabilityPoolsConfig({}),
+        activityRouting: input.activityRouting ?? normalizeActivityRoutingConfig({}, "balanced"),
+        catalogOverrides: input.catalogOverrides ?? {},
+        modelPool: input.modelPool,
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    return null;
+  }
   if (
     input.capabilityPools &&
     input.activityRouting &&
@@ -383,6 +438,8 @@ export function selectHeterogeneousReviewer(input: {
   catalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  dispatchSchemaVersion?: 1 | 2 | 3;
+  modelPool?: ModelPoolConfig;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
   policy: ModelFallbackPolicy;
@@ -412,6 +469,58 @@ export function selectHeterogeneousReviewer(input: {
   });
   const expProv = input.explicitTargetProviderId?.trim();
   const expModel = input.explicitTargetModelId?.trim();
+
+  if (input.dispatchSchemaVersion === 3 && input.modelPool) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: "verify_review",
+        difficulty:
+          input.difficulty ??
+          (requiredTier === "t3" ? "high" : requiredTier === "t1" ? "low" : "medium"),
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        contextHints: {
+          ...(needsVision ? { hasImages: true } : {}),
+          heterogeneousFrom: {
+            providerId: input.authorProviderId,
+            modelId: input.authorModelId,
+          },
+          ...(expProv
+            ? {
+                explicitOverride: {
+                  providerId: expProv,
+                  modelId: expModel || "",
+                },
+              }
+            : {}),
+        },
+        ...(expProv ? { strictExplicitOverride: true } : {}),
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools ?? normalizeCapabilityPoolsConfig({}),
+        activityRouting: input.activityRouting ?? normalizeActivityRoutingConfig({}, "balanced"),
+        catalogOverrides: input.catalogOverrides ?? {},
+        modelPool: input.modelPool,
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    return null;
+  }
 
   if (input.capabilityPools && input.activityRouting) {
     const resolver = new CapabilityDispatchResolver(input.cooldowns);
@@ -551,6 +660,8 @@ export function selectDelegateTarget(input: {
   catalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  dispatchSchemaVersion?: 1 | 2 | 3;
+  modelPool?: ModelPoolConfig;
   ticketModelTier?: "t1" | "t2" | "t3" | null;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
@@ -582,6 +693,57 @@ export function selectDelegateTarget(input: {
       ...(needsImageGen ? (["image_generation"] as ModelCapabilityId[]) : []),
     ]),
   );
+  const expProv = input.explicitTargetProviderId?.trim();
+  const expModel = input.explicitTargetModelId?.trim();
+  if (input.dispatchSchemaVersion === 3 && input.modelPool) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: effectiveActivity,
+        ...(input.difficulty ? { difficulty: input.difficulty } : {}),
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        currentTarget: {
+          providerId: input.currentProviderId,
+          modelId: input.currentModelId,
+        },
+        contextHints: {
+          ...(needsVision ? { hasImages: true } : {}),
+          ...(expProv
+            ? {
+                explicitOverride: {
+                  providerId: expProv,
+                  modelId: expModel || "",
+                },
+              }
+            : {}),
+        },
+        ...(expProv ? { strictExplicitOverride: true } : {}),
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools ?? normalizeCapabilityPoolsConfig({}),
+        activityRouting: input.activityRouting ?? normalizeActivityRoutingConfig({}, "balanced"),
+        catalogOverrides: input.catalogOverrides ?? {},
+        modelPool: input.modelPool,
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    return null;
+  }
   const requiredTier = input.difficulty === "high"
     ? "t3"
     : resolveTaskRequiredCapabilityTier({
@@ -645,8 +807,6 @@ export function selectDelegateTarget(input: {
     }
   }
 
-  const expProv = input.explicitTargetProviderId?.trim();
-  const expModel = input.explicitTargetModelId?.trim();
   if (expProv) {
     const exact = eligible.find(
       (c) =>

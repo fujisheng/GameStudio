@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DISPATCH_ACTIVITY_IDS,
   DISPATCH_ACTIVITY_PROFILES,
+  isModelSelectedInPool,
   type DispatchActivityId,
   type DispatchDecisionRecord,
   type DispatchRequestPhase,
   type EffectiveModelCatalogEntry,
+  type ModelCapabilityId,
+  type ModelPoolConfig,
   type TaskDifficulty,
 } from "@gamestudio/protocol";
 import { api, type ProviderCatalogSummary } from "../../lib/api";
@@ -18,6 +21,7 @@ import {
   formatProviderShortLabel,
   getModelCapabilityShortLabel,
 } from "../../lib/capability-dispatch-ui";
+import { getMatrixColumns } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { SettingsSwitch } from "./SettingsControls";
@@ -27,6 +31,7 @@ export interface DispatchSimulatorDialogProps {
   initialActivity?: DispatchActivityId;
   providers: ReadonlyArray<ProviderCatalogSummary>;
   models: ReadonlyArray<EffectiveModelCatalogEntry>;
+  modelPool?: ModelPoolConfig;
   onClose: () => void;
 }
 
@@ -41,9 +46,11 @@ export default function DispatchSimulatorDialog({
   initialActivity = "code_build",
   providers,
   models,
+  modelPool,
   onClose,
 }: DispatchSimulatorDialogProps) {
   const [activity, setActivity] = useState<DispatchActivityId>(initialActivity);
+  const [selectedTags, setSelectedTags] = useState<ModelCapabilityId[]>([]);
   const [difficulty, setDifficulty] = useState<"" | TaskDifficulty>("");
   const [phase, setPhase] = useState<DispatchRequestPhase>("initial");
   const [hasImages, setHasImages] = useState(false);
@@ -66,13 +73,26 @@ export default function DispatchSimulatorDialog({
     }
   }, [open, initialActivity]);
 
+  const poolActive = Boolean(modelPool && modelPool.entries.length > 0);
+  const visibleModels = useMemo(() => {
+    if (!modelPool || modelPool.entries.length === 0) return models;
+    return models.filter((m) =>
+      isModelSelectedInPool(modelPool, m.providerId, m.modelId),
+    );
+  }, [models, modelPool]);
+
+  const matrixColumns = useMemo(
+    () => (modelPool ? getMatrixColumns(modelPool) : []),
+    [modelPool],
+  );
+
   const discoveredPools = useMemo(() => {
     const pools = new Set<string>();
-    for (const m of models) {
+    for (const m of visibleModels) {
       pools.add(`${m.providerId}:${m.poolId || "default"}`);
     }
     return Array.from(pools).sort();
-  }, [models]);
+  }, [visibleModels]);
 
   const runSimulation = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -84,8 +104,9 @@ export default function DispatchSimulatorDialog({
         cooledList.push(baselinePrimaryPool);
       }
       const res = await api.simulateDispatch({
-        activity,
+        ...(selectedTags.length > 0 ? { requiredTags: selectedTags } : { activity }),
         ...(difficulty ? { difficulty } : {}),
+        ...(poolActive && modelPool ? { modelPoolOverride: modelPool } : {}),
         phase,
         hasImages,
         ...(cooledList.length > 0 ? { simulateCooledPools: cooledList } : {}),
@@ -108,6 +129,9 @@ export default function DispatchSimulatorDialog({
     }
   }, [
     activity,
+    selectedTags,
+    poolActive,
+    modelPool,
     difficulty,
     phase,
     hasImages,
@@ -138,11 +162,19 @@ export default function DispatchSimulatorDialog({
   if (!open) return null;
 
   const modelDisplayName = (providerId: string, modelId: string) => {
-    const found = models.find(
+    const found = visibleModels.find(
       (m) => m.providerId === providerId && m.modelId === modelId,
     );
     return found?.displayName || modelId || "默认模型";
   };
+
+  const visibleSkipped = useMemo(() => {
+    const raw = decision?.skippedCandidates ?? [];
+    if (!modelPool || modelPool.entries.length === 0) return raw;
+    return raw.filter((item) =>
+      isModelSelectedInPool(modelPool, item.providerId, item.modelId),
+    );
+  }, [decision?.skippedCandidates, modelPool]);
 
   return (
     <div
@@ -234,6 +266,36 @@ export default function DispatchSimulatorDialog({
               />
             </div>
           </div>
+
+          {matrixColumns.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium gs-text-muted mr-1">
+                按能力标签直试
+              </span>
+              {matrixColumns.map((col) => {
+                const active = selectedTags.includes(col.id);
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-active={active ? "true" : "false"}
+                    data-testid={`simulator-tag-${col.id}`}
+                    onClick={() =>
+                      setSelectedTags((prev) =>
+                        prev.includes(col.id)
+                          ? prev.filter((id) => id !== col.id)
+                          : [...prev, col.id],
+                      )
+                    }
+                    className="gs-matrix-chip"
+                  >
+                    {col.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg bg-[var(--gs-surface-subtle)] px-3 py-2.5">
             <div className="flex items-center gap-2">
@@ -408,12 +470,33 @@ export default function DispatchSimulatorDialog({
                           CLI 生图工具
                         </span>
                       )}
+                      {decision.selected.poolRank && (
+                        <span className="gs-matrix-preview-pill" data-kind="primary">
+                          #{decision.selected.poolRank}
+                        </span>
+                      )}
                       {decision.selected.imageGenVia === "native_model" && (
                         <span
                           title={decision.selected.imageGenSource ?? undefined}
                           className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
                         >
                           原生生图模型
+                        </span>
+                      )}
+                      {decision.selected.videoGenVia === "native_model" && (
+                        <span
+                          title={decision.selected.videoGenSource ?? undefined}
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                        >
+                          原生生视频模型
+                        </span>
+                      )}
+                      {decision.selected.videoGenVia === "cli_tool" && (
+                        <span
+                          title={decision.selected.videoGenSource ?? undefined}
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                        >
+                          CLI 视频工具
                         </span>
                       )}
                     </div>
@@ -475,18 +558,23 @@ export default function DispatchSimulatorDialog({
 
               <div className="space-y-1.5">
                 <div className="text-[11px] font-medium gs-text-muted">
-                  已跳过候选（{decision.skippedCandidates.length}）
+                  已跳过候选（{visibleSkipped.length}）
+                  {(decision.unselectedMatchingCount ?? 0) > 0 && (
+                    <span className="ml-2 text-[var(--gs-accent-text)]">
+                      弹窗中另有 {decision.unselectedMatchingCount} 个未选模型可用
+                    </span>
+                  )}
                 </div>
-                {decision.skippedCandidates.length === 0 ? (
+                {visibleSkipped.length === 0 ? (
                   <div className="rounded-lg bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] gs-text-muted">
-                    当前无被跳过的候选模型
+                    当前无被跳过的已选候选模型
                   </div>
                 ) : (
                   <div
                     data-testid="simulator-skipped-list"
                     className="max-h-52 overflow-y-auto gs-scroll-pane divide-y divide-[var(--gs-hairline)] rounded-lg bg-[var(--gs-surface-subtle)]"
                   >
-                    {decision.skippedCandidates.map((item, idx) => {
+                    {visibleSkipped.map((item, idx) => {
                       const isDanger =
                         item.reason === "budget_exceeded" ||
                         item.reason === "provider_unavailable";

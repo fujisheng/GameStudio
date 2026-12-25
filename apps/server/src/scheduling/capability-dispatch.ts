@@ -1,17 +1,22 @@
 import {
   DISPATCH_ACTIVITY_PROFILES,
+  DEFAULT_MODEL_POOL_CONFIG,
   compareModelTiers,
   evaluateJointImageGenCapability,
   evaluateJointVisionCapability,
   getEffectiveModelTierForCapability,
   inferBuiltinModelProfile,
   migrateV1ToV2DispatchConfig,
+  migrateV2ToV3ModelPool,
   modelTierRank,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
   normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
+  normalizeModelPoolConfig,
+  normalizeCanonicalModelId,
   normalizeTaskTypeRoutingConfig,
+  resolveModelPoolDispatch,
   stripModelVariantSuffix,
   buildModelCatalogKey,
   type CapabilityPoolKey,
@@ -27,6 +32,7 @@ import {
   type ModelCapabilityId,
   type ModelCatalogOverrides,
   type ModelFallbackPolicy,
+  type ModelPoolConfig,
   type ModelTier,
   type NonFreeModelTier,
   type NormalizedActivityRoutingConfig,
@@ -83,6 +89,7 @@ export interface DispatchSettingsV2Like {
   modelCatalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
   dispatcherAgent: string;
   dispatcherModel: string;
   dispatcherEffort?: string;
@@ -97,11 +104,15 @@ export interface DispatchSettingsV2Like {
 }
 
 export interface ResolvedEffectiveDispatchSettings {
-  dispatchSchemaVersion: 1 | 2;
+  dispatchSchemaVersion: 1 | 2 | 3;
   dispatchPreset: DispatchPreset;
   modelCatalogOverrides: ModelCatalogOverrides;
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
+  modelPoolMeta?: {
+    seededHint: "persisted" | "migrated_from_v2" | "fresh_empty" | "deferred_offline";
+  };
 }
 
 export interface CapabilityDispatchEnv {
@@ -109,15 +120,49 @@ export interface CapabilityDispatchEnv {
   profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>;
   cooldowns?: QuotaCooldownRegistry;
   extraCooledPools?: ReadonlySet<string>;
+  poolBufferExhaustedKeys?: ReadonlySet<string>;
   usageSummary?: SubscriptionUsageSummary | null;
   dailyBudgetExceeded?: boolean;
   policy: ModelFallbackPolicy;
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
   catalogOverrides: ModelCatalogOverrides;
+  modelPool?: ModelPoolConfig;
   imageGenRegistry?: ImageGenCapabilityRegistry;
   imageGenSources?: ReadonlyArray<ImageGenSourceSummary>;
   maxHandoffHops?: number;
+}
+
+/** 计算当前订阅额度缓冲已耗尽的 poolKey 集合（与 CapabilityDispatchResolver / model-catalog 同源） */
+export function computePoolBufferExhaustedKeys(input: {
+  providers: ReadonlyArray<DiscoveredProviderInfo>;
+  profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>;
+  cooldowns?: QuotaCooldownRegistry;
+  usageSummary?: SubscriptionUsageSummary | null;
+  safetyBufferPercent: number;
+}): Set<string> {
+  const out = new Set<string>();
+  if (!input.cooldowns || !input.usageSummary) return out;
+  for (const prov of input.providers) {
+    const profile = getProfile(input.profilesByProvider, prov.id);
+    for (const model of prov.models ?? []) {
+      const poolId = profile.extractPoolId(model.id);
+      const poolKey = buildPoolKey(prov.id, poolId);
+      if (out.has(poolKey)) continue;
+      const hit = input.cooldowns.checkLiveUsageBuffer(
+        prov.id,
+        poolId,
+        input.usageSummary,
+        input.safetyBufferPercent,
+        profile,
+        model.id || null,
+      );
+      if (hit) {
+        out.add(poolKey);
+      }
+    }
+  }
+  return out;
 }
 
 function getProfile(
@@ -411,7 +456,7 @@ export function buildEffectiveModelCatalog(input: {
   };
 }
 
-/** 读取或懒迁移（v1 -> v2）生效的能力梯队与活动路由配置，不直接写库 */
+/** 读取或懒迁移（v1 -> v2 / v2 -> v3.1 内存态）生效配置，不直接写库 */
 export function resolveEffectiveDispatchSettings(
   raw: DispatchSettingsV2Like,
   providers?: ReadonlyArray<DiscoveredProviderInfo>,
@@ -425,11 +470,19 @@ export function resolveEffectiveDispatchSettings(
   const modelCatalogOverrides = normalizeModelCatalogOverrides(
     raw.modelCatalogOverrides ?? {},
   );
-  const schemaVersion: 1 | 2 = raw.dispatchSchemaVersion === 2 ? 2 : 1;
+  const schemaVersion: 1 | 2 | 3 =
+    raw.dispatchSchemaVersion === 3
+      ? 3
+      : raw.dispatchSchemaVersion === 2
+        ? 2
+        : 1;
 
-  if (schemaVersion === 2) {
+  if (schemaVersion === 3) {
+    const normalizedPool = normalizeModelPoolConfig(
+      raw.modelPool ?? DEFAULT_MODEL_POOL_CONFIG,
+    );
     return {
-      dispatchSchemaVersion: 2,
+      dispatchSchemaVersion: 3,
       dispatchPreset: preset,
       modelCatalogOverrides,
       capabilityPools: normalizeCapabilityPoolsConfig(raw.capabilityPools ?? {}),
@@ -437,32 +490,88 @@ export function resolveEffectiveDispatchSettings(
         raw.activityRouting ?? {},
         preset,
       ),
+      modelPool: normalizedPool,
+      modelPoolMeta: { seededHint: "persisted" },
     };
   }
 
-  const migrated = migrateV1ToV2DispatchConfig(
-    {
-      dispatcherAgent: raw.dispatcherAgent,
-      dispatcherModel: raw.dispatcherModel,
-      dispatcherEffort: raw.dispatcherEffort,
-      workerAgent: raw.workerAgent,
-      workerModel: raw.workerModel,
-      workerEffort: raw.workerEffort,
-      tierT1Model: raw.tierT1Model,
-      tierT2Model: raw.tierT2Model,
-      tierT3Model: raw.tierT3Model,
-      taskRouting: normalizeTaskTypeRoutingConfig(raw.taskRouting),
-      modelFallbackPolicy: normalizeModelFallbackPolicy(raw.modelFallbackPolicy),
-      availableProviders: providers,
-    },
-    preset,
-  );
+  const normalizedTaskRouting = normalizeTaskTypeRoutingConfig(raw.taskRouting);
+  const normalizedPolicy = normalizeModelFallbackPolicy(raw.modelFallbackPolicy);
+  const effectiveCapabilityPools =
+    schemaVersion === 2
+      ? normalizeCapabilityPoolsConfig(raw.capabilityPools ?? {})
+      : migrateV1ToV2DispatchConfig(
+          {
+            dispatcherAgent: raw.dispatcherAgent,
+            dispatcherModel: raw.dispatcherModel,
+            dispatcherEffort: raw.dispatcherEffort,
+            workerAgent: raw.workerAgent,
+            workerModel: raw.workerModel,
+            workerEffort: raw.workerEffort,
+            tierT1Model: raw.tierT1Model,
+            tierT2Model: raw.tierT2Model,
+            tierT3Model: raw.tierT3Model,
+            taskRouting: normalizedTaskRouting,
+            modelFallbackPolicy: normalizedPolicy,
+            availableProviders: providers,
+          },
+          preset,
+        ).capabilityPools;
+  const effectiveActivityRouting =
+    schemaVersion === 2
+      ? normalizeActivityRoutingConfig(raw.activityRouting ?? {}, preset)
+      : migrateV1ToV2DispatchConfig(
+          {
+            dispatcherAgent: raw.dispatcherAgent,
+            dispatcherModel: raw.dispatcherModel,
+            dispatcherEffort: raw.dispatcherEffort,
+            workerAgent: raw.workerAgent,
+            workerModel: raw.workerModel,
+            workerEffort: raw.workerEffort,
+            tierT1Model: raw.tierT1Model,
+            tierT2Model: raw.tierT2Model,
+            tierT3Model: raw.tierT3Model,
+            taskRouting: normalizedTaskRouting,
+            modelFallbackPolicy: normalizedPolicy,
+            availableProviders: providers,
+          },
+          preset,
+        ).activityRouting;
+
+  const v3Migration = migrateV2ToV3ModelPool({
+    dispatchSchemaVersion: schemaVersion,
+    dispatchPreset: preset,
+    providers: providers ?? [],
+    capabilityPools: raw.capabilityPools ?? {},
+    activityRouting: raw.activityRouting ?? {},
+    modelCatalogOverrides,
+    dispatcherAgent: raw.dispatcherAgent,
+    dispatcherModel: raw.dispatcherModel,
+    dispatcherEffort: raw.dispatcherEffort,
+    workerAgent: raw.workerAgent,
+    workerModel: raw.workerModel,
+    workerEffort: raw.workerEffort,
+    tierT1Model: raw.tierT1Model,
+    tierT2Model: raw.tierT2Model,
+    tierT3Model: raw.tierT3Model,
+    taskRouting: normalizedTaskRouting,
+    modelFallbackPolicy: normalizedPolicy,
+  });
+
   return {
-    dispatchSchemaVersion: 1,
+    dispatchSchemaVersion: schemaVersion,
     dispatchPreset: preset,
     modelCatalogOverrides,
-    capabilityPools: migrated.capabilityPools,
-    activityRouting: migrated.activityRouting,
+    capabilityPools: effectiveCapabilityPools,
+    activityRouting: effectiveActivityRouting,
+    modelPool: v3Migration.modelPool,
+    modelPoolMeta: {
+      seededHint: v3Migration.deferredOffline
+        ? "deferred_offline"
+        : v3Migration.isFreshEmpty
+          ? "fresh_empty"
+          : "migrated_from_v2",
+    },
   };
 }
 
@@ -532,19 +641,95 @@ export class CapabilityDispatchResolver {
   ): DispatchDecisionRecord {
     const cooldowns = env.cooldowns ?? this.defaultCooldowns;
     const policy = normalizeModelFallbackPolicy(env.policy);
-    const activityProfile = DISPATCH_ACTIVITY_PROFILES[request.activity];
-    const activityRule = env.activityRouting[request.activity];
     const maxHandoffHops = env.maxHandoffHops ?? DEFAULT_MAX_HANDOFF_HOPS;
+
+    // ─── v3.1 Capability Matrix Delegation ───────────────────────────────
+    if (env.modelPool !== undefined) {
+      const effectiveProviders = env.imageGenRegistry
+        ? env.imageGenRegistry.augmentProviders(env.providers)
+        : env.providers;
+      const effectiveImageGenSources = env.imageGenRegistry
+        ? env.imageGenRegistry.listSummaries(effectiveProviders)
+        : collectFallbackImageGenSummaries(
+            effectiveProviders,
+            env.profilesByProvider,
+            env.imageGenSources,
+          );
+      const bufferExhausted =
+        env.poolBufferExhaustedKeys ??
+        computePoolBufferExhaustedKeys({
+          providers: effectiveProviders,
+          profilesByProvider: env.profilesByProvider,
+          cooldowns,
+          usageSummary: env.usageSummary,
+          safetyBufferPercent: policy.safetyBufferPercent,
+        });
+      const cooledPoolKeys = new Set<string>([
+        ...(env.extraCooledPools ?? []),
+        ...bufferExhausted,
+      ]);
+      const cooldownDetailByPoolKey = new Map<string, string>();
+      for (const pk of env.extraCooledPools ?? []) {
+        cooldownDetailByPoolKey.set(pk, `模拟冷却池 ${pk}`);
+      }
+      for (const pk of bufferExhausted) {
+        if (!cooldownDetailByPoolKey.has(pk)) {
+          cooldownDetailByPoolKey.set(pk, `额度余量低于安全缓冲阈值 (${pk})`);
+        }
+      }
+      for (const prov of effectiveProviders) {
+        const prof = getProfile(env.profilesByProvider, prov.id);
+        for (const model of prov.models ?? []) {
+          const poolId = prof.extractPoolId(model.id);
+          const pk = buildPoolKey(prov.id, poolId);
+          const cooled = cooldowns?.isPoolCooled(prov.id, poolId);
+          if (cooled) {
+            cooledPoolKeys.add(pk);
+            cooldownDetailByPoolKey.set(
+              pk,
+              cooled.lastError || `额度池 ${pk} 处于冷却期`,
+            );
+          }
+        }
+      }
+      return resolveModelPoolDispatch(request, {
+        providers: effectiveProviders.map((prov) => ({
+          ...prov,
+          capabilities: getProviderEffectiveCapabilities(
+            prov,
+            getProfile(env.profilesByProvider, prov.id),
+          ),
+        })),
+        modelPool: env.modelPool,
+        policy,
+        cooledPoolKeys,
+        cooldownDetailByPoolKey,
+        dailyBudgetExceeded: env.dailyBudgetExceeded,
+        imageGenSources: effectiveImageGenSources,
+        maxHandoffHops,
+        extractPoolId: (pid, mid) =>
+          getProfile(env.profilesByProvider, pid).extractPoolId(mid),
+        extractCanonicalModelId: (mid) => normalizeCanonicalModelId(mid),
+      });
+    }
+
+    const reqActivity: DispatchActivityId = request.activity ?? "code_build";
+    const activityProfile = DISPATCH_ACTIVITY_PROFILES[reqActivity];
+    const rawActivityRule = env.activityRouting[reqActivity];
+    // Fix v2 bug: disabled activityRule must NOT leak extraRequiredCapabilities / defaultDifficulty / allowedProviders
+    const activityRule = rawActivityRule?.enabled === false ? undefined : rawActivityRule;
 
     // ─── Step 1: Requirement Synthesis ──────────────────────────────────
     const requiredCaps = new Set<ModelCapabilityId>([
       ...activityProfile.requiredCapabilities,
       ...(activityRule?.extraRequiredCapabilities ?? []),
       ...(request.requiredCapabilities ?? []),
+      ...(request.requiredTags ?? []),
     ]);
     const preferredCaps = new Set<ModelCapabilityId>([
       ...activityProfile.preferredCapabilities,
       ...(request.preferredCapabilities ?? []),
+      ...(request.preferredTags ?? []),
     ]);
     const requiredCliCaps = new Set<ProviderCapabilityId>([
       ...activityProfile.requiredCliCapabilities,
@@ -580,7 +765,7 @@ export class CapabilityDispatchResolver {
     const targetTier = difficultyToTier(difficulty);
     const minTier = targetTier;
     const primaryCap = getPrimaryCapability(
-      request.activity,
+      reqActivity,
       Array.from(requiredCaps),
     );
     const allowUpwardBorrow =
@@ -596,7 +781,7 @@ export class CapabilityDispatchResolver {
     );
 
     const effectiveRequirement: DispatchDecisionRecord["effectiveRequirement"] = {
-      activity: request.activity,
+      activity: reqActivity,
       difficulty,
       minTier,
       requiredCapabilities: Array.from(requiredCaps),
@@ -1184,6 +1369,12 @@ export class CapabilityDispatchResolver {
         tier_upward_borrow: "同能力向上借档",
         auto_scored_catalog: "能力目录自动打分",
         stopped_no_qualified: "无合格候选",
+        matrix_exact_match: "矩阵精确匹配",
+        matrix_upward_borrow: "矩阵向上借档",
+        matrix_quality_bias: "质量优先升档",
+        matrix_economy_fast: "省流轻量优先",
+        matrix_retry_effort_bump: "高难重试升强度",
+        stopped_matrix_empty: "尚未选择模型",
       };
 
       const imageGenSuffix =
@@ -1379,7 +1570,7 @@ export class CapabilityDispatchResolver {
 
     // 4.4 Primary capability pool ladders
     const primaryLadders = resolveCandidateLadders(
-      request.activity,
+      reqActivity,
       Array.from(requiredCaps),
       targetTier,
     );

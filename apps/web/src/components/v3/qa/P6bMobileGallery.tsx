@@ -406,30 +406,45 @@ export function P6bMobileGallery({ screenId }: { screenId: string }) {
           <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex items-center justify-between gap-2">
             <span className="text-xs text-[var(--gs-text-muted)]">选择执行模型</span>
             <ComposerModelSelector
-              providerId="codex"
-              modelId="gpt-5"
-              modelLabel="GPT-5"
-              modelEffort="medium"
+              providerId="antigravity"
+              modelId="gemini-2.5-pro"
+              modelLabel="Gemini 2.5 Pro"
+              modelEffort="high"
+              showAutoOption
+              modelPool={{
+                entries: [
+                  {
+                    providerId: "antigravity",
+                    modelId: "gemini-2.5-pro",
+                    cells: { text: "high", reasoning: "high", coding: "high", vision: "high" },
+                  },
+                ],
+                preferredFamilies: ["gemini"],
+                customTags: [],
+                dispatchBias: "balanced",
+                pinnedCoordinator: null,
+                newModelPolicy: "catalog_only",
+              }}
               providers={[
                 {
-                  id: "codex",
-                  displayName: "Codex",
+                  id: "antigravity",
+                  displayName: "Antigravity",
                   available: true,
-                  resolvedPath: "/usr/local/bin/codex",
+                  resolvedPath: "/usr/local/bin/agy",
                   version: "1.0.0",
                   supportsHttpMcp: true,
                   supportsStdioMcp: true,
                   models: [
                     {
-                      id: "gpt-5",
-                      name: "GPT-5",
+                      id: "gemini-2.5-pro",
+                      name: "Gemini 2.5 Pro",
+                      displayName: "Gemini 2.5 Pro",
                       supportedEfforts: [
                         { value: "low", name: "低" },
                         { value: "medium", name: "中" },
                         { value: "high", name: "高" },
                       ],
                     },
-                    { id: "gpt-5-mini", name: "GPT-5 Mini" },
                   ],
                 },
               ]}

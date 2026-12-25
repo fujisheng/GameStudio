@@ -24,14 +24,14 @@ export function BoardHeader({
     <header
       data-testid={testId}
       data-v3-title-row="true"
-      className={`${hideOnMobile ? "hidden lg:flex" : "flex"} min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--gs-border)] pb-3`}
+      className={`${hideOnMobile ? "hidden lg:flex" : "flex"} gs-hairline-b min-w-0 flex-wrap items-center justify-between gap-3 pb-3`}
     >
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+        <h1 className="truncate text-[16px] font-semibold leading-6 tracking-[-0.01em] text-[var(--foreground,var(--gs-text-strong))]">
           {title}
         </h1>
         {subtitle ? (
-          <p className="mt-0.5 truncate text-[12px] text-[var(--gs-text-muted)]">
+          <p className="mt-0.5 truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             {subtitle}
           </p>
         ) : null}

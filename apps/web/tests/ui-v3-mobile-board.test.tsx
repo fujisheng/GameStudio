@@ -155,7 +155,7 @@ describe("UI v3 mobile board header, 5 views, detail page & states", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders MobileProjectHeader with drawer trigger, P-B 50/50 size=lg switcher and create action", async () => {
+  it("renders Multica v2 44px MobileProjectHeader with project pill, amber dot, create action and zero mode switcher", async () => {
     const user = userEvent.setup();
     const onOpenDrawer = vi.fn();
     const onModeChange = vi.fn();
@@ -163,35 +163,30 @@ describe("UI v3 mobile board header, 5 views, detail page & states", () => {
 
     render(
       <MobileProjectHeader
+        projectId={TEST_PROJECT.id}
         projectName={TEST_PROJECT.name}
-        subtitle="项目概览"
         mode="board"
         onModeChange={onModeChange}
         onOpenDrawer={onOpenDrawer}
         onCreateWorkItem={onCreateWorkItem}
         onToggleInspector={vi.fn()}
+        activeWorkersCount={1}
+        hasOtherProjectPending={true}
         triageCount={1}
       />,
     );
 
     const header = screen.getByTestId("mobile-project-header");
-    expect(within(header).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
-    expect(within(header).getByTestId("mobile-header-context")).toHaveTextContent("星际幸存者");
+    expect(header).toHaveAttribute("data-multica-v2", "true");
+    expect(within(header).queryByTestId("workspace-mode-switcher")).toBeNull();
+    const pill = within(header).getByTestId("mobile-project-pill");
+    expect(within(pill).getByTestId("mobile-header-context")).toHaveTextContent("星际幸存者");
+    expect(within(pill).getByTestId("mobile-project-other-pending-dot")).toBeInTheDocument();
     expect(within(header).getByTestId("mobile-header-create-work-item")).toBeInTheDocument();
 
-    const switcher = within(header).getByTestId("workspace-mode-switcher");
-    expect(switcher.className).toContain("h-8");
-    expect(switcher.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
-    const tabs = within(switcher).getAllByRole("tab");
-    expect(tabs).toHaveLength(2);
-    expect(tabs[0]).toHaveAttribute("data-segment-equal", "true");
-    expect(tabs[1]).toHaveAttribute("data-segment-equal", "true");
-
-    await user.click(tabs[1]!);
-    expect(onModeChange).toHaveBeenCalledWith("comm");
     await user.click(within(header).getByTestId("mobile-header-create-work-item"));
     expect(onCreateWorkItem).toHaveBeenCalledTimes(1);
-    await user.click(within(header).getByTestId("mobile-drawer-trigger"));
+    await user.click(pill);
     expect(onOpenDrawer).toHaveBeenCalledTimes(1);
   });
 

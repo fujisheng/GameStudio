@@ -380,14 +380,16 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     ];
 
     for (const cat of categories) {
-      await user.click(within(settingsView).getByTestId(`settings-nav-${cat}`));
+      await user.click(screen.getByTestId(`settings-nav-${cat}`));
       if (cat === "models") {
-        await user.click(within(settingsView).getByTestId("catalog-provider-toggle-opencode2"));
-        const editBtn = within(settingsView).queryByTestId(
-          "catalog-model-edit-opencode2-google-ai-plan/gemini-4-neon",
+        const prefsToggle = within(settingsView).queryByTestId(
+          "settings-global-dispatch-prefs-toggle",
         );
-        if (editBtn) await user.click(editBtn);
-        await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-code_build"));
+        if (prefsToggle) await user.click(prefsToggle);
+        const sandboxToggle = within(settingsView).queryByTestId(
+          "settings-matrix-sandbox-toggle",
+        );
+        if (sandboxToggle) await user.click(sandboxToggle);
       }
       if (cat === "plugins") {
         const toggle = await within(settingsView).findByTestId(
@@ -421,7 +423,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     render(<App />);
 
     const settingsView = await openSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
 
     const trustSelect = within(settingsView).getByTestId("settings-trust-level");
     await selectStudioOption(user, trustSelect, "full_auto");
@@ -449,7 +451,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     render(<App />);
 
     const settingsView = await openSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    await user.click(screen.getByTestId("settings-nav-quotas"));
 
     // Daily budget debounced -> flush on blur sends a single PATCH
     const budgetInput = within(settingsView).getByTestId("settings-daily-budget-input");
@@ -469,7 +471,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     expect(quotaPuts[0]?.body).toMatchObject({ quotaLimit: 50 });
 
     // Plugin schema boolean commits immediately; string field debounces & flushes on blur
-    await user.click(within(settingsView).getByTestId("settings-nav-plugins"));
+    await user.click(screen.getByTestId("settings-nav-plugins"));
     await user.click(
       await within(settingsView).findByTestId("plugin-store-config-toggle-unity.game-preview"),
     );

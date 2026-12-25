@@ -944,7 +944,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         await within(drawer1).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
 
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       await waitFor(() => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
@@ -969,8 +969,8 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(screen.queryByTestId("capsule-job-chip-tkt-release")).toBeNull();
 
       // Surface 3: StudioGlobalDispatcherChatView
-      await user.click(screen.getByTestId("project-rail-global"));
-      await user.click(await screen.findByTestId("global-sidebar-nav-global-chat"));
+      await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(await screen.findByTestId("global-tool-global-chat"));
       const globalChat = await screen.findByTestId(
         "studio-global-dispatcher-chat",
       );
@@ -981,7 +981,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(
         await within(drawer3).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       await waitFor(() => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
@@ -999,9 +999,9 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
 
       // Surface 6: ExecutionInspectorDrawer global queue
-      await user.click(screen.getByTestId("project-rail-global"));
+      await user.click(screen.getByTestId("v1-nav-all-projects"));
       await screen.findByTestId("global-overview-view");
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       const queueDrawer = await screen.findByTestId("execution-inspector-drawer");
       await user.click(
         await within(queueDrawer).findByTestId("drawer-global-task-tkt-release"),
@@ -1009,12 +1009,12 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(
         await within(queueDrawer).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       await waitFor(() => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
 
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       const queueDrawer2 = await screen.findByTestId("execution-inspector-drawer");
       await user.click(
         await within(queueDrawer2).findByTestId(
@@ -1031,7 +1031,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
 
       // Surface 4: GlobalOverviewView replaces legacy StudioGlobalBoardView on global_board in UI v3
-      await user.click(screen.getByTestId("project-rail-global"));
+      await user.click(screen.getByTestId("v1-nav-all-projects"));
       const overview = await screen.findByTestId("global-overview-view");
       expect(within(overview).getByTestId("global-filter-tab-all")).toBeInTheDocument();
     });

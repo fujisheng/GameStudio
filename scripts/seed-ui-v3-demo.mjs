@@ -37,7 +37,7 @@ const DAY_MS = 24 * 3600 * 1000;
 
 /** 设计稿 CAST（core/_src/avatars.py）→ 旧版 Bot 预设 bot-N（P0-B 会映射为 bNN）。 */
 export const DEMO_CAST = Object.freeze({
-  director: { displayName: "星领", title: "项目总管", preset: "b01" },
+  director: { displayName: "星领", title: "项目主管", preset: "b01" },
   dev: { displayName: "周程序", title: "主程序 Bot", preset: "b02", avatarId: "bot-2" },
   art: { displayName: "陈美术", title: "主美 Bot", preset: "b03", avatarId: "bot-3" },
   qa: { displayName: "陆测试", title: "QA 评审 Bot", preset: "b04", avatarId: "bot-4" },
@@ -552,9 +552,11 @@ const DEMO_WIKI_DOCS = Object.freeze({
       category: "design",
       fileName: "combat-core-loop.md",
       docType: "gdd",
-      content: `# 核心战斗循环与武器合成规格
-
+      content: `---
 status: canonical
+---
+
+# 核心战斗循环与武器合成规格
 
 ## 1. 核心循环概述
 

@@ -19,6 +19,11 @@ import {
   formatTemplateCategoryLabel,
   TASK_TYPE_OPTIONS,
 } from "../../lib/org-labels";
+import {
+  buildSelectedModelSelectOptions,
+  isBindingStaleInPool,
+} from "../../lib/model-pool-ui";
+import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
@@ -137,6 +142,7 @@ export function MemberTemplateEditorModal({
   const [neverRulesText, setNeverRulesText] = useState((template?.neverRules ?? []).join("\n"));
 
   // Section 3: Scheduling & Model Prefs
+  const studioCtx = useOptionalStudio();
   const [providerId, setProviderId] = useState(
     typeof initialTurnModelPrefs.providerId === "string" ? initialTurnModelPrefs.providerId : "",
   );
@@ -485,30 +491,69 @@ export function MemberTemplateEditorModal({
                 3. 调度与模型偏好
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
-                    默认 CLI / 提供商（可选）
-                  </span>
-                  <input
-                    type="text"
-                    value={providerId}
-                    onChange={(e) => setProviderId(e.target.value)}
-                    placeholder="如 claude / codex / gemini"
-                    className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
-                    默认模型 ID（可选）
-                  </span>
-                  <input
-                    type="text"
-                    value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
-                    placeholder="留空随全局策略"
-                    className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
-                  />
-                </label>
+                {(() => {
+                  const pool = studioCtx?.studioSettings?.modelPool ?? null;
+                  const schemaVer = studioCtx?.studioSettings?.dispatchSchemaVersion;
+                  const isStale = isBindingStaleInPool(
+                    pool,
+                    schemaVer,
+                    providerId,
+                    modelId,
+                  );
+                  const options = buildSelectedModelSelectOptions({
+                    providers: studioCtx?.runtimeStatus?.providers ?? [],
+                    pool,
+                    dispatchSchemaVersion: schemaVer,
+                    emptyLabel: "跟随全局自动调度",
+                  });
+                  const currentKey =
+                    !isStale && providerId.trim() && modelId.trim()
+                      ? `${providerId.trim()}::${modelId.trim()}`
+                      : "";
+                  return (
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                        默认专属模型（仅展示已选模型，留空随全局自动调度）
+                      </span>
+                      {isStale && (
+                        <div className="gs-stale-binding-bar">
+                          <span data-testid="template-model-stale-badge">
+                            已移出我的模型
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="template-model-reset-auto"
+                            onClick={() => {
+                              setProviderId("");
+                              setModelId("");
+                            }}
+                            className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+                          >
+                            切回自动
+                          </button>
+                        </div>
+                      )}
+                      <StudioSelect
+                        testId="template-model-select"
+                        ariaLabel="默认专属模型"
+                        value={currentKey}
+                        options={options}
+                        size="sm"
+                        onChange={(val) => {
+                          if (!val) {
+                            setProviderId("");
+                            setModelId("");
+                            return;
+                          }
+                          const sep = val.indexOf("::");
+                          if (sep <= 0) return;
+                          setProviderId(val.slice(0, sep));
+                          setModelId(val.slice(sep + 2));
+                        }}
+                      />
+                    </div>
+                  );
+                })()}
                 <div className="space-y-1">
                   <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
                     推理强度

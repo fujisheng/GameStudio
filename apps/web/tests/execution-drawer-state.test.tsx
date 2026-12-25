@@ -484,13 +484,9 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     expect(drawer.className).toContain("lg:relative");
     await within(drawer).findByTestId("execution-trace-view");
 
-    const toggleBtn = screen.getByTestId("open-execution-drawer-button");
-    expect(toggleBtn).toHaveAttribute("aria-label", "收起右侧详情栏");
-
-    // 2. Click external collapse button EXACTLY ONCE -> panel MUST completely close & unmount
-    await user.click(toggleBtn);
+    // 2. Press Ctrl+. EXACTLY ONCE -> panel MUST completely close & unmount
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    expect(toggleBtn).toHaveAttribute("aria-label", "展开右侧详情栏");
 
     // 3. Residual selected capsule/job data + incoming WS event MUST NOT reopen the panel
     const ws = MockWebSocket.instances[0];
@@ -537,7 +533,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     await user.click(await screen.findByTestId("outcome-open-report-m-outcome-0"));
     const reportDrawer = await screen.findByTestId("execution-inspector-drawer");
     await within(reportDrawer).findByTestId("drawer-task-report-view");
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Trace tab -> open report tab -> press Cmd+. ONCE closes dock
@@ -626,7 +622,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     );
 
     // Collapse once -> completely closed
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 
@@ -652,7 +648,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     });
 
     // Single click on external collapse button -> immediately exiting, then unmounts cleanly
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(drawer).toHaveAttribute("data-motion-state", "exiting");
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -669,14 +665,13 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
       await screen.findByTestId("execution-inspector-drawer"),
     ).toBeInTheDocument();
 
-    // Navigate to NeedsYouQueue via project rail global -> global-sidebar-needs-you
-    await user.click(screen.getByTestId("project-rail-global"));
-    await user.click(await screen.findByTestId("global-sidebar-needs-you"));
-    const toggleBtn = screen.getByTestId("open-execution-drawer-button");
-    expect(toggleBtn).toHaveAttribute("aria-label", "收起右侧详情栏");
+    // Navigate to NeedsYouQueue via All Projects -> filter tab needs_you
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("global-filter-tab-needs_you"));
+    expect(await screen.findByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
-    // 1 click collapses completely
-    await user.click(toggleBtn);
+    // Ctrl+. collapses completely
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 });

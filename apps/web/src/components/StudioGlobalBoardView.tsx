@@ -688,7 +688,7 @@ export function StudioGlobalBoardView() {
                                 onClick={() =>
                                   openWorkerLiveSession(task.id, {
                                     projectId: task.projectId,
-                                    returnView: "board",
+                                    returnView: "overview",
                                   })
                                 }
                                 className="gs-btn-ghost inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
@@ -906,7 +906,7 @@ export function StudioGlobalBoardView() {
                                   e.stopPropagation();
                                   openWorkerLiveSession(task.id, {
                                     projectId: task.projectId,
-                                    returnView: "board",
+                                    returnView: "overview",
                                   });
                                 }}
                                 className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"

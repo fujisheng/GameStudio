@@ -473,14 +473,15 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     render(<App />);
 
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
-    const railPreview = await screen.findByTestId("right-dock-rail-preview");
-    expect(railPreview).toHaveAttribute("aria-label", "预览");
+    const railPreview = await screen.findByTestId("v1-nav-preview");
+    expect(railPreview).toHaveTextContent("游戏预览");
 
     await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
-    expect(railPreview).toHaveAttribute("data-active", "true");
+    expect(railPreview).toHaveAttribute("data-active", "false");
+    expect(railPreview).toHaveAttribute("data-dock-open", "true");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
     await user.click(await screen.findByTestId("outcome-open-report-msg-out-1"));

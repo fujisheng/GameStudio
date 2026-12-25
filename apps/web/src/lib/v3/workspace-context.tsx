@@ -23,6 +23,10 @@ import {
   type ProjectAttentionSummary,
 } from "./needs-you";
 import {
+  usePendingHiddenInboxIds,
+  useSnoozedInboxIds,
+} from "./inbox-sections";
+import {
   deriveWorkspaceMode,
   readBoardLastSubview,
   readBoardView,
@@ -530,21 +534,37 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     studio,
   ]);
 
+  const snoozedIds = useSnoozedInboxIds();
+  const pendingHiddenIds = usePendingHiddenInboxIds();
+  const suppressedInboxIdSet = useMemo(() => {
+    if (snoozedIds.length === 0 && pendingHiddenIds.length === 0) return new Set<string>();
+    return new Set<string>([...snoozedIds, ...pendingHiddenIds]);
+  }, [pendingHiddenIds, snoozedIds]);
+
+  const suppressedActiveCount = useMemo(() => {
+    if (suppressedInboxIdSet.size === 0) return 0;
+    return needsYouItems.reduce(
+      (count, item) => count + (suppressedInboxIdSet.has(item.id) ? 1 : 0),
+      0,
+    );
+  }, [needsYouItems, suppressedInboxIdSet]);
+
   const needsYouCount = useMemo(() => {
     const queueCount = needsYouItems.length;
     const overviewCount = overview?.totals.needsYou ?? 0;
-    return Math.max(queueCount, overviewCount);
-  }, [needsYouItems.length, overview?.totals.needsYou]);
+    return Math.max(0, Math.max(queueCount, overviewCount) - suppressedActiveCount);
+  }, [needsYouItems.length, overview?.totals.needsYou, suppressedActiveCount]);
 
   const projectAttentionById = useMemo(
     () =>
       buildProjectAttentionMap({
         projects,
         needsYouItems,
+        suppressedIds: suppressedInboxIdSet,
         overviewProjects: overview?.projects,
         dispatchProjects: dispatchOverview.projects,
       }),
-    [dispatchOverview.projects, needsYouItems, overview?.projects, projects],
+    [dispatchOverview.projects, needsYouItems, overview?.projects, projects, suppressedInboxIdSet],
   );
 
   const value = useMemo<WorkspaceV3ContextValue>(

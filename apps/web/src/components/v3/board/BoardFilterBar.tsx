@@ -179,7 +179,7 @@ export function BoardFilterBar({
           {showWorkItemViews ? (
             <div
               data-testid="board-view-switcher"
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--gs-segment-track,var(--gs-surface-subtle))] p-0.5"
+              className="gs-v2-view-seg shrink-0"
             >
               {VIEW_TABS.map((t) => {
                 const active = viewMode === t.mode;
@@ -190,11 +190,7 @@ export function BoardFilterBar({
                     data-testid={`board-view-tab-${t.mode}`}
                     data-active={active ? "true" : undefined}
                     onClick={() => onChangeViewMode(t.mode)}
-                    className={`h-6 rounded-md px-2.5 text-[11.5px] font-medium transition-colors ${
-                      active
-                        ? "bg-[var(--gs-segment-thumb,var(--gs-surface-elevated))] text-[var(--gs-text-strong)]"
-                        : "text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                    }`}
+                    className="gs-v2-view-seg-btn"
                   >
                     {t.label}
                   </button>
@@ -203,7 +199,7 @@ export function BoardFilterBar({
             </div>
           ) : null}
 
-          <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
+          <div className="gs-v2-board-qfilter-group gs-ring-hairline rounded-full bg-[var(--surface,var(--gs-surface))] p-0.5">
             {(
               [
                 { id: "all", label: "全部" },
@@ -217,12 +213,9 @@ export function BoardFilterBar({
                   key={btn.id}
                   type="button"
                   data-testid={`kanban-filter-${btn.id}`}
+                  data-active={active ? "true" : "false"}
                   onClick={() => onChangeFilter(btn.id)}
-                  className={`h-6 rounded-md px-2 text-[11.5px] transition-colors ${
-                    active
-                      ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
-                      : "text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                  }`}
+                  className="gs-v2-board-qfilter-pill"
                 >
                   {btn.label}
                 </button>
@@ -246,7 +239,7 @@ export function BoardFilterBar({
               type="button"
               data-testid="board-toolbar-create-btn"
               onClick={onOpenCreateWorkItem}
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--gs-accent)] px-2.5 text-[11.5px] font-medium text-[var(--gs-accent-fg)] hover:opacity-90"
+              className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90"
             >
               <StudioIcon name="plus" size="xs" />
               <span>新建工作项</span>

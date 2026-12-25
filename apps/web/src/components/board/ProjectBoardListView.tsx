@@ -81,14 +81,14 @@ export function ProjectBoardListView({
 
   return (
     <div
-      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+      className="gs-v2-board-surface gs-squircle overflow-hidden"
       data-testid="board-list-view"
     >
       {/* Mobile (<768px) compact card rows */}
       {isMobileList ? (
       <div
         data-testid="board-list-mobile-cards"
-        className="divide-y divide-[var(--gs-border)] md:hidden"
+        className="divide-y divide-[var(--border,var(--gs-border))] md:hidden"
       >
         {items.map((item) => {
           const overdue = Boolean(item.healthFlags?.includes("overdue"));
@@ -107,29 +107,29 @@ export function ProjectBoardListView({
               type="button"
               data-testid={`board-list-mobile-card-${item.id}`}
               onClick={() => onOpen(item.id)}
-              className="flex w-full flex-col items-stretch gap-2 overflow-hidden px-3 py-2.5 text-left transition-colors active:bg-[var(--gs-surface-hover)]"
+              className="flex w-full flex-col items-stretch gap-2 overflow-hidden px-3 py-2.5 text-left transition-colors active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--gs-text-muted)]">
+                  <div className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <span className="font-mono tabular-nums">{formatWorkItemKey(item)}</span>
                     {item.phaseName ? (
-                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px]">
+                      <span className="rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px]">
                         {item.phaseName}
                       </span>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 text-[13px] font-medium leading-5 text-[var(--gs-text-strong)]">
+                  <div className="mt-0.5 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                     <HighlightedText text={item.title} query={searchQuery} />
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)]">
+                <span className="gs-ring-hairline shrink-0 rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   {statusLabel}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
+              <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="uppercase font-medium text-[var(--gs-text-secondary)]">
+                  <span className="uppercase font-medium text-[var(--foreground,var(--gs-text-secondary))]">
                     {item.priority}
                   </span>
                   <span className="truncate">
@@ -140,7 +140,7 @@ export function ProjectBoardListView({
                 </div>
                 <span
                   className={`shrink-0 tabular-nums ${
-                    overdue ? "font-medium text-[var(--gs-danger)]" : ""
+                    overdue ? "font-medium text-[var(--destructive,var(--gs-danger))]" : ""
                   }`}
                 >
                   {fmtDate(item.dueAt)}
@@ -160,44 +160,50 @@ export function ProjectBoardListView({
       ) : (
       /* Desktop table */
       <div className="hidden overflow-x-auto md:block">
-      <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+      <table className="w-full min-w-[720px] border-collapse text-left text-[12px] leading-4">
         <thead>
-          <tr className="border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-medium text-[var(--gs-text-muted)]">
-            <th className="px-3 py-2.5 w-16">编号</th>
-            <th className="px-3 py-2.5">标题</th>
-            <th className="px-3 py-2.5 w-28">状态</th>
-            <th className="px-3 py-2.5 w-16">优先级</th>
-            <th className="px-3 py-2.5 w-32">执行人</th>
-            <th className="px-3 py-2.5 w-28">截止日期</th>
-            <th className="px-3 py-2.5 w-24 text-right">进度</th>
+          <tr className="gs-hairline-b bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <th className="px-3 py-2 w-20">编号</th>
+            <th className="px-3 py-2">标题</th>
+            <th className="px-3 py-2 w-28">状态</th>
+            <th className="px-3 py-2 w-20">优先级</th>
+            <th className="px-3 py-2 w-32">执行人</th>
+            <th className="px-3 py-2 w-28">截止日期</th>
+            <th className="px-3 py-2 w-24 text-right">进度</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-[var(--gs-border)]">
+        <tbody>
           {items.map((item) => {
             const overdue = Boolean(item.healthFlags?.includes("overdue"));
+            const prioColor =
+              item.priority === "p0"
+                ? "text-[var(--destructive,var(--gs-danger))]"
+                : item.priority === "p1"
+                  ? "text-[var(--priority-high,var(--gs-warning))]"
+                  : "text-[var(--muted-foreground,var(--gs-text-secondary))]";
             return (
               <tr
                 key={item.id}
-                className="hover:bg-[var(--gs-surface-subtle)] transition-colors"
+                className="gs-v2-board-list-row"
               >
-                <td className="px-3 py-2 font-mono text-[var(--gs-text-muted)] tabular-nums">
+                <td className="h-[38px] px-3 py-1.5 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {formatWorkItemKey(item)}
                 </td>
-                <td className="px-3 py-2">
+                <td className="h-[38px] px-3 py-1.5">
                   <button
                     type="button"
                     onClick={() => onOpen(item.id)}
-                    className="font-medium text-[var(--gs-text-strong)] hover:text-[var(--gs-accent-text,var(--gs-accent))] text-left"
+                    className="text-left text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--brand,var(--gs-accent-text))]"
                   >
                     <HighlightedText text={item.title} query={searchQuery} />
                   </button>
                   {item.phaseName && (
-                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="ml-2 rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {item.phaseName}
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2">
+                <td className="h-[38px] px-3 py-1.5">
                   <StudioSelect
                     value={item.status}
                     onChange={(v) => onStatusChange(item, v as WorkItemStatus)}
@@ -205,10 +211,10 @@ export function ProjectBoardListView({
                     size="sm"
                   />
                 </td>
-                <td className="px-3 py-2 uppercase text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                <td className={`h-[38px] px-3 py-1.5 uppercase text-[11px] font-medium leading-[15px] ${prioColor}`}>
                   {item.priority}
                 </td>
-                <td className="px-3 py-2">
+                <td className="h-[38px] px-3 py-1.5">
                   {item.assignee || item.assigneeMemberId ? (
                     (() => {
                       const resolved = item.assigneeMemberId
@@ -248,20 +254,22 @@ export function ProjectBoardListView({
                     <button
                       type="button"
                       onClick={() => onClaim(item)}
-                      className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+                      className="gs-ring-hairline rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] leading-[15px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       认领
                     </button>
                   )}
                 </td>
                 <td
-                  className={`px-3 py-2 tabular-nums ${
-                    overdue ? "font-medium text-[var(--gs-danger)]" : "text-[var(--gs-text-secondary)]"
+                  className={`h-[38px] px-3 py-1.5 text-[12px] leading-4 tabular-nums ${
+                    overdue
+                      ? "font-medium text-[var(--destructive,var(--gs-danger))]"
+                      : "text-[var(--muted-foreground,var(--gs-text-secondary))]"
                   }`}
                 >
                   {fmtDate(item.dueAt)}
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums text-[var(--gs-text-secondary)]">
+                <td className="h-[38px] px-3 py-1.5 text-right tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   <ProgressBar
                     value={item.progressPct}
                     size="sm"

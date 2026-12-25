@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DispatchPreset } from "@gamestudio/protocol";
+import {
+  buildDefaultMatrixEntry,
+  type DispatchBias,
+  type ModelCapabilityId,
+  type ModelPoolConfig,
+  type ModelPoolEntry,
+} from "@gamestudio/protocol";
 import {
   api,
+  type DiscoveredCatalogModelEntry,
   type DiscoveredProviderInfo,
   type EffectiveModelCatalogResponse,
 } from "../../../lib/api";
-import { DISPATCH_PRESET_OPTIONS } from "../../../lib/capability-dispatch-ui";
+import { formatProviderShortLabel } from "../../../lib/capability-dispatch-ui";
+import {
+  DISPATCH_BIAS_OPTIONS,
+  MATRIX_CORE_COLUMN_DEFS,
+  buildMatrixRowFromCatalogModel,
+  formatDifficultyShort,
+  makePoolRowKey,
+  pickRecommendedStarterModels,
+} from "../../../lib/model-pool-ui";
 import { useStudio } from "../../../lib/store";
 import { StudioIcon, type StudioIconName } from "../../icons";
-import { sanitizeCleanBaseModels } from "../../settings/SettingsControls";
 import { StudioSelect } from "../../ui/StudioSelect";
 import type { OnboardingStepProps } from "../types";
 
@@ -34,18 +48,20 @@ export function RuntimeStep({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [providers, setProviders] = useState<DiscoveredProviderInfo[]>([]);
   const [catalog, setCatalog] = useState<EffectiveModelCatalogResponse | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [stepPhase, setStepPhase] = useState<"select" | "preview">("select");
 
-  const [selectedProviderId, setSelectedProviderId] = useState(
-    () => summary.selectedProviderId ?? studioSettings?.dispatcherAgent ?? "",
+  const [selectedEntries, setSelectedEntries] = useState<ModelPoolEntry[]>(
+    () => studioSettings?.modelPool?.entries ?? [],
   );
-  const [selectedModelId, setSelectedModelId] = useState(
-    () => summary.selectedModelId ?? studioSettings?.dispatcherModel ?? "",
-  );
-  const [selectedPreset, setSelectedPreset] = useState<DispatchPreset>(
+  const [dispatchBias, setDispatchBias] = useState<DispatchBias>(
     () =>
-      (summary.dispatchPreset as DispatchPreset | undefined) ??
-      studioSettings?.dispatchPreset ??
-      "balanced",
+      (summary.dispatchPreset === "quality" || summary.dispatchPreset === "economy"
+        ? summary.dispatchPreset
+        : studioSettings?.modelPool?.dispatchBias) ?? "balanced",
+  );
+  const [preferredProviderId, setPreferredProviderId] = useState(
+    () => summary.selectedProviderId ?? studioSettings?.dispatcherAgent ?? "",
   );
   const initializedSelectionRef = useRef(false);
 
@@ -57,10 +73,10 @@ export function RuntimeStep({
       try {
         const [provRes, catRes] = await Promise.allSettled([
           typeof api.getRuntimeProviders === "function"
-            ? api.getRuntimeProviders(forceRefresh)
+            ? api.getRuntimeProviders(forceRefresh, { includeUnselected: true })
             : Promise.resolve({ driverName: "acp", providers: [] }),
           typeof api.getModelCatalog === "function"
-            ? api.getModelCatalog(forceRefresh)
+            ? api.getModelCatalog(forceRefresh, { includeUnselected: true })
             : Promise.resolve(null),
         ]);
 
@@ -86,18 +102,14 @@ export function RuntimeStep({
           const matchedPreferred = available.find((p) => p.id === preferredId);
           const recommended = matchedPreferred ?? available[0] ?? null;
           if (recommended) {
-            setSelectedProviderId(recommended.id);
-            const fallbackModel =
-              summary.selectedModelId ??
-              (matchedPreferred ? studioSettings?.dispatcherModel ?? "" : "") ??
-              recommended.defaultModelId ??
-              "";
-            setSelectedModelId(
-              fallbackModel || recommended.defaultModelId || "",
-            );
+            setPreferredProviderId(recommended.id);
           }
-          if (nextCatalog?.dispatchPreset && !summary.dispatchPreset) {
-            setSelectedPreset(nextCatalog.dispatchPreset);
+          if (
+            selectedEntries.length === 0 &&
+            nextCatalog?.modelPool?.entries &&
+            nextCatalog.modelPool.entries.length > 0
+          ) {
+            setSelectedEntries(nextCatalog.modelPool.entries);
           }
         }
       } catch (err) {
@@ -109,11 +121,9 @@ export function RuntimeStep({
         setRefreshing(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       studioSettings?.dispatcherAgent,
-      studioSettings?.dispatcherModel,
-      summary.dispatchPreset,
-      summary.selectedModelId,
       summary.selectedProviderId,
     ],
   );
@@ -127,73 +137,118 @@ export function RuntimeStep({
     [providers],
   );
 
-  const selectedProvider = useMemo(
-    () => providers.find((p) => p.id === selectedProviderId) ?? null,
-    [providers, selectedProviderId],
+  const discoveredList = useMemo<DiscoveredCatalogModelEntry[]>(() => {
+    if (catalog?.discoveredModels && catalog.discoveredModels.length > 0) {
+      return catalog.discoveredModels;
+    }
+    const out: DiscoveredCatalogModelEntry[] = [];
+    for (const prov of availableProviders) {
+      for (const m of prov.models ?? []) {
+        const draft = buildDefaultMatrixEntry({
+          providerId: prov.id,
+          model: m,
+          cliCapabilities: prov.capabilities ?? [],
+        });
+        out.push({
+          providerId: prov.id,
+          modelId: m.id,
+          displayName: m.displayName || m.name || m.id,
+          group: m.group ?? null,
+          poolId: "default",
+          defaultEffort: m.defaultEffort ?? null,
+          supportedEfforts: m.supportedEfforts ?? [],
+          contextWindowK: m.contextWindowK ?? null,
+          capabilities: Object.keys(draft.cells) as ModelCapabilityId[],
+          capabilitySource: "builtin",
+          defaultTier: "medium",
+          capabilityTiers: {},
+          tierSource: "builtin",
+          effectiveVision: "none",
+          effectiveImageGen: "none",
+          effectiveVideoGen: "none",
+          enabled: true,
+          inPool: false,
+          authStatus: m.authStatus ?? "unknown",
+          isFreeTier: Boolean(draft.isFreeTierHint),
+          isNew: false,
+          defaultCells: draft.cells,
+        });
+      }
+    }
+    return out;
+  }, [catalog?.discoveredModels, availableProviders]);
+
+  const filteredDiscovered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return discoveredList;
+    return discoveredList.filter((m) =>
+      `${m.providerId} ${m.modelId} ${m.displayName}`.toLowerCase().includes(q),
+    );
+  }, [discoveredList, searchQuery]);
+
+  const selectedKeySet = useMemo(
+    () => new Set(selectedEntries.map((e) => makePoolRowKey(e.providerId, e.modelId))),
+    [selectedEntries],
   );
 
-  const totalModelCount = useMemo(() => {
-    if (catalog && Array.isArray(catalog.models) && catalog.models.length > 0) {
-      return catalog.models.filter((m) => m.enabled).length;
+  const totalModelCount = discoveredList.length;
+
+  const toggleModel = (model: DiscoveredCatalogModelEntry) => {
+    const key = makePoolRowKey(model.providerId, model.modelId);
+    if (selectedKeySet.has(key)) {
+      setSelectedEntries((prev) =>
+        prev.filter((e) => makePoolRowKey(e.providerId, e.modelId) !== key),
+      );
+      return;
     }
-    return availableProviders.reduce(
-      (sum, p) => sum + (p.models?.length ?? 0),
-      0,
-    );
-  }, [availableProviders, catalog]);
+    const cliCaps =
+      providers.find((p) => p.id === model.providerId)?.capabilities ?? [];
+    const entry = buildMatrixRowFromCatalogModel(model, cliCaps);
+    setSelectedEntries((prev) => [...prev, entry].slice(0, 64));
+  };
 
-  const modelOptions = useMemo(() => {
-    const rawModels =
-      selectedProvider?.models && selectedProvider.models.length > 0
-        ? selectedProvider.models
-        : catalog?.models
-            ?.filter((m) => m.providerId === selectedProviderId && m.enabled)
-            .map((m) => ({
-              id: m.modelId,
-              name: m.displayName || m.modelId,
-              displayName: m.displayName,
-              group: m.group,
-              defaultEffort: m.defaultEffort,
-              supportedEfforts: m.supportedEfforts,
-            })) ?? [];
-    const clean = sanitizeCleanBaseModels(rawModels);
-    return [
-      { value: "", label: "自动选择已认证默认模型" },
-      ...clean.map((m) => ({
-        value: m.id,
-        label: m.displayName || m.name || m.id,
-      })),
-    ];
-  }, [catalog?.models, selectedProvider?.models, selectedProviderId]);
-
-  const handleSelectProvider = (providerId: string) => {
-    setSelectedProviderId(providerId);
-    const nextProv = providers.find((p) => p.id === providerId);
-    setSelectedModelId(nextProv?.defaultModelId ?? "");
+  const handleQuickSelectRecommended = () => {
+    const starters = pickRecommendedStarterModels(discoveredList, providers);
+    if (starters.length > 0) {
+      setSelectedEntries(starters);
+      setStepPhase("preview");
+    }
   };
 
   useEffect(() => {
     onRegisterBeforeNext(async () => {
+      const topEntry = selectedEntries[0] ?? null;
+      const effectiveProvId = topEntry?.providerId || preferredProviderId || undefined;
+      const effectiveModelId = topEntry?.modelId || "";
       onPatchSummary({
-        selectedProviderId: selectedProviderId || undefined,
-        selectedModelId: selectedModelId || "",
-        dispatchPreset: selectedPreset,
+        selectedProviderId: effectiveProvId,
+        selectedModelId: effectiveModelId,
+        dispatchPreset: dispatchBias,
       });
       if (
         !canManage ||
-        !selectedProviderId ||
         availableProviders.length === 0 ||
         typeof api.updateStudioSettings !== "function"
       ) {
         return true;
       }
+      if (selectedEntries.length === 0) {
+        return true;
+      }
+      const nextPool: ModelPoolConfig = {
+        entries: selectedEntries,
+        preferredFamilies: selectedEntries.some((e) => /gemini/i.test(e.modelId))
+          ? ["gemini"]
+          : [],
+        customTags: studioSettings?.modelPool?.customTags ?? [],
+        dispatchBias,
+        pinnedCoordinator: null,
+        newModelPolicy: "catalog_only",
+      };
       try {
         const res = await api.updateStudioSettings({
-          dispatcherAgent: selectedProviderId,
-          dispatcherModel: selectedModelId,
-          workerAgent: selectedProviderId,
-          workerModel: selectedModelId,
-          dispatchPreset: selectedPreset,
+          dispatchSchemaVersion: 3,
+          modelPool: nextPool,
         });
         if (res?.settings) {
           setStudioSettingsSnapshot(res.settings);
@@ -201,7 +256,7 @@ export function RuntimeStep({
         return true;
       } catch (err) {
         setLoadError(
-          err instanceof Error ? err.message : "保存默认执行器设置失败",
+          err instanceof Error ? err.message : "保存模型矩阵设置失败",
         );
         return false;
       }
@@ -210,12 +265,13 @@ export function RuntimeStep({
   }, [
     availableProviders.length,
     canManage,
+    dispatchBias,
     onPatchSummary,
     onRegisterBeforeNext,
-    selectedModelId,
-    selectedPreset,
-    selectedProviderId,
+    preferredProviderId,
+    selectedEntries,
     setStudioSettingsSnapshot,
+    studioSettings?.modelPool?.customTags,
   ]);
 
   return (
@@ -247,7 +303,7 @@ export function RuntimeStep({
           data-testid="onboarding-refresh-runtime-button"
           disabled={loading || refreshing}
           onClick={() => void loadRuntime(true)}
-          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+          className="gs-matrix-btn-quiet !h-7 !px-2.5 !text-[11px]"
         >
           <StudioIcon name="refresh" size="xs" spin={refreshing} />
           <span>重新检测</span>
@@ -264,7 +320,7 @@ export function RuntimeStep({
       {!loading && providers.length > 0 && (
         <div className="grid gap-2.5 sm:grid-cols-2">
           {providers.map((prov) => {
-            const isSelected = prov.id === selectedProviderId;
+            const isSelected = prov.id === preferredProviderId;
             const provModelCount = prov.models?.length ?? 0;
             const isInstalledNeedsAuth =
               !prov.available &&
@@ -287,8 +343,19 @@ export function RuntimeStep({
                 data-testid={`onboarding-provider-card-${prov.id}`}
                 data-selected={isSelected ? "true" : "false"}
                 disabled={!prov.available}
-                onClick={() => handleSelectProvider(prov.id)}
-                className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition min-w-0 ${
+                onClick={() => {
+                  setPreferredProviderId(prov.id);
+                  const provDefault = prov.models?.find(
+                    (m) => m.id === prov.defaultModelId,
+                  );
+                  if (provDefault && selectedEntries.length === 0) {
+                    const matched = discoveredList.find(
+                      (d) => d.providerId === prov.id && d.modelId === provDefault.id,
+                    );
+                    if (matched) toggleModel(matched);
+                  }
+                }}
+                className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition min-w-0 ${
                   !prov.available
                     ? "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] opacity-70 cursor-not-allowed"
                     : isSelected
@@ -351,72 +418,139 @@ export function RuntimeStep({
         </div>
       )}
 
-      {/* 默认总控 / 模型 / 策略选择 */}
-      {!loading && availableProviders.length > 0 && (
-        <div className="gs-settings-list">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2 px-4 py-3 min-w-0">
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-[var(--gs-text)]">默认执行器</div>
-              <div className="mt-0.5 text-[11px] gs-text-muted">
-                推荐用于项目总控与日常研发任务的默认 CLI
-              </div>
+      {/* 两步式模型池选择 → 能力矩阵预览 */}
+      {!loading && availableProviders.length > 0 && discoveredList.length > 0 && (
+        <div className="gs-empty-matrix-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-4 py-2.5 bg-[color-mix(in_srgb,var(--gs-surface-subtle)_52%,var(--gs-surface))]">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStepPhase("select")}
+                className="gs-empty-matrix-step"
+                data-active={stepPhase === "select" ? "true" : "false"}
+              >
+                <span className="gs-empty-matrix-step-num">1</span>
+                <span>选模型（已选 {selectedEntries.length}）</span>
+              </button>
+              <StudioIcon name="chevron-right" size="xs" tone="muted" />
+              <button
+                type="button"
+                disabled={selectedEntries.length === 0}
+                onClick={() => setStepPhase("preview")}
+                className="gs-empty-matrix-step disabled:opacity-50"
+                data-active={stepPhase === "preview" ? "true" : "false"}
+              >
+                <span className="gs-empty-matrix-step-num">2</span>
+                <span>预览能力矩阵</span>
+              </button>
             </div>
-            <div className="w-full sm:w-[240px] max-w-full min-w-0">
-              <StudioSelect
-                testId="onboarding-provider-select"
-                ariaLabel="默认执行器"
-                value={selectedProviderId}
-                disabled={!canManage}
-                onChange={handleSelectProvider}
-                options={availableProviders.map((p) => ({
-                  value: p.id,
-                  label: p.displayName,
-                }))}
-              />
-            </div>
+            {canManage && stepPhase === "select" && (
+              <button
+                type="button"
+                data-testid="onboarding-quick-select-recommended"
+                onClick={handleQuickSelectRecommended}
+                className="gs-matrix-btn-quiet !h-[26px] !px-2.5 !text-[11px]"
+              >
+                <StudioIcon name="sparkles" size="xs" />
+                <span>一键选推荐模型</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2 px-4 py-3 min-w-0">
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-[var(--gs-text)]">默认模型</div>
-              <div className="mt-0.5 text-[11px] gs-text-muted">
-                留空则沿用所选 CLI 自身的推荐默认模型
+          {stepPhase === "select" ? (
+            <div className="p-3.5 space-y-2.5">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="筛选模型（未勾选的模型将在全站隐藏）…"
+                className="gs-input h-8 w-full rounded-lg px-2.5 text-base sm:text-[12px]"
+              />
+              <div className="max-h-48 overflow-y-auto gs-scroll-pane grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {filteredDiscovered.map((m) => {
+                  const key = makePoolRowKey(m.providerId, m.modelId);
+                  const checked = selectedKeySet.has(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      disabled={!canManage}
+                      data-testid={`onboarding-model-row-${m.providerId}::${m.modelId}`}
+                      data-selected={checked ? "true" : "false"}
+                      onClick={() => toggleModel(m)}
+                      className="gs-picker-row !min-h-[42px]"
+                    >
+                      <span className="gs-picker-check" aria-hidden="true">
+                        {checked && <StudioIcon name="check" size="xs" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-[var(--gs-text-strong)]">
+                          {m.displayName || m.modelId}
+                        </div>
+                        <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+                          {formatProviderShortLabel(m.providerId, providers)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="w-full sm:w-[240px] max-w-full min-w-0">
-              <StudioSelect
-                testId="onboarding-model-select"
-                ariaLabel="默认模型"
-                value={selectedModelId}
-                disabled={!canManage}
-                onChange={setSelectedModelId}
-                options={modelOptions}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2 px-4 py-3 min-w-0">
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-[var(--gs-text)]">调度策略预设</div>
-              <div className="mt-0.5 text-[11px] gs-text-muted">
-                可随时在「设置 → CLI 与模型」调整能力梯队与活动路由
+          ) : (
+            <div className="p-3.5 space-y-3">
+              <div className="overflow-x-auto">
+                <table className="gs-matrix-table">
+                  <thead>
+                    <tr>
+                      <th className="gs-matrix-th gs-matrix-th-model !min-w-[140px]">已选模型</th>
+                      {MATRIX_CORE_COLUMN_DEFS.map((col) => (
+                        <th key={col.id} className="gs-matrix-th gs-matrix-th-cap !min-w-[48px]">
+                          {col.shortLabel}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedEntries.map((entry, idx) => (
+                      <tr key={makePoolRowKey(entry.providerId, entry.modelId)} className="gs-matrix-row !h-[40px]">
+                        <td className="gs-matrix-td-model !py-1.5">
+                          <span className="text-[11.5px] font-medium text-[var(--gs-text-strong)] truncate block max-w-[180px]">
+                            #{idx + 1} {entry.modelId}
+                          </span>
+                        </td>
+                        {MATRIX_CORE_COLUMN_DEFS.map((col) => (
+                          <td key={col.id} className="gs-matrix-td-cell !py-1.5">
+                            <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                              {formatDifficultyShort(entry.cells[col.id])}
+                            </span>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-hairline)] pt-2.5">
+                <span className="text-[11px] text-[var(--gs-text-muted)]">调度倾向</span>
+                <StudioSelect
+                  testId="onboarding-preset-select"
+                  ariaLabel="调度倾向"
+                  value={dispatchBias}
+                  disabled={!canManage}
+                  size="sm"
+                  onChange={(val) => setDispatchBias(val as DispatchBias)}
+                  options={DISPATCH_BIAS_OPTIONS.map((item) => ({
+                    value: item.value,
+                    label: item.label,
+                    hint: item.description,
+                  }))}
+                  className="w-36"
+                />
               </div>
             </div>
-            <div className="w-full sm:w-[240px] max-w-full min-w-0">
-              <StudioSelect
-                testId="onboarding-preset-select"
-                ariaLabel="调度策略预设"
-                value={selectedPreset}
-                disabled={!canManage}
-                onChange={(val) => setSelectedPreset(val as DispatchPreset)}
-                options={DISPATCH_PRESET_OPTIONS.map((item) => ({
-                  value: item.value,
-                  label: item.label,
-                  hint: item.description,
-                }))}
-              />
-            </div>
-          </div>
+          )}
         </div>
       )}
     </div>

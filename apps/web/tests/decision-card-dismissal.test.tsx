@@ -529,6 +529,19 @@ describe("Decision card dismissal, superseded rendering & snapshot sync", () => 
       ).not.toBeInTheDocument();
     });
 
+    // Wait for the 2.5s undo toast window to commit the decision to the backend & cache
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId("inbox-undo-toast")).not.toBeInTheDocument();
+        expect(
+          readCachedProjectDispatch(project.id)?.messages.find(
+            (m) => m.id === "msg-triage-persist",
+          )?.status,
+        ).toBe("resolved");
+      },
+      { timeout: 4500 },
+    );
+
     // Cached project dispatch MUST ALSO be updated so opening chat won't flash stale pending card
     const cachedDispatch = readCachedProjectDispatch(project.id);
     const cachedMsg = cachedDispatch?.messages.find(

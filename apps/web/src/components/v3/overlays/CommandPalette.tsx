@@ -9,6 +9,7 @@ import { api } from "../../../lib/api";
 import { isAbortError, searchStudio } from "../../../lib/api-v3/search";
 import { useOptionalStudio } from "../../../lib/store";
 import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
+import { formatModKey } from "../../../lib/platform-shortcuts";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { CommSelection } from "../../../lib/v3/workspace-state";
 import { StudioIcon, type StudioIconName } from "../../icons";
@@ -501,7 +502,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     navigationMode: "peer",
                   });
                 } else {
-                  studio.openProjectView(activeProjectId, "board", {
+                  studio.openProjectView(activeProjectId, "overview", {
                     navigationMode: "peer",
                   });
                 }
@@ -511,6 +512,60 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             },
           ]
         : []),
+      {
+        id: "action-discussions",
+        group: "工作室",
+        label: "方案讨论室",
+        icon: "chat-outline",
+        onSelect: () => {
+          studio.setActiveTab("discussions");
+          onClose();
+        },
+      },
+      {
+        id: "action-workflows",
+        group: "工作室",
+        label: "工作流编排",
+        icon: "git-branch",
+        onSelect: () => {
+          studio.setActiveTab("workflows");
+          onClose();
+        },
+      },
+      {
+        id: "action-studio",
+        group: "工作室",
+        label: "创作工作室",
+        icon: "sparkles",
+        onSelect: () => {
+          studio.setActiveTab("studio");
+          onClose();
+        },
+      },
+      ...(studio.can?.("user_manage")
+        ? [
+            {
+              id: "action-users",
+              group: "工作室",
+              label: "用户与权限",
+              icon: "shield" as StudioIconName,
+              onSelect: () => {
+                studio.setActiveTab("users");
+                onClose();
+              },
+            },
+          ]
+        : []),
+      {
+        id: "action-nodes",
+        group: "工作室",
+        label: "节点与治理",
+        icon: "server",
+        onSelect: () => {
+          studio.setActiveTab("nodes");
+          onClose();
+        },
+      },
       {
         id: "action-templates",
         group: "管理",
@@ -606,7 +661,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 navigationMode: "drill",
               });
             } else {
-              studio.openProjectView(targetProjectId, "board", {
+              studio.openProjectView(targetProjectId, "overview", {
                 navigationMode: "drill",
               });
             }
@@ -936,7 +991,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
-          <span className="hidden sm:inline font-mono">↑↓ 选择 · ↵ 打开 · ⌘↵ 右侧栏打开 · Esc 关闭</span>
+          <span className="hidden sm:inline font-mono">
+            {`↑↓ 选择 · ↵ 打开 · ${formatModKey("Enter")} 右侧栏打开 · Esc 关闭`}
+          </span>
           <span className="sm:hidden truncate">
             {isUsingRemote && remoteResult?.hasMore
               ? `已展示前 ${remoteResult.total} 条跨项目命中`

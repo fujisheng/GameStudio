@@ -11,6 +11,7 @@ import {
 import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   isBotMemberKind,
+  isModelSelectedInPool,
   type BotProfile,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
@@ -1510,6 +1511,17 @@ export function ProjectDispatcherChatView({
     (thread?.dispatcherModel?.trim() ||
       studioSettings?.dispatcherModel?.trim() ||
       "默认模型");
+  const isProjectCoordinatorStale = Boolean(
+    studioSettings?.dispatchSchemaVersion === 3 &&
+      studioSettings?.modelPool &&
+      thread?.dispatcherAgent &&
+      thread?.dispatcherModel &&
+      !isModelSelectedInPool(
+        studioSettings.modelPool,
+        thread.dispatcherAgent,
+        thread.dispatcherModel,
+      ),
+  );
 
   const activePendingTurn = projectId
     ? (pendingTurnByProject[projectId] ?? null)
@@ -2522,7 +2534,7 @@ export function ProjectDispatcherChatView({
             onOpenWorkerChat={(jobId) => {
               openWorkerLiveSession(jobId, {
                 projectId: activeProject.id,
-                returnView: "board",
+                returnView: "overview",
               });
             }}
             onStopJob={(jobId) => void handleStopJob(jobId)}
@@ -2784,9 +2796,9 @@ export function ProjectDispatcherChatView({
                           ? directorMember.displayName
                           : `「${activeProject.name}」总控`}
                       </h3>
-                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                         {directorMember
-                          ? directorMember.title || formatOrgRoleLabel(directorMember.orgRole)
+                          ? (directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")
                           : "项目总控"}
                       </span>
                     </div>
@@ -3804,8 +3816,8 @@ export function ProjectDispatcherChatView({
                             >
                               {directorMember.displayName}
                             </button>
-                            <span className="text-[10px] text-[var(--gs-text-muted)]">
-                              {directorMember.title || formatOrgRoleLabel(directorMember.orgRole)}
+                            <span className="text-[11px] text-[var(--gs-text-muted)]">
+                              {(directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")}
                             </span>
                           </div>
                         )}
@@ -4132,6 +4144,35 @@ export function ProjectDispatcherChatView({
                   className="gs-btn-primary rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
                 >
                   {recoveringTurn ? "恢复中…" : "一键恢复调度"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isProjectCoordinatorStale && activeProject && (
+            <div
+              data-testid="project-coordinator-stale-bar"
+              className="mx-auto mb-2 w-full max-w-[760px] px-1"
+            >
+              <div className="gs-stale-binding-bar">
+                <span data-testid="project-coordinator-stale-badge">
+                  总控模型已移出我的模型 · 下轮自动回退
+                </span>
+                <button
+                  type="button"
+                  data-testid="project-coordinator-reset-auto"
+                  onClick={() => {
+                    void api
+                      .updateProjectDispatchSettings(activeProject.id, {
+                        dispatcherAgent: null,
+                        dispatcherModel: null,
+                      })
+                      .then(() => loadDispatch({ resetWindow: false }))
+                      .catch(() => undefined);
+                  }}
+                  className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+                >
+                  切回自动
                 </button>
               </div>
             </div>

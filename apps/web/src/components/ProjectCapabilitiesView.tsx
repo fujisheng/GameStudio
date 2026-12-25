@@ -7,6 +7,7 @@ import {
 } from "react";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
+import "../styles/v3/preview-team-v2.css";
 import {
   CAPABILITY_ENGINE_ROLE_META,
   CAPABILITY_OWNER_ROLE_META,
@@ -940,7 +941,7 @@ export function ProjectCapabilitiesView({
     <div
       data-testid="project-capabilities-view"
       data-view-mode={viewMode}
-      className="flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden bg-[var(--gs-bg)]"
+      className="gs-v2-cap-shell flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden"
     >
       {/* 顶部页头：移动端阅读态自动隐藏以释放首屏，列表态保留单行搜索与横滑分类 */}
       <div
@@ -1228,7 +1229,7 @@ export function ProjectCapabilitiesView({
         {!isEmptyProjectOnly && filtersPopoverOpen && (
           <div
             data-testid="capabilities-secondary-filters"
-            className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2.5 text-[11px]"
+            className="gs-ring-hairline gs-squircle flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-[var(--surface,var(--gs-surface-subtle))] px-3 py-2.5 text-[11px]"
           >
             <div className="inline-flex items-center gap-1.5">
               <span className="gs-text-muted font-medium">引擎</span>
@@ -1299,7 +1300,7 @@ export function ProjectCapabilitiesView({
         {!isEmptyProjectOnly && doctorPanelOpen && hostTools.length > 0 && (
           <div
             data-testid="capability-doctor-strip"
-            className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px]"
+            className="gs-ring-hairline gs-squircle flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-[var(--surface,var(--gs-surface-subtle))] px-3 py-2 text-[11px]"
           >
             <span className="inline-flex items-center gap-1.5 gs-text-muted font-medium shrink-0">
               <StudioIcon name="cpu" size="xs" tone="muted" />
@@ -1757,7 +1758,7 @@ export function ProjectCapabilitiesView({
                     )}
 
                     {/* 紧凑结构化属性条（替代 6 个冗杂灰色方块） */}
-                    <div className="gs-cap-meta-strip rounded-xl px-3.5 py-2.5 grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-[11.5px]">
+                    <div className="gs-cap-meta-strip gs-ring-hairline gs-squircle rounded-xl px-3.5 py-2.5 grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-[12px]">
                       <div className="min-w-0">
                         <span className="gs-text-muted">适用引擎：</span>
                         <span className="inline-flex flex-wrap items-center gap-x-1 font-medium text-[var(--gs-text)]">

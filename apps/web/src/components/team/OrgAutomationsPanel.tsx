@@ -16,6 +16,7 @@ import {
 import { useOptionalStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import "../../styles/v3/preview-team-v2.css";
 
 interface OrgAutomationsPanelProps {
   projectId: string;
@@ -183,20 +184,20 @@ export function OrgAutomationsPanel({
 
   return (
     <div className="space-y-4" data-testid="org-automations-panel">
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建自动化 / 事件等待</h3>
+            <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">新建自动化 / 事件等待</h3>
             {projectName ? (
               <span
                 data-testid="org-automations-scope-badge"
-                className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-muted)]"
+                className="gs-v2-chip"
               >
                 项目级 · {projectName}
               </span>
             ) : null}
           </div>
-          <p className="text-[11px] text-[var(--gs-text-muted)]">
+          <p className="mt-0.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             {projectName
               ? "按所选项目生效 · 内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"
               : "内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"}
@@ -210,7 +211,7 @@ export function OrgAutomationsPanel({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="规则名称"
-            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input"
           />
           <StudioSelect
             ariaLabel="归属成员"
@@ -259,7 +260,7 @@ export function OrgAutomationsPanel({
               value={intervalMinutes}
               onChange={(e) => setIntervalMinutes(e.target.value)}
               placeholder="间隔分钟"
-              className="w-28 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+              className="gs-v2-input w-28"
             />
           )}
           {triggerKind === "event" && (
@@ -278,14 +279,14 @@ export function OrgAutomationsPanel({
             value={promptTemplate}
             onChange={(e) => setPromptTemplate(e.target.value)}
             placeholder="提醒/唤醒内容模板（可选）"
-            className="min-w-[180px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input min-w-[180px] flex-1"
           />
           <button
             type="button"
             data-testid="automation-create-btn"
             disabled={!name.trim() || !memberId}
             onClick={() => void handleCreate()}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-accent)] px-3 py-1.5 text-xs font-medium text-[var(--gs-accent-fg)] disabled:opacity-50"
+            className="gs-v2-btn-pri h-[30px] px-3"
           >
             <StudioIcon name="plus" size="xs" />
             <span>创建规则</span>
@@ -294,18 +295,18 @@ export function OrgAutomationsPanel({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
+        <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text-secondary)]">
+        <div className="gs-v2-inset-row gs-ring-hairline px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
           {notice}
         </div>
       )}
 
       {automations.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--gs-border)] py-8 text-center text-xs text-[var(--gs-text-muted)]">
+        <div className="gs-v2-dashed-card py-8 text-center text-[12px]">
           暂无自动化规则
         </div>
       ) : (
@@ -314,31 +315,31 @@ export function OrgAutomationsPanel({
             <div
               key={auto.id}
               data-testid={`automation-row-${auto.id}`}
-              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2"
+              className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3.5 space-y-2"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-semibold text-[var(--gs-text)]">{auto.name}</span>
-                    <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{auto.name}</span>
+                    <span className="gs-v2-chip">
                       {TRIGGER_LABELS[auto.triggerKind]}
                     </span>
-                    <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="gs-v2-chip">
                       {ACTION_LABELS[auto.actionKind]}
                     </span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      className={`gs-v2-chip ${
                         auto.status === "escalated" || auto.status === "failed"
-                          ? "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
+                          ? "gs-v2-chip-bad"
                           : auto.status === "active"
-                            ? "bg-[var(--gs-success-soft)] text-[var(--gs-success)]"
-                            : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]"
+                            ? "gs-v2-chip-ok"
+                            : ""
                       }`}
                     >
                       {auto.status}
                     </span>
                   </div>
-                  <div className="mt-1 text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                  <div className="mt-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                     成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName} · 尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
                     {auto.maxRunsPerHour}/h · {auto.maxRunsPerDay}/d
                     {auto.lastStatus ? ` · 上次: ${auto.lastStatus}` : ""}
@@ -348,28 +349,28 @@ export function OrgAutomationsPanel({
                   <button
                     type="button"
                     onClick={() => void handleToggle(auto)}
-                    className="rounded border border-[var(--gs-border)] px-2 py-1 text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     {auto.enabled ? "暂停" : "恢复"}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleTrigger(auto)}
-                    className="rounded border border-[var(--gs-border)] px-2 py-1 text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     立即触发
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleShowRuns(auto)}
-                    className="rounded border border-[var(--gs-border)] px-2 py-1 text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     记录
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDelete(auto)}
-                    className="rounded px-2 py-1 text-[var(--gs-danger)]"
+                    className="gs-v2-btn-danger h-7 px-2 text-[11px]"
                   >
                     删除
                   </button>
@@ -377,16 +378,16 @@ export function OrgAutomationsPanel({
               </div>
 
               {selectedRuns?.automationId === auto.id && (
-                <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1 text-[11px]">
+                <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1 text-[11px]">
                   {selectedRuns.runs.length === 0 ? (
-                    <div className="text-[var(--gs-text-muted)]">暂无执行记录</div>
+                    <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">暂无执行记录</div>
                   ) : (
                     selectedRuns.runs.map((r) => (
                       <div key={r.id} className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[var(--gs-text-secondary)]">
+                        <span className="text-[var(--foreground,var(--gs-text-secondary))]">
                           [{r.status}] {r.summary}
                         </span>
-                        <span className="font-mono text-[10px] text-[var(--gs-text-muted)]">
+                        <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                           {new Date(r.createdAt).toLocaleString()}
                         </span>
                       </div>

@@ -460,8 +460,15 @@ describe("First-Run Onboarding Wizard", () => {
       expect(mock.settingsPatches).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            dispatcherAgent: "antigravity",
-            dispatcherModel: "gemini-4-neon",
+            dispatchSchemaVersion: 3,
+            modelPool: expect.objectContaining({
+              entries: expect.arrayContaining([
+                expect.objectContaining({
+                  providerId: "antigravity",
+                  modelId: "gemini-4-neon",
+                }),
+              ]),
+            }),
           }),
         ]),
       );

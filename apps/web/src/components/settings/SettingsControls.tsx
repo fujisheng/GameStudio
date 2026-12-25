@@ -105,7 +105,7 @@ export function SettingsSection({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-0.5 min-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
-          <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
+          <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--foreground,var(--gs-text-strong))]">
             {title}
           </h2>
           {renderInlineHelp(help, helpTestId)}
@@ -116,8 +116,9 @@ export function SettingsSection({
         children
       ) : (
         <div
-          className={`gs-settings-list transition ${
-            highlighted ? "!border-[var(--gs-accent)]" : ""
+          data-highlighted={highlighted ? "true" : undefined}
+          className={`gs-settings-list gs-squircle transition ${
+            highlighted ? "!border-[var(--brand,var(--gs-accent))]" : ""
           }`}
         >
           {children}
@@ -150,12 +151,12 @@ export function SettingsRow({
       className={`${className ?? "flex"} flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs min-w-0`}
     >
       <div className="min-w-0 flex-1">
-        <div className="inline-flex flex-wrap items-center gap-1.5 font-medium text-[var(--gs-text)] break-words">
+        <div className="inline-flex flex-wrap items-center gap-1.5 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text))] break-words">
           <span>{label}</span>
           {renderInlineHelp(help, helpTestId)}
         </div>
         {hint && (
-          <div className="mt-0.5 text-[11px] gs-text-muted leading-snug break-words">
+          <div className="mt-0.5 text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))] break-words">
             {hint}
           </div>
         )}
@@ -184,7 +185,7 @@ export function SettingsSwitch({
 }) {
   return (
     <label
-      className={`gs-switch-control inline-flex items-center gap-2 select-none ${
+      className={`gs-switch-control relative inline-flex items-center gap-2 select-none ${
         disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer"
       }`}
     >
@@ -195,7 +196,7 @@ export function SettingsSwitch({
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="sr-only"
+        className="sr-only top-0 left-0"
       />
       {label && <span className="text-[11px] gs-text-muted">{label}</span>}
       <span

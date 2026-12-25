@@ -54,6 +54,7 @@ export interface AcpProviderDescriptor {
   preferredMcpTransport?: "auto" | "http" | "stdio";
   supportsWorkspaceEdit?: boolean;
   supportsNativeImageGen?: boolean;
+  supportsNativeVideoGen?: boolean;
   extraCapabilities?: ProviderCapabilityId[];
   failoverProfile?: ProviderFailoverProfile;
   configureCoordinatorWorkspace?: (
@@ -154,7 +155,7 @@ export function resolveProviderFailoverProfile(
 
 const VALID_BUILTIN_MODEL_CAP_SET = new Set<string>(BUILTIN_MODEL_CAPABILITIES);
 
-function normalizeProbedModelCapabilityToken(raw: string): ModelCapabilityId | null {
+export function normalizeProbedModelCapabilityToken(raw: string): ModelCapabilityId | null {
   const token = raw.trim().toLowerCase();
   if (!token) return null;
   if (VALID_BUILTIN_MODEL_CAP_SET.has(token)) {
@@ -168,6 +169,14 @@ function normalizeProbedModelCapabilityToken(raw: string): ModelCapabilityId | n
   }
   if (token === "image_gen" || token === "image-generation" || token === "imagegen") {
     return "image_generation";
+  }
+  if (
+    token === "video" ||
+    token === "video_gen" ||
+    token === "video_generation" ||
+    token === "video-generation"
+  ) {
+    return "video_generation";
   }
   if (token === "tools" || token === "tool_use" || token === "function_calling") {
     return "tool_calling";
@@ -192,6 +201,9 @@ function parseAvailableModelProbedMeta(
   if (entry.supportsImageGeneration === true) {
     caps.add("image_generation");
   }
+  if (entry.supportsVideoGeneration === true) {
+    caps.add("video_generation");
+  }
   if (Array.isArray(entry.capabilities)) {
     for (const rawCap of entry.capabilities) {
       if (typeof rawCap === "string") {
@@ -214,8 +226,14 @@ function parseAvailableModelProbedMeta(
       }
     }
     for (const out of entry.modalities.output ?? []) {
-      if (typeof out === "string" && out.toLowerCase().includes("image")) {
-        caps.add("image_generation");
+      if (typeof out === "string") {
+        const lowerOut = out.toLowerCase();
+        if (lowerOut.includes("image")) {
+          caps.add("image_generation");
+        }
+        if (lowerOut.includes("video")) {
+          caps.add("video_generation");
+        }
       }
     }
   }
@@ -256,11 +274,16 @@ export function deriveProviderCapabilities(input: {
   supportsImagePrompt?: boolean;
   supportsEffort?: boolean;
   supportsNativeImageGen?: boolean;
+  supportsNativeVideoGen?: boolean;
   models?: ReadonlyArray<DiscoveredProviderModel>;
   failoverProfile?: ProviderFailoverProfile | null;
   descriptor?: Pick<
     AcpProviderDescriptor,
-    "supportsWorkspaceEdit" | "supportsNativeImageGen" | "extraCapabilities" | "failoverProfile"
+    | "supportsWorkspaceEdit"
+    | "supportsNativeImageGen"
+    | "supportsNativeVideoGen"
+    | "extraCapabilities"
+    | "failoverProfile"
   > | null;
 }): ProviderCapabilityId[] {
   const caps = new Set<ProviderCapabilityId>();
@@ -297,6 +320,9 @@ export function deriveProviderCapabilities(input: {
   }
   if (input.supportsNativeImageGen === true || input.descriptor?.supportsNativeImageGen === true) {
     caps.add("native_image_gen");
+  }
+  if (input.supportsNativeVideoGen === true || input.descriptor?.supportsNativeVideoGen === true) {
+    caps.add("native_video_gen");
   }
   for (const extra of input.descriptor?.extraCapabilities ?? []) {
     caps.add(extra);
@@ -828,6 +854,41 @@ function attachStaticVariantsAsFallbackEfforts(
  * and falls back to `models.availableModels` ONLY when `configOptions[model]` is empty,
  * preventing legacy cartesian product variants like `Gemini Neon (High)` from polluting the list.
  */
+/**
+ * Annotates discovered models with local authStatus.
+ * Only OpenCode supports local read-only credential detection in v3.1; all other CLIs return "unknown".
+ */
+export function annotateProviderModelsAuthStatus(
+  providerId: string,
+  models: ReadonlyArray<DiscoveredProviderModel>,
+  authContext?: PreferredModelSelectionContext,
+): DiscoveredProviderModel[] {
+  const isOpenCode = providerId.trim().toLowerCase() === "opencode2";
+  if (!isOpenCode) {
+    return models.map((m) => ({
+      ...m,
+      authStatus: m.authStatus ?? "unknown",
+    }));
+  }
+  const authSet = new Set<string>();
+  if (authContext?.authenticatedProviders) {
+    for (const raw of authContext.authenticatedProviders) {
+      const norm = raw.trim().toLowerCase();
+      if (norm) authSet.add(norm);
+    }
+  }
+  return models.map((m) => {
+    const prefix = extractModelPrefix(m.id);
+    let authStatus: "authenticated" | "unauthenticated" | "unknown" = "unknown";
+    if (prefix === "opencode" || isModelFreeTier(m.id)) {
+      authStatus = "authenticated";
+    } else if (authSet.size > 0) {
+      authStatus = prefix && authSet.has(prefix) ? "authenticated" : "unauthenticated";
+    }
+    return { ...m, authStatus };
+  });
+}
+
 export function extractSessionModels(
   sess: Pick<AcpNewSessionResult, "configOptions" | "models">,
 ): ExtractedSessionModels {
@@ -2422,6 +2483,13 @@ export class AcpProviderRegistry {
         }
       }
 
+      if (models && models.length > 0) {
+        models = annotateProviderModelsAuthStatus(
+          desc.id,
+          models,
+          desc.id === "opencode2" ? this.getOpenCodeAuthContext() : undefined,
+        );
+      }
       const hookCaps = this.runCapabilityDiscoveryHooks({
         descriptor: desc,
         resolvedPath,
@@ -2448,6 +2516,7 @@ export class AcpProviderRegistry {
           supportsImagePrompt: init.supportsImagePrompt,
           supportsEffort,
           supportsNativeImageGen: init.supportsNativeImageGen,
+          supportsNativeVideoGen: init.supportsNativeVideoGen,
           models,
           descriptor:
             hookCaps.length > 0

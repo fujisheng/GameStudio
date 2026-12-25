@@ -20,9 +20,7 @@ import {
 import { App } from "../src/App";
 import { MarkdownContent } from "../src/components/MarkdownContent";
 import {
-  clearPluginUtilityBadges,
   defaultStudioToolPluginRegistry,
-  setPluginUtilityBadge,
 } from "../src/lib/plugins";
 import {
   createRightDockPaneRegistry,
@@ -1451,16 +1449,21 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     ).toBeUndefined();
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
-    const rail = screen.getByTestId("right-dock-utility-rail");
-    const railButtons = within(rail).getAllByRole("button");
-    expect(railButtons).toHaveLength(7);
-    expect(within(rail).getByTestId("right-dock-rail-needs-you")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-preview")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-files")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-trace")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
-    expect(within(rail).getByTestId("open-execution-drawer-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("right-dock-utility-rail")).toBeNull();
+    // Open empty dock launcher to verify browser/preview/connectors/trace/overview/needs-you entries remain accessible
+    await waitFor(() => {
+      if (!screen.queryByTestId("right-dock-empty")) {
+        fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+      }
+      expect(screen.getByTestId("right-dock-empty")).toBeInTheDocument();
+    });
+    const emptyDock = screen.getByTestId("right-dock-empty");
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-needs-you")).toBeInTheDocument();
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-preview")).toBeInTheDocument();
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-overview")).toBeInTheDocument();
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-trace")).toBeInTheDocument();
+    expect(within(emptyDock).getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
 
     // Preview CTA opens game_preview in right dock while keeping center chat visible
     const previewCta = await screen.findByTestId("outcome-open-preview-msg-outcome-1");
@@ -1565,7 +1568,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
 
       // 6. Switch center view & project -> tabs persist in memory!
       const tabCountBefore = within(drawer).getAllByRole("tab").length;
-      await user.click(screen.getByTestId("project-rail-global"));
+      await user.click(screen.getByTestId("v1-nav-all-projects"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       expect(within(screen.getByTestId("execution-inspector-drawer")).getAllByRole("tab")).toHaveLength(
         tabCountBefore,
@@ -1600,9 +1603,18 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     installMockBackend({ browserEnabled: false });
     render(<App />);
 
-    const rail = await screen.findByTestId("right-dock-utility-rail");
-    expect(within(rail).queryByTestId("right-dock-rail-browser")).toBeNull();
-    expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
+    expect(screen.queryByTestId("right-dock-utility-rail")).toBeNull();
+    await screen.findByTestId("desktop-sidebar");
+    await waitFor(() => {
+      if (!screen.queryByTestId("right-dock-empty")) {
+        fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+      }
+      expect(screen.getByTestId("right-dock-empty")).toBeInTheDocument();
+    });
+    const emptyDisabled = await screen.findByTestId("right-dock-empty");
+    expect(within(emptyDisabled).queryByTestId("right-dock-empty-open-browser")).toBeNull();
+    expect(within(emptyDisabled).getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
 
     const mdLink = await screen.findByRole("link", { name: "设计文档" });
     expect(mdLink).not.toHaveAttribute("data-chat-browser-link");
@@ -1626,9 +1638,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const rail = await screen.findByTestId("right-dock-utility-rail");
-    const browserRailBtn = within(rail).getByTestId("right-dock-rail-browser");
-    await user.click(browserRailBtn);
+    await screen.findByTestId("desktop-sidebar");
+    const browserLauncher = await waitFor(
+      () => {
+        if (!screen.queryByTestId("right-dock-empty-open-browser")) {
+          fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+        }
+        return screen.getByTestId("right-dock-empty-open-browser");
+      },
+      { timeout: 3000 },
+    );
+    await user.click(browserLauncher);
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await within(drawer).findByTestId("browser-workspace");
@@ -1651,39 +1671,19 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const toggle = await screen.findByTestId(`plugin-store-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`);
     await user.click(toggle);
 
-    // 禁用后：浏览器标签页自动关闭、WS 关闭、工具栏入口消失
-    await waitFor(() => {
-      expect(screen.queryByTestId("right-dock-rail-browser")).toBeNull();
-    });
+    // 禁用后：浏览器标签页自动关闭、WS 关闭、快捷入口消失
     await waitFor(() => {
       expect(browserWs.closed).toBe(true);
     });
     expect(screen.queryByTestId("browser-workspace")).toBeNull();
+    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+    const disabledDock = await screen.findByTestId("right-dock-empty");
+    expect(within(disabledDock).queryByTestId("right-dock-empty-open-browser")).toBeNull();
 
-    // 重新启用后：工具栏入口立即恢复，无需刷新页面
+    // 重新启用后：快捷入口立即恢复，无需刷新页面
     await user.click(await screen.findByTestId(`plugin-store-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`));
     await waitFor(() => {
-      expect(screen.getByTestId("right-dock-rail-browser")).toBeInTheDocument();
-    });
-
-    // 工具栏徽标：插件存在待接管空间时显示，清零或禁用时消失
-    const { act } = await import("@testing-library/react");
-    act(() => {
-      setPluginUtilityBadge(BUILTIN_BROWSER_PLUGIN_ID, {
-        count: 1,
-        tone: "warning",
-        label: "1 个 AI 浏览空间待接管",
-      });
-    });
-    expect(await screen.findByTestId("right-dock-rail-badge-browser")).toHaveAttribute(
-      "data-badge-count",
-      "1",
-    );
-    act(() => {
-      clearPluginUtilityBadges();
-    });
-    await waitFor(() => {
-      expect(screen.queryByTestId("right-dock-rail-badge-browser")).toBeNull();
+      expect(screen.getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
     });
   });
 
@@ -1693,7 +1693,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     render(<App />);
 
     // Open Connectors via fixed utility rail
-    await user.click(await screen.findByTestId("right-dock-rail-connectors"));
+    await screen.findByTestId("desktop-sidebar");
+    const connectorsLauncher = await waitFor(
+      () => {
+        if (!screen.queryByTestId("right-dock-empty-open-connectors")) {
+          fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+        }
+        return screen.getByTestId("right-dock-empty-open-connectors");
+      },
+      { timeout: 3000 },
+    );
+    await user.click(connectorsLauncher);
     const connPane = await screen.findByTestId("right-dock-connectors-pane");
     expect(within(connPane).getByTestId("connectors-section-plugins")).toHaveTextContent(
       "内置浏览器",
@@ -1706,7 +1716,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     );
 
     // Open project overview -> open worker 1 & worker 2 as separate right-dock tabs while center stays intact
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(await within(drawer).findByTestId("drawer-open-worker-chat-job-1"));
     await within(drawer).findByTestId("drawer-focused-worker-view");
@@ -1716,7 +1727,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(within(drawer).getByTestId("worker-pane-open-center"));
     expect(await screen.findByTestId("worker-live-session-canvas")).toBeInTheDocument();
 
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     const reportItems = await screen.findAllByTestId("task-report-item");
     await user.click(reportItems[0]!);
@@ -1729,7 +1740,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     expect(await screen.findByTestId("task-reports-rollup-view")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -1766,7 +1777,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     const rollup = await screen.findByTestId("task-reports-rollup-view");
 
@@ -1842,7 +1853,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     const reportRow = (await screen.findAllByTestId("task-report-item")).find(
       (el) => el.getAttribute("data-task-id") === "job-1",
@@ -1884,16 +1895,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     render(<App />);
 
     // Left sidebar navigation stays center-only
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("kb-doc-viewer");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Switching Wiki doc rows stays center-only
+    // Switching Wiki doc rows stays center-only (duplicate H1 inside body stripped per P2-03)
     await user.click(screen.getByText("HUD 架构规范"));
     await waitFor(() => {
-      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("HUD 架构规范");
+      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("扁平层级与语义令牌约束。");
     });
+    expect(screen.getByTestId("project-knowledge-base-view")).toHaveTextContent("HUD 架构规范");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Switch back to doc produced by job-1
@@ -1924,6 +1936,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(within(drawer).getByTestId("right-dock-close-all"));
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
 
+    await user.click(screen.getByTestId("v1-section-bots-toggle"));
     await user.click(screen.getByTestId("project-view-tab-skills"));
     const capCard = await screen.findByTestId("capability-card-gs-vfx-unity-authoring");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -1931,7 +1944,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(await screen.findByTestId("capability-detail-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    await user.click(screen.getByTestId("right-dock-rail-preview"));
+    await user.click(screen.getByTestId("v1-nav-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(
       await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
@@ -1945,7 +1958,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       within(previewDrawer).getByRole("button", { name: /^关闭标签页 / }),
     );
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
-    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
@@ -1959,7 +1972,17 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("right-dock-rail-connectors"));
+    await screen.findByTestId("desktop-sidebar");
+    const connectorsLauncher = await waitFor(
+      () => {
+        if (!screen.queryByTestId("right-dock-empty-open-connectors")) {
+          fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+        }
+        return screen.getByTestId("right-dock-empty-open-connectors");
+      },
+      { timeout: 3000 },
+    );
+    await user.click(connectorsLauncher);
     const connPane = await screen.findByTestId("right-dock-connectors-pane");
     expect(await within(connPane).findByTestId("connectors-error")).toBeInTheDocument();
     expect(within(connPane).getByTestId("connectors-empty-plugins")).toBeInTheDocument();
@@ -1979,24 +2002,26 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(within(sidebar).queryByTestId("nav-builtin-browser")).toBeNull();
 
-    const rail = screen.getByTestId("right-dock-utility-rail");
-    expect(rail.className).not.toMatch(/\bborder-l\b/);
-    expect(rail.className).toContain("gs-v3-utility-rail");
-    const railButtons = within(rail).getAllByRole("button");
-    expect(railButtons).toHaveLength(7);
-    expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-preview")).toBeInTheDocument();
-    expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
+    expect(screen.queryByTestId("right-dock-utility-rail")).toBeNull();
+    await screen.findByTestId("desktop-sidebar");
+    await waitFor(() => {
+      if (!screen.queryByTestId("right-dock-empty")) {
+        fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+      }
+      expect(screen.getByTestId("right-dock-empty")).toBeInTheDocument();
+    });
+    const emptyLauncher = await screen.findByTestId("right-dock-empty");
+    expect(within(emptyLauncher).getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
+    expect(within(emptyLauncher).getByTestId("right-dock-empty-open-preview")).toBeInTheDocument();
+    expect(within(emptyLauncher).getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
 
-    await user.click(within(rail).getByTestId("right-dock-rail-connectors"));
+    await user.click(within(emptyLauncher).getByTestId("right-dock-empty-open-connectors"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
-    // Companion Shell Card geometry on desktop outer <aside>
-    expect(drawer.className).toContain("lg:my-[var(--gs-shell-inset)]");
-    expect(drawer.className).toContain("lg:mr-[var(--gs-shell-inset)]");
-    expect(drawer.className).toContain("lg:rounded-[var(--gs-shell-radius)]");
-    expect(drawer.className).not.toContain("lg:border");
-    expect(drawer.className).toContain("gs-desktop-dock");
+    // In-AppShellCard docked geometry on desktop outer <aside>
+    expect(drawer.className).toContain("lg:h-full");
+    expect(drawer.className).toContain("lg:border-l");
+    expect(drawer.className).toContain("lg:rounded-none");
     expect(drawer.className).not.toContain("overflow-hidden");
 
     // Inner wrapper clips rounded corners without clipping PanelResizeHandle
@@ -2005,15 +2030,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(innerWrapper.className).toContain("overflow-hidden");
     expect(innerWrapper.className).toContain("rounded-[inherit]");
 
-    // Tab bar height aligned to 36px center Shell Topbar
+    // Tab bar height aligned to center header
     expect(tabBar.className).toContain("h-10");
     expect(tabBar.className).toContain("lg:h-9");
-
-    // Active utility rail & active tab icons avoid duotone (bold or regular)
-    const activeRailIcon = within(rail)
-      .getByTestId("right-dock-rail-connectors")
-      .querySelector("svg[data-studio-icon]");
-    expect(["bold", "regular"]).toContain(activeRailIcon?.getAttribute("data-icon-weight"));
 
     const activeTabIcon = within(tabBar)
       .getByRole("tab", { selected: true })

@@ -17,10 +17,18 @@ export function FinishStep({ summary, onGoToStep }: OnboardingStepProps) {
       summary.outputLanguage ?? studioSettings?.outputLanguage,
     ),
   );
+  const poolEntries = studioSettings?.modelPool?.entries ?? [];
+  const topEntry = poolEntries[0] ?? null;
   const providerLabel =
-    summary.selectedProviderId || studioSettings?.dispatcherAgent || "暂未配置";
+    topEntry?.providerId ||
+    summary.selectedProviderId ||
+    studioSettings?.dispatcherAgent ||
+    "暂未配置";
   const modelLabel =
-    summary.selectedModelId ?? studioSettings?.dispatcherModel ?? "";
+    topEntry?.modelId ||
+    summary.selectedModelId ||
+    studioSettings?.dispatcherModel ||
+    "";
   const projectLabel = summary.createdProjectName || "稍后在工作台创建";
 
   return (
@@ -80,12 +88,23 @@ export function FinishStep({ summary, onGoToStep }: OnboardingStepProps) {
           </div>
           <div className="flex items-center gap-2 text-right font-medium text-[var(--gs-text)]">
             <span>
-              <span>{providerLabel}</span>
-              {modelLabel ? (
-                <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
-                  {modelLabel}
-                </span>
-              ) : null}
+              {poolEntries.length > 0 ? (
+                <>
+                  <span>已选 {poolEntries.length} 个模型</span>
+                  <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
+                    首选 {providerLabel} / {modelLabel}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>{providerLabel}</span>
+                  {modelLabel ? (
+                    <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
+                      {modelLabel}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </span>
             <button
               type="button"

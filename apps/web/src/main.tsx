@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/fonts.css";
 import "./index.css";
+import "./styles/multica-tokens.css";
 import "./styles/v3/shell.css";
 import "./styles/v3/board.css";
 import "./styles/v3/comm.css";

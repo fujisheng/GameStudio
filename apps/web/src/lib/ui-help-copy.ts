@@ -18,6 +18,10 @@ export type HelpCopyKey =
   | "upwardTierBorrow"
   | "repeated429Cooldown"
   | "modelTierFloor"
+  | "capabilityMatrix"
+  | "globalDispatchPrefs"
+  | "preferSameCli"
+  | "pinnedCoordinator"
   | "trustMode"
   | "autoHeal"
   | "mergeStrategy"
@@ -135,6 +139,22 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   modelTierFloor: {
     title: "严格能力与档位保护",
     body: "开启后严格校验硬能力（视觉/生图等）与最低档位底线，拒绝用纯文本模型顶替带图任务，也拒绝用免费或低档模型顶替主力任务。",
+  },
+  capabilityMatrix: {
+    title: "能力矩阵",
+    body: "行仅展示已选模型（从上到下即为偏好与回退顺位），单元格直存该模型承担对应能力的最高难度（— 不承担 / 简 / 中 / 难）。未选模型将在全站隐藏。",
+  },
+  globalDispatchPrefs: {
+    title: "全局调度偏好",
+    body: "均衡推荐按精确难度带选模；质量优先在中等任务中优先借用高阶行；省流优先在同难度带内优先轻量快速模型。",
+  },
+  preferSameCli: {
+    title: "优先同 CLI 换池接力",
+    body: "触发限额冷却时，优先在同一 CLI 内切换不同额度池的同款模型继续执行。",
+  },
+  pinnedCoordinator: {
+    title: "固定总控模型",
+    body: "留空时自动从能力矩阵按 [读文档 + 工具调用] 中等难度择优；仅可选已加入矩阵的模型，移出后将自动回退。",
   },
   upwardTierBorrow: {
     title: "同档耗尽时允许向上借档",

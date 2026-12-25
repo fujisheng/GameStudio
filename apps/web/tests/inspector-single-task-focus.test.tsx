@@ -1220,11 +1220,12 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     expect(activeReportPane).not.toHaveTextContent("核心战斗 HUD 重构与动效打磨");
 
     // Single click on external toggle closes drawer completely
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Clicking global topbar progress pill opens Project Overview mode (NOT stuck in single-task mode)
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // Opening Project Overview Mode displays ONLY current task (NOT stuck in single-task mode)
+    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

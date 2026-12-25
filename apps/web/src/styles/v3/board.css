@@ -1,19 +1,20 @@
-/* UI v3 · 项目看板样式归属（P2）：ProjectOverviewHome、BoardSidebar、Kanban/List/Gantt/Dependency。仅使用 var(--gs-*)。 */
+/* Multica UI v2 · Track B1 项目看板样式（仅消费 OKLCH 语义令牌与 var(--gs-*) 回退，无硬编码 hex 与半像素字号） */
 
 .gs-v3-board-page {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  color: var(--gs-text);
-  background: var(--gs-surface);
+  color: var(--foreground, var(--gs-text));
+  background: var(--page-canvas, var(--gs-surface));
 }
 
 .gs-v3-board-section-title {
-  font-size: 12px;
+  font-size: var(--gs-type-caption-size, 12px);
+  line-height: var(--gs-type-caption-line, 16px);
   font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--gs-text-strong);
+  letter-spacing: 0;
+  color: var(--foreground, var(--gs-text-strong));
 }
 
 .gs-v3-board-kpi-tile {
@@ -22,43 +23,285 @@
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface);
+  border: 0;
+  border-radius: var(--radius-board-card, 8px);
+  background: var(--surface, var(--gs-surface));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+  transition: background-color 110ms ease, box-shadow 110ms ease;
 }
 
+.gs-v3-board-kpi-tile:not(:disabled):hover {
+  background: var(--surface-hover, var(--gs-surface-hover));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-v2-board-card-shell,
+.gs-v2-board-surface {
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  background: var(--surface, var(--gs-surface));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+}
+
+.gs-v2-board-subbar {
+  background: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-v2-board-qfilter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gs-v2-board-qfilter-pill {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: var(--gs-type-caption-size, 12px);
+  line-height: var(--gs-type-caption-line, 16px);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v2-board-qfilter-pill:hover {
+  background: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v2-board-qfilter-pill[data-active="true"] {
+  background: var(--surface-selected, var(--gs-accent-soft));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v2-board-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .gs-v2-board-scroll {
+    flex-direction: row;
+    align-items: flex-start;
+    overflow-x: auto;
+    padding: 2px 2px 12px;
+  }
+}
+
+.gs-v2-board-column,
 .gs-v3-board-column {
   display: flex;
-  min-width: 260px;
-  flex: 1 0 260px;
   flex-direction: column;
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface-subtle);
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-board-column, 16px);
+  background: var(--board-column-bg, color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 55%, transparent));
+  padding: 8px;
+  transition: box-shadow 120ms ease, opacity 120ms ease;
 }
 
+@media (min-width: 768px) {
+  .gs-v2-board-column,
+  .gs-v3-board-column {
+    width: 280px;
+    min-width: 280px;
+    flex: 0 0 280px;
+  }
+
+  .gs-v2-board-column[data-empty-compact="true"],
+  .gs-v3-board-column[data-empty-compact="true"] {
+    width: 176px;
+    min-width: 176px;
+    flex: 0 0 176px;
+    opacity: 0.72;
+  }
+
+  .gs-v2-board-column[data-expanded-lane="true"],
+  .gs-v3-board-column[data-expanded-lane="true"] {
+    width: auto;
+    min-width: 280px;
+    flex: 1 1 320px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .gs-v2-board-scroll {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(206px, 1fr));
+    gap: 10px;
+    align-items: start;
+    overflow-x: auto;
+    padding: 2px 0 10px;
+  }
+
+  .gs-v2-board-column,
+  .gs-v3-board-column,
+  .gs-v2-board-column[data-empty-compact="true"],
+  .gs-v3-board-column[data-empty-compact="true"],
+  .gs-v2-board-column[data-expanded-lane="true"],
+  .gs-v3-board-column[data-expanded-lane="true"] {
+    width: auto;
+    min-width: 0;
+    flex: initial;
+  }
+}
+
+.gs-v2-board-column[data-drag-over="true"],
+.gs-v3-board-column[data-drag-over="true"] {
+  box-shadow: 0 0 0 1.5px var(--brand, var(--gs-accent));
+}
+
+.gs-v2-board-column-header,
 .gs-v3-board-column-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--gs-border);
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px 6px;
+}
+
+.gs-v2-board-card {
+  border: 0;
+  border-radius: var(--radius-board-card, 8px);
+  background: var(--surface, var(--gs-card, var(--gs-surface-elevated)));
+  padding: 10px 11px;
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+.gs-v2-board-card:hover {
+  background: var(--surface-hover, var(--gs-surface-hover));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-v2-board-card-stale {
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--warning, var(--gs-warning)) 45%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-v2-board-done-row {
+  border: 0;
+  border-radius: var(--radius-board-card, 8px);
+  background: var(--surface, var(--gs-surface));
+  color: var(--muted-foreground, var(--gs-text-secondary));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v2-board-done-row:hover {
+  background: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text));
+}
+
+.gs-v2-board-menu {
+  border: 0;
+  border-radius: var(--radius-menu, 12px);
+  background: var(--surface-raised, var(--gs-surface-elevated));
+  padding: 4px;
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--menu-shadow, var(--gs-shadow-popover));
+}
+
+.gs-v2-board-list-row {
+  min-height: 38px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  transition: background-color 110ms ease;
+}
+
+.gs-v2-board-list-row:last-child {
+  border-bottom: 0;
+}
+
+.gs-v2-board-list-row:hover {
+  background: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-prio-bar {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.gs-v2-prio-bar > i {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--faint-foreground, var(--gs-text-subtle));
+}
+
+.gs-v2-prio-bar > i:nth-child(1) {
+  height: 4px;
+}
+
+.gs-v2-prio-bar > i:nth-child(2) {
+  height: 7px;
+}
+
+.gs-v2-prio-bar > i:nth-child(3) {
+  height: 10px;
+}
+
+.gs-v2-prio-bar[data-priority="p0"] > i {
+  background: var(--destructive, var(--gs-danger));
+}
+
+.gs-v2-prio-bar[data-priority="p1"] > i {
+  background: var(--priority-high, var(--gs-warning));
+}
+
+.gs-v2-prio-bar[data-priority="p2"] > i:nth-child(-n+2) {
+  background: var(--warning, var(--gs-warning));
+}
+
+.gs-v2-prio-bar[data-priority="p2"] > i:nth-child(3) {
+  opacity: 0.28;
+}
+
+.gs-v2-prio-bar[data-priority="p3"] > i:nth-child(1) {
+  background: var(--info, var(--gs-info));
+}
+
+.gs-v2-prio-bar[data-priority="p3"] > i:nth-child(n+2) {
+  opacity: 0.28;
 }
 
 .gs-v3-search-mark {
   border-radius: 3px;
-  background: var(--gs-warning-soft);
-  color: var(--gs-text-strong);
+  background: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--foreground, var(--gs-text-strong));
   padding: 0 2px;
 }
 
 .gs-v3-dep-canvas {
   position: relative;
   overflow: auto;
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface);
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  background: var(--surface, var(--gs-surface));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
 }
 
 .gs-v3-dep-node {
@@ -68,24 +311,32 @@
   gap: 4px;
   width: 212px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-card, var(--gs-surface-elevated));
-  color: var(--gs-text);
+  border: 0;
+  border-radius: var(--radius-board-card, 8px);
+  background: var(--page-canvas, var(--gs-card, var(--gs-surface-elevated)));
+  color: var(--foreground, var(--gs-text));
   text-align: left;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .gs-v3-dep-node:hover {
-  border-color: var(--gs-border-strong);
-  background: var(--gs-surface-hover);
+  background: var(--surface-hover, var(--gs-surface-hover));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 16%, transparent),
+    var(--surface-shadow, none);
 }
 
 .gs-v3-dep-node[data-critical="true"] {
-  border-color: var(--gs-accent);
-  box-shadow: inset 3px 0 0 var(--gs-accent);
+  box-shadow:
+    inset 3px 0 0 var(--brand, var(--gs-accent)),
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 55%, transparent),
+    var(--surface-shadow, none);
 }
 
 .gs-v3-dep-node[data-blocked="true"] {
-  border-color: var(--gs-danger);
+  box-shadow:
+    inset 3px 0 0 var(--destructive, var(--gs-danger)),
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--destructive, var(--gs-danger)) 55%, transparent),
+    var(--surface-shadow, none);
 }

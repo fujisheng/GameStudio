@@ -202,8 +202,8 @@ export interface MergeNotificationsInput {
   }>;
   orgInbox?: {
     deliveries?: ReadonlyArray<{
-      delivery: { id: string; projectId?: string | null };
-      message: { subject?: string | null; bodyMd?: string | null; createdAt?: number };
+      delivery: { id: string; messageId?: string | null; projectId?: string | null };
+      message: { id?: string | null; subject?: string | null; bodyMd?: string | null; createdAt?: number };
       threadTitle?: string | null;
       projectName?: string | null;
     }>;
@@ -225,35 +225,95 @@ export interface MergeNotificationsInput {
   }>;
 }
 
+const NEEDS_YOU_ID_PREFIX = "needs-you-";
+const SEMANTIC_NEEDS_YOU_KINDS =
+  /^(?:work_item|dispatch|evolution|org_proposal|org_message|gate|blocker):(.+)$/;
+
+export function normalizeNeedsYouNotifId(rawId: string): string {
+  let core = rawId.trim();
+  while (core.startsWith(NEEDS_YOU_ID_PREFIX)) {
+    core = core.slice(NEEDS_YOU_ID_PREFIX.length);
+  }
+  return `${NEEDS_YOU_ID_PREFIX}${core}`;
+}
+
+function extractSemanticKey(id: string): string | null {
+  const trimmed = id.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("org-inbox-")) {
+    const core = trimmed.slice("org-inbox-".length).trim();
+    return core ? `org_message:${core}` : null;
+  }
+  if (trimmed.startsWith("org-proposal-")) {
+    const core = trimmed.slice("org-proposal-".length).trim();
+    return core ? `org_proposal:${core}` : null;
+  }
+  let stripped = trimmed;
+  while (stripped.startsWith(NEEDS_YOU_ID_PREFIX)) {
+    stripped = stripped.slice(NEEDS_YOU_ID_PREFIX.length);
+  }
+  const match = SEMANTIC_NEEDS_YOU_KINDS.exec(stripped);
+  if (match && match[1]) {
+    return stripped;
+  }
+  return null;
+}
+
+function isLegacyAliasRead(
+  readExternalSet: ReadonlySet<string>,
+  semKey: string | null,
+): boolean {
+  if (!semKey) return false;
+  if (semKey.startsWith("org_message:")) {
+    return readExternalSet.has(`org-inbox-${semKey.slice("org_message:".length)}`);
+  }
+  if (semKey.startsWith("org_proposal:")) {
+    return readExternalSet.has(`org-proposal-${semKey.slice("org_proposal:".length)}`);
+  }
+  return false;
+}
+
 /**
  * Merges persisted store notifications with derived Needs-You, Org Inbox, and LAN pairing entries.
- * Deduplicates by ID and sorts newest-first.
+ * Deduplicates by normalized ID and cross-source semantic key, and sorts newest-first.
  */
 export function mergeNotificationEntries(
   input: MergeNotificationsInput,
 ): NotificationEntry[] {
   const readExternalSet = new Set(input.readExternalIds);
   const byId = new Map<string, NotificationEntry>();
+  const seenSemanticKeys = new Set<string>();
+
+  const registerSemanticKey = (key: string | null) => {
+    if (key) seenSemanticKeys.add(key);
+  };
 
   for (const item of input.storeItems) {
     byId.set(item.id, item);
+    registerSemanticKey(extractSemanticKey(item.id));
   }
 
   if (input.extraItems) {
     for (const item of input.extraItems) {
       if (!byId.has(item.id)) {
+        const semKey = extractSemanticKey(item.id);
         byId.set(item.id, {
           ...item,
-          read: item.read || readExternalSet.has(item.id),
+          read:
+            item.read ||
+            readExternalSet.has(item.id) ||
+            isLegacyAliasRead(readExternalSet, semKey),
         });
+        registerSemanticKey(semKey);
       }
     }
   }
 
   if (input.needsYouItems) {
     for (const ny of input.needsYouItems) {
-      const id = `needs-you-${ny.id}`;
-      if (byId.has(id)) continue;
+      const id = normalizeNeedsYouNotifId(ny.id);
+      const semKey = extractSemanticKey(id);
+      if (byId.has(id) || (semKey && seenSemanticKeys.has(semKey))) continue;
       byId.set(id, {
         id,
         category: "needs_you",
@@ -261,19 +321,32 @@ export function mergeNotificationEntries(
         description: ny.summary,
         tone: "warning",
         createdAt: ny.createdAt || Date.now(),
-        read: readExternalSet.has(id),
+        read:
+          readExternalSet.has(id) ||
+          readExternalSet.has(ny.id) ||
+          isLegacyAliasRead(readExternalSet, semKey),
         projectId: ny.projectId ?? undefined,
         projectName: ny.projectName ?? undefined,
         actionLabel: "去处理",
         source: "external",
       });
+      registerSemanticKey(semKey);
     }
   }
 
   if (input.orgInbox?.deliveries) {
     for (const item of input.orgInbox.deliveries) {
       const id = `org-inbox-${item.delivery.id}`;
-      if (byId.has(id)) continue;
+      const msgId = item.delivery.messageId || item.message.id || item.delivery.id;
+      const msgKey = msgId ? `org_message:${msgId}` : null;
+      const delKey = item.delivery.id ? `org_message:${item.delivery.id}` : null;
+      if (
+        byId.has(id) ||
+        (msgKey && seenSemanticKeys.has(msgKey)) ||
+        (delKey && seenSemanticKeys.has(delKey))
+      ) {
+        continue;
+      }
       byId.set(id, {
         id,
         category: "mention",
@@ -281,18 +354,23 @@ export function mergeNotificationEntries(
         description: item.message.bodyMd ?? undefined,
         tone: "info",
         createdAt: item.message.createdAt || Date.now(),
-        read: readExternalSet.has(id),
+        read:
+          readExternalSet.has(id) ||
+          (msgId ? readExternalSet.has(`needs-you-org_message:${msgId}`) : false),
         projectId: item.delivery.projectId ?? undefined,
         projectName: item.projectName ?? undefined,
         source: "external",
       });
+      registerSemanticKey(msgKey);
+      registerSemanticKey(delKey);
     }
   }
 
   if (input.orgInbox?.pendingMemberProposals) {
     for (const prop of input.orgInbox.pendingMemberProposals) {
       const id = `org-proposal-${prop.id}`;
-      if (byId.has(id)) continue;
+      const propKey = prop.id ? `org_proposal:${prop.id}` : null;
+      if (byId.has(id) || (propKey && seenSemanticKeys.has(propKey))) continue;
       byId.set(id, {
         id,
         category: "needs_you",
@@ -300,12 +378,15 @@ export function mergeNotificationEntries(
         description: prop.purposeMd ?? undefined,
         tone: "warning",
         createdAt: prop.createdAt || Date.now(),
-        read: readExternalSet.has(id),
+        read:
+          readExternalSet.has(id) ||
+          readExternalSet.has(`needs-you-org_proposal:${prop.id}`),
         projectId: prop.projectId ?? undefined,
         projectName: prop.projectName ?? undefined,
         actionLabel: "去审批",
         source: "external",
       });
+      registerSemanticKey(propKey);
     }
   }
 

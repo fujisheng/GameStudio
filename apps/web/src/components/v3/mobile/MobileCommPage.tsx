@@ -298,22 +298,22 @@ export function MobileCommPage({
     return (
       <div
         data-testid="mobile-comm-page"
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-surface)]"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div
           data-testid="mobile-comm-detail-header"
-          className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-2.5"
+          className="gs-mob-sheet-head"
         >
           <button
             type="button"
             data-testid="mobile-comm-detail-back"
             onClick={() => setInDetail(false)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             <StudioIcon name="arrow-left" size="sm" />
             <span>返回群聊</span>
           </button>
-          <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
+          <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             # {activeGroup.title || "未命名群聊"}
           </span>
           <span className="w-12 shrink-0" aria-hidden="true" />
@@ -347,17 +347,17 @@ export function MobileCommPage({
     return (
       <div
         data-testid="mobile-comm-page"
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-surface)]"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div
           data-testid="mobile-comm-detail-header"
-          className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-2.5"
+          className="gs-mob-sheet-head"
         >
           <button
             type="button"
             data-testid="mobile-comm-detail-back"
             onClick={() => setInDetail(false)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             <StudioIcon name="arrow-left" size="sm" />
             <span>返回成员</span>
@@ -369,7 +369,7 @@ export function MobileCommPage({
               displayName={activeMember.displayName}
               size="sm"
             />
-            <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
+            <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               {activeMember.displayName}
             </span>
           </div>
@@ -415,10 +415,10 @@ export function MobileCommPage({
   return (
     <div
       data-testid="mobile-comm-page"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-bg)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
       {/* 3 subtabs: 主管汇报 / 群聊 / 成员 */}
-      <div className="shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-4 py-2">
+      <div className="gs-hairline-b shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-4 py-2">
         <SegmentedControl<MobileCommSubTab>
           options={[
             { value: "supervisor", label: "主管汇报", testId: "mobile-comm-tab-supervisor" },
@@ -463,7 +463,7 @@ export function MobileCommPage({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-medium text-[var(--gs-text-muted)]">
+                <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   协作群聊（{groupThreads.length}）
                 </span>
                 <Button
@@ -486,25 +486,25 @@ export function MobileCommPage({
                       setCommSelection({ kind: "group", threadId: group.id });
                       setInDetail(true);
                     }}
-                    className="flex min-h-[58px] w-full items-center gap-2.5 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-2 text-left transition-colors hover:bg-[var(--gs-surface-hover)]"
+                    className="flex min-h-[58px] w-full items-center gap-2.5 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span
                       aria-hidden="true"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[14px] font-semibold text-[var(--gs-text-secondary)]"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-elevated))] text-[14px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
                     >
                       #
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                        <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                           {group.title || "未命名群聊"}
                         </span>
-                        <span className="shrink-0 text-[10px] text-[var(--gs-text-subtle)] tabular-nums">
+                        <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
                           {formatCommTime(group.updatedAt)}
                         </span>
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
+                        <span className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {group.lastMessagePreview?.trim() ||
                             group.description?.trim() ||
                             "暂无消息"}
@@ -526,7 +526,7 @@ export function MobileCommPage({
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-medium text-[var(--gs-text-muted)]">
+              <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                 成员会话（{listMembers.length}）
               </span>
               <Button
@@ -539,7 +539,7 @@ export function MobileCommPage({
                 添加成员
               </Button>
             </div>
-            <div className="text-[10.5px] text-[var(--gs-text-subtle)]">
+            <div className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               长按成员或点击 ⋯ 可查看资料、更换头像、新建会话或调整权限
             </div>
             <MemberSessionList

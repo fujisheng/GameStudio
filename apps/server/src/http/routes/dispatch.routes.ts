@@ -7,6 +7,7 @@ import {
   ArchiveBoardItemSchema,
   BatchCleanupBoardItemsSchema,
   CapabilityPoolsConfigSchema,
+  CapabilityTagIdSchema,
   ConvertReportAnnotationsInputSchema,
   CreateReportAnnotationInputSchema,
   DISPATCH_IMAGE_MAX_BYTES,
@@ -31,6 +32,7 @@ import {
   ModelCapabilityIdSchema,
   ModelCatalogOverrideSchema,
   ModelFallbackPolicySchema,
+  ModelPoolConfigSchema,
   OutputLanguageSchema,
   ProjectEngineTypeSchema,
   ProjectHookRuleSchema,
@@ -88,11 +90,12 @@ const UpdateStudioSettingsSchema = z.object({
   mergeStrategy: z.enum(["no_ff", "squash"]).optional(),
   taskRouting: TaskTypeRoutingConfigSchema.optional(),
   modelFallbackPolicy: ModelFallbackPolicySchema.partial().optional(),
-  dispatchSchemaVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  dispatchSchemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   dispatchPreset: DispatchPresetSchema.optional(),
   modelCatalogOverrides: z.record(z.string(), ModelCatalogOverrideSchema).optional(),
   capabilityPools: CapabilityPoolsConfigSchema.optional(),
   activityRouting: ActivityRoutingConfigSchema.optional(),
+  modelPool: ModelPoolConfigSchema.optional(),
   orgSettings: z
     .object({
       featureFlags: z
@@ -143,11 +146,14 @@ const PatchModelCatalogBodySchema = z.object({
 });
 
 const SimulateDispatchBodySchema = z.object({
-  activity: DispatchActivityIdSchema,
+  activity: DispatchActivityIdSchema.optional(),
   difficulty: TaskDifficultySchema.optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(16).optional(),
+  requiredTags: z.array(CapabilityTagIdSchema).max(16).optional(),
   preferredCapabilities: z.array(ModelCapabilityIdSchema).max(16).optional(),
+  preferredTags: z.array(CapabilityTagIdSchema).max(16).optional(),
   requiredCliCapabilities: z.array(ProviderCapabilityIdSchema).max(8).optional(),
+  needsWorkspaceEdit: z.boolean().optional(),
   hasImages: z.boolean().optional(),
   estimatedContextTokens: z.number().int().nonnegative().optional(),
   phase: DispatchRequestPhaseSchema.optional().default("initial"),
@@ -166,6 +172,7 @@ const SimulateDispatchBodySchema = z.object({
     })
     .nullable()
     .optional(),
+  modelPoolOverride: ModelPoolConfigSchema.optional(),
   heterogeneousFrom: z
     .object({
       providerId: z.string().trim().min(1).max(120),
@@ -308,16 +315,42 @@ export async function registerDispatchRoutes(
   const userGuard = requireUserSession(ctx);
 
   app.get("/api/runtime/status", { preHandler: userGuard }, async (req) => {
-    const query = (req.query ?? {}) as { refresh?: string };
+    const query = (req.query ?? {}) as {
+      refresh?: string;
+      includeUnselected?: string;
+      scope?: string;
+    };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
-    const status = await ctx.dispatcherService.getRuntimeStatus(forceRefresh);
+    const includeUnselected =
+      query.includeUnselected === "1" || query.includeUnselected === "true";
+    if (includeUnselected) {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
+    }
+    const scope = query.scope === "selected" ? "selected" : undefined;
+    const status = await ctx.dispatcherService.getRuntimeStatus(forceRefresh, {
+      includeUnselected,
+      scope,
+    });
     return { status };
   });
 
   app.get("/api/runtime/providers", { preHandler: userGuard }, async (req) => {
-    const query = (req.query ?? {}) as { refresh?: string };
+    const query = (req.query ?? {}) as {
+      refresh?: string;
+      includeUnselected?: string;
+      scope?: string;
+    };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
-    return ctx.dispatcherService.listRuntimeProviders(forceRefresh);
+    const includeUnselected =
+      query.includeUnselected === "1" || query.includeUnselected === "true";
+    if (includeUnselected) {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
+    }
+    const scope = query.scope === "selected" ? "selected" : undefined;
+    return ctx.dispatcherService.listRuntimeProviders(forceRefresh, {
+      includeUnselected,
+      scope,
+    });
   });
 
   app.get("/api/system/fonts", { preHandler: userGuard }, async (req) => {
@@ -327,9 +360,22 @@ export async function registerDispatchRoutes(
   });
 
   app.get("/api/runtime/model-catalog", { preHandler: userGuard }, async (req) => {
-    const query = (req.query ?? {}) as { refresh?: string };
+    const query = (req.query ?? {}) as {
+      refresh?: string;
+      includeUnselected?: string;
+      scope?: string;
+    };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
-    return ctx.dispatcherService.getModelCatalog(forceRefresh);
+    const includeUnselected =
+      query.includeUnselected === "1" || query.includeUnselected === "true";
+    if (includeUnselected) {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
+    }
+    const scope = query.scope === "selected" ? "selected" : undefined;
+    return ctx.dispatcherService.getModelCatalog(forceRefresh, {
+      includeUnselected,
+      scope,
+    });
   });
 
   app.patch(
@@ -346,18 +392,24 @@ export async function registerDispatchRoutes(
     { preHandler: userGuard },
     async (req) => {
       const body = validateInput(SimulateDispatchBodySchema, req.body ?? {});
+      const reqCliCaps = [
+        ...(body.requiredCliCapabilities ?? []),
+        ...(body.needsWorkspaceEdit ? (["workspace_edit"] as const) : []),
+      ];
       const decision = await ctx.dispatcherService.simulateDispatch(
         {
-          activity: body.activity,
+          ...(body.activity ? { activity: body.activity } : {}),
           ...(body.difficulty ? { difficulty: body.difficulty } : {}),
           ...(body.requiredCapabilities
             ? { requiredCapabilities: body.requiredCapabilities }
             : {}),
+          ...(body.requiredTags ? { requiredTags: body.requiredTags } : {}),
           ...(body.preferredCapabilities
             ? { preferredCapabilities: body.preferredCapabilities }
             : {}),
-          ...(body.requiredCliCapabilities
-            ? { requiredCliCapabilities: body.requiredCliCapabilities }
+          ...(body.preferredTags ? { preferredTags: body.preferredTags } : {}),
+          ...(reqCliCaps.length > 0
+            ? { requiredCliCapabilities: Array.from(new Set(reqCliCaps)) }
             : {}),
           phase: body.phase,
           ...(body.currentTarget ? { currentTarget: body.currentTarget } : {}),
@@ -387,6 +439,7 @@ export async function registerDispatchRoutes(
         {
           simulateCooledPools: body.simulateCooledPools,
           dailyBudgetExceeded: body.dailyBudgetExceeded,
+          modelPoolOverride: body.modelPoolOverride,
         },
       );
       return { decision };
@@ -427,8 +480,14 @@ export async function registerDispatchRoutes(
     },
   );
 
-  app.get("/api/studio/settings", { preHandler: userGuard }, async () => {
-    return { settings: ctx.dispatcherService.getPublicSettings() };
+  app.get("/api/studio/settings", { preHandler: userGuard }, async (req) => {
+    const query = (req.query ?? {}) as { includeLegacy?: string };
+    const includeLegacy =
+      query.includeLegacy === "1" || query.includeLegacy === "true";
+    if (includeLegacy) {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
+    }
+    return { settings: ctx.dispatcherService.getPublicSettings({ includeLegacy }) };
   });
 
   app.patch(

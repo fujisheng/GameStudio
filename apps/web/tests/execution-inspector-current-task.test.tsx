@@ -892,7 +892,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     await screen.findByTestId("message-execution-status");
     expect(screen.queryByTestId("status-card-open-workers-button")).toBeNull();
     expect(screen.queryByTestId("refresh-dispatch-status-button")).toBeNull();
-    await user.click(await screen.findByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
@@ -918,9 +918,9 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     }
 
     // Also close and reopen via top-right inspector toggle -> still strictly current task only
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     const reopened = await screen.findByTestId("execution-inspector-drawer");
     await within(reopened).findByTestId("drawer-worker-card-job-current-active");
     expect(
@@ -1006,7 +1006,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
     // 1. Only the 3 current-task Workers appear, strictly ordered: running -> queued -> done
@@ -1228,7 +1228,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
     // Open current task Report pane -> NO historical job pills, shows current task report directly

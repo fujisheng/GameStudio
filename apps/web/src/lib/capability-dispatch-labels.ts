@@ -12,6 +12,7 @@ export const MODEL_CAPABILITY_SHORT_LABELS: Readonly<
   coding: "编码",
   vision: "视觉",
   image_generation: "生图",
+  video_generation: "生视频",
   tool_calling: "工具",
   long_context: "长文本",
   fast_low_cost: "轻量",
@@ -28,7 +29,7 @@ export function getModelCapabilityShortLabel(cap: ModelCapabilityId): string {
   if (cap in MODEL_CAPABILITY_SHORT_LABELS) {
     return MODEL_CAPABILITY_SHORT_LABELS[cap as BuiltinModelCapability];
   }
-  return cap.replace(/^ext:/i, "");
+  return cap.replace(/^(?:ext|custom):/i, "");
 }
 
 export function hasVisionModelHint(

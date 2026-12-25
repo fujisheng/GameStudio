@@ -936,7 +936,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     render(<App />);
 
     // (a) Sidebar project nav in v3 keeps labels clean (no duplicate numeric "1 进行" badges)
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     const sidebar = await screen.findByTestId("desktop-sidebar");
     await within(sidebar).findByTestId("project-view-tab-board");
     expect(within(sidebar).queryAllByText("1 进行").length).toBeLessThanOrEqual(1);
@@ -946,7 +946,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(reportsTab).not.toHaveTextContent("7");
 
     // (b) Right Execution Inspector (project overview): no complementary "近 4/6 条已完成" and no duplicate "执行中"
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const activeWorkerCard = await within(drawer).findByTestId("drawer-worker-card-job-active-1");
     expect(within(drawer).queryByTestId("drawer-toggle-all-history")).toBeNull();
@@ -957,7 +957,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     await user.click(await within(activeWorkerCard).findByTestId("worker-chat-expand-focused"));
     const focusedHeader = await within(drawer).findByTestId("drawer-focused-task-header");
     expect(within(focusedHeader).getAllByText("执行中")).toHaveLength(1);
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
 
     // (c) Project Task Reports: sidebar rollup tab & KPI cards do not duplicate coverage / complementary synthesized count
     await user.click(reportsTab);
@@ -978,6 +978,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
     // (e) Project Capabilities: scope toggle does not duplicate "(+1)" or "(2)", doctor strip omits duplicate "(1/2 就绪)"
+    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
     const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");
@@ -993,13 +994,13 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
 
     // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
-    await user.click(within(screen.getByTestId("project-rail")).getByTestId("account-menu-trigger"));
+    await user.click(screen.getByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     expect(within(settingsView).queryByText(/当前 420 px/)).toBeNull();
 
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    await user.click(screen.getByTestId("settings-nav-quotas"));
     const quotaCard = await within(settingsView).findByTestId(
       "settings-subscription-quotas-card",
     );

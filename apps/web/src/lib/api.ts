@@ -198,7 +198,9 @@ import type {
   RunnerProjectBinding,
   SchedulingTaskType,
   ManualHandoffRequest,
+  ModelAuthStatus,
   ModelCapabilityId,
+  ModelPoolConfig,
   ModelCatalogOverride,
   ModelCatalogOverrides,
   ModelFallbackPolicy,
@@ -701,21 +703,37 @@ export interface ProviderCatalogSummary {
   error?: string | null;
 }
 
+export interface DiscoveredCatalogModelEntry extends EffectiveModelCatalogEntry {
+  inPool: boolean;
+  authStatus: ModelAuthStatus;
+  isFreeTier: boolean;
+  isNew: boolean;
+  defaultCells: Record<string, TaskDifficulty>;
+}
+
 export interface EffectiveModelCatalogResponse {
   providers: ProviderCatalogSummary[];
   models: EffectiveModelCatalogEntry[];
   overrides: ModelCatalogOverrides;
   imageGenSources?: ImageGenSourceSummary[];
-  dispatchSchemaVersion: 1 | 2;
+  dispatchSchemaVersion: 1 | 2 | 3;
   dispatchPreset: DispatchPreset;
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
+  seededHint?: "persisted" | "migrated_from_v2" | "fresh_empty" | "deferred_offline";
+  cooldowns?: QuotaPoolCooldown[];
+  poolBufferExhaustedKeys?: string[];
+  dailyBudgetExceeded?: boolean;
+  discoveredModels?: DiscoveredCatalogModelEntry[];
 }
 
 export interface SimulateDispatchPayload {
-  activity: DispatchActivityId;
+  activity?: DispatchActivityId;
   difficulty?: TaskDifficulty;
   requiredCapabilities?: ModelCapabilityId[];
+  requiredTags?: ModelCapabilityId[];
+  modelPoolOverride?: ModelPoolConfig;
   preferredCapabilities?: ModelCapabilityId[];
   requiredCliCapabilities?: ProviderCapabilityId[];
   hasImages?: boolean;
@@ -988,11 +1006,12 @@ export interface StudioSettings {
   mergeStrategy?: "no_ff" | "squash";
   taskRouting?: Record<SchedulingTaskType, TaskTypeRoutingRule>;
   modelFallbackPolicy?: ModelFallbackPolicy;
-  dispatchSchemaVersion?: 1 | 2;
+  dispatchSchemaVersion?: 1 | 2 | 3;
   dispatchPreset?: DispatchPreset;
   modelCatalogOverrides?: ModelCatalogOverrides;
   capabilityPools?: NormalizedCapabilityPoolsConfig;
   activityRouting?: NormalizedActivityRoutingConfig;
+  modelPool?: ModelPoolConfig;
   orgSettings?: OrgSettings;
   updatedAt: number;
 }
@@ -3336,23 +3355,46 @@ export const api = {
     });
   },
 
-  getRuntimeStatus(refresh = false) {
-    const query = refresh ? "?refresh=1" : "";
-    return requestJson<{ status: RuntimeStatus }>(`/api/runtime/status${query}`);
+  getRuntimeStatus(
+    refresh = false,
+    options?: { includeUnselected?: boolean; scope?: "selected" },
+  ) {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "1");
+    if (options?.includeUnselected) params.set("includeUnselected", "1");
+    if (options?.scope) params.set("scope", options.scope);
+    const qs = params.toString();
+    return requestJson<{ status: RuntimeStatus }>(
+      `/api/runtime/status${qs ? `?${qs}` : ""}`,
+    );
   },
 
-  getRuntimeProviders(refresh = false) {
-    const query = refresh ? "?refresh=1" : "";
+  getRuntimeProviders(
+    refresh = false,
+    options?: { includeUnselected?: boolean; scope?: "selected" },
+  ) {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "1");
+    if (options?.includeUnselected) params.set("includeUnselected", "1");
+    if (options?.scope) params.set("scope", options.scope);
+    const qs = params.toString();
     return requestJson<{
       driverName: string;
       providers: DiscoveredProviderInfo[];
-    }>(`/api/runtime/providers${query}`);
+    }>(`/api/runtime/providers${qs ? `?${qs}` : ""}`);
   },
 
-  getModelCatalog(refresh = false) {
-    const query = refresh ? "?refresh=1" : "";
+  getModelCatalog(
+    refresh = false,
+    options?: { includeUnselected?: boolean; scope?: "selected" },
+  ) {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "1");
+    if (options?.includeUnselected) params.set("includeUnselected", "1");
+    if (options?.scope) params.set("scope", options.scope);
+    const qs = params.toString();
     return requestJson<EffectiveModelCatalogResponse>(
-      `/api/runtime/model-catalog${query}`,
+      `/api/runtime/model-catalog${qs ? `?${qs}` : ""}`,
     );
   },
 
@@ -3465,8 +3507,12 @@ export const api = {
   manualHandoffTicket(
     projectId: string,
     ticketId: string,
-    payload: Pick<ManualHandoffRequest, "providerId"> &
-      Partial<Pick<ManualHandoffRequest, "modelId" | "modelEffort" | "note">>,
+    payload: Partial<
+      Pick<
+        ManualHandoffRequest,
+        "mode" | "providerId" | "modelId" | "modelEffort" | "note"
+      >
+    >,
   ) {
     return requestJson<{
       ticket: SchedulingTicket;
@@ -3536,11 +3582,12 @@ export const api = {
       mergeStrategy: "no_ff" | "squash";
       taskRouting: TaskTypeRoutingConfig;
       modelFallbackPolicy: Partial<ModelFallbackPolicy>;
-      dispatchSchemaVersion: 1 | 2;
+      dispatchSchemaVersion: 1 | 2 | 3;
       dispatchPreset: DispatchPreset;
       modelCatalogOverrides: ModelCatalogOverrides;
       capabilityPools: CapabilityPoolsConfig;
       activityRouting: ActivityRoutingConfig;
+      modelPool: ModelPoolConfig;
       orgSettings: Partial<{
         featureFlags: Partial<OrgFeatureFlags>;
         defaultNewProjectOrgTemplateSlug: string;

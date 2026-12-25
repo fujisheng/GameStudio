@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { isModelSelectedInPool } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
@@ -177,6 +178,8 @@ export function StudioGlobalDispatcherChatView({
     consumeQueuedGlobalChatQuotes,
     sendShortcut,
     markDecisionResolved,
+    studioSettings,
+    setStudioSettingsSnapshot,
   } = useStudio();
 
   const initialGlobalDispatch = getCachedGlobalDispatch();
@@ -799,6 +802,17 @@ export function StudioGlobalDispatcherChatView({
     thread?.effectiveDispatcherModel ||
     thread?.dispatcherModel ||
     "默认模型";
+  const pinnedGlobalCoord = studioSettings?.modelPool?.pinnedCoordinator ?? null;
+  const isGlobalCoordinatorStale = Boolean(
+    studioSettings?.dispatchSchemaVersion === 3 &&
+      studioSettings?.modelPool &&
+      pinnedGlobalCoord &&
+      !isModelSelectedInPool(
+        studioSettings.modelPool,
+        pinnedGlobalCoord.providerId,
+        pinnedGlobalCoord.modelId,
+      ),
+  );
 
   const shouldShowStatusCard = Boolean(
     pendingTurn ||
@@ -1961,6 +1975,41 @@ export function StudioGlobalDispatcherChatView({
             onClick={() => scrollToBottom("smooth")}
           />
         </div>
+
+        {isGlobalCoordinatorStale && studioSettings?.modelPool && (
+          <div
+            data-testid="global-coordinator-stale-bar"
+            className="mx-auto mb-2 w-full max-w-[760px] px-1"
+          >
+            <div className="gs-stale-binding-bar">
+              <span data-testid="global-coordinator-stale-badge">
+                总控模型已移出我的模型 · 下轮自动回退
+              </span>
+              <button
+                type="button"
+                data-testid="global-coordinator-reset-auto"
+                onClick={() => {
+                  if (!studioSettings?.modelPool) return;
+                  void api
+                    .updateStudioSettings({
+                      dispatchSchemaVersion: 3,
+                      modelPool: {
+                        ...studioSettings.modelPool,
+                        pinnedCoordinator: null,
+                      },
+                    })
+                    .then((res) => {
+                      if (res?.settings) setStudioSettingsSnapshot(res.settings);
+                    })
+                    .catch(() => undefined);
+                }}
+                className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+              >
+                切回自动
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 底部悬浮一体化输入条 */}
         <ChatComposerShell

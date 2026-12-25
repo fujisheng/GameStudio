@@ -193,42 +193,42 @@ describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage M
     const darkVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
     const lightVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
 
-    expect(darkVars["--gs-bg"]).toBe("#141517");
-    expect(darkVars["--gs-rail"]).toBe("#141517");
-    expect(darkVars["--gs-sidebar"]).toBe("#18191c");
+    expect(darkVars["--gs-bg"]).toBe("#08080a");
+    expect(darkVars["--gs-rail"]).toBe("#08080a");
+    expect(darkVars["--gs-sidebar"]).toBe("#0c0c0e");
     expect(darkVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
-    expect(darkVars["--gs-surface"]).toBe("#1e2024");
-    expect(darkVars["--gs-card"]).toBe("#24262b");
-    expect(darkVars["--gs-surface-subtle"]).toBe("#24262b");
-    expect(darkVars["--gs-surface-hover"]).toBe("#282b31");
-    expect(darkVars["--gs-surface-elevated"]).toBe("#2a2d33");
-    expect(darkVars["--gs-composer"]).toBe("#191b1f");
-    expect(darkVars["--gs-input"]).toBe("#191b1f");
-    expect(darkVars["--gs-text"]).toBe("#eceef2");
-    expect(darkVars["--gs-text-secondary"]).toBe("#b7bcc6");
-    expect(darkVars["--gs-text-muted"]).toBe("#8a909b");
-    expect(darkVars["--gs-accent"]).toBe("#4c7bb0");
-    expect(darkVars["--gs-accent-text"]).toBe("#8eb4de");
-    expect(darkVars["--gs-accent-fg"]).toBe("#f4f7fb");
-    expect(darkVars["--gs-code-text"]).toBe("#8eb4de");
-    expect(darkVars["--gs-terminal-bg"]).toBe("#141517");
-    expect(darkVars["--gs-terminal-header"]).toBe("#18191c");
+    expect(darkVars["--gs-surface"]).toBe("#0f0f11");
+    expect(darkVars["--gs-card"]).toBe("#17171a");
+    expect(darkVars["--gs-surface-subtle"]).toBe("#17171a");
+    expect(darkVars["--gs-surface-hover"]).toBe("#2a2a2d");
+    expect(darkVars["--gs-surface-elevated"]).toBe("#212124");
+    expect(darkVars["--gs-composer"]).toBe("#17171a");
+    expect(darkVars["--gs-input"]).toBe("#17171a");
+    expect(darkVars["--gs-text"]).toBe("#ececef");
+    expect(darkVars["--gs-text-secondary"]).toBe("#c4c4cc");
+    expect(darkVars["--gs-text-muted"]).toBe("#9f9fa9");
+    expect(darkVars["--gs-accent"]).toBe("#e4e4e7");
+    expect(darkVars["--gs-accent-text"]).toBe("#4390ee");
+    expect(darkVars["--gs-accent-fg"]).toBe("#18181b");
+    expect(darkVars["--gs-code-text"]).toBe("#4390ee");
+    expect(darkVars["--gs-terminal-bg"]).toBe("#08080a");
+    expect(darkVars["--gs-terminal-header"]).toBe("#0c0c0e");
 
-    expect(lightVars["--gs-bg"]).toBe("#f1f3f6");
-    expect(lightVars["--gs-rail"]).toBe("#eceef2");
-    expect(lightVars["--gs-sidebar"]).toBe("#f6f7f9");
+    expect(lightVars["--gs-bg"]).toBe("#efeff0");
+    expect(lightVars["--gs-rail"]).toBe("#efeff0");
+    expect(lightVars["--gs-sidebar"]).toBe("#f8f8f8");
     expect(lightVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
-    expect(lightVars["--gs-surface"]).toBe("#ffffff");
-    expect(lightVars["--gs-accent"]).toBe("#356396");
-    expect(lightVars["--gs-code-text"]).toBe("#356396");
+    expect(lightVars["--gs-surface"]).toBe("#fcfcfc");
+    expect(lightVars["--gs-accent"]).toBe("#18181b");
+    expect(lightVars["--gs-code-text"]).toBe("#0070e3");
 
     const defaultTheme = STUDIO_THEMES[0]!;
     expect(defaultTheme.id).toBe("studio-quiet-dark");
     expect(defaultTheme.swatches).toEqual({
-      bg: "#141517",
-      sidebar: "#18191c",
-      surface: "#1e2024",
-      accent: "#4c7bb0",
+      bg: "#08080a",
+      sidebar: "#0c0c0e",
+      surface: "#0f0f11",
+      accent: "#e4e4e7",
     });
 
     const desktopDockBlock = extractCssBlock(indexCss, ".gs-desktop-dock");

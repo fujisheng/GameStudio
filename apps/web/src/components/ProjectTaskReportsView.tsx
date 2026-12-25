@@ -13,6 +13,7 @@ import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { EmptyState } from "./ui/EmptyState";
 import { ErrorState } from "./ui/ErrorState";
 import "../styles/v3/pages.css";
+import "../styles/v3/reports-wiki-v2.css";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import {
   api,
@@ -909,6 +910,27 @@ export function ProjectTaskReportsView({
     [activeReport, openReportFileDiff, openRightDockPane, openExecutionDrawer, projectId],
   );
 
+  const handleOpenPreviewInRightDock = useCallback(() => {
+    if (typeof openRightDockPane === "function") {
+      openRightDockPane({
+        kind: "game_preview",
+        singletonKey: "game_preview",
+        title: `预览 · ${projectName}`,
+        payload: { projectId, mode: null },
+      });
+      return;
+    }
+    openProjectView?.(projectId, "preview", { navigationMode: "drill" });
+  }, [openProjectView, openRightDockPane, projectId, projectName]);
+
+  const preferredDiffFile = useMemo(
+    () =>
+      reconciledChangedFiles.find((f) => f.path === activeDiffFilePath) ??
+      reconciledChangedFiles[0] ??
+      null,
+    [activeDiffFilePath, reconciledChangedFiles],
+  );
+
   const activeLegacyArtifact: ExcludedKnowledgeCandidate | null = useMemo(() => {
     if (target.kind !== "legacy_artifact") return null;
     return unlinkedArtifacts.find((a) => a.path === target.path) ?? null;
@@ -1567,43 +1589,86 @@ export function ProjectTaskReportsView({
     <div
       data-testid="project-task-reports-view"
       data-mobile-pane={mobilePane}
-      className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
+      className="gs-split-view gs-split-pane gs-v2-reports-view flex flex-1 min-h-0 flex-col w-full overflow-hidden"
     >
+      {/* Desktop (>=1024) 48px Multica PageHeader */}
+      <header
+        data-testid="reports-page-header"
+        className="gs-v2-page-header gs-v2-rw-page-header hidden lg:flex"
+      >
+        <div className="gs-v2-rw-crumb">
+          <span title={projectName} className="min-w-0 max-w-[200px] truncate">
+            {projectName}
+          </span>
+          <span aria-hidden="true" className="gs-v2-rw-crumb-sep">
+            /
+          </span>
+          <span className="gs-v2-rw-crumb-title">任务报告</span>
+          {target.kind === "task" && activeReport && (
+            <>
+              <span aria-hidden="true" className="gs-v2-rw-crumb-sep">
+                ·
+              </span>
+              <span
+                title={activeReport.title}
+                className="min-w-0 max-w-[320px] truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                {activeReport.title}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {target.kind === "task" && activeReport && preferredDiffFile && (
+            <button
+              type="button"
+              data-testid="reports-header-open-diff-btn"
+              onClick={() => handleOpenChangedFileDiff(preferredDiffFile)}
+              className="gs-v2-rw-header-btn"
+            >
+              <StudioIcon name="file-code" size="xs" />
+              <span>代码 Diff</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="reports-header-open-preview-btn"
+            onClick={handleOpenPreviewInRightDock}
+            className="gs-v2-rw-header-btn"
+          >
+            <StudioIcon name="play" size="xs" />
+            <span>实时预览</span>
+          </button>
+          <button
+            type="button"
+            aria-label="刷新任务报告"
+            title="刷新任务报告与项目汇总"
+            onClick={() => void loadReports({ showLoading: true })}
+            className="gs-v2-rw-header-icon-btn"
+          >
+            <StudioIcon name="refresh" size="xs" spin={loading} />
+          </button>
+        </div>
+      </header>
+
       <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
       {/* 左侧任务报告索引与筛选栏（需要转任务时从此处平滑划出批注栏） */}
       <aside
-        className={`gs-wiki-sidebar gs-split-aside-wide relative w-full lg:w-[328px] xl:w-[352px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+        className={`gs-wiki-sidebar gs-split-aside-wide gs-v2-reports-aside relative w-full lg:w-[272px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 ${
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
-        <div className="gs-wiki-header shrink-0 px-3 pt-2.5 pb-2.5 lg:px-4 lg:pt-4 lg:pb-3 border-b flex flex-col gap-2 lg:gap-3 min-w-0">
+        <div className="gs-wiki-header gs-v2-rw-aside-header shrink-0 px-3 pt-2.5 pb-2.5 lg:px-3.5 lg:pt-3 lg:pb-2.5 border-b flex flex-col gap-2 lg:gap-2.5 min-w-0">
           <div className="hidden lg:flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
-                <StudioIcon name="file-text" size="sm" tone="primary" />
-              </span>
-              <div className="min-w-0 flex items-baseline gap-2">
-                <h1 className="shrink-0 text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
-                  任务报告
-                </h1>
-                <span className="min-w-0 text-[11px] gs-text-muted tabular-nums truncate">
-                  {creativePlans.length > 0
-                    ? `任务 ${summary?.totalTasks ?? 0} · 创意 ${creativePlans.length}`
-                    : `结构化 ${summary?.structuredReportsCount ?? 0} / 共 ${summary?.totalTasks ?? 0}`}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                aria-label="刷新任务报告"
-                title="刷新任务报告与项目汇总"
-                onClick={() => void loadReports({ showLoading: true })}
-                className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
-              >
-                <StudioIcon name="refresh" size="sm" spin={loading} />
-              </button>
-            </div>
+            <h1 className="shrink-0 text-[12px] font-semibold tracking-tight text-[var(--muted-foreground,var(--gs-text-muted))]">
+              任务报告
+            </h1>
+            <span className="min-w-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums truncate">
+              {creativePlans.length > 0
+                ? `任务 ${summary?.totalTasks ?? 0} · 创意 ${creativePlans.length}`
+                : `结构化 ${summary?.structuredReportsCount ?? 0} / 共 ${summary?.totalTasks ?? 0}`}
+            </span>
           </div>
 
           {/* 搜索框（移动端同排附高阶筛选折叠与刷新入口） */}
@@ -2136,7 +2201,7 @@ export function ProjectTaskReportsView({
       {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
       <main
         ref={attachMainRef}
-        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
+        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
@@ -2280,11 +2345,11 @@ export function ProjectTaskReportsView({
               </div>
             </header>
 
-            {/* 4 格 KPI 指标条（无外框排版流） */}
+            {/* 4 格 KPI 指标条（Multica hairline 轻量卡片） */}
             <div className="gs-report-kpi-grid">
-              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
+              <div className="gs-v2-rw-kpi-card gs-ring-hairline gs-squircle flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">任务报告总数</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
+                <div className="text-[20px] font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {summary?.totalTasks ?? 0}
                 </div>
                 <span className="text-[11px] gs-text-muted tabular-nums">
@@ -2292,7 +2357,7 @@ export function ProjectTaskReportsView({
                   {summary?.coveragePercent ?? 0}%
                 </span>
               </div>
-              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
+              <div className="gs-v2-rw-kpi-card gs-ring-hairline gs-squircle flex flex-col gap-1">
                 <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted">
                   <span>结构化报告</span>
                   <StudioHelpTip
@@ -2301,21 +2366,21 @@ export function ProjectTaskReportsView({
                     content={UI_HELP_COPY.fiveDimReport.body}
                   />
                 </span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
+                <div className="text-[20px] font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {summary?.structuredReportsCount ?? 0}
                 </div>
                 <span className="text-[11px] gs-text-subtle">按任务类型结构化</span>
               </div>
-              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
+              <div className="gs-v2-rw-kpi-card gs-ring-hairline gs-squircle flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">累计关键决策</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
+                <div className="text-[20px] font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {summary?.totalDecisionsCount ?? 0}
                 </div>
                 <span className="text-[11px] gs-text-subtle">跨任务追溯</span>
               </div>
-              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
+              <div className="gs-v2-rw-kpi-card gs-ring-hairline gs-squircle flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">技术选型 / 过程产物</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
+                <div className="text-[20px] font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {summary?.totalTechChoicesCount ?? 0}
                   <span className="text-sm font-normal gs-text-muted">
                     {" "}
@@ -2413,7 +2478,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "近期视觉与交互成品",
                           });
                         }}
-                        className={`gs-quote-card-selectable rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2 min-w-0 ${
+                        className={`gs-quote-card-selectable gs-v2-rw-card gs-ring-hairline gs-squircle rounded-xl p-3 flex flex-col gap-2 min-w-0 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -2809,55 +2874,86 @@ export function ProjectTaskReportsView({
               onContextMenu={handleOpenDetailArticleContextMenu}
               className="relative mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 pr-0 lg:pr-10 gs-view-enter"
             >
-              {/* 头部信息与操作（移动端：标题置顶 -> 核心状态与类型 -> 折叠元信息；桌面保持原序） */}
-              <header className="flex flex-col gap-2.5 lg:gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-4 lg:pb-5">
-                <div className="order-2 lg:order-1 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 lg:gap-2 min-w-0">
-                    <span
-                      className={`${getStatusMeta(activeReport.status).badgeClass} px-2 py-0.5 text-[11px]`}
-                    >
-                      <StatusSignalIndicator
-                        signal={getStatusMeta(activeReport.status).signal}
-                        showQuietIcon
-                      />
-                      <span>{getStatusMeta(activeReport.status).label}</span>
+              {/* 头部信息与操作（全宽标题 + 利落单行/自适应元信息与动作条，避免右侧栏并排时挤压标题） */}
+              <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-3.5 lg:pb-4">
+                <h2 className="w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[18px] lg:text-[20px] leading-[1.32] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                  {activeReport.title}
+                </h2>
+
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-[11px] gs-text-muted">
+                  <span
+                    className={`${getStatusMeta(activeReport.status).badgeClass} px-2 py-0.5 text-[11px]`}
+                  >
+                    <StatusSignalIndicator
+                      signal={getStatusMeta(activeReport.status).signal}
+                      showQuietIcon
+                    />
+                    <span>{getStatusMeta(activeReport.status).label}</span>
+                  </span>
+                  <span
+                    data-testid="task-report-type-badge"
+                    className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
+                  >
+                    <StudioIcon name={activeTypeIcon} size="xs" />
+                    <span>{activeTypeSpec.label}</span>
+                  </span>
+                  <span className="lg:hidden text-[11px] gs-text-muted truncate max-w-[160px]">
+                    {activeReport.roleLabel}
+                    {activeReport.durationMs !== null
+                      ? ` · ${formatDurationMs(activeReport.durationMs)}`
+                      : ""}
+                  </span>
+                  <span
+                    className={`hidden lg:inline-flex items-center gap-1 ${SOURCE_META[activeReport.source].badgeClass} px-2 py-0.5 text-[11px]`}
+                  >
+                    {SOURCE_META[activeReport.source].label}
+                  </span>
+                  <span className="hidden lg:inline-flex">
+                    <StudioHelpTip
+                      testId="report-source-help"
+                      title={UI_HELP_COPY.reportSource.title}
+                      content={UI_HELP_COPY.reportSource.body}
+                    />
+                  </span>
+                  <span className="hidden lg:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono tabular-nums">
+                    完整度 {activeReport.completeness.score}/
+                    {activeReport.completeness.total}
+                  </span>
+                  <span className="hidden lg:inline-flex">
+                    <StudioHelpTip
+                      testId="report-fivedim-help"
+                      title={UI_HELP_COPY.fiveDimReport.title}
+                      content={UI_HELP_COPY.fiveDimReport.body}
+                    />
+                  </span>
+                  <span className="hidden lg:inline font-mono text-[11px]">
+                    {activeReport.taskId}
+                  </span>
+                  <span className="hidden lg:inline min-w-0 truncate max-w-[160px]">
+                    {activeReport.roleLabel}
+                  </span>
+                  {activeReport.agentId && (
+                    <span className="hidden lg:inline font-mono min-w-0 truncate max-w-[240px]">
+                      {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
                     </span>
-                    <span
-                      data-testid="task-report-type-badge"
-                      className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
-                    >
-                      <StudioIcon name={activeTypeIcon} size="xs" />
-                      <span>{activeTypeSpec.label}</span>
+                  )}
+                  {activeReport.durationMs !== null && (
+                    <span className="hidden lg:inline tabular-nums">
+                      耗时 {formatDurationMs(activeReport.durationMs)}
                     </span>
-                    <span className="lg:hidden text-[11px] gs-text-muted truncate max-w-[160px]">
-                      {activeReport.roleLabel}
-                      {activeReport.durationMs !== null
-                        ? ` · ${formatDurationMs(activeReport.durationMs)}`
-                        : ""}
+                  )}
+                  {activeReport.branchName && (
+                    <span className="hidden lg:inline-flex min-w-0 max-w-[220px] items-center gap-1 font-mono">
+                      <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                      <span className="min-w-0 truncate">{activeReport.branchName}</span>
                     </span>
-                    <span
-                      className={`hidden lg:inline-flex ${SOURCE_META[activeReport.source].badgeClass} px-2 py-0.5 text-[11px]`}
-                    >
-                      {SOURCE_META[activeReport.source].label}
+                  )}
+                  {activeReport.mergeCommitSha && (
+                    <span className="hidden lg:inline font-mono">
+                      commit {activeReport.mergeCommitSha.slice(0, 8)}
                     </span>
-                    <span className="hidden lg:inline-flex">
-                      <StudioHelpTip
-                        testId="report-source-help"
-                        title={UI_HELP_COPY.reportSource.title}
-                        content={UI_HELP_COPY.reportSource.body}
-                      />
-                    </span>
-                    <span className="hidden lg:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono tabular-nums">
-                      完整度 {activeReport.completeness.score}/
-                      {activeReport.completeness.total}
-                    </span>
-                    <span className="hidden lg:inline-flex">
-                      <StudioHelpTip
-                        testId="report-fivedim-help"
-                        title={UI_HELP_COPY.fiveDimReport.title}
-                        content={UI_HELP_COPY.fiveDimReport.body}
-                      />
-                    </span>
+                  )}
                   </div>
 
                   <div className="hidden lg:flex flex-wrap items-center gap-1.5">
@@ -2937,17 +3033,13 @@ export function ProjectTaskReportsView({
                   </div>
                 </div>
 
-                <h2 className="order-1 lg:order-2 min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[18px] lg:text-[22px] leading-[1.32] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
-                  {activeReport.title}
-                </h2>
-
-                <div className="order-3 flex flex-col gap-2 min-w-0">
+                <div className="lg:hidden flex flex-col gap-2 min-w-0">
                   <button
                     type="button"
                     data-testid="report-mobile-meta-toggle"
                     aria-expanded={mobileMetaExpanded}
                     onClick={() => setMobileMetaExpanded((v) => !v)}
-                    className="lg:hidden gs-mobile-meta-disclosure inline-flex w-fit items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition"
+                    className="gs-mobile-meta-disclosure inline-flex w-fit items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition"
                   >
                     <StudioIcon name="git-branch" size="xs" tone="muted" />
                     <span>
@@ -2961,40 +3053,38 @@ export function ProjectTaskReportsView({
                     />
                   </button>
 
-                  <div
-                    className={`${
-                      mobileMetaExpanded ? "flex" : "hidden lg:flex"
-                    } flex-wrap items-center gap-x-3 lg:gap-x-4 gap-y-1.5 min-w-0 text-[11.5px] gs-text-muted`}
-                  >
-                    <span className="font-mono break-all">{activeReport.taskId}</span>
-                    <span className="min-w-0 max-w-full break-all">{activeReport.roleLabel}</span>
-                    <span className="lg:hidden">来源：{SOURCE_META[activeReport.source].label}</span>
-                    {activeReport.agentId && (
-                      <span className="font-mono min-w-0 max-w-full break-all">
-                        {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
-                      </span>
-                    )}
-                    {activeReport.durationMs !== null && (
-                      <span className="tabular-nums">
-                        耗时 {formatDurationMs(activeReport.durationMs)}
-                      </span>
-                    )}
-                    {activeReport.branchName && (
-                      <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
-                        <StudioIcon name="git-branch" size="xs" className="shrink-0" />
-                        <span className="min-w-0 break-all">{activeReport.branchName}</span>
-                      </span>
-                    )}
-                    {activeReport.mergeCommitSha && (
-                      <span className="font-mono">
-                        commit {activeReport.mergeCommitSha.slice(0, 8)}
-                      </span>
-                    )}
-                  </div>
+                  {mobileMetaExpanded && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 text-[11px] gs-text-muted">
+                      <span className="font-mono break-all">{activeReport.taskId}</span>
+                      <span className="min-w-0 max-w-full break-all">{activeReport.roleLabel}</span>
+                      <span>来源：{SOURCE_META[activeReport.source].label}</span>
+                      {activeReport.agentId && (
+                        <span className="font-mono min-w-0 max-w-full break-all">
+                          {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
+                        </span>
+                      )}
+                      {activeReport.durationMs !== null && (
+                        <span className="tabular-nums">
+                          耗时 {formatDurationMs(activeReport.durationMs)}
+                        </span>
+                      )}
+                      {activeReport.branchName && (
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
+                          <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                          <span className="min-w-0 break-all">{activeReport.branchName}</span>
+                        </span>
+                      )}
+                      {activeReport.mergeCommitSha && (
+                        <span className="font-mono">
+                          commit {activeReport.mergeCommitSha.slice(0, 8)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {activeReport.completeness.missingSections.length > 0 && !editing && (
-                  <div className="order-4 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11.5px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
+                  <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11.5px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
                     <span>
                       待补充维度：
                       {activeReport.completeness.missingSections
@@ -3126,6 +3216,7 @@ export function ProjectTaskReportsView({
                       annotatingInlineArtifact ? undefined : setHoveredAnnotationId
                     }
                     onRequestConvertInDrawer={handleRequestConvertInDrawer}
+                    convertActionLabel="一键转总控"
                     onQuoteSelection={(anchor) =>
                       stageReportQuote(
                         buildTaskReportSelectionQuote({
@@ -3443,6 +3534,7 @@ export function ProjectTaskReportsView({
               flashedAnnotationId={flashedAnnotationId}
               onHoverAnnotation={setHoveredAnnotationId}
               onRequestConvertInDrawer={handleRequestConvertInDrawer}
+              convertActionLabel="一键转总控"
               onQuoteSelection={(anchor) =>
                 stageReportQuote(
                   buildWikiDocSelectionQuote({

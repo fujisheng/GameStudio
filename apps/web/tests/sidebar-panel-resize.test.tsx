@@ -353,16 +353,16 @@ function installResizeMockBackend() {
 }
 
 describe("1. Pure Layout Geometry & Dynamic Viewport Clamping", () => {
-  it("clamps left sidebar width to [200, 420] with safe defaults", () => {
+  it("clamps left sidebar width to [200, 320] with safe defaults", () => {
     expect(MIN_LEFT_SIDEBAR_WIDTH).toBe(200);
-    expect(MAX_LEFT_SIDEBAR_WIDTH).toBe(420);
-    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(268);
+    expect(MAX_LEFT_SIDEBAR_WIDTH).toBe(320);
+    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(246);
     expect(LEFT_SIDEBAR_WIDTH_STORAGE_KEY).toBe("gamestudio_left_sidebar_width");
 
-    expect(clampLeftSidebarWidth(268)).toBe(268);
-    expect(clampLeftSidebarWidth(318.6)).toBe(319);
+    expect(clampLeftSidebarWidth(246)).toBe(246);
+    expect(clampLeftSidebarWidth(308.6)).toBe(309);
     expect(clampLeftSidebarWidth(120)).toBe(200);
-    expect(clampLeftSidebarWidth(640)).toBe(420);
+    expect(clampLeftSidebarWidth(640)).toBe(320);
     expect(clampLeftSidebarWidth(Number.NaN)).toBe(DEFAULT_LEFT_SIDEBAR_WIDTH);
     expect(clampLeftSidebarWidth(Number.POSITIVE_INFINITY)).toBe(
       DEFAULT_LEFT_SIDEBAR_WIDTH,
@@ -386,74 +386,74 @@ describe("1. Pure Layout Geometry & Dynamic Viewport Clamping", () => {
   });
 
   it("protects center main canvas width dynamically across 1360, 1024, and 1920 viewports", () => {
-    // 1360px, right closed -> left enjoys full 200..420
+    // 1360px, right closed -> left enjoys full 200..320
     const leftOnly = resolveEffectivePanelWidths({
       viewportWidth: 1360,
-      leftDesiredWidth: 420,
+      leftDesiredWidth: 320,
       leftCollapsed: false,
       rightDesiredWidth: 420,
       rightOpen: false,
     });
-    expect(leftOnly.leftWidth).toBe(420);
+    expect(leftOnly.leftWidth).toBe(320);
     expect(leftOnly.rightWidth).toBe(0);
-    expect(leftOnly.leftMaxAllowed).toBe(420);
-    expect(leftOnly.mainWidth).toBe(940);
+    expect(leftOnly.leftMaxAllowed).toBe(320);
+    expect(leftOnly.mainWidth).toBe(1040);
 
-    // 1360px, left default (268) + right open (382) -> no compression needed
+    // 1360px, left default (246) + right open (382) -> no compression needed
     const defaultBoth = resolveEffectivePanelWidths({
       viewportWidth: 1360,
-      leftDesiredWidth: 268,
+      leftDesiredWidth: 246,
       leftCollapsed: false,
       rightDesiredWidth: 382,
       rightOpen: true,
     });
-    expect(defaultBoth.leftWidth).toBe(268);
+    expect(defaultBoth.leftWidth).toBe(246);
     expect(defaultBoth.rightWidth).toBe(382);
     expect(defaultBoth.rightMaxAllowed).toBe(680);
-    expect(defaultBoth.mainWidth).toBe(710);
+    expect(defaultBoth.mainWidth).toBe(732);
 
-    // 1360px, left max (420) + right max (680) -> compresses right to 600 so main stays 340
+    // 1360px, left max (320) + right max (680) -> fits cleanly with main=360 >= 340
     const extreme1360 = resolveEffectivePanelWidths({
       viewportWidth: 1360,
-      leftDesiredWidth: 420,
+      leftDesiredWidth: 320,
       leftCollapsed: false,
       rightDesiredWidth: 680,
       rightOpen: true,
     });
-    expect(extreme1360.leftWidth).toBe(420);
-    expect(extreme1360.rightWidth).toBe(600);
-    expect(extreme1360.mainWidth).toBe(340);
-    expect(extreme1360.rightMaxAllowed).toBe(600);
+    expect(extreme1360.leftWidth).toBe(320);
+    expect(extreme1360.rightWidth).toBe(680);
+    expect(extreme1360.mainWidth).toBe(360);
+    expect(extreme1360.rightMaxAllowed).toBe(680);
 
-    // 1360px, left collapsed + right max (680) -> full 680 available
+    // 1360px, left collapsed (52px icon rail) + right max (680) -> full 680 available
     const collapsedLeft = resolveEffectivePanelWidths({
       viewportWidth: 1360,
-      leftDesiredWidth: 420,
+      leftDesiredWidth: 320,
       leftCollapsed: true,
       rightDesiredWidth: 680,
       rightOpen: true,
     });
-    expect(collapsedLeft.leftWidth).toBe(0);
+    expect(collapsedLeft.leftWidth).toBe(52);
     expect(collapsedLeft.rightWidth).toBe(680);
     expect(collapsedLeft.rightMaxAllowed).toBe(680);
-    expect(collapsedLeft.mainWidth).toBe(680);
+    expect(collapsedLeft.mainWidth).toBe(628);
 
-    // 1024px (lg breakpoint): default 252 + 420 fits with main=352 >= 340
+    // 1024px (lg breakpoint): default 246 + 382 fits with main=396 >= 340
     const default1024 = resolveEffectivePanelWidths({
       viewportWidth: 1024,
-      leftDesiredWidth: 252,
+      leftDesiredWidth: 246,
       leftCollapsed: false,
-      rightDesiredWidth: 420,
+      rightDesiredWidth: 382,
       rightOpen: true,
     });
-    expect(default1024.leftWidth).toBe(252);
-    expect(default1024.rightWidth).toBe(420);
-    expect(default1024.mainWidth).toBe(352);
+    expect(default1024.leftWidth).toBe(246);
+    expect(default1024.rightWidth).toBe(382);
+    expect(default1024.mainWidth).toBe(396);
 
-    // 1024px extreme: left 420 + right 680 compresses cleanly so left + right <= 684 and main >= 340
+    // 1024px extreme: left 320 + right 680 compresses cleanly so left + right <= 684 and main >= 340
     const extreme1024 = resolveEffectivePanelWidths({
       viewportWidth: 1024,
-      leftDesiredWidth: 420,
+      leftDesiredWidth: 320,
       leftCollapsed: false,
       rightDesiredWidth: 680,
       rightOpen: true,
@@ -463,17 +463,17 @@ describe("1. Pure Layout Geometry & Dynamic Viewport Clamping", () => {
     );
     expect(extreme1024.mainWidth).toBeGreaterThanOrEqual(MIN_MAIN_CANVAS_WIDTH);
 
-    // 1920px: both max 420 + 680 fit comfortably with main=820
+    // 1920px: both max 320 + 680 fit comfortably with main=920
     const wide1920 = resolveEffectivePanelWidths({
       viewportWidth: 1920,
-      leftDesiredWidth: 420,
+      leftDesiredWidth: 320,
       leftCollapsed: false,
       rightDesiredWidth: 680,
       rightOpen: true,
     });
-    expect(wide1920.leftWidth).toBe(420);
+    expect(wide1920.leftWidth).toBe(320);
     expect(wide1920.rightWidth).toBe(680);
-    expect(wide1920.mainWidth).toBe(820);
+    expect(wide1920.mainWidth).toBe(920);
   });
 });
 
@@ -508,15 +508,15 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
     expect(sidebar).toHaveAttribute("data-resizing", "false");
 
     const leftHandle = within(sidebar).getByTestId("left-sidebar-resize-handle");
     expect(leftHandle).toHaveAttribute("role", "separator");
     expect(leftHandle).toHaveAttribute("aria-orientation", "vertical");
     expect(leftHandle).toHaveAttribute("aria-valuemin", "200");
-    expect(leftHandle).toHaveAttribute("aria-valuemax", "420");
-    expect(leftHandle).toHaveAttribute("aria-valuenow", "268");
+    expect(leftHandle).toHaveAttribute("aria-valuemax", "320");
+    expect(leftHandle).toHaveAttribute("aria-valuenow", "246");
     expect(leftHandle).toHaveAttribute("data-tauri-drag-region", "false");
     expect(leftHandle).toHaveAttribute("data-hovered", "false");
 
@@ -535,29 +535,29 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(leftGrip).toHaveAttribute("data-visible", "false");
 
     // Non-primary mouse click (right-click) must NOT start drag
-    fireEvent.mouseDown(leftHandle, { button: 2, clientX: 268 });
+    fireEvent.mouseDown(leftHandle, { button: 2, clientX: 246 });
     expect(sidebar).toHaveAttribute("data-resizing", "false");
 
-    // Primary drag right +82px -> 350px
-    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 268 });
+    // Primary drag right +54px -> 300px
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 246 });
     expect(sidebar).toHaveAttribute("data-resizing", "true");
     expect(leftHandle).toHaveAttribute("data-dragging", "true");
     expect(leftGrip).toHaveAttribute("data-visible", "true");
     expect(screen.getByTestId("panel-resize-overlay")).toBeInTheDocument();
 
-    fireEvent.mouseMove(window, { clientX: 350 });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("350px");
-    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("350");
+    fireEvent.mouseMove(window, { clientX: 300 });
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("300px");
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("300");
     expect(screen.getByTestId("left-sidebar-resize-handle-readout")).toHaveTextContent(
-      "350px",
+      "300px",
     );
 
-    // Drag past max -> clamped to 420px with boundary indicator
+    // Drag past max -> clamped to 320px with boundary indicator
     fireEvent.mouseMove(window, { clientX: 750 });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("420px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("320px");
     expect(leftHandle).toHaveAttribute("data-boundary", "max");
     expect(screen.getByTestId("left-sidebar-resize-handle-readout")).toHaveTextContent(
-      "420px · 最宽",
+      "320px · 最宽",
     );
 
     // Drag past min -> clamped to 200px with boundary indicator
@@ -583,57 +583,55 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     fireEvent.mouseUp(window);
     expect(sidebar).toHaveAttribute("data-resizing", "false");
 
-    // Double-click resets to default 268px and clears hover
+    // Double-click resets to default 246px and clears hover
     fireEvent.mouseEnter(leftHandle);
     expect(leftHandle).toHaveAttribute("data-hovered", "true");
     fireEvent.doubleClick(leftHandle);
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
-    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("268");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("246");
     expect(leftHandle).toHaveAttribute("data-hovered", "false");
 
     // Keyboard adjustments: ArrowRight (+16), Shift+ArrowRight (+32), Home, End, Enter reset
     fireEvent.keyDown(leftHandle, { key: "ArrowRight" });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("284px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("262px");
     fireEvent.keyDown(leftHandle, { key: "ArrowRight", shiftKey: true });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("316px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("294px");
     fireEvent.keyDown(leftHandle, { key: "Home" });
     expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("200px");
     fireEvent.keyDown(leftHandle, { key: "End" });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("420px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("320px");
     fireEvent.keyDown(leftHandle, { key: "Enter" });
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
 
     // Window blur cancels an active drag cleanly and clears hover/visibility
     fireEvent.mouseEnter(leftHandle);
-    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 268 });
-    fireEvent.mouseMove(window, { clientX: 328 });
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 246 });
+    fireEvent.mouseMove(window, { clientX: 306 });
     expect(sidebar).toHaveAttribute("data-resizing", "true");
     expect(leftGrip).toHaveAttribute("data-visible", "true");
     fireEvent.blur(window);
     expect(sidebar).toHaveAttribute("data-resizing", "false");
     expect(leftHandle).toHaveAttribute("data-hovered", "false");
     expect(leftGrip).toHaveAttribute("data-visible", "false");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("328px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("306px");
 
-    // Collapsing hides resize handle; expanding preserves 328px
+    // Collapsing hides resize handle; expanding preserves 306px
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "true");
     expect(screen.queryByTestId("left-sidebar-resize-handle")).toBeNull();
 
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("328px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("306px");
     expect(screen.getByTestId("left-sidebar-resize-handle")).toBeInTheDocument();
   });
 
   it("supports dragging, clamping, double-click reset, keyboard resize, and single-click collapse on the right docked panel", async () => {
     installResizeMockBackend();
-    const user = userEvent.setup();
     render(<App />);
 
     await screen.findByTestId("desktop-sidebar");
-    const toggleRightBtn = screen.getByTestId("right-dock-rail-files");
-    await user.click(toggleRightBtn);
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
@@ -643,7 +641,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     const rightHandle = within(drawer).getByTestId("right-panel-resize-handle");
     expect(rightHandle).toHaveAttribute("role", "separator");
     expect(rightHandle).toHaveAttribute("aria-valuemin", "340");
-    expect(rightHandle).toHaveAttribute("aria-valuemax", "656");
+    expect(rightHandle).toHaveAttribute("aria-valuemax", "680");
     expect(rightHandle).toHaveAttribute("aria-valuenow", "382");
     expect(rightHandle).toHaveAttribute("data-tauri-drag-region", "false");
     expect(rightHandle).toHaveAttribute("data-hovered", "false");
@@ -669,9 +667,9 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("502px");
     expect(window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY)).toBe("502");
 
-    // Drag far left -> clamped at 656px (1360 - 96 fixed chrome - 268 left - 340 min main)
+    // Drag far left -> clamped at 680px (no fixed rails in Multica v2 shell)
     fireEvent.mouseMove(window, { clientX: 300 });
-    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("656px");
+    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("680px");
     expect(rightHandle).toHaveAttribute("data-boundary", "max");
 
     // Drag far right -> clamped at 340px
@@ -692,7 +690,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     fireEvent.keyDown(rightHandle, { key: "ArrowRight" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("382px");
     fireEvent.keyDown(rightHandle, { key: "End" });
-    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("656px");
+    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("680px");
     fireEvent.keyDown(rightHandle, { key: "Home" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("340px");
     fireEvent.keyDown(rightHandle, { key: "Enter" });
@@ -707,7 +705,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
         return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
       });
     expect(nonTabCloseButtons).toHaveLength(0);
-    await user.click(toggleRightBtn);
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
@@ -715,25 +713,24 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
 
   it("protects main canvas >= 340px at 1360x860 when both panels approach maximum width and persists across reloads", async () => {
     installResizeMockBackend();
-    const user = userEvent.setup();
     const firstRender = render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
     const leftHandle = within(sidebar).getByTestId("left-sidebar-resize-handle");
 
-    // Drag left sidebar to max 420px
-    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 268 });
+    // Drag left sidebar to max 320px
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 246 });
     fireEvent.mouseMove(window, { clientX: 500 });
     fireEvent.mouseUp(window);
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("420px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("320px");
 
-    // Open right drawer via v3 utility rail -> max allowed is dynamically clamped to 504px (1360 - 96 fixed chrome - 420 - 340)
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // Open right drawer via Ctrl+. -> max allowed is 680px (1360 - 320 - 340 = 700 > 680)
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const rightHandle = within(drawer).getByTestId("right-panel-resize-handle");
-    expect(rightHandle).toHaveAttribute("aria-valuemax", "504");
+    expect(rightHandle).toHaveAttribute("aria-valuemax", "680");
 
-    // Drag right panel far left -> stops at 504px so main area keeps >= 340px
+    // Drag right panel far left -> stops at 680px so main area keeps >= 340px
     fireEvent.mouseDown(rightHandle, { button: 0, clientX: 940 });
     fireEvent.mouseMove(window, { clientX: 400 });
     fireEvent.mouseUp(window);
@@ -746,34 +743,34 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
       drawer.style.getPropertyValue("--gs-right-panel-w"),
       10,
     );
-    expect(effectiveLeft).toBe(420);
-    expect(effectiveRight).toBe(504);
-    expect(1360 - 96 - effectiveLeft - effectiveRight).toBeGreaterThanOrEqual(
+    expect(effectiveLeft).toBe(320);
+    expect(effectiveRight).toBe(680);
+    expect(1360 - effectiveLeft - effectiveRight).toBeGreaterThanOrEqual(
       MIN_MAIN_CANVAS_WIDTH,
     );
 
     // Adjust to custom widths and verify persistence across unmount / remount
-    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 420 });
-    fireEvent.mouseMove(window, { clientX: 308 });
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 320 });
+    fireEvent.mouseMove(window, { clientX: 288 });
     fireEvent.mouseUp(window);
 
     fireEvent.mouseDown(rightHandle, { button: 0, clientX: 760 });
-    fireEvent.mouseMove(window, { clientX: 850 }); // startWidth=504 + (760-850) = 414
+    fireEvent.mouseMove(window, { clientX: 850 }); // startWidth=680 + (760-850) = 590
     fireEvent.mouseUp(window);
 
-    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("308");
-    expect(window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY)).toBe("414");
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("288");
+    expect(window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY)).toBe("590");
 
     firstRender.unmount();
 
     // Fresh App mount restores saved widths
     render(<App />);
     const restoredSidebar = await screen.findByTestId("desktop-sidebar");
-    expect(restoredSidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("308px");
+    expect(restoredSidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("288px");
 
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     const restoredDrawer = await screen.findByTestId("execution-inspector-drawer");
-    expect(restoredDrawer.style.getPropertyValue("--gs-right-panel-w")).toBe("414px");
+    expect(restoredDrawer.style.getPropertyValue("--gs-right-panel-w")).toBe("590px");
   });
 
   it("removes default sidebar width sliders from StudioSettingsView appearance tab while keeping drag-resize persistence", async () => {
@@ -786,7 +783,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     expect(within(settingsView).queryByTestId("settings-layout-card")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-left-sidebar-width")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-right-panel-width")).toBeNull();
@@ -799,19 +796,19 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
 
     // Runtime drag handle & double-click reset still work directly on the sidebar
     const leftHandle = screen.getByTestId("left-sidebar-resize-handle");
-    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 268 });
-    fireEvent.mouseMove(window, { clientX: 320 });
+    fireEvent.mouseDown(leftHandle, { button: 0, clientX: 246 });
+    fireEvent.mouseMove(window, { clientX: 300 });
     fireEvent.mouseUp(window);
-    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("320");
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("300");
     expect(
       screen.getByTestId("desktop-sidebar").style.getPropertyValue("--gs-left-sidebar-w"),
-    ).toBe("320px");
+    ).toBe("300px");
 
     fireEvent.doubleClick(leftHandle);
-    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("268");
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe("246");
     expect(
       screen.getByTestId("desktop-sidebar").style.getPropertyValue("--gs-left-sidebar-w"),
-    ).toBe("268px");
+    ).toBe("246px");
   });
 });
 

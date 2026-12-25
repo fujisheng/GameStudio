@@ -656,7 +656,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     }) as typeof fetch;
   }
 
-  it("lands on global_board (GlobalOverviewView) by default on mobile when no last project exists, renders v3 4-tab bar with quota strip, and sets v4 migration key", async () => {
+  it("lands on global_board (GlobalOverviewView) by default on mobile when no last project exists, renders Multica v2 44px header + Bottom-Sheet + 4-Tab/More bar, and sets v4 migration key", async () => {
     window.localStorage.setItem("gamestudio.proMode", "true");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
     installMinimalAppFetchMock();
@@ -668,56 +668,45 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     expect(home).toBeInTheDocument();
     expect(window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY)).toBe("1");
 
-    // 2. V3 bottom 4-tab bar replaces legacy mobile-bottom-nav & project dropdown
+    // 2. Multica v2 bottom 4-Tab + More bar replaces legacy mobile-bottom-nav & quota strip
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
     const mobileTabBar = screen.getByTestId("mobile-tab-bar");
-    expect(mobileTabBar).toBeInTheDocument();
+    expect(mobileTabBar).toHaveAttribute("data-multica-v2", "true");
+    expect(within(mobileTabBar).queryByTestId("mobile-tab-bar-quota-strip")).toBeNull();
 
-    // 3. Minimalist topbar shows drawer trigger + GameStudio / 全局任务总览 (quota unified in mobile-tab-bar)
-    const mobileHeader = screen.getByTestId("mobile-app-header");
-    expect(within(mobileHeader).getByTestId("mobile-drawer-trigger")).toBeInTheDocument();
-    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent(
-      "GameStudio",
-    );
-    expect(
-      within(mobileHeader).queryByTestId("mobile-subscription-quota-trigger"),
-    ).toBeNull();
-    expect(
-      within(mobileTabBar).getByTestId("subscription-quota-trigger"),
-    ).toBeInTheDocument();
+    // 3. 44px Multica v2 topbar shows clickable project pill with zero mode switcher
+    const mobileHeader = screen.getByTestId("mobile-project-header");
+    expect(mobileHeader).toHaveAttribute("data-multica-v2", "true");
+    expect(within(mobileHeader).queryByTestId("workspace-mode-switcher")).toBeNull();
+    const pill = within(mobileHeader).getByTestId("mobile-project-pill");
+    expect(pill).toHaveTextContent("FrostTD");
 
-    // 4. Open top-left drawer -> click FrostTD 项目看板 -> closes drawer & loads overview
-    await user.click(within(mobileHeader).getByTestId("mobile-drawer-trigger"));
-    const drawer = await screen.findByTestId("mobile-nav-drawer");
-    expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-project-frost-td"));
+    // 4. Open Bottom-Sheet project switcher -> click FrostTD -> closes sheet & loads overview
+    await user.click(pill);
+    const sheet = await screen.findByTestId("mobile-project-sheet");
+    expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
+    await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-1"));
     expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+      expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     });
 
-    // Mobile v3 overview renders MobileProjectHeader with FrostTD and P-B switcher (single instance in DOM)
-    const boardHeader = await screen.findByTestId("mobile-project-header");
-    expect(within(boardHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-    expect(within(boardHeader).getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
-    expect(screen.getAllByTestId("workspace-mode-switcher")).toHaveLength(1);
-
-    // Switching to the 项目 tab (v3 overview mode) renders MobileProjectHeader with the P-B switcher
-    await user.click(within(mobileTabBar).getByTestId("mobile-tab-project"));
+    // Switching via bottom board tab keeps Multica v2 header intact
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-board"));
     const projectHeader = await screen.findByTestId("mobile-project-header");
     expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-    expect(within(projectHeader).getByTestId("workspace-mode-switcher")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-mode-switcher")).toBeNull();
 
-    // 5. Return to Global Overview via drawer and open Settings via Me tab (verify desktop ProMode stays hidden on mobile)
-    await user.click(within(projectHeader).getByTestId("mobile-drawer-trigger"));
-    const reopenedDrawer = await screen.findByTestId("mobile-nav-drawer");
-    await user.click(within(reopenedDrawer).getByTestId("drawer-global-home"));
+    // 5. Return to Global Overview via Bottom-Sheet and open Settings via More popover (verify desktop ProMode stays hidden on mobile)
+    await user.click(within(projectHeader).getByTestId("mobile-project-pill"));
+    const reopenedSheet = await screen.findByTestId("mobile-project-sheet");
+    await user.click(within(reopenedSheet).getByTestId("mobile-project-sheet-all-projects"));
     await screen.findByTestId("global-overview-view");
 
-    await user.click(within(mobileTabBar).getByTestId("mobile-tab-me"));
-    await screen.findByTestId("mobile-me-page");
-    await user.click(screen.getByTestId("mobile-me-settings-general"));
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));
+    const morePopover = await screen.findByTestId("mobile-more-popover");
+    await user.click(within(morePopover).getByTestId("mobile-more-item-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
     const proModeRow = within(settingsView).getByTestId("pro-mode-toggle").closest("div");
     expect(proModeRow?.className).toContain("hidden");

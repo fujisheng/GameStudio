@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_FALLBACK_POLICY } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { ModelEffortSelect } from "../src/components/settings/SettingsControls";
-import { getStudioSelectOptionValues, selectStudioOption } from "./helpers/select-helper";
 
 function createProvidersFixture() {
   return [
@@ -237,6 +236,63 @@ function installBackend(initialOverrides: Record<string, unknown> = {}) {
         return jsonRes({ settings: structuredClone(settings) });
       }
       if (p === "/api/runtime/providers") return jsonRes({ driverName: "acp", providers });
+      if (p === "/api/runtime/model-catalog") {
+        return jsonRes({
+          providers: providers.map((prov) => ({
+            id: prov.id,
+            displayName: prov.displayName,
+            available: prov.available,
+            version: prov.version,
+            supportsHttpMcp: prov.supportsHttpMcp,
+            supportsStdioMcp: prov.supportsStdioMcp,
+            supportsImagePrompt: false,
+            supportsEffort: Boolean(prov.supportsEffort),
+            defaultModelId: prov.defaultModelId ?? null,
+            capabilities: prov.supportsEffort
+              ? ["workspace_edit", "mcp_tools", "effort_control"]
+              : ["workspace_edit", "mcp_tools"],
+            modelCount: prov.models.length,
+          })),
+          models: [],
+          overrides: {},
+          dispatchSchemaVersion: 3,
+          dispatchPreset: "balanced",
+          capabilityPools: {
+            "reasoning:high": [],
+            "coding:medium": [],
+            "text:low": [],
+            "vision:any": [],
+            "image_generation:any": [],
+          },
+          activityRouting: {},
+          discoveredModels: providers.flatMap((prov) =>
+            prov.models.map((m) => ({
+              providerId: prov.id,
+              modelId: m.id,
+              displayName: ("displayName" in m && m.displayName) || m.name,
+              group: ("group" in m && m.group) || prov.displayName,
+              poolId: prov.id,
+              defaultEffort: ("defaultEffort" in m && m.defaultEffort) || null,
+              supportedEfforts: ("supportedEfforts" in m && m.supportedEfforts) || [],
+              contextWindowK: null,
+              capabilities: ["text", "coding"],
+              capabilitySource: "builtin",
+              defaultTier: "medium",
+              capabilityTiers: {},
+              tierSource: "builtin",
+              effectiveVision: "none",
+              effectiveImageGen: "none",
+              effectiveVideoGen: "none",
+              enabled: true,
+              inPool: m.id === "opencode-go/glm-5.4",
+              authStatus: "unknown",
+              isFreeTier: false,
+              isNew: false,
+              defaultCells: { text: "medium", coding: "medium" },
+            })),
+          ),
+        });
+      }
       if (p === "/api/runtime/status") {
         return jsonRes({
           status: {
@@ -318,7 +374,7 @@ async function openModelSettings(user: ReturnType<typeof userEvent.setup>) {
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
   const settingsView = await screen.findByTestId("studio-settings-view");
-  await user.click(within(settingsView).getByTestId("settings-nav-models"));
+  await user.click(screen.getByTestId("settings-nav-models"));
   return settingsView;
 }
 
@@ -332,7 +388,7 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("separates CLI / Model / Effort cleanly, normalizes legacy combined IDs, deduplicates variants, and supports search & effort reconciliation", async () => {
+  it("opens row default effort dialog from ⋯ menu and persists selected defaultEffort in v3.1 modelPool", async () => {
     const { patchCalls } = installBackend();
     const user = userEvent.setup();
     render(<App />);
@@ -340,206 +396,40 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     const settingsView = await openModelSettings(user);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
     expect(settingsView.querySelectorAll("datalist")).toHaveLength(0);
-
-    // 1) Legacy combined ID `gemini-4-neon-high` migrates into dispatch_coordinate override and normalizes into base model + High effort
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
-    const dispProvider = within(settingsView).getByTestId("settings-activity-preferred-provider-dispatch_coordinate");
-    const dispModel = within(settingsView).getByTestId("settings-activity-preferred-model-dispatch_coordinate");
-    const dispEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-dispatch_coordinate");
-
-    await waitFor(() => {
-      expect(dispProvider).toHaveAttribute("data-value", "antigravity");
-      expect(dispModel).toHaveAttribute("data-value", "gemini-4-neon");
-      expect(dispEffort).toHaveAttribute("data-value", "high");
-    });
-
-    // 2) Model picker excludes legacy cartesian variant `gemini-4-neon-high` / `Gemini Neon (High)`
-    const dispModelValues = await getStudioSelectOptionValues(user, dispModel);
-    expect(dispModelValues).toContain("gemini-4-neon");
-    expect(dispModelValues).toContain("claude-opus-5-5");
-    expect(dispModelValues).not.toContain("gemini-4-neon-high");
-
-    // 3) Switching from Gemini Neon (high) -> Claude Opus 5.5 retains `high` because Claude supports it
-    await selectStudioOption(user, dispModel, "claude-opus-5-5");
-    expect(dispEffort).toHaveAttribute("data-value", "high");
-    const claudeEfforts = await getStudioSelectOptionValues(user, dispEffort);
-    expect(claudeEfforts).toEqual(["", "low", "medium", "high"]);
-
-    // 4) Switching back to Gemini Neon -> select xhigh -> switch to Claude Opus 5.5 resets effort to "" (not supported)
-    await selectStudioOption(user, dispModel, "gemini-4-neon");
-    await selectStudioOption(user, dispEffort, "xhigh");
-    expect(dispEffort).toHaveAttribute("data-value", "xhigh");
-    await selectStudioOption(user, dispModel, "claude-opus-5-5");
-    expect(dispEffort).toHaveAttribute("data-value", "");
-
-    // 5) Switching to unsupported model disables effort picker and shows "无强度"
-    await selectStudioOption(user, dispModel, "gemini-pro-orchestrator-neon");
-    expect(dispEffort).toBeDisabled();
-    expect(dispEffort.textContent).toContain("无强度");
-
-    // 6) Coding ladder row (OpenCode, 8 models) exposes searchable model dropdown using clean original names
-    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
-    await user.click(ladderModel);
-    const searchInput = await screen.findByTestId("settings-ladder-model-coding:medium-0-search");
-    await user.type(searchInput, "qwen4");
-    const listbox = await screen.findByRole("listbox");
-    const filteredValues = within(listbox)
-      .getAllByRole("option")
-      .map((el) => el.getAttribute("data-value"));
-    expect(filteredValues).toEqual(["opencode-go/qwen4-max"]);
-    await user.click(within(listbox).getByRole("option"));
-    expect(ladderModel).toHaveAttribute("data-value", "opencode-go/qwen4-max");
-
-    // Ladder effort reconciles: high is supported by Qwen4 Max, switch to xhigh
-    const ladderEffort = within(settingsView).getByTestId("settings-ladder-effort-coding:medium-0");
-    expect(ladderEffort).toHaveAttribute("data-value", "high");
-    await selectStudioOption(user, ladderEffort, "xhigh");
-
-    // 7) Explore activity override & ladder row both show friendly CLI names and effort picker
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-explore_decide"));
-    const exploreProv = within(settingsView).getByTestId("settings-activity-preferred-provider-explore_decide");
-    const exploreModel = within(settingsView).getByTestId("settings-activity-preferred-model-explore_decide");
-    const exploreEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-explore_decide");
-    await selectStudioOption(user, exploreProv, "opencode2");
-    await selectStudioOption(user, exploreModel, "opencode-go/glm-5.4");
-    await selectStudioOption(user, exploreEffort, "max");
-
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-reasoning:high"));
-    const rProv = within(settingsView).getByTestId("settings-ladder-provider-reasoning:high-0");
-    await user.click(rProv);
-    const rProvListbox = await screen.findByRole("listbox");
-    expect(within(rProvListbox).getByText("Antigravity ACP")).toBeInTheDocument();
-    expect(within(rProvListbox).getByText("OpenCode ACP")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-
-    await selectStudioOption(user, rProv, "antigravity");
-    const rModel = within(settingsView).getByTestId("settings-ladder-model-reasoning:high-0");
-    await selectStudioOption(user, rModel, "gemini-4-neon");
-    const rEffort = within(settingsView).getByTestId("settings-ladder-effort-reasoning:high-0");
-    await selectStudioOption(user, rEffort, "low");
-
-    // 8) Auto-save persists all v2 effort fields cleanly
-    await waitFor(() => {
-      const last = patchCalls[patchCalls.length - 1];
-      const pools = last?.capabilityPools as Record<string, Array<Record<string, unknown>>> | undefined;
-      const acts = last?.activityRouting as Record<string, { preferredTarget?: Record<string, unknown> }> | undefined;
-      expect(pools?.["coding:medium"]?.[0]).toMatchObject({
-        providerId: "opencode2",
-        modelId: "opencode-go/qwen4-max",
-        effort: "xhigh",
-      });
-      expect(pools?.["reasoning:high"]?.[0]).toMatchObject({
-        providerId: "antigravity",
-        modelId: "gemini-4-neon",
-        effort: "low",
-      });
-      expect(acts?.dispatch_coordinate?.preferredTarget).toMatchObject({
-        providerId: "antigravity",
-        modelId: "gemini-pro-orchestrator-neon",
-      });
-      expect(acts?.explore_decide?.preferredTarget).toMatchObject({
-        providerId: "opencode2",
-        modelId: "opencode-go/glm-5.4",
-        effort: "max",
-      });
-    });
-  });
-
-  it("supports searching '档位' and '推理强度' in settings search box and renders effort capability badge on CLI card", async () => {
-    installBackend();
-    const user = userEvent.setup();
-    render(<App />);
-
-    const settingsView = await openModelSettings(user);
-    const agyRow = await within(settingsView).findByTestId("acp-provider-antigravity");
-    expect(within(agyRow).getByTestId("acp-provider-cap-antigravity-effort_control")).toHaveTextContent("推理强度");
-
-    const searchInput = within(settingsView).getByTestId("settings-search-input");
-    await user.type(searchInput, "档位");
-    const results = await within(settingsView).findByTestId("settings-search-results");
-    expect(within(results).getByTestId("settings-search-result-capability-ladders")).toBeInTheDocument();
-  });
-
-  it("capability ladders show friendly CLI display name and persist effort selection", async () => {
-    const { patchCalls } = installBackend();
-    const user = userEvent.setup();
-    render(<App />);
-
-    const settingsView = await openModelSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-reasoning:high"));
-
-    const gProv = within(settingsView).getByTestId("settings-ladder-provider-reasoning:high-0");
-    await selectStudioOption(user, gProv, "opencode2");
-    expect(gProv.textContent).toContain("OpenCode ACP");
-
-    const gModel = within(settingsView).getByTestId("settings-ladder-model-reasoning:high-0");
-    await selectStudioOption(user, gModel, "opencode-go/glm-5.4");
-    const gEffort = within(settingsView).getByTestId("settings-ladder-effort-reasoning:high-0");
-    await selectStudioOption(user, gEffort, "max");
-
-    await waitFor(() => {
-      const pools = patchCalls[patchCalls.length - 1]?.capabilityPools as
-        | Record<string, Array<{ providerId: string; modelId: string; effort?: string }>>
-        | undefined;
-      expect(pools?.["reasoning:high"]).toEqual([
-        {
-          providerId: "opencode2",
-          modelId: "opencode-go/glm-5.4",
-          effort: "max",
-        },
-      ]);
-    });
-  });
-
-  it("renders raw effort labels cleanly without signal bar glyphs or extra translated hints", async () => {
-    installBackend();
-    const user = userEvent.setup();
-    render(<App />);
-
-    const settingsView = await openModelSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
-    const dispEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-dispatch_coordinate");
-    const ladderEffort = within(settingsView).getByTestId("settings-ladder-effort-coding:medium-0");
-
-    await waitFor(() => {
-      expect(dispEffort).toHaveAttribute("data-value", "high");
-      expect(ladderEffort).toHaveAttribute("data-value", "high");
-    });
-
-    // 设置视图中不得出现任何信号条元素
     expect(settingsView.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
 
-    // 展开首选推理强度下拉：无信号条、严格展示原始档位名，不附带额外中文译注
-    await user.click(dispEffort);
-    const dispListbox = await screen.findByRole("listbox", { name: "指令统筹与调度 首选推理强度" });
-    expect(dispListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
-    const dispOptions = within(dispListbox).getAllByRole("option");
-    expect(
-      dispOptions
-        .filter((el) => el.getAttribute("data-value") !== "")
-        .map((el) => (el.textContent ?? "").trim()),
-    ).toEqual(["Low", "Medium", "High", "Extra"]);
+    // Open row more menu and click 默认推理强度
+    await user.click(await within(settingsView).findByTestId("matrix-row-more-0"));
+    const effortItem = await screen.findByTestId("matrix-row-menu-effort");
+    await user.click(effortItem);
+    const dialog = await screen.findByTestId("matrix-effort-dialog");
+    await user.click(within(dialog).getByTestId("matrix-effort-option-high"));
 
-    // 选中「默认」后保留原始默认档位名（High），且无信号条
-    await user.click(dispOptions.find((el) => el.getAttribute("data-value") === "")!);
-    expect(dispEffort).toHaveAttribute("data-value", "");
-    expect(dispEffort.textContent).toContain("默认");
-    expect(dispEffort.textContent).toContain("High");
-    expect(dispEffort.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+    await waitFor(() => {
+      expect(
+        patchCalls.some((p) => {
+          const pool = p.modelPool as { entries?: Array<{ defaultEffort?: string | null }> } | undefined;
+          return p.dispatchSchemaVersion === 3 && pool?.entries?.[0]?.defaultEffort === "high";
+        }),
+      ).toBe(true);
+    });
+  });
 
-    // 切换到 OpenCode 的 qwen4-max 并验证原始档位名如实展示
-    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
-    await selectStudioOption(user, ladderModel, "opencode-go/qwen4-max");
-    await user.click(ladderEffort);
-    const workerListbox = await screen.findByRole("listbox", { name: "主力编码 顺位 1 推理强度" });
-    expect(workerListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
-    expect(
-      within(workerListbox)
-        .getAllByRole("option")
-        .filter((el) => el.getAttribute("data-value") !== "")
-        .map((el) => (el.textContent ?? "").trim()),
-    ).toEqual(["None", "Low", "High", "Xhigh"]);
-    await user.keyboard("{Escape}");
+  it("supports searching '能力矩阵' and '推理强度' in settings search box and renders effort badge in ModelPickerModal", async () => {
+    installBackend();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const settingsView = await openModelSettings(user);
+    await user.click(within(settingsView).getByTestId("settings-open-model-picker"));
+    const modal = await screen.findByTestId("model-picker-modal");
+    expect((await within(modal).findAllByText("推理强度")).length).toBeGreaterThanOrEqual(1);
+    await user.click(within(modal).getByTestId("model-picker-done"));
+
+    const searchInput = screen.getByTestId("settings-search-input");
+    await user.type(searchInput, "推理强度");
+    const results = await screen.findByTestId("settings-search-results");
+    expect(within(results).getByTestId("settings-search-result-capability-matrix")).toBeInTheDocument();
 
     // 检查 CSS 中不再保留信号条样式定义
     const cssPath = path.resolve(process.cwd(), "apps/web/src/index.css");

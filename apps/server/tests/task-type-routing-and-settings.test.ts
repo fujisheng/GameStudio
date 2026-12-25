@@ -561,8 +561,8 @@ process.stdin.on("data", (chunk) => {
     expect(discovered).toHaveLength(1);
     expect(discovered[0]?.available).toBe(true);
     expect(discovered[0]?.models).toEqual([
-      { id: "custom/fast-v1", name: "Fast V1" },
-      { id: "custom/pro-v2", name: "Pro V2" },
+      { id: "custom/fast-v1", name: "Fast V1", authStatus: "unknown" },
+      { id: "custom/pro-v2", name: "Pro V2", authStatus: "unknown" },
     ]);
 
     const driver = new AcpRuntimeDriver({

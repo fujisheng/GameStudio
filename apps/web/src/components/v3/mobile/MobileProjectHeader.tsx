@@ -1,17 +1,31 @@
+import { useMemo } from "react";
 import type { WorkspaceMode } from "../../../lib/v3/workspace-state";
-import type { WsConnectionStatus } from "../../../lib/ws";
 import { triggerHapticFeedback } from "../../../lib/runtime";
+import { useOptionalStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
-import { SegmentedControl } from "../../ui/SegmentedControl";
+import {
+  getMobileProjectBadgeTone,
+  getMobileProjectInitial,
+} from "./MobileProjectSwitcherSheet";
+import "../../../styles/mobile-v2.css";
 
 export interface MobileProjectHeaderProps {
+  projectId?: string | null;
   projectName: string;
   subtitle?: string;
+  viewLabel?: string | null;
   mode: WorkspaceMode;
   onModeChange: (next: WorkspaceMode) => void;
   onOpenDrawer: () => void;
   onCreateWorkItem?: () => void;
   onToggleInspector?: () => void;
+  onOpenSearch?: () => void;
+  canGoBack?: boolean;
+  backLabel?: string | null;
+  onNavigateBack?: () => void;
+  hasOtherProjectPending?: boolean;
   mobileDrawerOpen?: boolean;
   executionDrawerOpen?: boolean;
   triageCount?: number;
@@ -22,107 +36,201 @@ export interface MobileProjectHeaderProps {
 }
 
 /**
- * UI v3 移动端项目顶栏：汉堡菜单 + 项目名/副标题 + 快捷动作 + P-B 50/50 分段控件（358×32）。
+ * Multica UI v2 移动端 44px 单行顶栏：
+ * 左侧可点击 `[◈ <项目名> ▾]` 胶囊（其他项目有待拍板事项时亮克制琥珀小点）弹出 Bottom-Sheet 项目切换器；
+ * 右侧仅保留必要快捷动作（连接降级点 / 新建任务 / 搜索 / 运行态详情），不再渲染旧 P-B 分段器。
  */
 export function MobileProjectHeader({
+  projectId = null,
   projectName,
-  subtitle,
+  viewLabel = null,
   mode,
-  onModeChange,
   onOpenDrawer,
   onCreateWorkItem,
   onToggleInspector,
+  onOpenSearch,
+  canGoBack = false,
+  backLabel = null,
+  onNavigateBack,
+  hasOtherProjectPending,
   mobileDrawerOpen = false,
   executionDrawerOpen = false,
-  triageCount = 0,
   activeWorkersCount = 0,
   wsStatus,
-  showModeSwitcher = true,
-  commUnread = false,
 }: MobileProjectHeaderProps) {
+  const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
+
+  const resolvedProject = useMemo(() => {
+    if (!studio) return null;
+    if (projectId) {
+      return studio.projects.find((p) => p.id === projectId) ?? null;
+    }
+    if (studio.selectedProjectId && studio.selectedProjectId !== "all") {
+      return studio.projects.find((p) => p.id === studio.selectedProjectId) ?? null;
+    }
+    return studio.projects[0] ?? null;
+  }, [projectId, studio]);
+
+  const effectiveProjectId = projectId ?? resolvedProject?.id ?? null;
+  const displayProjectName =
+    projectName.trim() || resolvedProject?.name || "全部项目";
+
+  const resolvedOtherProjectPending = useMemo(() => {
+    if (typeof hasOtherProjectPending === "boolean") {
+      return hasOtherProjectPending;
+    }
+    if (!studio) return false;
+    const pulseById = new Map(
+      (studio.dispatchOverview?.projects ?? []).map((p) => [p.projectId, p]),
+    );
+    return studio.projects.some((p) => {
+      if (effectiveProjectId && p.id === effectiveProjectId) return false;
+      const attnCount = v3?.projectAttentionById?.[p.id]?.needsYouCount ?? 0;
+      const dispatchCount = pulseById.get(p.id)?.pendingDecisionCount ?? 0;
+      return Math.max(attnCount, dispatchCount) > 0;
+    });
+  }, [effectiveProjectId, hasOtherProjectPending, studio, v3?.projectAttentionById]);
+
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
+  const showBackButton = Boolean(canGoBack && onNavigateBack);
+  const showInspectorButton = Boolean(onToggleInspector);
+  const handleSearch =
+    onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
+
+  const badgeInitial = resolvedProject
+    ? getMobileProjectInitial(resolvedProject)
+    : (displayProjectName.trim()[0] || "G").toUpperCase();
 
   return (
     <header
       data-testid="mobile-project-header"
-      className="gs-v3-mobile-project-header shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] pt-safe lg:hidden"
+      data-multica-v2="true"
+      className="gs-v3-mobile-project-header gs-mob-head shrink-0 lg:hidden"
     >
-      <div className="flex min-h-[52px] items-center justify-between gap-2 px-2.5 py-1">
+      <div className="gs-mob-head-row">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          {showBackButton ? (
+            <button
+              type="button"
+              data-testid="mobile-header-back"
+              aria-label={backLabel ? `返回 ${backLabel}` : "返回上一页"}
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                onNavigateBack?.();
+              }}
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="arrow-left" size="sm" />
+            </button>
+          ) : null}
+
           <button
             type="button"
-            data-testid="mobile-drawer-trigger"
-            aria-label="打开项目导航抽屉"
+            data-testid="mobile-project-pill"
+            aria-label={`切换项目，当前为 ${displayProjectName}`}
             aria-haspopup="dialog"
             aria-expanded={mobileDrawerOpen}
             onClick={() => {
               void triggerHapticFeedback("light");
               onOpenDrawer();
             }}
-            className="gs-icon-btn relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] active:scale-95"
+            className="gs-mob-proj-pill"
           >
-            <StudioIcon name="panel-left-open" size="lg" weight="duotone" />
-            {triageCount > 0 ? (
+            <span
+              data-testid="mobile-project-pill-badge"
+              aria-hidden="true"
+              className={`gs-mob-proj-badge ${
+                effectiveProjectId
+                  ? getMobileProjectBadgeTone(effectiveProjectId)
+                  : "gs-mob-badge-brand"
+              }`}
+            >
+              {effectiveProjectId ? (
+                badgeInitial
+              ) : (
+                <StudioIcon name="brand-mark" size={14} weight="bold" />
+              )}
+            </span>
+            <span
+              data-testid="mobile-header-context"
+              title={displayProjectName}
+              className="min-w-0 truncate"
+            >
+              {displayProjectName}
+            </span>
+            {resolvedOtherProjectPending ? (
               <span
-                data-testid="mobile-drawer-attention-dot"
-                aria-label="有待拍板事项"
-                className="gs-mobile-trigger-dot gs-dot-warning"
+                data-testid="mobile-project-other-pending-dot"
+                aria-label="其他项目有待处理事项"
+                className="gs-mob-other-dot"
               />
             ) : null}
+            <StudioIcon
+              name="chevron-down"
+              size="xs"
+              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+            />
           </button>
 
-          <div
-            data-testid="mobile-header-context"
-            className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden"
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                title={projectName}
-                className="min-w-0 truncate text-[14.5px] font-semibold leading-tight tracking-[-0.02em] text-[var(--gs-text-strong)]"
-              >
-                {projectName}
-              </span>
-              {showConnectionDot ? (
-                <span
-                  data-testid="mobile-header-connection-dot"
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    wsStatus === "connecting"
-                      ? "gs-dot gs-dot-warning gs-dot-breathe"
-                      : "gs-dot gs-dot-danger"
-                  }`}
-                />
-              ) : null}
-            </div>
-            {subtitle ? (
-              <span
-                title={subtitle}
-                className="min-w-0 truncate text-[11px] font-medium leading-tight text-[var(--gs-text-muted)]"
-              >
-                {subtitle}
-              </span>
-            ) : null}
-          </div>
+          {viewLabel ? (
+            <span
+              data-testid="mobile-header-view-label"
+              className="gs-mob-view-label truncate"
+            >
+              / {viewLabel}
+            </span>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {showConnectionDot ? (
+            <span
+              data-testid="mobile-header-connection-dot"
+              title={wsStatus === "connecting" ? "重连中" : "已断开"}
+              aria-label={wsStatus === "connecting" ? "重连中" : "已断开"}
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                wsStatus === "connecting"
+                  ? "gs-dot gs-dot-warning gs-dot-breathe"
+                  : "gs-dot gs-dot-danger"
+              }`}
+            />
+          ) : null}
+
           {mode === "board" && onCreateWorkItem ? (
             <button
               type="button"
               data-testid="mobile-header-create-work-item"
-              aria-label="新建工作项"
-              title="新建工作项"
+              aria-label="新建任务"
+              title="新建任务"
               onClick={() => {
                 void triggerHapticFeedback("light");
                 onCreateWorkItem();
               }}
-              className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] active:scale-95"
+              className="gs-mob-icon-btn"
             >
-              <StudioIcon name="plus" size="md" />
+              <StudioIcon name="plus" size="sm" />
             </button>
           ) : null}
 
-          {onToggleInspector ? (
+          {handleSearch ? (
+            <button
+              type="button"
+              data-testid="mobile-header-search-btn"
+              aria-label="搜索"
+              title="搜索"
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                handleSearch();
+              }}
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="search" size="sm" />
+            </button>
+          ) : null}
+
+          {showInspectorButton ? (
             <button
               type="button"
               data-testid="mobile-open-inspector-button"
@@ -131,18 +239,13 @@ export function MobileProjectHeader({
               aria-controls="execution-inspector-drawer"
               onClick={() => {
                 void triggerHapticFeedback("light");
-                onToggleInspector();
+                onToggleInspector?.();
               }}
-              className={`gs-icon-btn relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] transition active:scale-95 ${
-                executionDrawerOpen
-                  ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                  : "text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-              }`}
+              className="gs-mob-icon-btn"
             >
               <StudioIcon
                 name={executionDrawerOpen ? "panel-right-close" : "panel-right-open"}
-                size="lg"
-                weight="duotone"
+                size="sm"
               />
               {activeWorkersCount > 0 ? (
                 <span
@@ -154,27 +257,6 @@ export function MobileProjectHeader({
           ) : null}
         </div>
       </div>
-
-      {showModeSwitcher ? (
-        <div className="gs-v3-mobile-mode-switcher-wrap">
-          <SegmentedControl<WorkspaceMode>
-            options={[
-              { value: "board", label: "项目看板", testId: "mode-switcher-board" },
-              {
-                value: "comm",
-                label: "沟通",
-                testId: "mode-switcher-comm",
-                indicator: commUnread ? "warning" : undefined,
-              },
-            ]}
-            value={mode}
-            onChange={onModeChange}
-            ariaLabel="项目工作区模式"
-            size="lg"
-            testId="workspace-mode-switcher"
-          />
-        </div>
-      ) : null}
     </header>
   );
 }

@@ -5,6 +5,7 @@ import {
   isWindowsElectronRuntime,
 } from "../../../lib/runtime";
 import { StudioIcon } from "../../icons";
+import { formatModKey } from "../../../lib/platform-shortcuts";
 import { IconButton } from "../../ui/Button";
 
 export interface TitleBarProps {
@@ -132,14 +133,14 @@ export function TitleBar({
         data-tauri-drag-region="false"
         onClick={onOpenCommandPalette}
         className="gs-v3-titlebar-nodrag flex h-[22px] w-[280px] max-w-[42vw] items-center justify-between gap-2 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 text-[11px] text-[var(--gs-text-muted)] transition-colors hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)]"
-        aria-label="搜索或快速跳转 (⌘K)"
+        aria-label={`搜索或快速跳转 (${formatModKey("K")})`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <StudioIcon name="search" size="xs" />
           <span className="truncate">搜索项目、视图或指令…</span>
         </span>
         <kbd className="shrink-0 font-mono text-[10px] text-[var(--gs-text-subtle)]">
-          ⌘K
+          {formatModKey("K")}
         </kbd>
       </button>
 

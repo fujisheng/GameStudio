@@ -355,7 +355,7 @@ describe("3. <ThemePickerSection /> Dropdown, Search, Keyboard & Live Switch Pre
     // Live preview card renders directly below with scoped CSS variables
     const stage = screen.getByTestId("settings-theme-preview-stage");
     expect(stage).toHaveAttribute("data-preview-theme-id", "studio-quiet-dark");
-    expect(stage.style.getPropertyValue("--gs-bg")).toBe("#141517");
+    expect(stage.style.getPropertyValue("--gs-bg")).toBe("#08080a");
 
     // Reset button is disabled when default theme is already active
     expect(screen.getByTestId("settings-theme-reset-button")).toBeDisabled();

@@ -38,3 +38,174 @@
 .gs-comm-warning-card {
   border-color: color-mix(in srgb, var(--gs-warning) 36%, var(--gs-border));
 }
+
+/* Multica UI v2 · Phase 2 Supervisor Report slim header & 1-line digest bar */
+.gs-v2-supervisor-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 48px;
+  padding: 0 18px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-v2-digest-bar {
+  flex-shrink: 0;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  background-color: color-mix(
+    in oklab,
+    var(--muted-fill, var(--gs-surface-subtle)) 45%,
+    var(--page-canvas, var(--gs-surface))
+  );
+}
+
+.gs-v2-digest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 18px;
+}
+
+.gs-v2-digest-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-v2-digest-decision-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  border: var(--gs-ring-w, 1px) solid var(--warning-border, color-mix(in oklab, var(--warning, var(--gs-warning)) 28%, transparent));
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--warning, var(--gs-warning));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.gs-v2-digest-decision-chip:hover {
+  opacity: 0.9;
+}
+
+.gs-v2-digest-toggle:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v2-digest-body {
+  padding: 0 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gs-v2-digest-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 767px) {
+  .gs-v2-supervisor-header {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .gs-v2-digest-row {
+    padding: 0 12px;
+  }
+
+  .gs-v2-digest-toggle {
+    padding: 0;
+  }
+
+  .gs-v2-digest-body {
+    padding: 0 12px 10px;
+  }
+
+  .gs-v2-digest-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gs-v2-inline-decisions {
+    padding: 8px 12px 10px;
+  }
+}
+
+.gs-v2-digest-mini {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  font-size: 12px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-v2-digest-mini strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v2-inline-decisions {
+  padding: 8px 18px 10px;
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  background-color: var(--page-canvas, var(--gs-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gs-v2-inline-decision-card {
+  border-radius: 10px;
+  padding: 10px 12px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gs-v2-sup-dot-run {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--status-in-progress, var(--gs-warning));
+}

@@ -2,7 +2,9 @@ import {
   DEFAULT_MODEL_FALLBACK_POLICY,
   compareCapabilityTiers,
   inferModelCapabilityTier,
+  isModelSelectedInPool,
   modelTierToLegacyTier,
+  normalizeModelPoolConfig,
   normalizeTaskTypeRoutingConfig,
   type DispatchDecisionRecord,
   type ModelFallbackPolicy,
@@ -157,6 +159,156 @@ export function resolveIntegratorTarget(
     modelEffort: baseRouting.modelEffort ?? null,
     modelTier: baseRouting.modelTier,
   };
+
+  if (input.settings.dispatchSchemaVersion === 3) {
+    const effectiveSettings = resolveEffectiveDispatchSettings(
+      {
+        dispatchSchemaVersion: input.settings.dispatchSchemaVersion,
+        dispatchPreset: input.settings.dispatchPreset,
+        modelCatalogOverrides: input.settings.modelCatalogOverrides,
+        capabilityPools: input.settings.capabilityPools,
+        activityRouting: input.settings.activityRouting,
+        modelPool: input.settings.modelPool,
+        dispatcherAgent: input.settings.dispatcherAgent ?? "opencode2",
+        dispatcherModel: input.settings.dispatcherModel ?? "",
+        dispatcherEffort: input.settings.dispatcherEffort ?? "",
+        workerAgent: input.settings.workerAgent,
+        workerModel: input.settings.workerModel,
+        workerEffort: input.settings.workerEffort,
+        tierT1Model: input.settings.tierT1Model,
+        tierT2Model: input.settings.tierT2Model,
+        tierT3Model: input.settings.tierT3Model,
+        taskRouting: normalizeTaskTypeRoutingConfig(input.settings.taskRouting),
+        modelFallbackPolicy:
+          input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+      },
+      input.providers,
+    );
+    const pool =
+      effectiveSettings.modelPool ??
+      normalizeModelPoolConfig(input.settings.modelPool);
+    const prevProv = providerMap.get(baseline.providerId);
+    const prevMid =
+      baseline.modelId?.trim() || prevProv?.defaultModelId?.trim() || null;
+    const prevMeta = prevProv ? findModelMeta(prevProv, prevMid) : undefined;
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const env = {
+      providers: input.providers,
+      profilesByProvider: input.profilesByProvider,
+      cooldowns: input.cooldowns,
+      usageSummary: input.usageSummary,
+      policy: input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+      capabilityPools: effectiveSettings.capabilityPools,
+      activityRouting: effectiveSettings.activityRouting,
+      catalogOverrides: effectiveSettings.modelCatalogOverrides,
+      modelPool: pool,
+    };
+
+    if (!input.escalated) {
+      const dec = resolver.resolve(
+        { activity: "merge_resolve", phase: "initial" },
+        env,
+      );
+      if (dec.resolved && dec.selected) {
+        return {
+          providerId: dec.selected.providerId,
+          modelId: dec.selected.modelId || null,
+          modelEffort: dec.selected.effort,
+          modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+          escalated: false,
+          escalationBasis: null,
+          dispatchDecision: dec,
+        };
+      }
+      return {
+        ...baseline,
+        escalated: false,
+        escalationBasis: null,
+        dispatchDecision: dec,
+      };
+    }
+
+    if (
+      prevProv &&
+      prevMid &&
+      isModelSelectedInPool(pool, prevProv.id, prevMid) &&
+      isPoolAvailable({
+        providerId: prevProv.id,
+        modelId: prevMid,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        safetyBufferPercent,
+        profilesByProvider: input.profilesByProvider,
+      })
+    ) {
+      const higherEffort = pickEscalatedEffort(prevMeta, baseline.modelEffort, false);
+      if (higherEffort) {
+        return {
+          providerId: prevProv.id,
+          modelId: prevMeta?.id ?? prevMid,
+          modelEffort: higherEffort,
+          modelTier: baseline.modelTier,
+          escalated: true,
+          escalationBasis: `推理档位升档 (${baseline.modelEffort || "default"} → ${higherEffort})`,
+        };
+      }
+    }
+
+    const escDec = resolver.resolve(
+      {
+        activity: "merge_resolve",
+        difficulty: "high",
+        phase: "retry_escalate",
+        ...(prevMid
+          ? {
+              contextHints: {
+                heterogeneousFrom: {
+                  providerId: baseline.providerId,
+                  modelId: prevMid,
+                },
+              },
+            }
+          : {}),
+      },
+      env,
+    );
+    if (escDec.resolved && escDec.selected) {
+      return {
+        providerId: escDec.selected.providerId,
+        modelId: escDec.selected.modelId || null,
+        modelEffort: escDec.selected.effort,
+        modelTier: modelTierToLegacyTier(escDec.selected.effectiveTier),
+        escalated: true,
+        escalationBasis: `能力矩阵升档 (${escDec.selected.providerId}/${escDec.selected.modelId})`,
+        dispatchDecision: escDec,
+      };
+    }
+    const retryAnyDec = resolver.resolve(
+      {
+        activity: "merge_resolve",
+        difficulty: "high",
+        phase: "retry_escalate",
+      },
+      env,
+    );
+    if (retryAnyDec.resolved && retryAnyDec.selected) {
+      return {
+        providerId: retryAnyDec.selected.providerId,
+        modelId: retryAnyDec.selected.modelId || null,
+        modelEffort: retryAnyDec.selected.effort,
+        modelTier: modelTierToLegacyTier(retryAnyDec.selected.effectiveTier),
+        escalated: true,
+        escalationBasis: `能力矩阵升档 (${retryAnyDec.selected.providerId}/${retryAnyDec.selected.modelId})`,
+        dispatchDecision: retryAnyDec,
+      };
+    }
+    return {
+      ...baseline,
+      escalated: true,
+      escalationBasis: "当前已选能力矩阵内无更高可用模型/档位，已启用深度诊断整合轮",
+      dispatchDecision: retryAnyDec,
+    };
+  }
 
   if (!input.escalated) {
     let decision: DispatchDecisionRecord | null = null;

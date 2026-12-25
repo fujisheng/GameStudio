@@ -169,56 +169,56 @@ describe("P0-A: Studio Quiet themes, tokens, migration & base styles", () => {
     const quietLight = getStudioTheme("studio-quiet-light" as StudioThemeId);
 
     expect(quietDark.tokens).toMatchObject({
-      bg: "#141517",
-      rail: "#141517",
-      sidebar: "#18191c",
-      surface: "#1e2024",
-      card: "#24262b",
-      surfaceSubtle: "#24262b",
-      surfaceElevated: "#2a2d33",
-      surfaceHover: "#282b31",
-      sidebarActive: "#2c313b",
-      composer: "#191b1f",
-      input: "#191b1f",
-      textStrong: "#eceef2",
-      text: "#eceef2",
-      textSecondary: "#b7bcc6",
-      textMuted: "#8a909b",
-      textSubtle: "#686e7a",
-      accent: "#4c7bb0",
-      accentText: "#8eb4de",
-      accentFg: "#f4f7fb",
-      success: "#52a878",
-      warning: "#cfa14a",
-      danger: "#c96767",
-      segmentTrack: "#24272e",
-      segmentThumb: "#313640",
+      bg: "#08080a",
+      rail: "#08080a",
+      sidebar: "#0c0c0e",
+      surface: "#0f0f11",
+      card: "#17171a",
+      surfaceSubtle: "#17171a",
+      surfaceElevated: "#212124",
+      surfaceHover: "#2a2a2d",
+      sidebarActive: "#2a2a2d",
+      composer: "#17171a",
+      input: "#17171a",
+      textStrong: "#ececef",
+      text: "#ececef",
+      textSecondary: "#c4c4cc",
+      textMuted: "#9f9fa9",
+      textSubtle: "#7f7f89",
+      accent: "#e4e4e7",
+      accentText: "#4390ee",
+      accentFg: "#18181b",
+      success: "#61bd67",
+      warning: "#edae3b",
+      danger: "#ff7172",
+      segmentTrack: "#17171a",
+      segmentThumb: "#2a2a2d",
     });
 
     expect(quietLight.tokens).toMatchObject({
-      bg: "#f1f3f6",
-      rail: "#eceef2",
-      sidebar: "#f6f7f9",
-      surface: "#ffffff",
+      bg: "#efeff0",
+      rail: "#efeff0",
+      sidebar: "#f8f8f8",
+      surface: "#fcfcfc",
       card: "#ffffff",
-      surfaceSubtle: "#f3f5f8",
-      surfaceElevated: "#f3f5f8",
-      surfaceHover: "#edeff4",
-      sidebarActive: "#e6ebf2",
-      composer: "#f5f7fa",
-      input: "#f5f7fa",
-      textStrong: "#171a1f",
-      text: "#171a1f",
-      textSecondary: "#3e4450",
-      textMuted: "#6b7280",
-      textSubtle: "#8b929e",
-      accent: "#356396",
-      accentText: "#356396",
-      accentFg: "#ffffff",
-      success: "#2c7a52",
-      warning: "#a16b17",
-      danger: "#b54545",
-      segmentTrack: "#e9ecf1",
+      surfaceSubtle: "#f3f3f4",
+      surfaceElevated: "#ffffff",
+      surfaceHover: "#f2f2f4",
+      sidebarActive: "#e5e5e7",
+      composer: "#fcfcfc",
+      input: "#fcfcfc",
+      textStrong: "#18181b",
+      text: "#252528",
+      textSecondary: "#45454d",
+      textMuted: "#616169",
+      textSubtle: "#7f7f87",
+      accent: "#18181b",
+      accentText: "#0070e3",
+      accentFg: "#fafafa",
+      success: "#06731e",
+      warning: "#924f00",
+      danger: "#c70006",
+      segmentTrack: "#f3f3f4",
       segmentThumb: "#ffffff",
     });
   });
@@ -228,26 +228,26 @@ describe("P0-A: Studio Quiet themes, tokens, migration & base styles", () => {
     const quietLight = getStudioTheme("studio-quiet-light" as StudioThemeId);
 
     const darkVars = buildThemeCssVariables(quietDark);
-    expect(darkVars["--gs-rail"]).toBe("#141517");
-    expect(darkVars["--gs-card"]).toBe("#24262b");
-    expect(darkVars["--gs-input"]).toBe("#191b1f");
-    expect(darkVars["--gs-accent-text"]).toBe("#8eb4de");
-    expect(darkVars["--gs-segment-track"]).toBe("#24272e");
-    expect(darkVars["--gs-segment-thumb"]).toBe("#313640");
+    expect(darkVars["--gs-rail"]).toBe("#08080a");
+    expect(darkVars["--gs-card"]).toBe("#17171a");
+    expect(darkVars["--gs-input"]).toBe("#17171a");
+    expect(darkVars["--gs-accent-text"]).toBe("#4390ee");
+    expect(darkVars["--gs-segment-track"]).toBe("#17171a");
+    expect(darkVars["--gs-segment-thumb"]).toBe("#2a2a2d");
     expect(darkVars["--gs-border"]).toBe("rgba(255, 255, 255, 0.08)");
-    expect(darkVars["--gs-hairline"]).toBe("rgba(255, 255, 255, 0.05)");
+    expect(darkVars["--gs-hairline"]).toBe("rgba(255, 255, 255, 0.06)");
     expect(darkVars["--gs-border-strong"]).toBe("rgba(255, 255, 255, 0.14)");
 
     const lightVars = buildThemeCssVariables(quietLight);
-    expect(lightVars["--gs-rail"]).toBe("#eceef2");
+    expect(lightVars["--gs-rail"]).toBe("#efeff0");
     expect(lightVars["--gs-card"]).toBe("#ffffff");
-    expect(lightVars["--gs-input"]).toBe("#f5f7fa");
-    expect(lightVars["--gs-accent-text"]).toBe("#356396");
-    expect(lightVars["--gs-segment-track"]).toBe("#e9ecf1");
+    expect(lightVars["--gs-input"]).toBe("#fcfcfc");
+    expect(lightVars["--gs-accent-text"]).toBe("#0070e3");
+    expect(lightVars["--gs-segment-track"]).toBe("#f3f3f4");
     expect(lightVars["--gs-segment-thumb"]).toBe("#ffffff");
-    expect(lightVars["--gs-border"]).toBe("rgba(0, 0, 0, 0.09)");
+    expect(lightVars["--gs-border"]).toBe("rgba(0, 0, 0, 0.08)");
     expect(lightVars["--gs-hairline"]).toBe("rgba(0, 0, 0, 0.06)");
-    expect(lightVars["--gs-border-strong"]).toBe("rgba(0, 0, 0, 0.15)");
+    expect(lightVars["--gs-border-strong"]).toBe("rgba(0, 0, 0, 0.14)");
 
     const vsDarkVars = buildThemeCssVariables(getStudioTheme("vs-code-dark-modern"));
     expect(vsDarkVars["--gs-rail"]).toBe("#1f1f1f");
@@ -447,12 +447,12 @@ describe("P0-A: Studio Quiet themes, tokens, migration & base styles", () => {
     expect(statusSetBg).toHaveBeenLastCalledWith({ color: "#eceef2" });
 
     applyStudioThemeAttributes(document.documentElement, "studio-quiet-light" as StudioThemeId);
-    await runtime.syncWindowAppearance("light", "#f1f3f6");
-    expect(statusSetBg).toHaveBeenLastCalledWith({ color: "#eceef2" });
+    await runtime.syncWindowAppearance("light", "#efeff0");
+    expect(statusSetBg).toHaveBeenLastCalledWith({ color: "#efeff0" });
 
     applyStudioThemeAttributes(document.documentElement, "studio-quiet-dark" as StudioThemeId);
-    await runtime.syncWindowAppearance("dark", "#141517");
-    expect(statusSetBg).toHaveBeenLastCalledWith({ color: "#141517" });
+    await runtime.syncWindowAppearance("dark", "#08080a");
+    expect(statusSetBg).toHaveBeenLastCalledWith({ color: "#08080a" });
 
     applyStudioThemeAttributes(document.documentElement, "tokyo-night");
     await runtime.syncWindowAppearance("dark", "#1a1b26");

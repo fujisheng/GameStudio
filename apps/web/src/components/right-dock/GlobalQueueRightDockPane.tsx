@@ -52,11 +52,13 @@ export function GlobalQueueRightDockPane({
           <span className="text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] truncate">
             全工作室执行队列
           </span>
-          {board && board.capacity.max > 0 && (
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums shrink-0">
-              {board.capacity.used}/{board.capacity.max}
-            </span>
-          )}
+          {board?.capacity &&
+            typeof board.capacity.max === "number" &&
+            board.capacity.max > 0 && (
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums shrink-0">
+                {board.capacity.used ?? 0}/{board.capacity.max}
+              </span>
+            )}
         </div>
         <button
           type="button"
@@ -93,9 +95,9 @@ export function GlobalQueueRightDockPane({
           {(board?.tasks ?? []).length > 0 && (
             <div className="space-y-2">
               <div className="gs-section-label px-0.5">
-                跨项目工单 ({board!.tasks.length})
+                跨项目工单 ({(board?.tasks ?? []).length})
               </div>
-              {board!.tasks.map((task) => {
+              {(board?.tasks ?? []).map((task) => {
                 const tone = getWorkerStatusTone(task.status);
                 const openReport = () =>
                   openPane({
@@ -179,9 +181,9 @@ export function GlobalQueueRightDockPane({
           {(board?.recentReports ?? []).length > 0 && (
             <div className="space-y-2 pt-1">
               <div className="gs-section-label px-0.5">
-                最新任务报告 ({board!.recentReports.length})
+                最新任务报告 ({(board?.recentReports ?? []).length})
               </div>
-              {board!.recentReports.slice(0, 6).map((r) => (
+              {(board?.recentReports ?? []).slice(0, 6).map((r) => (
                 <button
                   key={`${r.projectId}:${r.taskId}`}
                   type="button"

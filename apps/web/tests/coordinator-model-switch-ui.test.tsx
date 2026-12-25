@@ -146,6 +146,61 @@ function installFetchMock(opts: { pendingOnPatch?: boolean }) {
     if (pathname === "/api/runtime/providers") {
       return jsonRes({ driverName: "acp", providers });
     }
+    if (pathname === "/api/runtime/model-catalog") {
+      return jsonRes({
+        providers: providers.map((p) => ({
+          id: p.id,
+          displayName: p.displayName,
+          available: p.available,
+          version: p.version,
+          supportsHttpMcp: p.supportsHttpMcp,
+          supportsStdioMcp: p.supportsStdioMcp,
+          supportsImagePrompt: false,
+          supportsEffort: false,
+          defaultModelId: p.models[0]?.id ?? null,
+          capabilities: ["workspace_edit", "mcp_tools"],
+          modelCount: p.models.length,
+        })),
+        models: [],
+        overrides: {},
+        dispatchSchemaVersion: 3,
+        dispatchPreset: "balanced",
+        capabilityPools: {
+          "reasoning:high": [],
+          "coding:medium": [],
+          "text:low": [],
+          "vision:any": [],
+          "image_generation:any": [],
+        },
+        activityRouting: {},
+        discoveredModels: providers.flatMap((p) =>
+          p.models.map((m) => ({
+            providerId: p.id,
+            modelId: m.id,
+            displayName: m.name,
+            group: p.displayName,
+            poolId: p.id,
+            defaultEffort: null,
+            supportedEfforts: [],
+            contextWindowK: null,
+            capabilities: ["text", "coding", "reasoning"],
+            capabilitySource: "builtin",
+            defaultTier: "medium",
+            capabilityTiers: {},
+            tierSource: "builtin",
+            effectiveVision: "none",
+            effectiveImageGen: "none",
+            effectiveVideoGen: "none",
+            enabled: true,
+            inPool: m.id === "opencode-go/glm-5.3-flash",
+            authStatus: "unknown",
+            isFreeTier: false,
+            isNew: false,
+            defaultCells: { text: "medium", coding: "medium", reasoning: "medium" },
+          })),
+        ),
+      });
+    }
     if (pathname === "/api/runtime/usage") {
       return jsonRes({
         usage: {
@@ -249,17 +304,29 @@ describe("Coordinator Mid-Turn Model Switch UI Feedback (TDD)", () => {
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    await user.click(screen.getByTestId("settings-nav-models"));
 
+    // Step 1: qwen3.8-max is hidden until selected in ModelPickerModal (v3.1 contract)
+    await user.click(within(settingsView).getByTestId("settings-open-model-picker"));
+    const pickerModal = await screen.findByTestId("model-picker-modal");
     await user.click(
-      within(settingsView).getByTestId(
-        "settings-activity-override-toggle-dispatch_coordinate",
+      await within(pickerModal).findByTestId(
+        "model-picker-row-opencode2::opencode-go/qwen3.8-max",
       ),
     );
-    const dispModel = within(settingsView).getByTestId(
-      "settings-activity-preferred-model-dispatch_coordinate",
+    await user.click(within(pickerModal).getByTestId("model-picker-done"));
+
+    await user.click(
+      within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"),
     );
-    await selectStudioOption(user, dispModel, "opencode-go/qwen3.8-max");
+    const pinnedSel = within(settingsView).getByTestId(
+      "settings-pinned-coordinator-select",
+    );
+    await selectStudioOption(
+      user,
+      pinnedSel,
+      "opencode2::opencode-go/qwen3.8-max",
+    );
 
     await waitFor(() => {
       expect(

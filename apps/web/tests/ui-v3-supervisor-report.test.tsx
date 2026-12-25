@@ -126,6 +126,12 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     expect(leafTexts).not.toContain("143/144");
     expect(document.body.textContent).not.toContain("团队与机器人");
 
+    // Collapsed by default to a 1-line progress bar; expand to verify deterministic digest KPIs
+    const toggle = screen.getByTestId("supervisor-brief-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
     // No fabricated dollar amount when todaySpendUsd is null
     const briefCard = screen.getByTestId("supervisor-brief-card");
     expect(briefCard.textContent).not.toContain("$6.40");
@@ -133,7 +139,12 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     expect(briefCard.textContent).toContain("WI-198 冲刺无敌帧修复");
     expect(briefCard.textContent).toContain("WI-214 Android 签名证书");
 
-    // Inline decision reply
+    // Inline decisions collapsed by default (top occupancy <= 12%); expand to reply
+    expect(screen.queryByTestId("supervisor-needs-you-queue")).toBeNull();
+    const decisionsToggle = screen.getByTestId("supervisor-needs-you-toggle");
+    expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(decisionsToggle);
+    expect(decisionsToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.change(screen.getByTestId("supervisor-decision-note-work_item:wi-204"), {
       target: { value: "按留存优先" },
     });

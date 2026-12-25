@@ -1,0 +1,258 @@
+/* Multica UI v2 · Phase 0 设计令牌、Retina 细线、超椭圆渐进圆角、CJK 排版与 10 级整数字号阶梯 */
+
+:root,
+html[data-theme="light"] {
+  --app-shell: oklch(0.952 0.002 286.375);
+  --sidebar: oklch(0.978 0.001 286.375);
+  --page-canvas: oklch(0.992 0 0);
+  --surface: oklch(1 0 0);
+  --surface-raised: oklch(1 0 0);
+  --surface-hover: oklch(0.962 0.002 286.375);
+  --surface-selected: oklch(0.945 0.002 286.375);
+  --sidebar-accent: oklch(0.922 0.003 286.375);
+  --sidebar-accent-foreground: oklch(0.23 0.005 285.823);
+  --muted-fill: oklch(0.964 0.001 286.375);
+  --board-column-bg: color-mix(in oklab, var(--muted-fill) 55%, transparent);
+
+  --foreground: oklch(0.265 0.005 285.823);
+  --muted-foreground: oklch(0.495 0.012 285.938);
+  --faint-foreground: oklch(0.598 0.012 285.938);
+
+  --border: oklch(0 0 0 / 6%);
+  --surface-border: oklch(0 0 0 / 8%);
+  --sidebar-border: oklch(0 0 0 / 6.5%);
+  --input-border: oklch(0 0 0 / 10%);
+  --page-border: color-mix(in oklab, var(--surface-border), var(--foreground) 2%);
+
+  --primary: oklch(0.21 0.006 285.885);
+  --primary-foreground: oklch(0.985 0 0);
+  --brand: oklch(0.5608 0.1945 256.41);
+  --success: oklch(0.485 0.15 145);
+  --warning: oklch(0.495 0.145 72);
+  --status-in-progress: oklch(0.79 0.165 80);
+  --info: oklch(0.485 0.18 250);
+  --destructive: oklch(0.515 0.22 27.325);
+  --category: oklch(0.485 0.22 293);
+  --priority-high: oklch(0.68 0.18 50);
+
+  --brand-soft: color-mix(in oklab, var(--brand) 11%, transparent);
+  --success-soft: color-mix(in oklab, var(--success) 11%, transparent);
+  --warning-soft: color-mix(in oklab, var(--warning) 12%, transparent);
+  --info-soft: color-mix(in oklab, var(--info) 11%, transparent);
+  --destructive-soft: color-mix(in oklab, var(--destructive) 11%, transparent);
+  --category-soft: color-mix(in oklab, var(--category) 11%, transparent);
+  --priority-high-soft: color-mix(in oklab, var(--priority-high) 12%, transparent);
+
+  --page-shadow: 0 1px 3px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.02);
+  --surface-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 1px rgb(15 23 42 / 0.03);
+  --menu-shadow: 0 8px 24px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.05);
+  --floating-shadow: 0 20px 50px -12px rgb(15 23 42 / 0.14), 0 4px 14px -2px rgb(15 23 42 / 0.06);
+
+  --radius: 8px;
+  --radius-page: 12px;
+  --radius-card: 12px;
+  --radius-menu: 12px;
+  --radius-popover: 12px;
+  --radius-board-column: 16px;
+  --radius-dialog: 16px;
+  --radius-nav-item: 8px;
+  --radius-board-card: 8px;
+  --radius-button: 8px;
+  --radius-input: 8px;
+  --radius-button-sm: 6px;
+  --gs-ring-w: 1px;
+
+  /* 10 级整数字号阶梯 */
+  --gs-type-micro-size: 11px;
+  --gs-type-micro-line: 15px;
+  --gs-type-caption-size: 12px;
+  --gs-type-caption-line: 16px;
+  --gs-type-label-size: 13px;
+  --gs-type-label-line: 18px;
+  --gs-type-body-size: 14px;
+  --gs-type-body-line: 20px;
+  --gs-type-body-lg-size: 15px;
+  --gs-type-body-lg-line: 22px;
+  --gs-type-title-sm-size: 16px;
+  --gs-type-title-sm-line: 24px;
+  --gs-type-title-size: 18px;
+  --gs-type-title-line: 28px;
+  --gs-type-title-lg-size: 20px;
+  --gs-type-title-lg-line: 28px;
+  --gs-type-display-sm-size: 24px;
+  --gs-type-display-sm-line: 32px;
+  --gs-type-display-size: 36px;
+  --gs-type-display-line: 40px;
+
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+
+html[data-theme="dark"] {
+  --app-shell: oklch(0.135 0.005 285.823);
+  --sidebar: oklch(0.154 0.005 285.823);
+  --page-canvas: oklch(0.168 0.005 285.823);
+  --surface: oklch(0.205 0.006 285.885);
+  --surface-raised: oklch(0.248 0.007 285.885);
+  --surface-hover: oklch(0.286 0.006 286.033);
+  --surface-selected: oklch(0.308 0.006 286.033);
+  --sidebar-accent: oklch(0.286 0.006 286.033);
+  --sidebar-accent-foreground: oklch(0.96 0.004 286);
+  --muted-fill: oklch(0.286 0.006 286.033);
+  --board-column-bg: color-mix(in oklab, var(--muted-fill) 26%, transparent);
+
+  --foreground: oklch(0.945 0.004 286);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --faint-foreground: oklch(0.60 0.015 286.067);
+
+  --border: oklch(1 0 0 / 6%);
+  --surface-border: oklch(1 0 0 / 8%);
+  --sidebar-border: oklch(1 0 0 / 7%);
+  --input-border: oklch(1 0 0 / 12%);
+  --page-border: color-mix(in oklab, var(--surface-border), var(--foreground) 2%);
+
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --brand: oklch(0.65 0.16 255);
+  --success: oklch(0.72 0.15 145);
+  --warning: oklch(0.79 0.145 78);
+  --status-in-progress: oklch(0.79 0.145 78);
+  --info: oklch(0.74 0.16 250);
+  --destructive: oklch(0.73 0.18 22.216);
+  --category: oklch(0.76 0.17 293);
+  --priority-high: oklch(0.72 0.17 50);
+
+  --brand-soft: color-mix(in oklab, var(--brand) 18%, transparent);
+  --success-soft: color-mix(in oklab, var(--success) 16%, transparent);
+  --warning-soft: color-mix(in oklab, var(--warning) 17%, transparent);
+  --info-soft: color-mix(in oklab, var(--info) 17%, transparent);
+  --destructive-soft: color-mix(in oklab, var(--destructive) 17%, transparent);
+  --category-soft: color-mix(in oklab, var(--category) 17%, transparent);
+  --priority-high-soft: color-mix(in oklab, var(--priority-high) 17%, transparent);
+
+  --page-shadow: 0 1px 2px rgb(0 0 0 / 0.34);
+  --surface-shadow: 0 1px 2px rgb(0 0 0 / 0.26);
+  --menu-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.54), 0 4px 10px -2px rgb(0 0 0 / 0.32);
+  --floating-shadow: inset 0 1px 0 0 oklch(1 0 0 / 8%), 0 28px 64px -10px rgb(0 0 0 / 0.72), 0 8px 22px -4px rgb(0 0 0 / 0.44);
+
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Retina 0.5px 细线自适应 */
+@media (min-resolution: 2dppx) {
+  :root {
+    --gs-ring-w: 0.5px;
+  }
+}
+
+.gs-ring-hairline {
+  box-shadow: 0 0 0 var(--gs-ring-w) var(--gs-ring-color, var(--surface-border));
+}
+
+.gs-ring-hairline-page {
+  box-shadow: 0 0 0 var(--gs-ring-w) var(--page-border), var(--page-shadow);
+}
+
+.gs-ring-hairline-menu {
+  box-shadow: 0 0 0 var(--gs-ring-w) var(--surface-border), var(--menu-shadow);
+}
+
+.gs-hairline-b {
+  border-bottom: var(--gs-ring-w) solid var(--border);
+}
+
+.gs-hairline-t {
+  border-top: var(--gs-ring-w) solid var(--border);
+}
+
+.gs-hairline-l {
+  border-left: var(--gs-ring-w) solid var(--border);
+}
+
+.gs-hairline-r {
+  border-right: var(--gs-ring-w) solid var(--border);
+}
+
+/* 渐进式超椭圆连续圆角 */
+@supports (corner-shape: superellipse(1.5)) {
+  .gs-squircle {
+    corner-shape: superellipse(1.5);
+  }
+}
+
+/* CJK 排版规则：禁用伪粗体、开启中西混排自动间隙 */
+html,
+body,
+#root {
+  font-synthesis: style;
+  text-autospace: ideograph-alpha ideograph-numeric;
+}
+
+/* 明暗差异化字体平滑（亮色饱满、暗色抗晕染） */
+html[data-theme="light"],
+html[data-theme="light"] body {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 10 级整数字号阶梯工具类 */
+.gs-type-micro {
+  font-size: var(--gs-type-micro-size);
+  line-height: var(--gs-type-micro-line);
+}
+
+.gs-type-caption {
+  font-size: var(--gs-type-caption-size);
+  line-height: var(--gs-type-caption-line);
+}
+
+.gs-type-label {
+  font-size: var(--gs-type-label-size);
+  line-height: var(--gs-type-label-line);
+}
+
+.gs-type-body {
+  font-size: var(--gs-type-body-size);
+  line-height: var(--gs-type-body-line);
+}
+
+.gs-type-body-lg {
+  font-size: var(--gs-type-body-lg-size);
+  line-height: var(--gs-type-body-lg-line);
+}
+
+.gs-type-title-sm {
+  font-size: var(--gs-type-title-sm-size);
+  line-height: var(--gs-type-title-sm-line);
+}
+
+.gs-type-title {
+  font-size: var(--gs-type-title-size);
+  line-height: var(--gs-type-title-line);
+  letter-spacing: -0.01em;
+}
+
+.gs-type-title-lg {
+  font-size: var(--gs-type-title-lg-size);
+  line-height: var(--gs-type-title-lg-line);
+  letter-spacing: -0.015em;
+}
+
+.gs-type-display-sm {
+  font-size: var(--gs-type-display-sm-size);
+  line-height: var(--gs-type-display-sm-line);
+  letter-spacing: -0.02em;
+}
+
+.gs-type-display {
+  font-size: var(--gs-type-display-size);
+  line-height: var(--gs-type-display-line);
+  letter-spacing: -0.025em;
+}

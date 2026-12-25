@@ -407,7 +407,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     );
     const emptyBox = screen.getByTestId("quota-popover-empty");
     expect(emptyBox).toBeInTheDocument();
-    await user.click(within(emptyBox).getByRole("button", { name: /前往设置/ }));
+    await user.click(within(emptyBox).getByRole("button", { name: /前往额度与订阅/ }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -607,59 +607,51 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     const user = userEvent.setup();
     render(<App />);
 
-    const sidebar = await screen.findByRole("complementary", {
-      name: "桌面端侧边栏",
-    });
-
-    // Permanent usage-range indicator now lives in unified BottomStatusBar (NOT duplicated in sidebar footer)
-    const statusBar = await screen.findByTestId("bottom-status-bar");
-    const quotaTrigger = await within(statusBar).findByTestId(
+    const sidebar = await screen.findByTestId("desktop-sidebar");
+    const footer = await screen.findByTestId("v1-sidebar-footer");
+    const quotaTrigger = await within(footer).findByTestId(
       "subscription-quota-trigger",
     );
-    const rail = await screen.findByTestId("project-rail");
-    expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
-    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
     expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
 
     await waitFor(() => {
-      expect(
-        within(quotaTrigger).getByTestId("subscription-quota-dial"),
-      ).toHaveAttribute("data-remaining-ratio", "0.28");
+      expect(quotaTrigger.textContent?.trim()).toBe("剩 28%");
     });
-    expect(quotaTrigger.textContent?.trim()).toBe("剩 28%");
     expect(quotaTrigger.getAttribute("aria-label")).toContain("偏高");
 
     // 1-click opens quota popover; clicking avatar closes quota popover & opens account menu
     await user.click(quotaTrigger);
     expect(await screen.findByTestId("subscription-quota-popover")).toBeInTheDocument();
 
-    await user.click(within(rail).getByTestId("account-menu-trigger"));
+    await user.click(within(footer).getByTestId("account-menu-trigger"));
     expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("subscription-quota-popover")).toBeNull();
     });
 
-    // Reopen quota popover and navigate to 9-category Settings -> Quotas
+    // Reopen quota popover and navigate to 12-category Settings -> Quotas
     await user.click(quotaTrigger);
     const popover = await screen.findByTestId("subscription-quota-popover");
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-templates")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-studio_members")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-channels")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-updates")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute(
+    const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
+    expect(within(settingsSidebar).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-appearance")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-models")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-templates")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-studio_members")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-channels")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-quotas")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-plugins")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-updates")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-account")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-quotas")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -679,13 +671,16 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     });
     expect(putCalls[0]?.url).toBe("/api/runtime/usage/providers/antigravity");
 
-    // Bottom-left CD-dial indicator smoothly updates without loud red text
+    // Return to workspace and confirm footer indicator smoothly updates without loud red text
+    await user.click(screen.getByTestId("settings-back-to-workspace"));
+    const liveFooter = await screen.findByTestId("v1-sidebar-footer");
+    const liveQuotaTrigger = await within(liveFooter).findByTestId(
+      "subscription-quota-trigger",
+    );
     await waitFor(() => {
-      expect(
-        within(quotaTrigger).getByTestId("subscription-quota-dial"),
-      ).toHaveAttribute("data-remaining-ratio", "0.10");
+      expect(liveQuotaTrigger.textContent?.trim()).toBe("剩 10%");
     });
-    expect(quotaTrigger.getAttribute("aria-label")).toContain("接近上限");
+    expect(liveQuotaTrigger.getAttribute("aria-label")).toContain("接近上限");
 
     vi.unstubAllGlobals();
   });

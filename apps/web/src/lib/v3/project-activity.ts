@@ -87,10 +87,11 @@ export function buildProjectActivity(input: BuildProjectActivityInput): Activity
     const id = `digest:${rawId}`;
     const ts = d.generatedAt ?? d.createdAt ?? 0;
     if (ts > 0 && !byId.has(id)) {
-      const summary =
+      const rawSummary =
         d.summaryMd?.trim() ||
         d.markdownSummary?.trim() ||
         (d.needsYou?.length ? `${d.needsYou.length} 项待拍板` : undefined);
+      const summary = rawSummary?.replace(/\bitem:(\d+)\b/g, "WI-$1");
       byId.set(id, {
         id,
         kind: "digest",

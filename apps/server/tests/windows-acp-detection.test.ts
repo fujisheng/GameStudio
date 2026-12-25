@@ -485,7 +485,9 @@ process.stdin.on("data", (chunk) => {
 
     expect(brokenInfo?.available).toBe(false);
     expect(healthyInfo?.available).toBe(true);
-    expect(healthyInfo?.models).toEqual([{ id: "m1", name: "M1" }]);
+    expect(healthyInfo?.models).toEqual([
+      { id: "m1", name: "M1", authStatus: "unknown" },
+    ]);
     // Degraded model enumeration after successful initialize must STILL be available: true
     expect(degradedInfo?.available).toBe(true);
     expect(degradedInfo?.version).toBe("1.9.0");

@@ -1,7 +1,26 @@
 /* UI v3 · 设置中心 / 登录 / 首次引导样式归属（P5-A）。仅使用 var(--gs-*)，零硬编码色值与渐变。 */
 
 .gs-v3-settings {
-  color: var(--gs-text);
+  color: var(--foreground, var(--gs-text));
+}
+
+.gs-v3-settings .gs-settings-list {
+  background-color: var(--surface, var(--gs-surface));
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+}
+
+.gs-v3-settings .gs-settings-list > * + * {
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border-subtle));
+}
+
+.gs-v3-settings .gs-settings-list[data-highlighted="true"] {
+  box-shadow:
+    0 0 0 1.5px var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
 }
 
 .gs-v3-settings-back {
@@ -40,8 +59,8 @@
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  border: 1px solid var(--gs-border);
-  background-color: var(--gs-surface-subtle);
+  border: 0;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
 }
 
 .gs-v3-settings-segment {
@@ -52,22 +71,24 @@
   gap: 6px;
   min-height: 28px;
   padding: 4px 10px;
+  border: 0;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--gs-text-muted);
+  color: var(--muted-foreground, var(--gs-text-muted));
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
 .gs-v3-settings-segment:hover {
-  color: var(--gs-text);
+  color: var(--foreground, var(--gs-text));
 }
 
 .gs-v3-settings-segment[data-selected="true"] {
-  background-color: var(--gs-surface);
-  color: var(--gs-text-strong);
-  border: 1px solid var(--gs-border);
+  background-color: var(--surface, var(--gs-surface));
+  color: var(--foreground, var(--gs-text-strong));
+  border: 0;
+  box-shadow: var(--surface-shadow, none);
 }
 
 /* 精选主题 6 卡网格 */
@@ -90,20 +111,27 @@
   min-width: 0;
   padding: 8px;
   border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background-color: var(--gs-surface);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
   text-align: left;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
 }
 
 .gs-v3-theme-curated-card:hover {
-  border-color: var(--gs-border-strong);
-  background-color: var(--gs-surface-hover);
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, transparent),
+    var(--surface-shadow, none);
+  background-color: var(--surface-hover, var(--gs-surface-hover));
 }
 
 .gs-v3-theme-curated-card[data-selected="true"] {
-  border-color: var(--gs-accent);
-  background-color: var(--gs-surface-elevated);
+  box-shadow:
+    0 0 0 1.5px var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
 }
 
 .gs-v3-theme-curated-swatch-svg {
@@ -265,4 +293,891 @@
 .gs-v3-onboarding-skip-dialog {
   background-color: var(--gs-surface-elevated);
   border: 1px solid var(--gs-border-strong, var(--gs-border));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * v3.1 能力矩阵 / 先选模型弹窗 / 试测选模（Quiet · Linear/Raycast/Vercel 质感）
+ * 严格约束：仅消费 var(--gs-*) 令牌，零硬编码 hex、零模糊滤镜、零厚重表格竖线
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+@keyframes gsMatrixPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.gs-matrix-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-card, 12px);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+}
+
+.gs-matrix-card[data-highlighted="true"] {
+  box-shadow:
+    0 0 0 1.5px var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
+}
+
+.gs-matrix-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 13px 18px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-hairline));
+}
+
+.gs-matrix-toolbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gs-matrix-toolbar-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  background-color: var(--gs-surface-subtle);
+  border: 1px solid var(--gs-border-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--gs-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-matrix-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.gs-matrix-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+}
+
+.gs-matrix-th {
+  padding: 9px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  background-color: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 60%, transparent);
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  white-space: nowrap;
+  user-select: none;
+}
+
+.gs-matrix-th-model {
+  padding-left: 8px;
+  text-align: left;
+  min-width: 170px;
+}
+
+.gs-matrix-th-rank {
+  padding-left: 26px;
+  padding-right: 4px;
+  width: 52px;
+  text-align: left;
+}
+
+.gs-matrix-th-cap {
+  text-align: center;
+  min-width: 58px;
+}
+
+.gs-matrix-th-actions {
+  padding-right: 14px;
+  width: 82px;
+  text-align: right;
+}
+
+.gs-matrix-col-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  border-radius: 4px;
+  color: var(--gs-text-subtle);
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.gs-matrix-th:hover .gs-matrix-col-remove,
+.gs-matrix-col-remove:focus-visible {
+  opacity: 1;
+}
+
+.gs-matrix-col-remove:hover {
+  background-color: var(--gs-danger-soft);
+  color: var(--gs-danger);
+}
+
+.gs-matrix-row {
+  height: 54px;
+  background-color: transparent;
+  transition: background-color 140ms ease, opacity 160ms ease;
+}
+
+.gs-matrix-row td {
+  padding: 8px 6px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-hairline));
+  vertical-align: middle;
+}
+
+.gs-matrix-row:last-child td {
+  border-bottom: 0;
+}
+
+.gs-matrix-row:hover {
+  background-color: var(--surface-hover, color-mix(in srgb, var(--gs-surface-hover) 72%, var(--gs-surface)));
+}
+
+.gs-matrix-row[data-dragging="true"] {
+  opacity: 0.45;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+}
+
+.gs-matrix-row[data-drop-target="true"] td {
+  box-shadow: inset 0 2px 0 var(--brand, var(--gs-accent));
+}
+
+.gs-matrix-row[data-preview="primary"] {
+  background-color: color-mix(in srgb, var(--brand, var(--gs-accent)) 9%, var(--gs-surface));
+}
+
+.gs-matrix-row[data-preview="primary"] td:first-child {
+  box-shadow: inset 3px 0 0 var(--brand, var(--gs-accent));
+}
+
+.gs-matrix-row[data-preview="fallback"] {
+  background-color: color-mix(in srgb, var(--brand, var(--gs-accent)) 4%, var(--gs-surface));
+}
+
+.gs-matrix-row[data-preview="fallback"] td:first-child {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--brand, var(--gs-accent)) 45%, var(--gs-surface));
+}
+
+.gs-matrix-row[data-preview="skipped"] {
+  opacity: 0.42;
+}
+
+.gs-matrix-row[data-preview="skipped"]:hover {
+  opacity: 0.8;
+}
+
+.gs-matrix-td-rank {
+  padding-left: 10px !important;
+  padding-right: 4px !important;
+  white-space: nowrap;
+}
+
+.gs-matrix-rank-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gs-matrix-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 22px;
+  color: var(--gs-text-subtle);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.gs-matrix-drag-grip:active {
+  cursor: grabbing;
+}
+
+.gs-matrix-row:hover .gs-matrix-drag-grip,
+.gs-matrix-row:focus-within .gs-matrix-drag-grip {
+  opacity: 0.72;
+}
+
+.gs-matrix-drag-grip:hover {
+  color: var(--gs-text);
+  opacity: 1;
+}
+
+.gs-matrix-rank-num {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--gs-text-subtle);
+  font-variant-numeric: tabular-nums;
+  min-width: 18px;
+}
+
+.gs-matrix-td-model {
+  padding-left: 8px !important;
+  max-width: 230px;
+}
+
+.gs-matrix-model-name {
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--foreground, var(--gs-text-strong));
+  line-height: 1.3;
+}
+
+.gs-matrix-model-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  line-height: 1.25;
+}
+
+.gs-matrix-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-matrix-preview-pill[data-kind="primary"] {
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 20%, var(--gs-surface)));
+  color: var(--brand, var(--gs-accent-text));
+  border: 0;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 42%, transparent);
+}
+
+.gs-matrix-preview-pill[data-kind="fallback"] {
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--muted-foreground, var(--gs-text-secondary));
+  border: 0;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+}
+
+.gs-matrix-preview-pill[data-kind="skipped"] {
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--warning, var(--gs-warning));
+  border: 0;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--warning, var(--gs-warning)) 35%, transparent);
+}
+
+.gs-matrix-micro-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  border: 0;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border-subtle));
+  color: var(--muted-foreground, var(--gs-text-muted));
+  white-space: nowrap;
+}
+
+.gs-matrix-micro-badge[data-tone="warning"] {
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--warning, var(--gs-warning)) 35%, transparent);
+  color: var(--warning, var(--gs-warning));
+}
+
+.gs-matrix-micro-badge[data-tone="accent"] {
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 14%, var(--gs-surface)));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 32%, transparent);
+  color: var(--brand, var(--gs-accent-text));
+}
+
+.gs-matrix-td-cell {
+  text-align: center;
+}
+
+.gs-matrix-cell-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gs-matrix-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  min-width: 40px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.gs-matrix-cell-btn:focus-visible {
+  outline: 2px solid var(--gs-ring);
+  outline-offset: 2px;
+}
+
+.gs-matrix-cell-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.gs-matrix-cell-btn[data-tier="none"] {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--gs-text-subtle);
+}
+
+.gs-matrix-cell-btn[data-tier="none"]:hover:not(:disabled) {
+  background-color: var(--gs-surface-elevated);
+  border-color: var(--gs-border);
+  color: var(--gs-text-secondary);
+}
+
+.gs-matrix-cell-btn[data-tier="low"] {
+  background-color: var(--muted-fill, color-mix(in srgb, var(--gs-text) 5%, transparent));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
+.gs-matrix-cell-btn[data-tier="low"]:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text));
+}
+
+.gs-matrix-cell-btn[data-tier="medium"] {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 11%, transparent);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 24%, transparent);
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-matrix-cell-btn[data-tier="medium"]:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 17%, transparent);
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 38%, transparent);
+}
+
+.gs-matrix-cell-btn[data-tier="high"] {
+  background-color: var(--brand-soft, color-mix(in oklab, var(--brand, var(--gs-accent)) 18%, transparent));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 42%, transparent);
+  color: var(--brand, var(--gs-accent-text));
+  font-weight: 600;
+}
+
+.gs-matrix-cell-btn[data-tier="high"]:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 24%, transparent);
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 56%, transparent);
+}
+
+.gs-matrix-cell-btn[data-open="true"] {
+  border-color: var(--brand, var(--gs-accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand, var(--gs-accent)) 18%, transparent);
+}
+
+.gs-matrix-cell-tool-flag {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--gs-text-muted);
+  opacity: 0.72;
+}
+
+.gs-matrix-cell-warn-dot {
+  position: absolute;
+  top: -1.5px;
+  right: -1.5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: var(--gs-warning);
+  border: 1px solid var(--gs-surface);
+}
+
+.gs-matrix-td-actions {
+  padding-right: 12px !important;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.gs-matrix-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0.48;
+  transition: opacity 140ms ease;
+}
+
+.gs-matrix-row:hover .gs-matrix-row-actions,
+.gs-matrix-row:focus-within .gs-matrix-row-actions {
+  opacity: 1;
+}
+
+.gs-matrix-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--gs-text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-matrix-action-btn:hover:not(:disabled) {
+  background-color: var(--gs-surface-elevated);
+  color: var(--gs-text-strong);
+}
+
+.gs-matrix-action-btn:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+
+/* 单元格浮层 4 段选择器 */
+.gs-matrix-cell-popover {
+  position: fixed;
+  z-index: 95;
+  padding: 6px;
+  border-radius: var(--radius-popover, 12px);
+  border: 0;
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--menu-shadow, var(--gs-shadow-popover));
+  animation: gsMatrixPopIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top center;
+}
+
+.gs-matrix-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  font-size: 11px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-matrix-popover-segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  border: 0;
+}
+
+.gs-matrix-popover-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 54px;
+  padding: 6px 6px;
+  border-radius: 6px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.gs-matrix-popover-option:hover {
+  color: var(--foreground, var(--gs-text-strong));
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-matrix-popover-option:focus-visible {
+  outline: 2px solid var(--brand, var(--gs-ring));
+  outline-offset: -1px;
+}
+
+.gs-matrix-popover-option[data-selected="true"] {
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow: var(--surface-shadow, none);
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-matrix-popover-option[data-selected="true"][data-tier="high"] {
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 20%, var(--gs-surface)));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 44%, transparent);
+  color: var(--brand, var(--gs-accent-text));
+}
+
+.gs-matrix-popover-option[data-selected="true"][data-tier="medium"] {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 11%, transparent);
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 28%, transparent);
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+/* 试测选模紧凑内联条 */
+.gs-matrix-sandbox-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 18px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  background-color: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 55%, transparent);
+  animation: gsMatrixPopIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.gs-matrix-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-secondary));
+  white-space: nowrap;
+  transition: background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+
+.gs-matrix-chip:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-matrix-chip[data-active="true"] {
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 17%, var(--gs-surface)));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 42%, transparent);
+  color: var(--brand, var(--gs-accent-text));
+  font-weight: 550;
+}
+
+/* 移动端能力卡片（390×844） */
+.gs-matrix-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gs-matrix-mobile-card {
+  border-radius: var(--radius-card, 12px);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+  padding: 12px;
+  transition: box-shadow 140ms ease, opacity 160ms ease, background-color 140ms ease;
+}
+
+.gs-matrix-mobile-card[data-preview="primary"] {
+  box-shadow:
+    0 0 0 1.5px var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 7%, var(--gs-surface)));
+}
+
+.gs-matrix-mobile-card[data-preview="fallback"] {
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 36%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-matrix-mobile-card[data-preview="skipped"] {
+  opacity: 0.45;
+}
+
+.gs-matrix-mobile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.gs-matrix-mobile-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 52px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--gs-border-subtle);
+  background-color: var(--gs-surface-subtle);
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.gs-matrix-mobile-tile:active:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+}
+
+.gs-matrix-mobile-tile[data-tier="low"] {
+  background-color: color-mix(in srgb, var(--gs-text) 5%, transparent);
+  border-color: color-mix(in srgb, var(--gs-text) 10%, transparent);
+}
+
+.gs-matrix-mobile-tile[data-tier="medium"] {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 11%, transparent);
+  border-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 26%, transparent);
+}
+
+.gs-matrix-mobile-tile[data-tier="high"] {
+  background-color: var(--brand-soft, color-mix(in oklab, var(--brand, var(--gs-accent)) 18%, transparent));
+  border-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 44%, transparent);
+}
+
+@media (max-width: 767px) {
+  .gs-matrix-toolbar {
+    padding: 11px 14px;
+    border-bottom: 0;
+  }
+}
+
+.gs-matrix-mobile-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 8px;
+  color: var(--gs-text-muted);
+}
+
+.gs-matrix-mobile-action:active:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text-strong);
+}
+
+.gs-matrix-mobile-action:disabled {
+  opacity: 0.3;
+}
+
+/* Step 1 选择模型弹窗 & 空状态 */
+.gs-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.gs-picker-row:hover:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+}
+
+.gs-picker-row[data-selected="true"] {
+  background-color: var(--surface-selected, color-mix(in srgb, var(--brand, var(--gs-accent)) 10%, transparent));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 32%, transparent);
+}
+
+.gs-picker-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--input-border, var(--gs-border));
+  background-color: var(--surface, var(--gs-surface));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.gs-picker-row[data-selected="true"] .gs-picker-check {
+  border-color: var(--primary, var(--gs-accent));
+  background-color: var(--primary, var(--gs-accent));
+}
+
+.gs-empty-matrix-card {
+  border-radius: var(--radius-card, 12px);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+  overflow: hidden;
+}
+
+.gs-empty-matrix-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-empty-matrix-step[data-active="true"] {
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-empty-matrix-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  border: 0;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-empty-matrix-step[data-active="true"] .gs-empty-matrix-step-num {
+  background-color: var(--primary, var(--gs-accent));
+  box-shadow: none;
+  color: var(--primary-foreground, var(--gs-accent-fg));
+}
+
+.gs-matrix-prefs-card {
+  border-radius: var(--radius-card, 12px);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+  overflow: hidden;
+}
+
+.gs-matrix-prefs-card[data-highlighted="true"] {
+  box-shadow:
+    0 0 0 1.5px var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
+}
+
+.gs-matrix-prefs-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 18px;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.gs-matrix-prefs-toggle:hover {
+  background-color: var(--gs-surface-hover);
+}
+
+.gs-stale-binding-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background-color: var(--gs-warning-soft);
+  border: 1px solid var(--gs-warning-border);
+  color: var(--gs-text);
+  font-size: 11px;
+}
+
+.gs-matrix-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-button, 8px);
+  border: 0;
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.gs-matrix-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.gs-matrix-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.gs-matrix-btn-primary:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.gs-matrix-btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-button, 8px);
+  border: 0;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  color: var(--muted-foreground, var(--gs-text-secondary));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+
+.gs-matrix-btn-quiet:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-matrix-btn-quiet[data-active="true"] {
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 14%, var(--gs-surface)));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 42%, transparent);
+  color: var(--brand, var(--gs-accent-text));
+}
+
+.gs-matrix-btn-quiet:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

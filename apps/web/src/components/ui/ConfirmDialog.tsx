@@ -22,6 +22,7 @@ export interface ConfirmDialogProps {
   typedTextHint?: ReactNode;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
+  role?: "dialog" | "alertdialog";
   testId?: string;
   children?: ReactNode;
 }
@@ -37,6 +38,7 @@ export function ConfirmDialog({
   typedTextHint,
   onConfirm,
   onCancel,
+  role = "alertdialog",
   testId,
   children,
 }: ConfirmDialogProps) {
@@ -95,7 +97,7 @@ export function ConfirmDialog({
       }}
       title={title}
       description={description}
-      role="alertdialog"
+      role={role}
       size="sm"
       testId={testId}
       dismissOnScrim={!pending}

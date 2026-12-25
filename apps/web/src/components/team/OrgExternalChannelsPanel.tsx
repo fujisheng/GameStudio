@@ -8,6 +8,7 @@ import type {
 import { api } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
+import "../../styles/v3/preview-team-v2.css";
 
 interface OrgExternalChannelsPanelProps {
   projectId?: string;
@@ -153,10 +154,10 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
   return (
     <div className="space-y-4" data-testid="org-external-channels-panel">
       {/* External Channel Form */}
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-[var(--gs-text)]">外部渠道绑定（Webhook / IM / Orca）</h3>
-          <p className="text-[11px] text-[var(--gs-text-muted)]">
+          <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">外部渠道绑定（Webhook / IM / Orca）</h3>
+          <p className="mt-0.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             密钥经 AES-256-GCM 加密存储且仅回显脱敏尾号；入站消息强制围栏标记为不可信外部数据。
           </p>
         </div>
@@ -167,7 +168,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="渠道名称"
-            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input"
           />
           <StudioSelect
             ariaLabel="渠道类型"
@@ -192,7 +193,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             value={endpointUrl}
             onChange={(e) => setEndpointUrl(e.target.value)}
             placeholder="https://... 接收地址（可选，留空保持未配置）"
-            className="min-w-[200px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input min-w-[200px] flex-1"
           />
           <input
             type="password"
@@ -200,7 +201,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
             placeholder="HMAC 签名密钥（仅写入）"
-            className="w-48 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input w-48"
           />
           {channelKind === "telegram" && (
             <input
@@ -208,7 +209,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
               placeholder="Telegram chat_id"
-              className="w-36 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+              className="gs-v2-input w-36"
             />
           )}
           <button
@@ -216,7 +217,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             data-testid="channel-create-btn"
             disabled={!name.trim()}
             onClick={() => void handleCreateChannel()}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-accent)] px-3 py-1.5 text-xs font-medium text-[var(--gs-accent-fg)] disabled:opacity-50"
+            className="gs-v2-btn-pri h-[30px] px-3"
           >
             <StudioIcon name="plus" size="xs" />
             <span>添加绑定</span>
@@ -224,18 +225,18 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
         </div>
 
         {error && (
-          <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
+          <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
             {error}
           </div>
         )}
         {notice && (
-          <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text-secondary)]">
+          <div className="gs-v2-inset-row gs-ring-hairline px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
             {notice}
           </div>
         )}
 
         {bindings.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[var(--gs-border)] py-5 text-center text-xs text-[var(--gs-text-muted)]">
+          <div className="gs-v2-dashed-card py-5 text-center text-[12px]">
             暂无外部渠道绑定
           </div>
         ) : (
@@ -244,32 +245,32 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
               <div
                 key={b.id}
                 data-testid={`channel-row-${b.id}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs"
+                className="gs-v2-inset-row gs-ring-hairline flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-[var(--gs-text)]">{b.name}</span>
-                    <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="font-medium text-[var(--foreground,var(--gs-text))]">{b.name}</span>
+                    <span className="gs-v2-chip font-mono">
                       {b.channelKind}
                     </span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      className={`gs-v2-chip ${
                         b.status === "ready"
-                          ? "bg-[var(--gs-success-soft)] text-[var(--gs-success)]"
+                          ? "gs-v2-chip-ok"
                           : b.status === "error"
-                            ? "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
-                            : "bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+                            ? "gs-v2-chip-bad"
+                            : ""
                       }`}
                     >
                       {b.status}
                     </span>
                     {b.hasSecret && (
-                      <span className="font-mono text-[10px] text-[var(--gs-text-muted)]">
+                      <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         secret {b.secretHint ?? "••••"}
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-[10px] text-[var(--gs-text-muted)]">
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     入站路径：/api/org/webhooks/inbound/{b.id}
                     {b.lastError ? ` · 错误：${b.lastError}` : ""}
                   </div>
@@ -279,21 +280,21 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
                     type="button"
                     data-testid={`channel-test-${b.id}`}
                     onClick={() => void handleTest(b)}
-                    className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[var(--gs-text-secondary)]"
+                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     测试
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleToggle(b)}
-                    className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[var(--gs-text-secondary)]"
+                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     {b.enabled ? "禁用" : "启用"}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDelete(b)}
-                    className="px-2 py-1 text-[var(--gs-danger)]"
+                    className="gs-v2-btn-danger h-7 px-2 text-[11px]"
                   >
                     删除
                   </button>
@@ -305,10 +306,10 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
       </div>
 
       {/* Bridge Tokens & CLI Help */}
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-[var(--gs-text)]">gs org CLI 与 Orca 双向桥接令牌</h3>
-          <p className="text-[11px] text-[var(--gs-text-muted)]">
+          <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">gs org CLI 与 Orca 双向桥接令牌</h3>
+          <p className="mt-0.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             供外部 Agent / Orca Bot 使用的受限作用域令牌（gsb_*）；仅存储哈希，不提升原有权限。
           </p>
         </div>
@@ -320,14 +321,14 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             value={tokenName}
             onChange={(e) => setTokenName(e.target.value)}
             placeholder="令牌用途名称，例如 Orca Bot"
-            className="min-w-[180px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--gs-text)]"
+            className="gs-v2-input min-w-[180px] flex-1"
           />
           <button
             type="button"
             data-testid="bridge-token-create-btn"
             disabled={!tokenName.trim()}
             onClick={() => void handleCreateToken()}
-            className="rounded-lg border border-[var(--gs-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--gs-text)] disabled:opacity-50"
+            className="gs-v2-btn-ghost h-[30px] px-3"
           >
             生成桥接令牌
           </button>
@@ -336,7 +337,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
         {createdToken && (
           <div
             data-testid="bridge-token-created-banner"
-            className="rounded-lg border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] px-3 py-2 text-xs text-[var(--gs-text)] space-y-1"
+            className="gs-ring-hairline rounded-lg bg-[var(--warning-soft,var(--gs-warning-soft))] px-3 py-2 text-[12px] text-[var(--foreground,var(--gs-text))] space-y-1"
           >
             <div className="font-medium">请立即复制（仅此一次显示）：</div>
             <div className="flex items-center gap-2">
@@ -344,7 +345,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
               <button
                 type="button"
                 onClick={() => void navigator.clipboard?.writeText(createdToken).catch(() => undefined)}
-                className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[10px]"
+                className="gs-v2-btn-ghost h-6 px-2 text-[11px]"
               >
                 复制
               </button>
@@ -357,14 +358,14 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
             {tokens.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-xs"
+                className="gs-v2-inset-row gs-ring-hairline flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[12px]"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-[var(--gs-text)]">{t.name}</span>
-                  <span className="font-mono text-[10px] text-[var(--gs-text-muted)]">
+                  <span className="font-medium text-[var(--foreground,var(--gs-text))]">{t.name}</span>
+                  <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {t.tokenPrefix}
                   </span>
-                  <span className="text-[10px] text-[var(--gs-text-muted)]">
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {t.enabled ? "有效" : "已吊销"} · {t.scopes.join(", ")}
                   </span>
                 </div>
@@ -373,7 +374,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
                     type="button"
                     data-testid={`bridge-token-revoke-${t.id}`}
                     onClick={() => void handleRevokeToken(t.id)}
-                    className="text-[11px] text-[var(--gs-danger)]"
+                    className="gs-v2-btn-danger h-6 px-2 text-[11px]"
                   >
                     吊销
                   </button>
@@ -383,7 +384,7 @@ export function OrgExternalChannelsPanel({ projectId }: OrgExternalChannelsPanel
           </div>
         )}
 
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 font-mono text-[10px] text-[var(--gs-text-secondary)] space-y-1">
+        <div className="gs-v2-code-panel gs-ring-hairline p-2.5 font-mono text-[11px] leading-4 space-y-1">
           <div># 配置 gs org CLI（也支持 STUDIO_BRIDGE_TOKEN 环境变量）</div>
           <div>npm run gs-org -- config set --token gsb_... {projectId ? `--project ${projectId}` : ""}</div>
           <div>npm run gs-org -- send --to @director --type question --subject &quot;Sync&quot; --body &quot;Status?&quot;</div>

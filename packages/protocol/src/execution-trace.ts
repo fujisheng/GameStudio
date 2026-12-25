@@ -18,6 +18,8 @@ export const ExecutionModelSourceSchema = z.enum([
   "capability_pool_ladder",
   "tier_upward_borrow",
   "auto_scored_catalog",
+  "model_pool_dispatch",
+  "pool_upward_borrow",
 ]);
 export type ExecutionModelSource = z.infer<typeof ExecutionModelSourceSchema>;
 

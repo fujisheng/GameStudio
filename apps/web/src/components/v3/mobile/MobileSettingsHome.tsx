@@ -152,7 +152,7 @@ export function MobileSettingsHome({
     <div
       data-testid="mobile-me-page"
       data-mobile-settings-home="true"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)] px-4 py-3"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3"
     >
       <div data-testid="mobile-settings-home" className="flex flex-col gap-3 min-w-0">
         {/* Profile Card */}
@@ -234,7 +234,7 @@ export function MobileSettingsHome({
             type="button"
             data-testid="mobile-me-search-btn"
             onClick={onOpenSearch}
-            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-2 text-left text-[12.5px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)]"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3.5 py-2 text-left text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
           >
             <span className="flex items-center gap-2 min-w-0">
               <StudioIcon name="search" size="sm" tone="muted" />
@@ -247,13 +247,13 @@ export function MobileSettingsHome({
           type="button"
           data-testid="mobile-me-quota-card"
           onClick={onOpenQuota}
-          className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--gs-surface-hover)]"
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0">
-            <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+            <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               订阅额度与用量
             </div>
-            <div className="mt-0.5 truncate text-[11px] text-[var(--gs-text-muted)] tabular-nums">
+            <div className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
               {quotaSummary}
               {remainingPct !== null ? ` · 剩余约 ${remainingPct}%` : ""}
             </div>
@@ -405,13 +405,13 @@ export function MobileSettingsHome({
           type="button"
           data-testid="mobile-me-logout-btn"
           onClick={onLogout}
-          className="mt-1 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[13px] font-medium text-[var(--gs-danger)] transition-colors hover:bg-[var(--gs-danger-soft)]"
+          className="mt-1 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
         >
           <StudioIcon name="logout" size="sm" />
           <span>退出登录</span>
         </button>
 
-        <div className="py-2 text-center text-[10.5px] text-[var(--gs-text-subtle)] tabular-nums">
+        <div className="py-2 text-center text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
           GameStudio{serverVersion ? ` v${serverVersion.replace(/^v/, "")}` : ""} ·{" "}
           {connectionLabel}
         </div>

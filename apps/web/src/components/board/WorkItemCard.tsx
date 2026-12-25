@@ -30,13 +30,6 @@ export interface WorkItemCardProps {
   onDragStart?: (e: React.DragEvent, item: WorkItem) => void;
 }
 
-const PRIORITY_BADGE: Record<string, string> = {
-  p0: "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]",
-  p1: "bg-[var(--gs-warning-soft)] text-[var(--gs-warning)]",
-  p2: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]",
-  p3: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]",
-};
-
 const STATUS_LABELS: Record<WorkItemStatus, string> = {
   planned: "待办",
   in_progress: "进行中",
@@ -163,60 +156,41 @@ export function WorkItemCard({
       data-testid={`kanban-work-item-card-${item.id}`}
       draggable={draggable}
       onDragStart={(e) => onDragStart?.(e, item)}
-      className="group relative rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-3 transition-colors hover:border-[var(--gs-border-strong)]"
+      className="gs-v2-board-card gs-squircle group relative flex flex-col gap-1.5"
     >
-      <div className="flex items-start justify-between gap-2">
+      {/* Row 1: Priority bars + key + running/focus pill + hover menu */}
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => onOpen(item.id)}
-          className="min-w-0 flex-1 text-left"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
-          <div className="mb-1 flex flex-wrap items-center gap-1">
-            <span className="font-mono text-[10.5px] tabular-nums text-[var(--gs-text-muted)]">
-              {formatWorkItemKey(item)}
-            </span>
-            <span
-              className={`rounded px-1 py-0.5 text-[10px] font-medium uppercase ${
-                PRIORITY_BADGE[item.priority] ?? PRIORITY_BADGE.p2
-              }`}
-            >
-              {item.priority}
-            </span>
-            {focusItem && <Badge tone="accent">重点</Badge>}
-            {item.isMilestone && (
-              <span className="rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[10px] text-[var(--gs-accent-text,var(--gs-accent))]">
-                里程碑
-              </span>
-            )}
-            {item.itemType !== "task" && !item.isMilestone ? (
-              <span className="truncate text-[10px] text-[var(--gs-text-subtle)]">
-                {item.itemType}
-              </span>
-            ) : null}
-          </div>
-          <div
-            className={`line-clamp-2 text-[13px] font-medium leading-snug ${
-              isClosed
-                ? "text-[var(--gs-text-muted)] line-through"
-                : "text-[var(--gs-text-strong)]"
-            }`}
+          <span
+            data-priority={item.priority}
+            aria-label={`优先级 ${item.priority.toUpperCase()}`}
+            className="gs-v2-prio-bar"
           >
-            <HighlightedText text={item.title} query={searchQuery} />
-          </div>
-          {displayLabels.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1">
-              {displayLabels
-                .filter((lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus")
-                .slice(0, 2)
-                .map((lb) => (
-                  <span
-                    key={lb}
-                    className="max-w-[120px] truncate rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]"
-                  >
-                    {lb}
-                  </span>
-                ))}
-            </div>
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+            {formatWorkItemKey(item)}
+          </span>
+          {activeJobCount > 0 && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <span
+                aria-hidden="true"
+                className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]"
+              />
+              <span>运行中</span>
+            </span>
+          )}
+          {focusItem && activeJobCount === 0 && <Badge tone="accent">重点</Badge>}
+          {item.isMilestone && (
+            <span className="shrink-0 rounded-[4px] bg-[var(--brand-soft,var(--gs-accent-soft))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+              里程碑
+            </span>
           )}
         </button>
 
@@ -228,7 +202,7 @@ export function WorkItemCard({
               e.stopPropagation();
               setMenuOpen((v) => !v);
             }}
-            className="rounded-md p-1 text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-subtle)] hover:text-[var(--gs-text)]"
+            className="rounded-[6px] p-0.5 text-[var(--faint-foreground,var(--gs-text-muted))] opacity-70 transition hover:bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:text-[var(--foreground,var(--gs-text))] group-hover:opacity-100"
           >
             <StudioIcon name="more-horizontal" className="h-3.5 w-3.5" />
           </button>
@@ -236,7 +210,7 @@ export function WorkItemCard({
             <div
               role="menu"
               onMouseLeave={() => setMenuOpen(false)}
-              className="absolute right-0 top-7 z-20 min-w-[120px] rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] py-1"
+              className="gs-v2-board-menu gs-squircle absolute right-0 top-6 z-20 min-w-[128px] space-y-0.5"
             >
               <button
                 type="button"
@@ -245,7 +219,7 @@ export function WorkItemCard({
                   setMenuOpen(false);
                   onOpen(item.id);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))]"
               >
                 <StudioIcon name="eye" className="h-3.5 w-3.5" />
                 查看详情
@@ -258,7 +232,7 @@ export function WorkItemCard({
                     setMenuOpen(false);
                     onComplete(item);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))]"
                 >
                   <StudioIcon name="check-circle" className="h-3.5 w-3.5" />
                   标记完成
@@ -272,7 +246,7 @@ export function WorkItemCard({
                     setMenuOpen(false);
                     onArchive(item);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--destructive,var(--gs-danger))] hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                 >
                   <StudioIcon name="archive" className="h-3.5 w-3.5" />
                   归档
@@ -283,9 +257,26 @@ export function WorkItemCard({
         </div>
       </div>
 
-      {/* Meta row: assignee/claim, due date, checklist, progress */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Row 2: Title */}
+      <button
+        type="button"
+        onClick={() => onOpen(item.id)}
+        className="w-full min-w-0 text-left"
+      >
+        <div
+          className={`line-clamp-2 text-[13px] font-medium leading-[18px] ${
+            isClosed
+              ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
+              : "text-[var(--foreground,var(--gs-text-strong))]"
+          }`}
+        >
+          <HighlightedText text={item.title} query={searchQuery} />
+        </div>
+      </button>
+
+      {/* Row 3: Assignee/claim + single chip + compact progress/due metadata */}
+      <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]">
+        <div className="flex min-w-0 items-center gap-1.5">
           {item.assignee || item.assigneeMemberId ? (
             <MemberMicroBadge
               member={item.assignee}
@@ -303,7 +294,7 @@ export function WorkItemCard({
                 e.stopPropagation();
                 onClaim(item);
               }}
-              className="rounded-md border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+              className="gs-ring-hairline shrink-0 whitespace-nowrap rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               认领
             </button>
@@ -317,37 +308,43 @@ export function WorkItemCard({
               roleHint="负责"
             />
           )}
-          {item.status === "needs_you" && (
-            <span className="rounded bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-warning)]">
-              待拍板
-            </span>
-          )}
-          {item.status === "blocked" && (
-            <span className="rounded bg-[var(--gs-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-danger)]">
-              受阻
-            </span>
-          )}
+          {(() => {
+            const singleChip =
+              item.phaseName?.trim() ||
+              displayLabels.find(
+                (lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus",
+              ) ||
+              null;
+            return singleChip ? (
+              <span className="max-w-[76px] shrink-0 truncate rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {singleChip}
+              </span>
+            ) : null;
+          })()}
         </div>
 
-        <div className="flex items-center gap-2 text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
           {checklistTotal > 0 && (
             <span>
               ✓ {checklistDone}/{checklistTotal}
             </span>
           )}
-          {dueLabel && (
+          {dueLabel && checklistTotal === 0 && (
             <span
               className={
                 overdue
-                  ? "font-medium text-[var(--gs-danger)]"
+                  ? "font-medium text-[var(--destructive,var(--gs-danger))]"
                   : atRisk
-                    ? "font-medium text-[var(--gs-warning)]"
+                    ? "font-medium text-[var(--warning,var(--gs-warning))]"
                     : ""
               }
             >
-              {overdue ? "逾期 " : "截止 "}
+              {overdue ? "逾期 " : ""}
               {dueLabel}
             </span>
+          )}
+          {!dueLabel && checklistTotal === 0 && item.progressPct > 0 && item.progressPct < 100 && (
+            <span>{Math.min(100, item.progressPct)}%</span>
           )}
           {!isClosed && onComplete && linkedJobs.length === 0 && (
             <button
@@ -357,29 +354,19 @@ export function WorkItemCard({
                 e.stopPropagation();
                 onComplete(item);
               }}
-              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)] hover:text-[var(--gs-success)]"
+              className="inline-flex items-center gap-0.5 rounded-[5px] px-1 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:text-[var(--success,var(--gs-success))]"
               title="标记完成"
             >
               <StudioIcon name="check" className="h-3 w-3" />
-              完成
+              <span>完成</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Thin progress bar when progress > 0 */}
-      {item.progressPct > 0 && item.progressPct < 100 && (
-        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
-          <div
-            className="h-full rounded-full bg-[var(--gs-accent)] transition-all"
-            style={{ width: `${Math.min(100, item.progressPct)}%` }}
-          />
-        </div>
-      )}
-
       {/* Embedded CLI execution rows (OD-3: zero duplicate cards) */}
       {linkedJobs.length > 0 && (
-        <div className="mt-2.5 border-t border-[var(--gs-border)] pt-2">
+        <div className="gs-hairline-t mt-0.5 pt-1.5">
           <button
             type="button"
             data-testid={`work-item-toggle-tickets-${item.id}`}
@@ -387,11 +374,11 @@ export function WorkItemCard({
               e.stopPropagation();
               setTicketsExpanded((v) => !v);
             }}
-            className="flex w-full items-center justify-between text-[11px] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+            className="flex w-full items-center justify-between text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
           >
             <span className="inline-flex items-center gap-1.5">
               {activeJobCount > 0 && (
-                <span className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--gs-success)]" />
+                <span className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
               )}
               <StudioIcon name="terminal" className="h-3 w-3" />
               <span>
@@ -406,7 +393,7 @@ export function WorkItemCard({
           </button>
 
           {ticketsExpanded && (
-            <div className="mt-1.5 space-y-1">
+            <div className="mt-1 space-y-1">
               {linkedJobs.map((job) => {
                 const isRunning = job.status === "running" || job.status === "starting";
                 return (
@@ -418,17 +405,17 @@ export function WorkItemCard({
                       e.stopPropagation();
                       onOpenJob?.(job);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-left text-[11px] hover:bg-[var(--gs-surface-subtle)]"
+                    className="gs-ring-hairline flex w-full items-center justify-between gap-2 rounded-[6px] bg-[var(--page-canvas,var(--gs-surface-subtle))] px-2 py-1 text-left text-[11px] leading-[15px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
-                    <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       {isRunning ? (
-                        <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--gs-success)]" />
+                        <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
                       ) : (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--gs-text-muted)]" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--faint-foreground,var(--gs-text-muted))]" />
                       )}
-                      <span className="truncate text-[var(--gs-text)]">{job.taskTitle}</span>
+                      <span className="truncate text-[var(--foreground,var(--gs-text))]">{job.taskTitle}</span>
                     </span>
-                    <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {job.status}
                     </span>
                   </button>
@@ -440,7 +427,7 @@ export function WorkItemCard({
       )}
 
       {item.waitingNote && item.status === "waiting" && (
-        <div className="mt-1.5 truncate text-[10px] text-[var(--gs-text-muted)]">
+        <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           {STATUS_LABELS.waiting}：{item.waitingNote}
         </div>
       )}

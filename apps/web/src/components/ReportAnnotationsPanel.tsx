@@ -27,6 +27,7 @@ import type { TargetReportAnnotationsController } from "../lib/use-target-report
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { StudioIcon } from "./icons";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
+import "../styles/v3/reports-wiki-v2.css";
 
 export interface ReportAnnotationsPanelProps {
   projectId: string;
@@ -388,7 +389,7 @@ export function ReportAnnotationsPanel({
   const containerClass =
     effectivePlacement === "compact"
       ? "flex flex-col gap-3 pt-2 min-w-0"
-      : "flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--gs-sidebar)]";
+      : "flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--sidebar,var(--gs-sidebar))]";
 
   const renderAnnotationList = () => (
     <div className="flex flex-col gap-2 min-w-0">
@@ -447,7 +448,7 @@ export function ReportAnnotationsPanel({
                 data-hovered={isHovered ? "true" : "false"}
                 onMouseEnter={() => onHoverAnnotation?.(ann.id)}
                 onMouseLeave={() => onHoverAnnotation?.(null)}
-                className="gs-annotation-card rounded-xl border p-3 flex flex-col gap-2 min-w-0"
+                className="gs-annotation-card gs-v2-rw-card gs-ring-hairline border-0 rounded-xl p-3 flex flex-col gap-2 min-w-0"
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -610,7 +611,7 @@ export function ReportAnnotationsPanel({
 
   const renderConvertConsole = () =>
     (openAnnotations.length > 0 || convertFeedback) && (
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2.5 min-w-0">
+      <div className="gs-v2-rw-card gs-ring-hairline rounded-xl p-3 flex flex-col gap-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="bot" size="xs" tone="muted" />
@@ -717,7 +718,7 @@ export function ReportAnnotationsPanel({
               <div
                 key={conv.id}
                 data-testid={`annotation-conversion-card-${conv.id}`}
-                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 flex flex-col gap-2 min-w-0"
+                className="gs-v2-rw-card gs-ring-hairline rounded-xl p-2.5 flex flex-col gap-2 min-w-0"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">

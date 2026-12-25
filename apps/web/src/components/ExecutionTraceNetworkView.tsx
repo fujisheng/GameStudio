@@ -72,6 +72,8 @@ const MODEL_SOURCE_LABELS: Readonly<Record<ExecutionModelSource, string>> = {
   capability_pool_ladder: "能力梯队",
   tier_upward_borrow: "向上借档",
   auto_scored_catalog: "自动能力匹配",
+  model_pool_dispatch: "能力矩阵",
+  pool_upward_borrow: "矩阵向上借档",
 };
 
 const STEP_KIND_META: Readonly<
@@ -1413,9 +1415,24 @@ export function ExecutionTraceNetworkView({
                       <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--gs-text-secondary)]">
                         {node.effectiveModelLabel}
                       </span>
+                      {node.dispatchDecision?.selected?.poolRank && (
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] tabular-nums">
+                          #{node.dispatchDecision.selected.poolRank}
+                        </span>
+                      )}
                       {effTierLabel && (
                         <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
                           {effTierLabel}
+                        </span>
+                      )}
+                      {node.dispatchDecision?.selected?.videoGenVia === "native_model" && (
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                          原生生视频
+                        </span>
+                      )}
+                      {node.dispatchDecision?.selected?.videoGenVia === "cli_tool" && (
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                          CLI 视频工具
                         </span>
                       )}
                       {effEffort && (

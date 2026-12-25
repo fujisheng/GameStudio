@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Project, Skill, User } from "@gamestudio/protocol";
-import { App } from "../src/App";
 import { CommandPalette } from "../src/components/v3/overlays/CommandPalette";
 import { NotificationCenter } from "../src/components/v3/overlays/NotificationCenter";
 import { StaleServerRecoveryDialog } from "../src/components/v3/overlays/StaleServerRecoveryDialog";
 import { ConnectionBanner } from "../src/components/v3/shell/ConnectionBanner";
+import { ProjectSidebar } from "../src/components/v3/shell/ProjectSidebar";
 import { ToastProvider, ToastStackPortal } from "../src/components/ui/Toast";
 import { CapabilityCuiPalette } from "../src/components/CapabilityCuiPalette";
 import { MediaLightbox } from "../src/components/media/MediaLightbox";
@@ -258,7 +258,11 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
 
     render(
       <ToastProvider>
-        <App />
+        <StudioProvider>
+          <WorkspaceV3Provider>
+            <ProjectSidebar onResizeStart={() => {}} onResizeEnd={() => {}} />
+          </WorkspaceV3Provider>
+        </StudioProvider>
       </ToastProvider>,
     );
 
@@ -267,8 +271,9 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
     const deleteAction = await screen.findByTestId("project-sidebar-delete-action");
     fireEvent.click(deleteAction);
 
-    const dialog = await screen.findByTestId("confirm-delete-project-dialog");
-    const confirmBtn = screen.getByTestId("confirm-delete-project-dialog-confirm") as HTMLButtonElement;
+    const dialog = await screen.findByTestId("delete-project-confirm-dialog");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    const confirmBtn = screen.getByTestId("delete-project-confirm-dialog-confirm") as HTMLButtonElement;
     expect(confirmBtn.disabled).toBe(true);
 
     const input = within(dialog).getByRole("textbox");

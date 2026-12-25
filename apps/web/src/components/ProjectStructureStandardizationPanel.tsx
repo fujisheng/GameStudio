@@ -15,6 +15,7 @@ import { WorkspaceDirectoryPicker } from "./WorkspaceDirectoryPicker";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import "../styles/v3/pages.css";
+import "../styles/v3/reports-wiki-v2.css";
 
 interface ProjectStructureStandardizationPanelProps {
   projectId: string;
@@ -260,7 +261,7 @@ export function ProjectStructureStandardizationPanel({
         )}
 
         {!audit || !audit.exists ? (
-          <div className="gs-surface-subtle rounded-2xl border p-6 text-center space-y-3 text-xs gs-text-muted">
+          <div className="gs-v2-rw-card gs-ring-hairline rounded-2xl p-6 text-center space-y-3 text-xs gs-text-muted">
             <div>
               当前项目尚未绑定可访问的本地工作区目录，绑定后可在{" "}
               <code className="font-mono">docs/</code> 维护固化文档并在{" "}
@@ -344,12 +345,9 @@ export function ProjectStructureStandardizationPanel({
                 <button
                   type="button"
                   data-testid="structure-mode-non_destructive"
+                  data-active={mode === "non_destructive" ? "true" : "false"}
                   onClick={() => setMode("non_destructive")}
-                  className={`rounded-xl border p-3 text-left transition ${
-                    mode === "non_destructive"
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                      : "gs-surface-subtle hover:border-[var(--gs-border-strong)]"
-                  }`}
+                  className="gs-v2-std-mode-btn gs-ring-hairline rounded-xl p-3 text-left transition"
                 >
                   <div className="font-semibold text-[var(--gs-text-strong)]">
                     无损规范化（推荐）
@@ -365,12 +363,9 @@ export function ProjectStructureStandardizationPanel({
                 <button
                   type="button"
                   data-testid="structure-mode-organize_docs"
+                  data-active={mode === "organize_docs" ? "true" : "false"}
                   onClick={() => setMode("organize_docs")}
-                  className={`rounded-xl border p-3 text-left transition ${
-                    mode === "organize_docs"
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                      : "gs-surface-subtle hover:border-[var(--gs-border-strong)]"
-                  }`}
+                  className="gs-v2-std-mode-btn gs-ring-hairline rounded-xl p-3 text-left transition"
                 >
                   <div className="font-semibold text-[var(--gs-text-strong)]">
                     标准目录整理（可回滚）

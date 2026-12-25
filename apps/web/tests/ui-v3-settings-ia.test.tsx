@@ -370,11 +370,11 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute("data-active", "true");
-    await user.click(within(settingsView).getByTestId("settings-nav-updates"));
-    expect(within(settingsView).getByTestId("settings-nav-updates")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("settings-nav-quotas")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByTestId("settings-nav-updates"));
+    expect(screen.getByTestId("settings-nav-updates")).toHaveAttribute("data-active", "true");
 
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     expect(within(settingsView).getByTestId("dispatch-open-simulator-button")).toBeInTheDocument();
     await user.click(within(settingsView).getByTestId("settings-merge-auto-l0"));
     const banner = await within(settingsView).findByTestId("settings-save-error-banner");

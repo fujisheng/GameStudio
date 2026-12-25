@@ -509,31 +509,70 @@ export function P6aOverlayGallery({ screenId }: { screenId: string }) {
           <div className="w-full max-w-[680px] rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex items-center justify-between gap-2">
             <span className="text-xs text-[var(--gs-text-muted)]">输入需求或指令…</span>
             <ComposerModelSelector
-              providerId="codex-cli"
-              modelId="gpt-5"
-              modelLabel="GPT-5"
-              modelEffort="medium"
+              providerId="antigravity"
+              modelId="gemini-2.5-pro"
+              modelLabel="Gemini 2.5 Pro"
+              modelEffort="high"
+              showAutoOption
               canSwitch={true}
+              modelPool={{
+                entries: [
+                  {
+                    providerId: "antigravity",
+                    modelId: "gemini-2.5-pro",
+                    cells: { text: "high", reasoning: "high", coding: "high", vision: "high" },
+                  },
+                  {
+                    providerId: "opencode2",
+                    modelId: "deepseek/deepseek-flash",
+                    cells: { text: "low", coding: "low" },
+                  },
+                ],
+                preferredFamilies: ["gemini"],
+                customTags: [],
+                dispatchBias: "balanced",
+                pinnedCoordinator: null,
+                newModelPolicy: "catalog_only",
+              }}
               providers={[
                 {
-                  id: "codex-cli",
-                  displayName: "Codex CLI",
+                  id: "antigravity",
+                  displayName: "Antigravity",
                   available: true,
+                  resolvedPath: null,
+                  version: "1.0.0",
+                  supportsHttpMcp: true,
+                  supportsStdioMcp: true,
                   models: [
-                    { id: "gpt-5", label: "GPT-5", efforts: [{ value: "low", name: "低" }, { value: "medium", name: "中" }, { value: "high", name: "高" }] },
-                    { id: "gpt-5-mini", label: "GPT-5 Mini" },
+                    {
+                      id: "gemini-2.5-pro",
+                      name: "Gemini 2.5 Pro",
+                      displayName: "Gemini 2.5 Pro",
+                      supportedEfforts: [
+                        { value: "low", name: "低" },
+                        { value: "medium", name: "中" },
+                        { value: "high", name: "高" },
+                      ],
+                    },
                   ],
                 },
                 {
-                  id: "gemini-cli",
-                  displayName: "Gemini CLI",
+                  id: "opencode2",
+                  displayName: "OpenCode",
                   available: true,
+                  resolvedPath: null,
+                  version: "1.0.0",
+                  supportsHttpMcp: true,
+                  supportsStdioMcp: true,
                   models: [
-                    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
-                    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+                    {
+                      id: "deepseek/deepseek-flash",
+                      name: "DeepSeek Flash",
+                      displayName: "DeepSeek Flash",
+                    },
                   ],
                 },
-              ] as never}
+              ]}
               onSwitch={() => undefined}
             />
           </div>

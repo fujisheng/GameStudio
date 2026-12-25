@@ -6,6 +6,7 @@ import {
   normalizeDiffPath,
   splitDiffFilePath,
 } from "../lib/report-diff-utils";
+import "../styles/v3/reports-wiki-v2.css";
 
 export interface TaskReportChangedFilesListProps {
   files: ReadonlyArray<TaskReportDiffFileSummary>;
@@ -51,7 +52,7 @@ export function TaskReportChangedFilesList({
         data-open={expanded ? "true" : "false"}
         title={expanded ? "折叠改动文件列表" : "展开查看改动文件列表"}
         onClick={() => setExpanded((prev) => !prev)}
-        className="gs-changed-files-toggle"
+        className="gs-changed-files-toggle gs-v2-changed-files-toggle gs-ring-hairline"
       >
         <span className="inline-flex flex-wrap items-center gap-1.5 min-w-0">
           {compact && (
@@ -147,7 +148,7 @@ export function TaskReportChangedFilesList({
                       : `${file.path}（点击查看 Diff）`
                   }
                   onClick={() => onSelectFile(file)}
-                  className="gs-changed-file-row group cursor-pointer"
+                  className="gs-changed-file-row gs-v2-changed-file-row gs-ring-hairline group cursor-pointer"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                     <span

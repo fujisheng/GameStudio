@@ -1,5 +1,4 @@
 import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from "react";
-import { api } from "../../../lib/api";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
@@ -8,11 +7,11 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { IconButton } from "../../ui/Button";
-import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
-import { useToast } from "../../ui/Toast";
 import { BoardSidebar } from "../board/BoardSidebar";
 import { GlobalSidebar } from "../global/GlobalSidebar";
+import { DeleteProjectConfirmDialog } from "../projects/DeleteProjectConfirmDialog";
+import { openProjectScopedSettings } from "../settings/SettingsProjectAutomationsSection";
 import { ModeSwitcher } from "./ModeSwitcher";
 
 const LazyCommSidebar = lazy(() =>
@@ -49,7 +48,6 @@ export function ProjectSidebar({
 }: ProjectSidebarProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
-  const toast = useToast();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
@@ -92,7 +90,6 @@ export function ProjectSidebar({
     setActiveTab,
     isProjectSubviewUnread,
     can,
-    refreshAll,
     loadingData,
   } = studio;
 
@@ -220,7 +217,7 @@ export function ProjectSidebar({
                       role="menuitem"
                       onClick={() => {
                         setProjectMenuOpen(false);
-                        openSettings("general");
+                        openProjectScopedSettings(activeProject.id, openSettings);
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                     >
@@ -288,7 +285,7 @@ export function ProjectSidebar({
             <button
               type="button"
               data-testid="sidebar-project-settings"
-              onClick={() => openSettings("general")}
+              onClick={() => openProjectScopedSettings(activeProject.id, openSettings)}
               className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[11.5px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
             >
               <StudioIcon name="settings" size="xs" />
@@ -313,37 +310,11 @@ export function ProjectSidebar({
           onResizeEnd={onResizeEnd}
         />
       ) : null}
-      {activeProject ? (
-        <ConfirmDialog
-          open={deleteDialogOpen}
-          testId="confirm-delete-project-dialog"
-          tone="danger"
-          title={`删除项目「${activeProject.name}」`}
-          description="删除后将永久移除该项目记录、任务看板与关联会话，此操作不可撤销。"
-          requireTypedText={activeProject.name}
-          confirmLabel="永久删除"
-          cancelLabel="取消"
-          onCancel={() => setDeleteDialogOpen(false)}
-          onConfirm={async () => {
-            await api.deleteProject(activeProject.id);
-            setDeleteDialogOpen(false);
-            await refreshAll();
-            setActiveTab("global_board");
-            toast.success(`已删除项目「${activeProject.name}」`);
-          }}
-        >
-          <div className="mb-2.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-danger-soft)] p-2.5 text-[11.5px] text-[var(--gs-text)] space-y-1">
-            <div className="font-medium text-[var(--gs-danger)]">影响范围提示</div>
-            <div className="text-[var(--gs-text-muted)]">
-              项目标识：<span className="font-mono text-[var(--gs-text)]">{activeProject.slug}</span> · 引擎：
-              {ENGINE_LABELS[activeProject.engineType] ?? activeProject.engineType}
-            </div>
-            <div className="text-[var(--gs-text-muted)]">
-              若存在进行中的后台 Worker 或未合并工作树，建议先确认已备份本地代码。
-            </div>
-          </div>
-        </ConfirmDialog>
-      ) : null}
+      <DeleteProjectConfirmDialog
+        open={deleteDialogOpen}
+        project={activeProject}
+        onCancel={() => setDeleteDialogOpen(false)}
+      />
     </aside>
   );
 }

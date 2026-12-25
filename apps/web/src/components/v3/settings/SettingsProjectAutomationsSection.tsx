@@ -2,13 +2,29 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import type { Project, ProjectOrgMember, User, UserPermission } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useStudio } from "../../../lib/store";
+import type { SettingsSection as SettingsSectionId } from "../../../lib/settings-catalog";
 import {
   readAutomationProjectId,
   writeAutomationProjectId,
 } from "../../../lib/v3/workspace-state";
 import { SettingsRow, SettingsSection } from "../../settings/SettingsControls";
+import { DeleteProjectConfirmDialog } from "../projects/DeleteProjectConfirmDialog";
 import { Skeleton } from "../../ui/Skeleton";
 import { StudioSelect } from "../../ui/StudioSelect";
+
+export const PROJECT_SETTINGS_SECTION = "dispatch" as const;
+export const PROJECT_SETTINGS_ANCHOR_ID = "settings-org-automations-section" as const;
+
+/**
+ * 统一跳转到指定项目的项目级设置（持久化作用项目并定位至「调度与自动化」项目配置锚点）。
+ */
+export function openProjectScopedSettings(
+  projectId: string,
+  openSettings: (section?: SettingsSectionId, anchorId?: string | null) => void,
+): void {
+  writeAutomationProjectId(projectId);
+  openSettings(PROJECT_SETTINGS_SECTION, PROJECT_SETTINGS_ANCHOR_ID);
+}
 
 const OrgAutomationsPanel = lazy(() =>
   import("../../team/OrgAutomationsPanel").then((m) => ({
@@ -85,6 +101,16 @@ export function SettingsProjectAutomationsSection({
     if (persisted) return persisted;
     return selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "";
   });
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!active && !highlighted) return;
+    const persisted = readAutomationProjectId();
+    if (persisted && persisted !== selectedAutomationProjectId) {
+      setSelectedAutomationProjectId(persisted);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, highlighted]);
 
   const effectiveProject = useMemo(() => {
     if (accessibleProjects.length === 0) return null;
@@ -264,6 +290,39 @@ export function SettingsProjectAutomationsSection({
               </Suspense>
             </div>
           ) : null}
+
+          {effectiveProject && (can("project_manage") || can("governance_manage")) ? (
+            <div
+              data-testid="settings-project-danger-zone"
+              className="gs-settings-list gs-squircle"
+            >
+              <SettingsRow
+                testId="settings-row-delete-project"
+                label="删除所选项目"
+                hint={`永久移除「${effectiveProject.name}」的项目记录、任务看板与关联会话，操作不可撤销`}
+              >
+                <button
+                  type="button"
+                  data-testid="settings-project-delete-btn"
+                  onClick={() => setDeleteDialogOpen(true)}
+                  className="inline-flex h-8 items-center justify-center rounded-[8px] gs-ring-hairline bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-opacity hover:opacity-90"
+                >
+                  删除项目…
+                </button>
+              </SettingsRow>
+            </div>
+          ) : null}
+
+          <DeleteProjectConfirmDialog
+            open={deleteDialogOpen}
+            project={effectiveProject}
+            navigateToGlobalOnDelete={false}
+            onCancel={() => setDeleteDialogOpen(false)}
+            onDeleted={() => {
+              writeAutomationProjectId("");
+              setSelectedAutomationProjectId("");
+            }}
+          />
         </div>
       )}
     </SettingsSection>

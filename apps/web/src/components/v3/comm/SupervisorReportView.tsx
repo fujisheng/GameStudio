@@ -47,6 +47,10 @@ export function SupervisorReportView({
   }, [studio]);
 
   const directorName = directorMember?.displayName || "主管";
+  const projectName = useMemo(
+    () => studio?.projects?.find((p) => p.id === projectId)?.name ?? null,
+    [projectId, studio?.projects],
+  );
 
   const chatContent = chatSlot ?? (
     bridgedStudio ? (
@@ -61,30 +65,40 @@ export function SupervisorReportView({
   return (
     <div
       data-testid="supervisor-report-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {/* Clean header: zero legacy chips */}
-      <div
+      {/* 48px Multica PageHeader */}
+      <header
         data-testid="supervisor-report-header"
         data-v3-title-row="true"
-        className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] px-4 sm:px-5"
+        className="gs-v2-supervisor-header"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <MemberAvatar
             kind={directorMember?.kind ?? "bot"}
             avatar={directorMember?.avatar}
             avatarId={directorMember ? undefined : "b01"}
             displayName={directorName}
-            size="md"
+            size="sm"
             status="running"
           />
-          <div className="min-w-0">
-            <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
-              {directorName} · 主管汇报
+          <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
+            {projectName ? (
+              <>
+                <span className="truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {projectName}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                >
+                  /
+                </span>
+              </>
+            ) : null}
+            <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+              主管 · {directorName}
             </h2>
-            <p className="truncate text-[10.5px] leading-4 text-[var(--gs-text-muted)]">
-              主管汇总 · 每日摘要与拍板收件箱（不淹没在闲聊里）
-            </p>
           </div>
         </div>
 
@@ -124,18 +138,17 @@ export function SupervisorReportView({
             </Button>
           ) : null}
         </div>
-      </div>
+      </header>
 
-      {/* Pinned brief & inline needs-you decisions */}
-      <div className="max-h-[46%] shrink-0 overflow-y-auto border-b border-[var(--gs-border)]">
-        <SupervisorBriefCard
-          projectId={projectId}
-          directorMember={directorMember}
-          initialDigest={initialDigest}
-          needsYouItems={needsYouItems}
-          todaySpendUsd={todaySpendUsd}
-        />
-      </div>
+      {/* Slim 1-line collapsible progress bar + synced inline decision cards */}
+      <SupervisorBriefCard
+        projectId={projectId}
+        directorMember={directorMember}
+        initialDigest={initialDigest}
+        needsYouItems={needsYouItems}
+        todaySpendUsd={todaySpendUsd}
+        defaultCollapsed
+      />
 
       {/* Embedded ProjectDispatcherChatView */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatQuote, ChatQuoteIntent } from "../../lib/api";
 import { formatChatQuoteHeader } from "../../lib/chat-quotes-ui";
 import { StudioIcon } from "../icons";
+import { formatSendShortcutLabel } from "../../lib/platform-shortcuts";
 
 export interface ChatInlineQuoteComposerProps {
   quote: ChatQuote;
@@ -120,8 +121,8 @@ export function ChatInlineQuoteComposer({
         onKeyDown={handleKeyDown}
         placeholder={
           intent === "note"
-            ? "写下注释、讨论问题或注意事项…（⌘/Ctrl + Enter 发送）"
-            : "写下基于该引用的调整指令或新任务要求…（⌘/Ctrl + Enter 发送）"
+            ? `写下注释、讨论问题或注意事项…（${formatSendShortcutLabel()} 发送）`
+            : `写下基于该引用的调整指令或新任务要求…（${formatSendShortcutLabel()} 发送）`
         }
         className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed resize-y"
       />

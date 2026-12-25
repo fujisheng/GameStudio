@@ -1,10 +1,11 @@
 @import "./mobile-ext.css";
+@import "../mobile-v2.css";
 
-/* UI v3 · 移动端样式归属（P4 / P6-B）：MobileTabBar、MobileProjectHeader、MobileWorkItemPage 与移动次级页面。仅使用 var(--gs-*)。 */
+/* UI v3 / Multica v2 · 移动端样式归属：MobileTabBar、MobileProjectHeader、MobileWorkItemPage 与移动次级页面。 */
 
 .gs-v3-mobile-tabbar {
-  background-color: var(--gs-surface);
-  border-color: var(--gs-border);
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-color: var(--border, var(--gs-border));
 }
 
 html[data-keyboard-open="true"] .gs-v3-mobile-tabbar {
@@ -12,8 +13,8 @@ html[data-keyboard-open="true"] .gs-v3-mobile-tabbar {
 }
 
 .gs-v3-mobile-project-header {
-  background-color: var(--gs-surface);
-  border-color: var(--gs-border);
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-color: var(--border, var(--gs-border));
 }
 
 /* Exact 358×32 geometry on 390px viewport regardless of mobile root font-size (15px) */

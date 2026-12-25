@@ -319,45 +319,27 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     const settingsView = await openSettings(user);
 
     // 1) Left nav uses concise single-line labels (no redundant subtitle paragraphs)
-    const modelsNav = within(settingsView).getByTestId("settings-nav-models");
+    const modelsNav = screen.getByTestId("settings-nav-models");
     expect(modelsNav.textContent?.trim()).toBe("CLI 与模型");
     expect(within(settingsView).queryByText("自研 ACP 基座与并发策略")).toBeNull();
     expect(within(settingsView).queryByText("主题配色与操作习惯")).toBeNull();
 
-    // 2) Switch to models tab
+    // 2) Switch to models tab (v3.1 Capability Matrix + GlobalDispatchPreferencesSection)
     await user.click(modelsNav);
 
-    // All model pickers and bounded numeric pickers use flat StudioSelect comboboxes, ZERO <datalist> or native <select>
+    // Zero <datalist> or native <select>
     expect(settingsView.querySelectorAll("datalist")).toHaveLength(0);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
-    const dispModel = within(settingsView).getByTestId("settings-activity-preferred-model-dispatch_coordinate");
-    const presetSel = within(settingsView).getByTestId("settings-dispatch-preset-select");
-    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-explore_decide"));
-    const exploreModel = within(settingsView).getByTestId("settings-activity-preferred-model-explore_decide");
-
-    expect(dispModel).toHaveAttribute("role", "combobox");
-    expect(presetSel).toHaveAttribute("role", "combobox");
-    expect(exploreModel).toHaveAttribute("role", "combobox");
-
-    // Saved offline model is preserved cleanly in select options & grouped pools exist
-    expect(dispModel).toHaveAttribute("data-value", "offline-custom/my-saved-model");
-    await user.click(dispModel);
-    const dispListbox = await screen.findByRole("listbox");
-    expect(within(dispListbox).getAllByRole("group").length).toBeGreaterThanOrEqual(2);
-    await user.keyboard("{Escape}");
-
-    // Add coding ladder row -> uses StudioSelect combobox, NOT <input>
-    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
-    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
-    expect(ladderModel).toHaveAttribute("role", "combobox");
-
-    // Select OpenCode Go model cleanly via dropdown without typing text
-    await selectStudioOption(user, dispModel, "opencode-go/qwen3.8-max");
+    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
+    const biasSel = within(settingsView).getByTestId("settings-dispatch-bias-select");
+    const pinnedSel = within(settingsView).getByTestId("settings-pinned-coordinator-select");
+    expect(biasSel).toHaveAttribute("role", "combobox");
+    expect(pinnedSel).toHaveAttribute("role", "combobox");
+    await selectStudioOption(user, biasSel, "quality");
 
     // Switch to dispatch tab -> maxConcurrentWorkers uses StudioSelect combobox
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     const maxWorkers = within(settingsView).getByTestId("settings-max-concurrent-workers");
     expect(maxWorkers).toHaveAttribute("role", "combobox");
     await selectStudioOption(user, maxWorkers, "5");
@@ -370,19 +352,17 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     await waitFor(() => {
       expect(
         patchCalls.some((p) => {
-          const acts = p.activityRouting as
-            | Record<string, { preferredTarget?: { modelId?: string } }>
-            | undefined;
-          return acts?.dispatch_coordinate?.preferredTarget?.modelId === "opencode-go/qwen3.8-max";
+          const pool = p.modelPool as { dispatchBias?: string } | undefined;
+          return p.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
       expect(patchCalls.some((p) => p.maxConcurrentWorkers === 5)).toBe(true);
     });
 
-    // 3) Switch to quotas tab: old globalFallbacks editor removed, jump link to ladders present, NO T1/T2/T3 manual tier inputs; live-metered quota row collapses manual override inputs until requested
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    // 3) Switch to quotas tab: old globalFallbacks editor removed, jump link to matrix present, NO T1/T2/T3 manual tier inputs; live-metered quota row collapses manual override inputs until requested
+    await user.click(screen.getByTestId("settings-nav-quotas"));
     expect(within(settingsView).queryByTestId("settings-global-fallback-add")).toBeNull();
-    expect(within(settingsView).getByTestId("settings-goto-capability-ladders")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-goto-capability-matrix")).toBeInTheDocument();
 
     expect(within(settingsView).queryByText(/T1 轻量\/文档模型/)).toBeNull();
     expect(within(settingsView).queryByText(/T2 主力编码模型/)).toBeNull();

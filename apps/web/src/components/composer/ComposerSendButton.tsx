@@ -1,4 +1,5 @@
 import { StudioIcon } from "../icons";
+import { formatModKey } from "../../lib/platform-shortcuts";
 
 export interface ComposerSendButtonProps {
   testId: string;
@@ -22,7 +23,7 @@ export function ComposerSendButton({
   ariaLabel = "发送消息",
   onClick,
 }: ComposerSendButtonProps) {
-  const shortcutHint = sendShortcut === "mod_enter" ? "⌘/Ctrl+Enter" : "Enter";
+  const shortcutHint = sendShortcut === "mod_enter" ? formatModKey("Enter") : "Enter";
 
   return (
     <button

@@ -627,28 +627,29 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Sidebar global section and default 268px resizable sidebar + footer avatar in ProjectRail
-    const rail = await screen.findByTestId("project-rail");
+    // 1. Sidebar global section and default 246px resizable sidebar + footer avatar in V1Sidebar footer
     const sidebar = await screen.findByTestId("desktop-sidebar");
+    const footer = await screen.findByTestId("v1-sidebar-footer");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
-    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
+    expect(within(footer).getByTestId("account-menu-trigger")).toBeInTheDocument();
     const globalOverview = await screen.findByTestId("global-overview-view");
     expect(globalOverview).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("global-sidebar-nav-global-chat")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("global-sidebar-filter-all")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("global-sidebar-needs-you")).toBeInTheDocument();
+    expect(screen.getByTestId("global-tool-global-chat")).toBeInTheDocument();
+    expect(screen.getByTestId("global-filter-tab-all")).toBeInTheDocument();
+    expect(screen.getByTestId("global-filter-tab-needs_you")).toBeInTheDocument();
 
-    // 2. Drill down into StarRunner project via ProjectRail and back via global button
-    await user.click(within(rail).getByTestId("project-rail-item-proj-alpha"));
-    expect(await screen.findByTestId("workspace-mode-switcher")).toBeInTheDocument();
-    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
+    // 2. Drill down into StarRunner project via Project Switcher and back via All Projects
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
+    expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
     expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
 
     // 3. Switch to 通用调度 -> @ multi-project selection, send, decision resolve
-    await user.click(within(rail).getByTestId("project-rail-global"));
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("global-sidebar-nav-global-chat"));
+    await user.click(await screen.findByTestId("global-tool-global-chat"));
     const globalChat = await screen.findByTestId("studio-global-dispatcher-chat");
     expect(await within(globalChat).findByText("连击音效系统")).toBeInTheDocument();
 

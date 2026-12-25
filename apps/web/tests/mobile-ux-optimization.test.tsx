@@ -20,6 +20,7 @@ const mockStudioState: Record<string, unknown> = {};
 
 vi.mock("../src/lib/store", () => ({
   useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
