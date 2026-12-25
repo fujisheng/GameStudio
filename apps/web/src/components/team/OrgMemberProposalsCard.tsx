@@ -6,6 +6,7 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import "../../styles/v3/preview-team-v2.css";
 
 interface OrgMemberProposalsCardProps {
   projectId: string;
@@ -17,19 +18,19 @@ interface OrgMemberProposalsCardProps {
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   pending: {
     label: "待审批",
-    cls: "bg-[var(--gs-warning-soft)] text-[var(--gs-warning)] border-[var(--gs-warning)]",
+    cls: "gs-v2-chip gs-v2-chip-warn",
   },
   approved: {
     label: "已批准",
-    cls: "bg-[var(--gs-success-soft)] text-[var(--gs-success)] border-[var(--gs-success)]",
+    cls: "gs-v2-chip gs-v2-chip-ok",
   },
   rejected: {
     label: "已拒绝",
-    cls: "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)] border-[var(--gs-danger)]",
+    cls: "gs-v2-chip gs-v2-chip-bad",
   },
   canceled: {
     label: "已取消",
-    cls: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] border-[var(--gs-border)]",
+    cls: "gs-v2-chip",
   },
 };
 
@@ -86,15 +87,15 @@ export function OrgMemberProposalsCard({
       <div
         key={p.id}
         data-testid={`org-proposal-${p.id}`}
-        className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-1.5"
+        className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3 space-y-1.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="font-semibold text-[var(--gs-text)]">{p.displayName}</span>
-            <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+            <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{p.displayName}</span>
+            <span className="gs-v2-chip">
               {p.kind === "bot" ? "Bot" : "人类"} · {p.title || p.orgRole}
             </span>
-            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.cls}`}>
+            <span className={meta.cls}>
               {meta.label}
             </span>
           </div>
@@ -105,7 +106,7 @@ export function OrgMemberProposalsCard({
                 data-testid={`proposal-approve-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "approved")}
-                className="rounded-md bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-accent-fg)] disabled:opacity-50"
+                className="gs-v2-btn-pri h-7 px-2.5 text-[11px]"
               >
                 批准创建
               </button>
@@ -114,7 +115,7 @@ export function OrgMemberProposalsCard({
                 data-testid={`proposal-reject-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "rejected")}
-                className="rounded-md border border-[var(--gs-border)] px-2.5 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)] disabled:opacity-50"
+                className="gs-v2-btn-ghost h-7 px-2.5 text-[11px]"
               >
                 拒绝
               </button>
@@ -122,9 +123,9 @@ export function OrgMemberProposalsCard({
           )}
         </div>
         {p.purposeMd && (
-          <div className="text-[11px] text-[var(--gs-text-secondary)] break-words">{p.purposeMd}</div>
+          <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] break-words">{p.purposeMd}</div>
         )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-[var(--gs-text-muted)]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <span>
             提议人：
             {resolveMemberDisplay(p.proposedByMemberId, memberMap, {
@@ -144,27 +145,27 @@ export function OrgMemberProposalsCard({
   return (
     <div
       data-testid="org-member-proposals-card"
-      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-4 space-y-3 text-xs"
+      className="gs-v2-muted-section gs-ring-hairline gs-squircle p-4 space-y-3 text-[12px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="font-semibold text-[var(--gs-text)]">
+        <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
           成员组建提议审批（待处理 {pending.length}）
         </div>
         {!canManageOrg && (
-          <span className="text-[10px] text-[var(--gs-text-muted)]">
+          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             需要 `manage_org` 权限方可审批
           </span>
         )}
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--gs-danger)]">
+        <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-2.5 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]">
           {error}
         </div>
       )}
 
       {pending.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[var(--gs-border)] px-3 py-5 text-center text-[11px] text-[var(--gs-text-muted)]">
+        <div className="gs-v2-dashed-card px-3 py-5 text-center text-[12px]">
           暂无待审批成员提议（Bot 只能提出提议，须人类审批后才会创建成员）
         </div>
       ) : (
@@ -176,7 +177,7 @@ export function OrgMemberProposalsCard({
           <button
             type="button"
             onClick={() => setShowDecided((v) => !v)}
-            className="text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+            className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
           >
             {showDecided ? "收起" : "展开"}历史记录（{decided.length}）
           </button>
