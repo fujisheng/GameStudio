@@ -311,7 +311,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(within(empty).getByText("暂无项目")).toBeInTheDocument();
     expect(screen.queryByText(/我的游戏/)).toBeNull();
     expect(screen.queryByTestId("sidebar-empty-onboarding")).toBeNull();
-    expect(screen.getByTestId("sidebar-new-project-button")).toBeInTheDocument();
+    expect(screen.getByTestId("v1-empty-create-project")).toBeInTheDocument();
 
     // No ACP status pill anywhere
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
@@ -336,11 +336,12 @@ describe("Owner UI polish & avatar system", () => {
     await waitFor(() => {
       expect(mock.calls.some((c) => c.method === "PATCH" && c.path === "/api/auth/me")).toBe(true);
     });
-    expect(screen.getByTestId("sidebar-user-avatar")).toHaveAttribute(
+    expect(screen.getByTestId("settings-account-avatar")).toHaveAttribute(
       "data-avatar-preset",
       "h04",
     );
-    expect(screen.getByTestId("settings-account-avatar")).toHaveAttribute(
+    await user.click(screen.getByTestId("settings-back-to-workspace"));
+    expect(await screen.findByTestId("sidebar-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
       "h04",
     );

@@ -371,7 +371,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    const navButtons = within(settingsView).getAllByTestId(/^settings-nav-(?!group-)/);
+    const navButtons = screen.getAllByTestId(/^settings-nav-(?!group-)/);
     expect(navButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
       "settings-nav-general",
       "settings-nav-appearance",
@@ -392,7 +392,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     expect(
       within(settingsView).queryByTestId("settings-plugin-store-card"),
     ).toBeNull();
-    await user.click(within(settingsView).getByTestId("settings-nav-plugins"));
+    await user.click(screen.getByTestId("settings-nav-plugins"));
 
     // Plugin Store card & Markdown Plugins card both live inside plugins
     const storeCard = await within(settingsView).findByTestId(

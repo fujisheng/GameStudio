@@ -219,7 +219,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
     });
   });
 
-  it("preserves macOS hiddenInset titlebar without rendering windows-titlebar", async () => {
+  it("preserves macOS traffic-light safe area inside V1Sidebar without rendering legacy titlebar or windows-titlebar", async () => {
     const invokeSpy = vi.fn(async (cmd: string) => {
       if (cmd === "get_desktop_runtime_info") {
         return {
@@ -242,9 +242,11 @@ describe("Windows Electron integrated titlebar fusion", () => {
     installFetch(true);
     render(<App />);
 
-    const titlebar = await screen.findByTestId("titlebar");
+    const macInset = await screen.findByTestId("mac-traffic-light-inset");
+    expect(macInset).toHaveAttribute("data-tauri-drag-region");
+    expect(macInset.className).toContain("h-[36px]");
+    expect(screen.queryByTestId("titlebar")).toBeNull();
     expect(screen.queryByTestId("windows-titlebar")).toBeNull();
-    expect(titlebar.className).toContain("pl-[72px]");
     expect(document.documentElement.dataset.desktopPlatform).toBe("darwin");
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {

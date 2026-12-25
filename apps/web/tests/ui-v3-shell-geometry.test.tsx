@@ -147,11 +147,11 @@ describe("UI v3 shell geometry", () => {
     vi.restoreAllMocks();
   });
 
-  it("uses v3 default widths (268 / 382) and protects main canvas width on narrow viewports with fixed chrome", () => {
-    expect(DESKTOP_PROJECT_RAIL_WIDTH).toBe(56);
-    expect(DESKTOP_UTILITY_RAIL_WIDTH).toBe(40);
-    expect(DESKTOP_FIXED_CHROME_WIDTH).toBe(96);
-    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(268);
+  it("uses Multica v2 default widths (246 / 382) and protects main canvas width on narrow viewports with zero fixed rails", () => {
+    expect(DESKTOP_PROJECT_RAIL_WIDTH).toBe(0);
+    expect(DESKTOP_UTILITY_RAIL_WIDTH).toBe(0);
+    expect(DESKTOP_FIXED_CHROME_WIDTH).toBe(0);
+    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(246);
     expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(382);
 
     const desk1440 = resolveEffectivePanelWidths({
@@ -162,14 +162,14 @@ describe("UI v3 shell geometry", () => {
       rightOpen: true,
       fixedChromeWidth: DESKTOP_FIXED_CHROME_WIDTH,
     });
-    expect(desk1440.leftWidth).toBe(268);
+    expect(desk1440.leftWidth).toBe(246);
     expect(desk1440.rightWidth).toBe(382);
-    expect(desk1440.mainWidth).toBe(1440 - 96 - 268 - 382);
+    expect(desk1440.mainWidth).toBe(1440 - 246 - 382);
 
     for (const vw of [1024, 1200, 1279]) {
       const narrow = resolveEffectivePanelWidths({
         viewportWidth: vw,
-        leftDesiredWidth: 268,
+        leftDesiredWidth: 246,
         leftCollapsed: false,
         rightDesiredWidth: 680,
         rightOpen: true,
@@ -178,11 +178,11 @@ describe("UI v3 shell geometry", () => {
       expect(narrow.mainWidth).toBeGreaterThanOrEqual(MIN_MAIN_CANVAS_WIDTH);
       expect(narrow.rightWidth).toBeGreaterThanOrEqual(340);
       expect(narrow.rightWidth).toBeLessThanOrEqual(680);
-      expect(56 + narrow.leftWidth + narrow.mainWidth + narrow.rightWidth + 40).toBe(vw);
+      expect(narrow.leftWidth + narrow.mainWidth + narrow.rightWidth).toBe(vw);
     }
   });
 
-  it("renders v3 desktop shell landmarks, equal P-B switcher, account popover, quota entry, and no legacy '团队与机器人' text", async () => {
+  it("renders Multica v2 desktop shell landmarks (V1Sidebar + Project Switcher + AppShellCard), account popover, quota entry, and no legacy '团队与机器人' text", async () => {
     window.localStorage.setItem("gamestudio_selected_project_id", TEST_PROJECT.id);
     installFetch();
     render(
@@ -192,49 +192,39 @@ describe("UI v3 shell geometry", () => {
     );
 
     expect(await screen.findByTestId("app-shell-root")).toBeInTheDocument();
-    const titlebar = await screen.findByTestId("titlebar");
-    expect(titlebar.className).toContain("h-8");
-
-    const rail = await screen.findByTestId("project-rail");
-    expect(rail.className).toContain("w-[56px]");
+    expect(screen.queryByTestId("titlebar")).toBeNull();
+    expect(screen.queryByTestId("project-rail")).toBeNull();
+    expect(screen.queryByTestId("right-dock-utility-rail")).toBeNull();
+    expect(screen.queryByTestId("bottom-status-bar")).toBeNull();
+    expect(screen.queryByTestId("workspace-mode-switcher")).toBeNull();
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(sidebar).toHaveAttribute("data-v2-sidebar", "true");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
 
-    const switcher = await screen.findByTestId("workspace-mode-switcher");
-    expect(switcher.className).toContain("h-[30px]");
-    expect(switcher.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
-    const tabs = within(switcher).getAllByRole("tab");
-    expect(tabs).toHaveLength(2);
-    expect(tabs[0]).toHaveAttribute("data-segment-equal", "true");
-    expect(tabs[1]).toHaveAttribute("data-segment-equal", "true");
-
+    expect(screen.getByTestId("app-shell-card")).toBeInTheDocument();
+    expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent(TEST_PROJECT.name);
     expect(screen.getByTestId("workspace-outlet")).toBeInTheDocument();
 
-    const utilityRail = screen.getByTestId("right-dock-utility-rail");
-    expect(utilityRail.className).toContain("w-10");
+    const footer = screen.getByTestId("v1-sidebar-footer");
+    expect(within(footer).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
 
-    const statusBar = screen.getByTestId("bottom-status-bar");
-    expect(statusBar.className).toContain("lg:h-[26px]");
-    expect(within(statusBar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
-
-    // Account menu lives inside ProjectRail and opens account-menu-popover
-    const accountTrigger = within(rail).getByTestId("account-menu-trigger");
+    // Account menu lives inside V1Sidebar footer and opens account-menu-popover
+    const accountTrigger = within(footer).getByTestId("account-menu-trigger");
     fireEvent.click(accountTrigger);
     expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
 
-    // Switch P-B mode: remember last board subview (reports) -> switch to comm -> switch back -> restores reports
+    // Flat single-project nav: switch between reports and supervisor comm cleanly
     fireEvent.click(await screen.findByTestId("project-view-tab-reports"));
     await waitFor(() => {
-      expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
     });
-    fireEvent.click(tabs[1]!);
+    fireEvent.click(screen.getByTestId("v1-nav-supervisor"));
     await waitFor(() => {
-      expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("v1-nav-supervisor")).toHaveAttribute("data-active", "true");
     });
-    fireEvent.click(tabs[0]!);
+    fireEvent.click(screen.getByTestId("project-view-tab-reports"));
     await waitFor(() => {
-      expect(tabs[0]).toHaveAttribute("aria-selected", "true");
       expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
     });
 

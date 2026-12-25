@@ -251,15 +251,14 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Wait until AlphaUnity project view is loaded; desktop left tree has NO duplicate preview leaf
-    await user.click(await screen.findByTestId("workspace-mode-tab-comm"));
-    const rail = await screen.findByTestId("right-dock-utility-rail");
+    // 1. Wait until AlphaUnity project view is loaded; desktop sidebar exposes single preview row
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
-    const railPreview = within(rail).getByTestId("right-dock-rail-preview");
-    expect(railPreview).toHaveAttribute("aria-label", "预览");
+    const railPreview = await screen.findByTestId("v1-nav-preview");
+    expect(railPreview).toHaveTextContent("游戏预览");
     expect(railPreview).toHaveAttribute("data-active", "false");
 
-    // 2. Click utility rail -> opens AlphaUnity preview in right dock; toggle closes it
+    // 2. Click sidebar preview -> opens AlphaUnity preview in right dock; toggle closes it
     await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(railPreview).toHaveAttribute("data-active", "true");
@@ -269,18 +268,23 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     // Wide toggle works
     await user.click(within(drawer).getByTestId("right-dock-wide-toggle"));
 
-    // Toggle off and back on
-    await user.click(railPreview);
+    // Toggle off via Ctrl+. and back on via preview item
+    await user.keyboard("{Control>}.{/Control}");
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
     expect(railPreview).toHaveAttribute("data-active", "false");
     await user.click(railPreview);
     const reopened = await screen.findByTestId("execution-inspector-drawer");
     await within(reopened).findByTestId("unity-live-stage");
 
-    // 3. Switch to Connectors tab (game_preview stays mounted as keepAlive), then switch project A -> B
-    await user.click(within(rail).getByTestId("right-dock-rail-connectors"));
+    // 3. Switch to Connectors tab via launcher, then reopen preview & switch project A -> B
+    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-connectors"));
     await within(reopened).findByTestId("right-dock-connectors-pane");
-    await user.click(screen.getByTestId("project-rail-item-p-beta"));
+    // Note: gs:v3-open-empty-dock cleared previous tabs; reopen AlphaUnity live stream before testing A -> B stop cleanup
+    await user.click(railPreview);
+    await within(reopened).findByTestId("unity-live-stage");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-p-beta"));
 
     // Old AlphaUnity live stream MUST be stopped cleanly; new BetaWeb does NOT auto-start
     await waitFor(() => expect(stopUnitySpy).toHaveBeenCalledWith(pA.id));
@@ -295,7 +299,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     expect(within(reopened).getByTestId("preview-start-btn")).toBeInTheDocument();
 
     // 4. Switch to global_board -> empty select-project prompt shown cleanly
-    await user.click(screen.getByTestId("project-rail-global"));
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
     expect(await within(reopened).findByTestId("game-preview-select-project-empty")).toBeInTheDocument();
     expect(within(reopened).getByText("请选择项目进行预览")).toBeInTheDocument();
 

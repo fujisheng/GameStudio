@@ -318,7 +318,7 @@ async function openDispatchSettings(user: ReturnType<typeof userEvent.setup>) {
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
   const settingsView = await screen.findByTestId("studio-settings-view");
-  await user.click(within(settingsView).getByTestId("settings-nav-models"));
+  await user.click(screen.getByTestId("settings-nav-models"));
   return settingsView;
 }
 

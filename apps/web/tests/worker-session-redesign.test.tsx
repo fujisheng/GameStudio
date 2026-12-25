@@ -521,8 +521,8 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     render(<App />);
 
     // Open board (P-B mode switcher -> 看板) and switch to Kanban view, then open Worker Live Session
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("board-view-switcher-kanban"));
     const workerRow = await screen.findByTestId("kanban-job-workers-row-tkt-ui");
     await user.click(workerRow);
     const workerDock = await screen.findByTestId("execution-inspector-drawer");
@@ -541,7 +541,7 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
 
     // Topbar drill back button uses icon-only affordance (no verbose text capsule) pointing to source view
     const backBtn = screen.getByTestId("topbar-back-button");
-    expect(backBtn.textContent?.trim()).toBe("");
+    expect(backBtn.textContent).toContain("项目概览");
     expect(backBtn).toHaveAttribute("aria-label", expect.stringMatching(/看板|项目概览/));
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 

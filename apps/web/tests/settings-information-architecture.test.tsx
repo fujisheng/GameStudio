@@ -390,25 +390,26 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // v3 shell keeps strict收口: account-menu-trigger lives in project-rail footer (quota unified in bottom-status-bar)
-    const rail = await screen.findByTestId("project-rail");
+    // Multica v2 shell: single V1Sidebar footer holds quota summary, settings, theme toggle, and account trigger
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(within(rail).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(sidebar).queryByTestId("subscription-quota-trigger")).toBeNull();
-    expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
-    expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
-    const statusBar = await screen.findByTestId("bottom-status-bar");
-    expect(within(statusBar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
+    const footer = await screen.findByTestId("v1-sidebar-footer");
+    expect(within(footer).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(footer).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
+    expect(within(footer).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
+    expect(within(footer).getByTestId("v1-footer-theme-toggle")).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("project-rail")).toBeNull();
+    expect(screen.queryByTestId("bottom-status-bar")).toBeNull();
 
     const settingsView = await openSettings(user);
+    const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
 
-    // 4 groups + 12 single-line nav buttons (v3 IA)
-    expect(within(settingsView).getByTestId("settings-nav-group-preferences")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-group-agents")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-group-connections")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-group-studio")).toBeInTheDocument();
+    // 4 groups + 12 single-line nav buttons (v3 IA) moved into V1SettingsSidebar
+    expect(within(settingsSidebar).getByTestId("settings-nav-group-preferences")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-group-agents")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-group-connections")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-group-studio")).toBeInTheDocument();
 
-    const navButtons = within(settingsView).getAllByTestId(/^settings-nav-(?!group-)/);
+    const navButtons = within(settingsSidebar).getAllByTestId(/^settings-nav-(?!group-)/);
     expect(navButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
       "settings-nav-general",
       "settings-nav-appearance",
@@ -438,7 +439,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 2. appearance
-    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("外观与字体");
     expect(within(settingsView).getByTestId("settings-appearance-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-typography-card")).toBeInTheDocument();
@@ -451,7 +452,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 3. models (v3.1 Capability Matrix)
-    await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    await user.click(screen.getByTestId("settings-nav-models"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("CLI 与模型");
     expect(within(settingsView).getByTestId("settings-open-model-picker")).toBeInTheDocument();
     const hasMatrix = Boolean(within(settingsView).queryByTestId("settings-capability-matrix-card"));
@@ -467,7 +468,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 4. dispatch
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("调度与自动化");
     expect(within(settingsView).getByTestId("settings-execution-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-trust-level")).toBeInTheDocument();
@@ -481,7 +482,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 5. quotas
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    await user.click(screen.getByTestId("settings-nav-quotas"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("额度与订阅");
     expect(within(settingsView).getByTestId("settings-subscription-quotas-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-budget-card")).toBeInTheDocument();
@@ -492,14 +493,14 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 6. plugins
-    await user.click(within(settingsView).getByTestId("settings-nav-plugins"));
+    await user.click(screen.getByTestId("settings-nav-plugins"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("插件与扩展");
     expect(within(settingsView).getByTestId("settings-plugin-store-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-markdown-plugins-card")).toBeInTheDocument();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 7. network
-    await user.click(within(settingsView).getByTestId("settings-nav-network"));
+    await user.click(screen.getByTestId("settings-nav-network"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("网络与中转");
     expect(within(settingsView).getByTestId("lan-discovery-settings-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("relay-settings-card")).toBeInTheDocument();
@@ -508,7 +509,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 8. updates
-    await user.click(within(settingsView).getByTestId("settings-nav-updates"));
+    await user.click(screen.getByTestId("settings-nav-updates"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("更新与分发");
     expect(within(settingsView).getByTestId("update-settings-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("update-check-button")).toBeInTheDocument();
@@ -516,7 +517,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
     // 9. account
-    await user.click(within(settingsView).getByTestId("settings-nav-account"));
+    await user.click(screen.getByTestId("settings-nav-account"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("账户与安全");
     expect(within(settingsView).getByTestId("settings-account-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-session-card")).toBeInTheDocument();
@@ -535,7 +536,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute(
+    expect(screen.getByTestId("settings-nav-quotas")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -544,7 +545,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     ).toBeInTheDocument();
 
     // Quick search -> "更新" jumps to updates
-    const searchInput = within(settingsView).getByTestId("settings-search-input");
+    const searchInput = screen.getByTestId("settings-search-input");
     await user.type(searchInput, "更新");
     const searchResults = await within(settingsView).findByTestId(
       "settings-search-results",
@@ -552,7 +553,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     await user.click(
       within(searchResults).getByTestId("settings-search-result-updates-card"),
     );
-    expect(within(settingsView).getByTestId("settings-nav-updates")).toHaveAttribute(
+    expect(screen.getByTestId("settings-nav-updates")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -567,7 +568,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     await user.click(
       within(mergeResults).getByTestId("settings-search-result-merge"),
     );
-    expect(within(settingsView).getByTestId("settings-nav-dispatch")).toHaveAttribute(
+    expect(screen.getByTestId("settings-nav-dispatch")).toHaveAttribute(
       "data-active",
       "true",
     );
@@ -578,11 +579,11 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(
       within(settingsView).getByTestId("settings-search-empty"),
     ).toBeInTheDocument();
-    await user.click(within(settingsView).getByTestId("settings-search-clear"));
+    await user.click(screen.getByTestId("settings-search-clear"));
     expect(searchInput).toHaveValue("");
 
     // Auto-save persists immediately across models & dispatch without any manual Save button
-    await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    await user.click(screen.getByTestId("settings-nav-models"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
     await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
     await selectStudioOption(
@@ -599,14 +600,14 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
       ).toBe(true);
     });
 
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
     await user.click(within(settingsView).getByTestId("settings-merge-auto-l0"));
     await waitFor(() => {
       expect(patchCalls.some((c) => c.mergeAutoL0 === false)).toBe(true);
     });
 
-    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     expect(within(settingsView).queryByTestId("settings-unsaved-banner")).toBeNull();
   });
 });

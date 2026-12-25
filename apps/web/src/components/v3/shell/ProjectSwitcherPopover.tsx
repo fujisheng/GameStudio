@@ -1,0 +1,264 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Project } from "@gamestudio/protocol";
+import { StudioIcon } from "../../icons";
+import { StatusDot } from "../../ui/StatusDot";
+import type { ProjectAttentionSummary } from "../../../lib/v3/needs-you";
+
+const ENGINE_LABELS: Record<string, string> = {
+  unity: "Unity",
+  godot: "Godot",
+  unreal: "Unreal",
+  web: "Web",
+  custom: "工具",
+};
+
+const BADGE_TONE_CLASSES = [
+  "gs-v2-proj-badge-brand",
+  "gs-v2-proj-badge-cat",
+  "gs-v2-proj-badge-ok",
+  "gs-v2-proj-badge-warn",
+] as const;
+
+export function getProjectBadgeToneClass(projectId: string): string {
+  let hash = 0;
+  for (let i = 0; i < projectId.length; i += 1) {
+    hash = (hash * 31 + projectId.charCodeAt(i)) | 0;
+  }
+  return BADGE_TONE_CLASSES[Math.abs(hash) % BADGE_TONE_CLASSES.length]!;
+}
+
+export function getProjectInitial(project: Pick<Project, "name" | "slug">): string {
+  return (project.name.trim()[0] || project.slug[0] || "P").toUpperCase();
+}
+
+export interface ProjectSwitcherPopoverProps {
+  open: boolean;
+  projects: ReadonlyArray<Project>;
+  activeProjectId: string | null;
+  pinnedProjectIds: ReadonlyArray<string>;
+  attentionById: Record<string, ProjectAttentionSummary | undefined>;
+  runningCountById: Record<string, number | undefined>;
+  onSelectProject: (projectId: string) => void;
+  onOpenAllProjects: () => void;
+  onCreateProject: () => void;
+  onClose: () => void;
+  anchorRef?: React.RefObject<HTMLElement | null>;
+}
+
+/**
+ * Multica UI v2 顶部悬浮项目切换器（Project Switcher Popover）：
+ * - 内联实时搜索全部真实项目（名称 / slug / 引擎 / 描述）；
+ * - 展示徽标、运行态元信息、待处理「轮到你」紧凑 pill 与当前项勾选；
+ * - 底部固定「全部项目总览」与「+ 新建项目」。
+ */
+export function ProjectSwitcherPopover({
+  open,
+  projects,
+  activeProjectId,
+  pinnedProjectIds,
+  attentionById,
+  runningCountById,
+  onSelectProject,
+  onOpenAllProjects,
+  onCreateProject,
+  onClose,
+  anchorRef,
+}: ProjectSwitcherPopoverProps) {
+  const [query, setQuery] = useState("");
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    const focusTimer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 10);
+    const onMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (popoverRef.current?.contains(target)) return;
+      if (anchorRef?.current?.contains(target)) return;
+      onClose();
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [anchorRef, onClose, open]);
+
+  const filteredProjects = useMemo(() => {
+    const pinnedSet = new Set(pinnedProjectIds);
+    const sorted = [...projects].sort((a, b) => {
+      const pa = pinnedSet.has(a.id) ? 0 : 1;
+      const pb = pinnedSet.has(b.id) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return b.priority - a.priority;
+    });
+    const q = query.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter((proj) => {
+      const haystack = `${proj.name} ${proj.slug} ${proj.description ?? ""} ${proj.engineType}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [pinnedProjectIds, projects, query]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      ref={popoverRef}
+      data-testid="project-switcher-popover"
+      role="menu"
+      aria-label="切换项目"
+      className="gs-v2-switcher-pop gs-squircle"
+    >
+      <div className="gs-v2-switcher-search">
+        <StudioIcon name="search" size="xs" className="shrink-0 text-[var(--faint-foreground)]" />
+        <input
+          ref={inputRef}
+          type="text"
+          data-testid="project-switcher-search"
+          aria-label="搜索项目"
+          placeholder="搜索项目..."
+          value={query}
+          onChange={(ev) => setQuery(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" && filteredProjects.length > 0) {
+              ev.preventDefault();
+              onSelectProject(filteredProjects[0]!.id);
+              onClose();
+            }
+          }}
+        />
+        {query ? (
+          <button
+            type="button"
+            aria-label="清空项目搜索"
+            onClick={() => setQuery("")}
+            className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--faint-foreground)] hover:text-[var(--foreground)]"
+          >
+            <StudioIcon name="close" size="xs" />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="gs-v2-switcher-list" role="group" aria-label="项目列表">
+        {filteredProjects.length === 0 ? (
+          <div className="px-2.5 py-4 text-center text-[12px] text-[var(--faint-foreground)]">
+            未找到匹配项目
+          </div>
+        ) : (
+          filteredProjects.map((proj) => {
+            const isSelected = proj.id === activeProjectId;
+            const attn = attentionById[proj.id];
+            const needsCount = attn?.needsYouCount ?? 0;
+            const runningCount = runningCountById[proj.id] ?? (attn?.isRunning ? 1 : 0);
+            const hasNeedsYou = needsCount > 0;
+            const isRunning = runningCount > 0;
+            const engineLabel = ENGINE_LABELS[proj.engineType] ?? proj.engineType;
+            const statusText = isRunning
+              ? `${runningCount} 运行中`
+              : proj.status === "paused"
+                ? "已暂停"
+                : "空闲";
+
+            return (
+              <button
+                key={proj.id}
+                type="button"
+                role="menuitem"
+                data-testid={`project-switcher-item-${proj.id}`}
+                data-active={isSelected ? "true" : "false"}
+                data-status-signal={hasNeedsYou ? "waiting_for_user" : isRunning ? "running" : "idle"}
+                data-needs-you-count={String(needsCount)}
+                onClick={() => {
+                  onSelectProject(proj.id);
+                  onClose();
+                }}
+                className="gs-v2-switcher-row"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`gs-v2-proj-badge gs-v2-proj-badge-lg ${getProjectBadgeToneClass(proj.id)}`}
+                >
+                  {getProjectInitial(proj)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium leading-[17px] text-[var(--foreground)]">
+                    {proj.name}
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                    <span>{engineLabel}</span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      {isRunning ? <StatusDot tone="success" size={5} pulse /> : null}
+                      {statusText}
+                    </span>
+                  </span>
+                </span>
+                {hasNeedsYou ? (
+                  <span
+                    data-testid={`project-switcher-needs-${proj.id}`}
+                    className="gs-v2-switcher-pill tabular-nums"
+                    title={`${needsCount} 项待拍板`}
+                  >
+                    {needsCount}
+                  </span>
+                ) : null}
+                {isSelected ? (
+                  <StudioIcon
+                    name="check"
+                    size="xs"
+                    className="shrink-0 text-[var(--brand)]"
+                  />
+                ) : null}
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      <div className="gs-v2-switcher-sep" aria-hidden="true" />
+
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="project-switcher-all-projects"
+        onClick={() => {
+          onOpenAllProjects();
+          onClose();
+        }}
+        className="gs-v2-switcher-action"
+      >
+        <StudioIcon name="grid-overview" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
+        <span>全部项目总览</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="project-switcher-create-project"
+        onClick={() => {
+          onCreateProject();
+          onClose();
+        }}
+        className="gs-v2-switcher-action"
+      >
+        <StudioIcon name="plus" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
+        <span>新建项目</span>
+      </button>
+    </div>
+  );
+}

@@ -951,7 +951,7 @@ describe("Conversation Card Streamlining (TDD)", () => {
       });
 
       // Collapse drawer once
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       await waitFor(() => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
@@ -966,7 +966,7 @@ describe("Conversation Card Streamlining (TDD)", () => {
         await within(reportDrawer).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
 
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
+      await user.keyboard("{Control>}.{/Control}");
       await waitFor(() => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
@@ -1007,7 +1007,7 @@ describe("Conversation Card Streamlining (TDD)", () => {
       expect(
         await within(outcomeTraceDrawer).findByTestId("drawer-task-report-view"),
       ).toBeInTheDocument();
-      await user.click(screen.getByTestId("right-dock-rail-files"));
+      await user.keyboard("{Control>}.{/Control}");
 
       // 7. Clicking chat icon opens Worker session tab in right dock while keeping center chat intact; "宽屏打开" enters full canvas
       await user.click(

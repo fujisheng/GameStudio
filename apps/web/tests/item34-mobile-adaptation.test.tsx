@@ -531,11 +531,10 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
         value: 390,
       });
       installMinimalAppBackend();
-      const user = userEvent.setup();
       render(<App />);
 
-      const railBtn = await screen.findByTestId("right-dock-rail-connectors");
-      await user.click(railBtn);
+      await screen.findByTestId("app-shell-root");
+      fireEvent.keyDown(window, { key: ".", ctrlKey: true });
       const drawer = await screen.findByTestId("execution-inspector-drawer");
       expect(within(drawer).queryByRole("button", { name: "内置浏览器" })).toBeNull();
       expect(within(drawer).getByRole("button", { name: "连接器" })).toBeInTheDocument();

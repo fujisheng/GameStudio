@@ -374,7 +374,7 @@ async function openModelSettings(user: ReturnType<typeof userEvent.setup>) {
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
   const settingsView = await screen.findByTestId("studio-settings-view");
-  await user.click(within(settingsView).getByTestId("settings-nav-models"));
+  await user.click(screen.getByTestId("settings-nav-models"));
   return settingsView;
 }
 
@@ -426,9 +426,9 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     expect((await within(modal).findAllByText("推理强度")).length).toBeGreaterThanOrEqual(1);
     await user.click(within(modal).getByTestId("model-picker-done"));
 
-    const searchInput = within(settingsView).getByTestId("settings-search-input");
+    const searchInput = screen.getByTestId("settings-search-input");
     await user.type(searchInput, "推理强度");
-    const results = await within(settingsView).findByTestId("settings-search-results");
+    const results = await screen.findByTestId("settings-search-results");
     expect(within(results).getByTestId("settings-search-result-capability-matrix")).toBeInTheDocument();
 
     // 检查 CSS 中不再保留信号条样式定义

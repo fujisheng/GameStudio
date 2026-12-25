@@ -152,17 +152,16 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
     expect(chatSrc).toContain("gs-starter-card");
   });
 
-  it("renders brand mark emblem in v3 shell and tactile switches in StudioSettingsView while keeping hard constraints", () => {
+  it("renders brand mark emblem in v3/v2 shell and tactile switches in StudioSettingsView while keeping hard constraints", () => {
     const appShellSrc = [
       fs.readFileSync(path.join(COMPONENTS_DIR, "AppShell.tsx"), "utf8"),
-      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/TitleBar.tsx"), "utf8"),
-      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/ProjectRail.tsx"), "utf8"),
-      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/ProjectSidebar.tsx"), "utf8"),
+      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/V1Sidebar.tsx"), "utf8"),
+      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/AppShellCard.tsx"), "utf8"),
     ].join("\n");
     expect(appShellSrc).toContain("gs-brand-mark");
     expect(appShellSrc).toContain("lg:w-[var(--gs-left-sidebar-w)]");
     expect(appShellSrc).toContain('data-testid="account-menu-trigger"');
-    expect(appShellSrc).toContain("BottomStatusBar");
+    expect(appShellSrc).toContain("v1-sidebar-footer");
 
     const settingsSrc = fs.readFileSync(
       path.join(COMPONENTS_DIR, "StudioSettingsView.tsx"),

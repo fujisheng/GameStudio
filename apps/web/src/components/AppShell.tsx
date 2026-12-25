@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { StudioIcon } from "./icons";
-import { BottomStatusBar } from "./BottomStatusBar";
 import { AddMemberModal } from "./team/AddMemberModal";
 import { api } from "../lib/api";
 import {
@@ -29,7 +28,7 @@ import {
   isElectronRuntime,
   isLocalLoopbackServerUrl,
   isDesktopRuntime,
-  isMacDesktopPlatform,
+  isWindowsElectronRuntime,
   isNativeAppRuntime,
   minimizeOrExitMobileApp,
   subscribeCapacitorBackButton,
@@ -48,8 +47,8 @@ import {
 import {
   ensureBuiltinRightDockPanesRegistered,
   RightDockHost,
-  RightDockUtilityRail,
 } from "./right-dock";
+import { formatBackShortcut } from "../lib/platform-shortcuts";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   useStudio,
@@ -103,9 +102,8 @@ import {
   MobileShellOverlays,
   MobileTabBar,
 } from "./v3/shell/MobileShell";
-import { ProjectRail } from "./v3/shell/ProjectRail";
-import { ProjectSidebar } from "./v3/shell/ProjectSidebar";
-import { TitleBar } from "./v3/shell/TitleBar";
+import { AppShellCard } from "./v3/shell/AppShellCard";
+import { V1Sidebar } from "./v3/shell/V1Sidebar";
 import { WorkspaceOutlet } from "./v3/shell/WorkspaceOutlet";
 
 ensureBuiltinRightDockPanesRegistered();
@@ -274,7 +272,6 @@ export function AppShell() {
     openExecutionDrawer,
     toggleExecutionDrawer,
     closeExecutionDrawer,
-    studioPlugins,
     activeInspectorTaskId,
     setActiveInspectorTaskId,
     createProjectModalOpen,
@@ -299,7 +296,6 @@ export function AppShell() {
     openCreateProjectModal,
     openProjectView,
     logout,
-    leftSidebarCollapsed,
     setLeftSidebarCollapsed,
   } = useStudio();
   const rightDockActions = useOptionalRightDockActions();
@@ -307,6 +303,7 @@ export function AppShell() {
 
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
   const [isLeftResizing, setIsLeftResizing] = useState(false);
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
@@ -335,6 +332,13 @@ export function AppShell() {
   if (wsStatus === "connected") {
     hasEverConnectedWsRef.current = true;
   }
+  const isWindowsElectron = isWindowsElectronRuntime();
+  useEffect(() => {
+    if (activeTab !== "settings" && settingsSearchQuery) {
+      setSettingsSearchQuery("");
+    }
+  }, [activeTab, settingsSearchQuery]);
+
   const showConnectionSyncBanner =
     serverRestartState.phase !== "idle" ||
     syncStatus === "error" ||
@@ -967,6 +971,9 @@ export function AppShell() {
       case "settings":
         return (
           <StudioSettingsView
+            externalSidebarNav={!isMobileViewport}
+            searchQuery={settingsSearchQuery}
+            onSearchQueryChange={setSettingsSearchQuery}
             onBackToSettingsHome={
               isMobileViewport ? () => setMobileMeOpen(true) : undefined
             }
@@ -1281,7 +1288,9 @@ export function AppShell() {
 
   const hideOutletHeader = (() => {
     if (inWorkerLiveSession) return false;
-    if (activeTab === "global_board" || activeTab === "global_home") return false;
+    if (activeTab === "global_board" || activeTab === "global_home") {
+      return !isMobileViewport;
+    }
     if (activeTab === "chat") {
       return (
         projectViewMode === "overview" ||
@@ -1306,36 +1315,22 @@ export function AppShell() {
     );
   })();
 
-  const handleTitleBarBrandClick = () => {
-    setActiveTab("global_board", { navigationMode: "peer" });
-    clearNavigationBackTarget();
-  };
-
-  const handleTitleBarProjectClick = () => {
-    if (!effectiveProject) return;
-    if (v3) {
-      v3.enterProjectBoard(effectiveProject.id, {
-        navigationMode: "peer",
-        view: "overview",
-      });
-    } else {
-      openProjectView(effectiveProject.id, "overview", { navigationMode: "peer" });
-    }
-  };
-
   const desktopBackButton = navigationBackTarget ? (
-    <button
-      type="button"
-      data-tauri-drag-region="false"
-      data-testid="topbar-back-button"
-      aria-label={`返回 ${navigationBackTarget.label}`}
-      title={`返回 ${navigationBackTarget.label} (${isMacDesktopPlatform() ? "⌘[" : "Alt+←"})`}
-      onClick={() => goBackNavigation()}
-      className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-    >
-      <StudioIcon name="arrow-left" size="xs" />
-    </button>
-  ) : undefined;
+    <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
+      <button
+        type="button"
+        data-tauri-drag-region="false"
+        data-testid="topbar-back-button"
+        aria-label={`返回 ${navigationBackTarget.label}`}
+        title={`返回 ${navigationBackTarget.label} (${formatBackShortcut()})`}
+        onClick={() => goBackNavigation()}
+        className="gs-icon-btn inline-flex h-6 items-center gap-1 rounded-md border border-transparent px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))] transition"
+      >
+        <StudioIcon name="arrow-left" size="xs" />
+        <span>返回 {navigationBackTarget.label}</span>
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div
@@ -1386,63 +1381,76 @@ export function AppShell() {
       }}
       className="gs-page h-dvh w-full overflow-hidden flex flex-col"
     >
-      {!isMobileViewport ? (
-        <TitleBar
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          contextLabel={activeTab === "chat" && effectiveProject ? undefined : outletMeta.contextLabel}
-          projectName={activeTab === "chat" && effectiveProject ? effectiveProject.name : null}
-          subviewLabel={activeTab === "chat" && effectiveProject ? outletMeta.subtitle : null}
-          onClickBrand={handleTitleBarBrandClick}
-          onClickProject={effectiveProject ? handleTitleBarProjectClick : undefined}
-          showExpandSidebar={leftSidebarCollapsed}
-          onExpandSidebar={() => setLeftSidebarCollapsed(false)}
-          leading={desktopBackButton}
-        />
+      {!isMobileViewport && isWindowsElectron ? (
+        <div
+          data-testid="windows-titlebar"
+          data-tauri-drag-region
+          className="gs-v2-win-titlebar flex h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)] w-full shrink-0 items-center gap-1.5 px-3 text-[11.5px] font-medium text-[var(--muted-foreground)]"
+        >
+          <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
+          <span className="truncate">GameStudio</span>
+        </div>
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {!isMobileViewport ? (
-          <>
-            <ProjectRail
-              accountMenuOpen={accountMenuOpen}
-              setAccountMenuOpen={setAccountMenuOpen}
-              accountMenuRef={accountMenuRef}
-              setQuotaPopoverOpen={setQuotaPopoverOpen}
-              roleLabel={roleLabel}
-              dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
-              setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
-              hasRuntimeDrift={hasRuntimeDrift}
-              needsRepoRebuild={needsRepoRebuild}
-              needsServerRestart={needsServerRestart}
-              canSelfRebuild={canSelfRebuild}
-              rebuildingBackendServer={rebuildingBackendServer}
-              restartingBackendServer={restartingBackendServer}
-              reloadingLatestWeb={reloadingLatestWeb}
-              isNativeApp={isNativeApp}
-              isLocalDesktopServer={isLocalDesktopServer}
-              clientBundleStale={frontendFreshness.clientBundleStale}
-              serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
-              pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
-              onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
-              onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
-              onReloadLatestWeb={handleReloadLatestWeb}
-            />
-
-            <ProjectSidebar
-              onResizeStart={() => {
+          <V1Sidebar
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            accountMenuOpen={accountMenuOpen}
+            setAccountMenuOpen={setAccountMenuOpen}
+            accountMenuRef={accountMenuRef}
+            quotaPopoverOpen={quotaPopoverOpen}
+            setQuotaPopoverOpen={(nextOpen) => {
+              if (nextOpen) {
                 setAccountMenuOpen(false);
-                setQuotaPopoverOpen(false);
-                setIsLeftResizing(true);
-              }}
-              onResizeEnd={() => setIsLeftResizing(false)}
-              isResizing={isLeftResizing}
-            />
-          </>
+                if (!subscriptionUsage && !subscriptionUsageLoading) {
+                  void refreshSubscriptionUsage(false);
+                }
+              }
+              setQuotaPopoverOpen(nextOpen);
+            }}
+            subscriptionUsage={subscriptionUsage}
+            subscriptionUsageLoading={subscriptionUsageLoading}
+            subscriptionUsageError={subscriptionUsageError}
+            onRefreshSubscriptionUsage={refreshSubscriptionUsage}
+            onClearQuotaCooldown={async (poolKey) => {
+              await api.clearQuotaCooldown(poolKey);
+              await refreshSubscriptionUsage(true);
+            }}
+            roleLabel={roleLabel}
+            dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
+            setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
+            hasRuntimeDrift={hasRuntimeDrift}
+            needsRepoRebuild={needsRepoRebuild}
+            needsServerRestart={needsServerRestart}
+            canSelfRebuild={canSelfRebuild}
+            rebuildingBackendServer={rebuildingBackendServer}
+            restartingBackendServer={restartingBackendServer}
+            reloadingLatestWeb={reloadingLatestWeb}
+            isNativeApp={isNativeApp}
+            isLocalDesktopServer={isLocalDesktopServer}
+            clientBundleStale={frontendFreshness.clientBundleStale}
+            serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
+            pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
+            onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
+            onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
+            onReloadLatestWeb={handleReloadLatestWeb}
+            settingsSearchQuery={settingsSearchQuery}
+            onSettingsSearchQueryChange={setSettingsSearchQuery}
+            onResizeStart={() => {
+              setAccountMenuOpen(false);
+              setQuotaPopoverOpen(false);
+              setIsLeftResizing(true);
+            }}
+            onResizeEnd={() => setIsLeftResizing(false)}
+            isResizing={isLeftResizing}
+          />
         ) : null}
 
+        {isMobileViewport ? (
+        <>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {isMobileViewport ? (
-            <MobileShellHeader
+          <MobileShellHeader
             projectHeaderProps={
               showMobileProjectHeader && effectiveProject
                 ? {
@@ -1591,7 +1599,6 @@ export function AppShell() {
                   : undefined,
             }}
           />
-          ) : null}
 
           <ConnectionBanner
             visible={showConnectionSyncBanner}
@@ -1770,9 +1777,193 @@ export function AppShell() {
             </main>
           </WorkspaceOutlet>
         </div>
-
         <RightDockHost />
-        <RightDockUtilityRail />
+        </>
+        ) : (
+        <AppShellCard
+          isWindowsElectron={isWindowsElectron}
+          rightDock={<RightDockHost inShellCard />}
+        >
+          {desktopBackButton}
+
+          <ConnectionBanner
+            visible={showConnectionSyncBanner}
+            serverRestartState={serverRestartState}
+            wsStatus={wsStatus}
+            syncStatus={syncStatus}
+            syncError={syncError}
+            staleVersionMessage={
+              frontendFreshness.clientBundleStale
+                ? "检测到新版界面资源，建议刷新同步以保持状态一致"
+                : null
+            }
+            onOpenRecoveryDialog={() => setRecoveryDialogOpen(true)}
+            onRetry={() => void retrySyncNow()}
+          />
+
+          <WorkspaceOutlet
+            title={outletMeta.title}
+            subtitle={outletMeta.subtitle}
+            showBackToGlobal={outletMeta.showBackToGlobal}
+            onBackToGlobal={() => setActiveTab("global_board")}
+            hideHeader={hideOutletHeader}
+            titleSlot={
+              inWorkerLiveSession && effectiveProject && focusedWorkerSessionJobId ? (
+                <WorkerSessionBreadcrumb
+                  projectId={effectiveProject.id}
+                  projectName={
+                    activeWorkerSessionHeader?.projectName ?? effectiveProject.name
+                  }
+                  jobId={focusedWorkerSessionJobId}
+                  taskTitle={
+                    activeWorkerSessionHeader?.taskTitle ?? focusedWorkerSessionJobId
+                  }
+                  roleLabel={activeWorkerSessionHeader?.roleLabel ?? "Worker"}
+                  status={activeWorkerSessionHeader?.status ?? "running"}
+                  returnView={workerSessionReturnView ?? null}
+                  siblingJobs={activeWorkerSessionHeader?.siblingJobs ?? []}
+                  workers={activeWorkerSessionHeader?.workers ?? []}
+                  selectedAssignmentId={
+                    activeWorkerSessionHeader?.selectedAssignmentId ?? null
+                  }
+                  onNavigateProject={() =>
+                    openProjectView(
+                      effectiveProject.id,
+                      resolveWorkerBreadcrumbTarget(
+                        "project",
+                        workerSessionReturnView ?? null,
+                      ),
+                      { navigationMode: "peer" },
+                    )
+                  }
+                  onNavigateTask={() =>
+                    openProjectView(
+                      effectiveProject.id,
+                      resolveWorkerBreadcrumbTarget(
+                        "task",
+                        workerSessionReturnView ?? null,
+                      ),
+                      { navigationMode: "peer" },
+                    )
+                  }
+                  onSwitchSiblingJob={(nextJobId) =>
+                    openWorkerLiveSession?.(nextJobId, {
+                      projectId: effectiveProject.id,
+                      returnView: workerSessionReturnView ?? "board",
+                      replace: true,
+                      target: "center",
+                    })
+                  }
+                  onSelectAssignment={(assignmentId) =>
+                    activeWorkerSessionHeader?.actionsRef.current.onSelectAssignment(
+                      assignmentId,
+                    )
+                  }
+                />
+              ) : undefined
+            }
+            actions={
+              inWorkerLiveSession && effectiveProject ? (
+                <div className="flex items-center gap-1.5">
+                  {activeWorkerSessionHeader?.canStop ? (
+                    <button
+                      type="button"
+                      data-tauri-drag-region="false"
+                      data-testid="worker-topbar-stop"
+                      disabled={activeWorkerSessionHeader.busyAction}
+                      onClick={() =>
+                        void activeWorkerSessionHeader.actionsRef.current.onStop?.()
+                      }
+                      className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                    >
+                      <StudioIcon name="stop" size="xs" />
+                      <span>停止</span>
+                    </button>
+                  ) : null}
+                  {!activeWorkerSessionHeader?.canStop &&
+                  activeWorkerSessionHeader?.canRetry ? (
+                    <button
+                      type="button"
+                      data-tauri-drag-region="false"
+                      data-testid="worker-topbar-retry"
+                      disabled={activeWorkerSessionHeader.busyAction}
+                      onClick={() =>
+                        void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
+                      }
+                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      <StudioIcon name="retry" size="xs" />
+                      <span>增量续跑</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    data-testid="worker-canvas-dock-right"
+                    aria-label="停靠右侧栏"
+                    onClick={() => {
+                      if (
+                        activeWorkerSessionHeader?.actionsRef.current.onDockRight
+                      ) {
+                        activeWorkerSessionHeader.actionsRef.current.onDockRight();
+                      } else {
+                        closeWorkerLiveSession?.();
+                        openExecutionDrawer(
+                          "workers",
+                          focusedWorkerSessionJobId,
+                          null,
+                        );
+                      }
+                    }}
+                    title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                    className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                      executionDrawerOpen
+                        ? "w-7 justify-center px-0"
+                        : "px-2"
+                    }`}
+                  >
+                    <StudioIcon name="panel-right-open" size="xs" />
+                    {!executionDrawerOpen && <span>停靠右侧栏</span>}
+                  </button>
+                </div>
+              ) : outletMeta.showCreateAction ? (
+                <button
+                  type="button"
+                  data-testid="workspace-header-new-project"
+                  onClick={() => openCreateProjectModal("idea")}
+                  className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
+                >
+                  <StudioIcon name="plus" size="xs" />
+                  <span>新建项目</span>
+                </button>
+              ) : undefined
+            }
+          >
+            <main
+              className={
+                isEdgeToEdgeMain
+                  ? "gs-main-canvas flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-0"
+                  : "gs-main-canvas flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane p-3 sm:p-6 pb-[max(2rem,env(safe-area-inset-bottom,0px))]"
+              }
+            >
+              <div
+                key={activeTab}
+                data-testid="main-view-stage"
+                data-view-key={activeTab}
+                className={
+                  isEdgeToEdgeMain
+                    ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+                    : "gs-view-enter min-w-0"
+                }
+              >
+                <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+                  {renderMainView()}
+                </Suspense>
+              </div>
+            </main>
+          </WorkspaceOutlet>
+        </AppShellCard>
+        )}
       </div>
 
       {isMobileViewport ? (
@@ -1808,44 +1999,7 @@ export function AppShell() {
             openSettings("quotas", "subscription-quota-config");
           }}
         />
-      ) : (
-        <BottomStatusBar
-          studioPlugins={studioPlugins}
-          isMobileViewport={isMobileViewport}
-          wsStatus={wsStatus}
-          runningAgentsCount={mobileGlobalRunningCount}
-          serverVersion={healthz?.serverVersion ?? null}
-          needsYouCount={v3?.needsYouCount ?? triageCount}
-          onOpenNotifications={() => {
-            setQuotaPopoverOpen(false);
-            setAccountMenuOpen(false);
-            setNotificationCenterOpen((prev) => !prev);
-          }}
-          usage={subscriptionUsage}
-          loading={subscriptionUsageLoading}
-          error={subscriptionUsageError}
-          open={quotaPopoverOpen}
-          suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
-          onOpenChange={(nextOpen) => {
-            if (nextOpen) {
-              setAccountMenuOpen(false);
-              setMobileTopAccountMenuOpen(false);
-              if (!subscriptionUsage && !subscriptionUsageLoading) {
-                void refreshSubscriptionUsage(false);
-              }
-            }
-            setQuotaPopoverOpen(nextOpen);
-          }}
-          onRefresh={refreshSubscriptionUsage}
-          onClearCooldown={async (poolKey) => {
-            await api.clearQuotaCooldown(poolKey);
-            await refreshSubscriptionUsage(true);
-          }}
-          onOpenQuotaSettings={() =>
-            openSettings("quotas", "subscription-quota-config")
-          }
-        />
-      )}
+      ) : null}
 
       {commandPaletteOpen && (
         <Suspense fallback={null}>

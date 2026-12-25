@@ -944,10 +944,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     // 1. Peer sidebar clicks: board overview -> kanban -> reports -> wiki -> global_board -> never show topbar-back-button
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await screen.findByTestId("project-overview-home");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
-    await user.click(await screen.findByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("board-view-switcher-kanban"));
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
@@ -959,16 +959,17 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // Breadcrumb project name in TitleBar navigates cleanly back to project board overview (HF-03 / P1-02)
-    await user.click(screen.getByTestId("topbar-breadcrumb-project"));
+    // Navigating back to project board overview explicitly via board-view-switcher-overview
+    await user.click(screen.getByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("board-view-switcher-overview"));
     await screen.findByTestId("project-overview-home");
 
-    await user.click(screen.getByTestId("project-rail-global"));
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
     await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     // 2. Drill from global_board into cross-project Worker Live Session (proj-beta) via right dock global queue -> center canvas
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     const globalQueueDrawer = await screen.findByTestId("execution-inspector-drawer");
     const workerChatBtn = await within(globalQueueDrawer).findByTestId(
       "drawer-global-task-chat-tkt-beta-1",
@@ -981,7 +982,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     // Regression check: setSelectedProjectId must NOT wipe focusedWorkerSessionJobId!
     await screen.findByTestId("worker-live-session-canvas");
     const backBtn = await screen.findByTestId("topbar-back-button");
-    expect(backBtn.textContent?.trim()).toBe("");
+    expect(backBtn.textContent).toContain("项目总览");
     expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("项目总览"));
 
     await user.click(backBtn);
@@ -989,8 +990,9 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     // 3. Drill from Task Report -> Wiki doc -> back returns to exact Task Report (not lost/rollup)
-    await user.click(screen.getByTestId("project-rail-item-proj-alpha"));
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     await screen.findByTestId("task-reports-rollup-view");
     const reportRow = (await screen.findAllByTestId("task-report-item")).find(
@@ -1004,7 +1006,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     await screen.findByText("WebAudio 节拍与音量归一化正文内容。");
     const backToReportBtn = await screen.findByTestId("topbar-back-button");
-    expect(backToReportBtn.textContent?.trim()).toBe("");
+    expect(backToReportBtn.textContent).toContain("任务报告详情");
 
     await user.click(backToReportBtn);
     expect(

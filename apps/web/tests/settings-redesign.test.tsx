@@ -319,7 +319,7 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     const settingsView = await openSettings(user);
 
     // 1) Left nav uses concise single-line labels (no redundant subtitle paragraphs)
-    const modelsNav = within(settingsView).getByTestId("settings-nav-models");
+    const modelsNav = screen.getByTestId("settings-nav-models");
     expect(modelsNav.textContent?.trim()).toBe("CLI 与模型");
     expect(within(settingsView).queryByText("自研 ACP 基座与并发策略")).toBeNull();
     expect(within(settingsView).queryByText("主题配色与操作习惯")).toBeNull();
@@ -339,7 +339,7 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     await selectStudioOption(user, biasSel, "quality");
 
     // Switch to dispatch tab -> maxConcurrentWorkers uses StudioSelect combobox
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     const maxWorkers = within(settingsView).getByTestId("settings-max-concurrent-workers");
     expect(maxWorkers).toHaveAttribute("role", "combobox");
     await selectStudioOption(user, maxWorkers, "5");
@@ -360,7 +360,7 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     });
 
     // 3) Switch to quotas tab: old globalFallbacks editor removed, jump link to matrix present, NO T1/T2/T3 manual tier inputs; live-metered quota row collapses manual override inputs until requested
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    await user.click(screen.getByTestId("settings-nav-quotas"));
     expect(within(settingsView).queryByTestId("settings-global-fallback-add")).toBeNull();
     expect(within(settingsView).getByTestId("settings-goto-capability-matrix")).toBeInTheDocument();
 

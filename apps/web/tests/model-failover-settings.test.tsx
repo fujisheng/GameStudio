@@ -227,7 +227,7 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
     const menu = await screen.findByTestId("account-menu-popover");
     await user.click(within(menu).getByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
+    await user.click(screen.getByTestId("settings-nav-quotas"));
 
     const failoverCard = await within(settingsView).findByTestId(
       "settings-model-failover-card",
@@ -236,7 +236,7 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
     expect(failoverCard).toHaveTextContent("回退与容灾策略");
 
     // Switch to CLI 与模型 -> verify v3.1 matrix & global dispatch prefs save PATCH v3 payload
-    await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    await user.click(screen.getByTestId("settings-nav-models"));
     const prefsToggle = await within(settingsView).findByTestId(
       "settings-global-dispatch-prefs-toggle",
     );

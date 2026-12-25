@@ -111,6 +111,7 @@ import {
   setServerBaseUrl,
 } from "../lib/runtime";
 import { getSavedRelayBackup, saveRelayBackup } from "../lib/lan-discovery";
+import { formatSendShortcutLabel } from "../lib/platform-shortcuts";
 import { PairingQrCodeCard } from "./v3/pairing/PairingQrCodeCard";
 import {
   SERVER_CONFIG_SETTINGS_SECTIONS,
@@ -175,10 +176,16 @@ const STALL_TIMEOUT_OPTIONS = [
 
 export interface StudioSettingsViewProps {
   onBackToSettingsHome?: () => void;
+  externalSidebarNav?: boolean;
+  searchQuery?: string;
+  onSearchQueryChange?: (next: string) => void;
 }
 
 export function StudioSettingsView({
   onBackToSettingsHome,
+  externalSidebarNav = false,
+  searchQuery: externalSearchQuery,
+  onSearchQueryChange,
 }: StudioSettingsViewProps = {}) {
   const {
     user,
@@ -320,7 +327,9 @@ export function StudioSettingsView({
     };
   }, [section]);
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [internalSearchQuery, setInternalSearchQuery] = useState("");
+  const searchQuery = externalSearchQuery ?? internalSearchQuery;
+  const setSearchQuery = onSearchQueryChange ?? setInternalSearchQuery;
   const searchMatches = useMemo(
     () => searchSettingsCatalog(searchQuery),
     [searchQuery],
@@ -1617,11 +1626,14 @@ export function StudioSettingsView({
     <div
       data-testid="studio-settings-view"
       data-v3-settings="true"
-      className="gs-settings-shell gs-v3-settings mx-auto w-full max-w-[1040px] min-w-0"
+      className={`gs-settings-shell gs-v3-settings mx-auto w-full min-w-0 ${
+        externalSidebarNav ? "max-w-[920px]" : "max-w-[1040px]"
+      }`}
     >
       <SystemThemeSync />
       <div className="gs-settings-layout">
         {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
+        {!externalSidebarNav ? (
         <aside className="gs-settings-sidebar md:sticky md:top-0">
           {onBackToSettingsHome ? (
             <button
@@ -1738,6 +1750,7 @@ export function StudioSettingsView({
             ))}
           </nav>
         </aside>
+        ) : null}
 
         {/* 右侧设置内容区 */}
         <div className="gs-settings-content-container flex-1 min-w-0 w-full space-y-6">
@@ -1995,7 +2008,7 @@ export function StudioSettingsView({
                           { value: "enter", label: "Enter 发送" },
                           {
                             value: "mod_enter",
-                            label: "⌘/Ctrl + Enter 发送",
+                            label: `${formatSendShortcutLabel()} 发送`,
                           },
                         ]}
                         className="w-full sm:w-[190px] max-w-full min-w-0"

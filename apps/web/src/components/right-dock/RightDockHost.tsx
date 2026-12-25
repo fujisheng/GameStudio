@@ -10,6 +10,7 @@ import {
 } from "react";
 import { PluginErrorBoundary } from "../../lib/markdown-plugins";
 import { triggerHapticFeedback, isWindowsElectronRuntime } from "../../lib/runtime";
+import { formatModKey } from "../../lib/platform-shortcuts";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
 import {
   defaultRightDockPaneRegistry,
@@ -306,10 +307,10 @@ export function RightDockUtilityRail() {
         aria-controls="execution-inspector-drawer"
         title={
           rightDockOpen
-            ? "收起右侧详情栏 (⌘. / Esc)"
+            ? `收起右侧详情栏 (${formatModKey(".")} / Esc)`
             : inGlobalView
-              ? "展开全工作室执行队列 (⌘.)"
-              : "展开右侧详情栏 (⌘.)"
+              ? `展开全工作室执行队列 (${formatModKey(".")})`
+              : `展开右侧详情栏 (${formatModKey(".")})`
         }
         onClick={() =>
           toggleExecutionDrawer(
@@ -425,7 +426,11 @@ function RightDockPaneSlot({
  * `browser`) remain mounted (hidden via CSS) when switching tabs so active
  * sessions and WebSockets stay alive.
  */
-export function RightDockHost() {
+export interface RightDockHostProps {
+  inShellCard?: boolean;
+}
+
+export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) {
   const isWindowsElectron = isWindowsElectronRuntime();
   const {
     projects,
@@ -760,10 +765,12 @@ export function RightDockHost() {
             ? "inset-0 z-40 h-dvh max-h-dvh rounded-none pt-safe"
             : "inset-x-0 bottom-0 z-40 h-[86dvh] max-h-[86dvh] rounded-t-[24px]"
         } flex w-full flex-col gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto ${
-          isWindowsElectron
-            ? "lg:mt-0 lg:mb-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset))]"
-            : "lg:my-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)]"
-        } lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:pb-0 gs-desktop-dock`}
+          inShellCard
+            ? "lg:my-0 lg:mr-0 lg:h-full lg:max-h-none lg:rounded-none lg:border-l lg:border-[var(--border)] lg:bg-[var(--page-canvas)] lg:shadow-none"
+            : isWindowsElectron
+              ? "lg:mt-0 lg:mb-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset))] lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+              : "lg:my-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:mr-[var(--gs-shell-inset)] lg:max-h-none lg:rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+        } lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:pb-0`}
       >
         {resolvedOpen && (
           <PanelResizeHandle

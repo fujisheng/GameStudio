@@ -11,6 +11,7 @@ import {
 } from "../../../lib/v3/use-project-overview-data";
 import type { BoardView } from "../../../lib/v3/workspace-state";
 import { EmptyState } from "../../ui/EmptyState";
+import { StudioIcon } from "../../icons";
 
 const MOBILE_BOARD_SUBTABS: ReadonlyArray<{
   value: BoardView;
@@ -191,11 +192,96 @@ export function ProjectBoardHome() {
     );
   }
 
+  const activeBoardTabLabel =
+    MOBILE_BOARD_SUBTABS.find((t) => t.value === effectiveBoardView)?.label ?? "概览";
+
+  const handleSelectBoardView = (nextView: BoardView) => {
+    if (nextView === "overview") {
+      v3?.setBoardView("overview");
+      studio.setProjectViewMode("overview");
+    } else {
+      v3?.setBoardView(nextView);
+    }
+  };
+
+  const handleOpenPreview = () => {
+    rightDockActions?.openRightDockPane({
+      kind: "game_preview",
+      singletonKey: "game_preview",
+      title: `预览 · ${project.name}`,
+      payload: { projectId: project.id, mode: null },
+    });
+  };
+
   return (
     <div
       data-testid="v3-project-board-home"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-surface)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
+      {/* Desktop (>=1024) 48px PageHeader with breadcrumb + 5-view segmented switcher */}
+      <header
+        data-testid="board-page-header"
+        className="gs-v2-page-header hidden lg:flex"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            {project.name}
+          </span>
+          <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
+            /
+          </span>
+          <span className="shrink-0 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+            {activeBoardTabLabel}
+          </span>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="看板视图切换"
+          data-testid="desktop-board-view-switcher"
+          className="gs-v2-view-seg"
+        >
+          {MOBILE_BOARD_SUBTABS.map((tab) => {
+            const isActive = effectiveBoardView === tab.value;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`board-view-switcher-${tab.value}`}
+                data-active={isActive ? "true" : "false"}
+                onClick={() => handleSelectBoardView(tab.value)}
+                className="gs-v2-view-seg-btn"
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="board-header-preview-btn"
+            onClick={handleOpenPreview}
+            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+          >
+            <StudioIcon name="play" size="xs" />
+            <span>预览</span>
+          </button>
+          <button
+            type="button"
+            data-testid="board-header-create-btn"
+            onClick={() => setCreateModalOpen(true)}
+            className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
+          >
+            <StudioIcon name="plus" size="xs" />
+            <span>新建任务</span>
+          </button>
+        </div>
+      </header>
+
       {/* Mobile (<1024) 5-view board subtabs */}
       <nav
         aria-label="看板视图切换"
@@ -211,14 +297,7 @@ export function ProjectBoardHome() {
               data-testid={`mobile-board-tab-${tab.value}`}
               data-active={isActive ? "true" : "false"}
               aria-current={isActive ? "page" : undefined}
-              onClick={() => {
-                if (tab.value === "overview") {
-                  v3?.setBoardView("overview");
-                  studio.setProjectViewMode("overview");
-                } else {
-                  v3?.setBoardView(tab.value);
-                }
-              }}
+              onClick={() => handleSelectBoardView(tab.value)}
               className={`h-7 shrink-0 rounded-full border px-3 text-[12px] font-medium transition-colors ${
                 isActive
                   ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"

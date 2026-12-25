@@ -1,5 +1,12 @@
+import {
+  defaultStudioToolPluginRegistry,
+  resolveActiveRightDockUtilities,
+  useStudioToolPlugins,
+} from "../../../lib/plugins";
 import type { OpenRightDockPaneInput } from "../../../lib/right-dock";
+import { useOptionalStudio } from "../../../lib/store";
 import { StudioIcon, type StudioIconName } from "../../icons";
+import { formatModKey } from "../../../lib/platform-shortcuts";
 
 interface LauncherCardSpec {
   id: string;
@@ -113,6 +120,18 @@ export function RightDockEmptyState({
   projectName,
   onOpenPane,
 }: RightDockEmptyStateProps) {
+  const studio = useOptionalStudio();
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
+  const browserEnabled =
+    !studio?.studioPlugins ||
+    studio.studioPlugins.length === 0 ||
+    resolveActiveRightDockUtilities(
+      defaultStudioToolPluginRegistry,
+      studio.studioPlugins,
+    ).some((entry) => entry.utility.paneKind === "browser");
+  const visibleCards = browserEnabled
+    ? LAUNCHER_CARDS
+    : LAUNCHER_CARDS.filter((c) => c.id !== "browser");
   return (
     <div
       data-testid="right-dock-empty"
@@ -129,7 +148,7 @@ export function RightDockEmptyState({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        {LAUNCHER_CARDS.map((card) => (
+        {visibleCards.map((card) => (
           <button
             key={card.id}
             type="button"
@@ -152,7 +171,9 @@ export function RightDockEmptyState({
 
       <div className="mt-auto pt-5 flex items-center justify-between border-t border-[var(--gs-border)] text-[10.5px] text-[var(--gs-text-subtle)]">
         <span>快捷切换</span>
-        <span className="font-mono tabular-nums">⌘. 展开/收起 · Esc 关闭</span>
+        <span className="font-mono tabular-nums">
+          {`${formatModKey(".")} 展开/收起 · Esc 关闭`}
+        </span>
       </div>
     </div>
   );

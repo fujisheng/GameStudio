@@ -304,7 +304,7 @@ describe("Coordinator Mid-Turn Model Switch UI Feedback (TDD)", () => {
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    await user.click(screen.getByTestId("settings-nav-models"));
 
     // Step 1: qwen3.8-max is hidden until selected in ModelPickerModal (v3.1 contract)
     await user.click(within(settingsView).getByTestId("settings-open-model-picker"));

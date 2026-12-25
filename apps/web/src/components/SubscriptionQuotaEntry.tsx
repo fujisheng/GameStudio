@@ -16,6 +16,7 @@ import {
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { Sheet, useIsCompactViewport } from "./ui/Sheet";
+import type { WsConnectionStatus } from "../lib/ws";
 import {
   formatCompactNumber,
   formatItemRemainingShort,
@@ -41,7 +42,8 @@ export interface SubscriptionQuotaEntryProps {
   onRefresh: (forceRefresh?: boolean) => Promise<void> | void;
   onOpenQuotaSettings: () => void;
   onClearCooldown?: (poolKey: string) => Promise<void> | void;
-  variant?: "sidebar" | "compact" | "statusbar";
+  variant?: "sidebar" | "compact" | "statusbar" | "sidebar-footer";
+  wsStatus?: WsConnectionStatus;
   testIdPrefix?: string;
 }
 
@@ -362,6 +364,7 @@ export function SubscriptionQuotaEntry({
   onOpenQuotaSettings,
   onClearCooldown,
   variant = "sidebar",
+  wsStatus,
   testIdPrefix = "subscription-quota",
 }: SubscriptionQuotaEntryProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -427,6 +430,22 @@ export function SubscriptionQuotaEntry({
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const width = Math.min(DESKTOP_POPOVER_WIDTH, vw - VIEWPORT_MARGIN * 2);
+
+    if (variant === "sidebar-footer") {
+      const left = Math.max(
+        VIEWPORT_MARGIN,
+        Math.min(rect.left, vw - width - VIEWPORT_MARGIN),
+      );
+      const bottom = Math.max(VIEWPORT_MARGIN, vh - rect.top + 8);
+      setPopoverStyle({
+        position: "fixed",
+        left,
+        bottom,
+        width,
+        transformOrigin: "bottom left",
+      });
+      return;
+    }
 
     if (variant === "statusbar") {
       const left = Math.max(
@@ -823,6 +842,18 @@ export function SubscriptionQuotaEntry({
   ) : null;
 
   const isStatusBar = variant === "statusbar";
+  const isSidebarFooter = variant === "sidebar-footer";
+  const footerPulseColor =
+    wsStatus === "disconnected"
+      ? "var(--destructive, var(--gs-danger))"
+      : wsStatus === "connecting"
+        ? "var(--warning, var(--gs-warning))"
+        : "var(--success, var(--gs-success))";
+  const footerSummaryText = remainingPctLabel
+    ? `剩 ${remainingPctLabel}`
+    : usage && usage.overall.totalTodayCostUsd > 0
+      ? `$${usage.overall.totalTodayCostUsd.toFixed(2)}`
+      : "额度";
 
   return (
     <>
@@ -834,6 +865,7 @@ export function SubscriptionQuotaEntry({
         aria-expanded={effectiveOpen}
         aria-controls={effectiveOpen ? POPOVER_ID : undefined}
         aria-label={triggerLabel}
+        title={triggerLabel}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onClick={() => {
@@ -847,24 +879,41 @@ export function SubscriptionQuotaEntry({
         }}
         data-open={effectiveOpen ? "true" : "false"}
         className={
-          isStatusBar
-            ? "gs-quota-trigger gs-status-bar-item text-[11px] tabular-nums"
-            : `gs-quota-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center ${
-                variant === "compact" ? "rounded-full" : "rounded-lg"
-              }`
+          isSidebarFooter
+            ? "gs-v2-footer-quota tabular-nums"
+            : isStatusBar
+              ? "gs-quota-trigger gs-status-bar-item text-[11px] tabular-nums"
+              : `gs-quota-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center ${
+                  variant === "compact" ? "rounded-full" : "rounded-lg"
+                }`
         }
       >
-        <QuotaCooldownDial
-          level={overallLevel}
-          remainingRatio={remainingRatio}
-          loading={loading && !usage}
-          size={isStatusBar ? 14 : 18}
-          testId={`${testIdPrefix}-dial`}
-        />
-        {isStatusBar && (
-          <span className="leading-none">
-            {remainingPctLabel ? `剩 ${remainingPctLabel}` : "额度"}
-          </span>
+        {isSidebarFooter ? (
+          <>
+            <span
+              aria-hidden="true"
+              className={`h-[6px] w-[6px] shrink-0 rounded-full ${
+                usage && usage.overall.totalActiveRuns > 0 ? "animate-pulse" : ""
+              }`}
+              style={{ backgroundColor: footerPulseColor }}
+            />
+            <span className="truncate leading-none">{footerSummaryText}</span>
+          </>
+        ) : (
+          <>
+            <QuotaCooldownDial
+              level={overallLevel}
+              remainingRatio={remainingRatio}
+              loading={loading && !usage}
+              size={isStatusBar ? 14 : 18}
+              testId={`${testIdPrefix}-dial`}
+            />
+            {isStatusBar && (
+              <span className="leading-none">
+                {remainingPctLabel ? `剩 ${remainingPctLabel}` : "额度"}
+              </span>
+            )}
+          </>
         )}
       </button>
 

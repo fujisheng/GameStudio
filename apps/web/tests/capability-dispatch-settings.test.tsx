@@ -651,7 +651,7 @@ async function openSettingsSection(
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
   const settingsView = await screen.findByTestId("studio-settings-view");
-  await user.click(within(settingsView).getByTestId(`settings-nav-${section}`));
+  await user.click(screen.getByTestId(`settings-nav-${section}`));
   return settingsView;
 }
 
@@ -818,7 +818,7 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
 
     // Jump link goes to models section (v3.1 Capability Matrix & Global Dispatch Prefs)
     await user.click(within(settingsView).getByTestId("settings-goto-capability-matrix"));
-    expect(within(settingsView).getByTestId("settings-nav-models")).toHaveAttribute(
+    expect(screen.getByTestId("settings-nav-models")).toHaveAttribute(
       "data-active",
       "true",
     );

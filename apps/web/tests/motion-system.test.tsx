@@ -587,7 +587,7 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
     expect(document.documentElement.dataset.reducedMotion).toBe("false");
 
     // Popover opens with data-motion-state and closes cleanly when sidebar collapses
@@ -608,11 +608,12 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
     expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("268px");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
 
-    // Project rail switches cleanly to proj-frosttd and renders mode switcher
-    await user.click(await screen.findByTestId("project-rail-item-proj-frosttd"));
-    expect(await screen.findByTestId("workspace-mode-switcher")).toBeInTheDocument();
+    // Project switcher switches cleanly to proj-frosttd and renders board header
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
+    expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
   });
 
   it("animates right docked execution drawer, sliding tab thumb, main view stage, mobile segmented thumb & mobile project sheet", async () => {
@@ -630,8 +631,8 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     expect(stage.className).toContain("gs-view-enter");
     expect(stage).toHaveAttribute("data-view-key", "chat");
 
-    // Open docked right execution drawer
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // Open docked right execution drawer via Ctrl+. shortcut
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer).toHaveAttribute("data-resizing", "false");
@@ -649,17 +650,17 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     await user.click(overviewTab);
     expect(overviewTab).toHaveAttribute("aria-selected", "true");
 
-    // Close drawer via external collapse button (single click from any tab) -> exits then unmounts
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // Close drawer via Ctrl+. (single toggle from any tab) -> exits then unmounts
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     expect(drawer).toHaveAttribute("data-motion-state", "exiting");
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
     });
 
     // Main view stage updates key on tab switch
-    // Switch to global overview and open NeedsYouQueue right dock
-    await user.click(screen.getByTestId("project-rail-global"));
-    await user.click(await screen.findByTestId("global-sidebar-needs-you"));
+    // Switch to global overview and open NeedsYouQueue via filter tab
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("global-filter-tab-needs_you"));
     expect(await screen.findByTestId("needs-you-queue-pane")).toBeInTheDocument();
 
     // Zero legacy mobile bottom nav; mobile left nav drawer mount & animated unmount
@@ -710,11 +711,11 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     await screen.findByTestId("desktop-sidebar");
     expect(document.documentElement.dataset.reducedMotion).toBe("true");
 
-    // Open & immediately unmount drawer via external collapse button
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // Open & immediately unmount drawer via Ctrl+. shortcut
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-motion-state", "entered");
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Open & immediately unmount mobile nav drawer

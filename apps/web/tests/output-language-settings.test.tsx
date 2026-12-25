@@ -250,13 +250,13 @@ describe("StudioSettingsView Output Language Settings (TDD)", () => {
     ).toBeInTheDocument();
 
     // Switch to '调度与自动化' tab -> duplicate output language picker is removed
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
     expect(
       within(settingsView).queryByTestId("settings-dispatch-output-language"),
     ).toBeNull();
 
     // Switch back to '常规', change to Japanese and verify persistence
-    await user.click(within(settingsView).getByTestId("settings-nav-general"));
+    await user.click(screen.getByTestId("settings-nav-general"));
     await selectStudioOption(
       user,
       within(settingsView).getByTestId("settings-output-language"),

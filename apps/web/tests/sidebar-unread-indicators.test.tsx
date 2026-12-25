@@ -865,7 +865,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await waitFor(() => {
       expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
@@ -876,11 +876,12 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     });
 
     const tabExpectations: Array<{ testId: string; exactLabel: string; mode: string }> = [
-      { testId: "project-view-tab-board", exactLabel: "看板", mode: "overview" },
+      { testId: "project-view-tab-board", exactLabel: "任务看板", mode: "overview" },
       { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
-      { testId: "project-view-tab-kb", exactLabel: "项目 Wiki", mode: "knowledge" },
-      { testId: "project-view-tab-skills", exactLabel: "能力与插件", mode: "skills" },
+      { testId: "project-view-tab-kb", exactLabel: "Wiki 文档", mode: "knowledge" },
+      { testId: "project-view-tab-skills", exactLabel: "项目能力与插件", mode: "skills" },
     ];
+    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     for (const item of tabExpectations) {
@@ -901,8 +902,9 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     await waitFor(() => {
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     // Switch to unchanged subview so board/reports/knowledge are all inactive while remaining visible in sidebar
+    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
 
     // Confirm initially clean (no unread dots)
@@ -970,9 +972,9 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     expect(within(sidebar).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
 
     // Still zero permanent numbers on every sub-item
-    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("看板");
-    expect(within(sidebar).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告");
-    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("项目 Wiki");
+    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("任务看板");
+    expect(within(sidebar).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告新");
+    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("Wiki 文档");
 
     // Unchanged "项目能力" stays clean
     expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
@@ -1001,8 +1003,8 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     expect(within(sidebar).queryByTestId("project-view-unread-knowledge")).toBeNull();
 
     // Switching to「沟通」mode does NOT resurrect any cleared dots
-    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
     expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
     expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
@@ -1017,7 +1019,8 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     await waitFor(() => {
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
+    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
 
     // Add a new project-scoped skill and trigger global refresh via account menu
@@ -1033,7 +1036,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "true");
     });
     expect(within(sidebar).getByTestId("project-view-unread-skills")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("能力与插件");
+    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("项目能力与插件");
 
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
     await waitFor(() => {
@@ -1058,7 +1061,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
       expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");

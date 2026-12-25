@@ -996,7 +996,8 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     render(<App />);
 
     // Wait for initial render to settle (sidebar ACP status pill has been removed)
-    const activeProjRow = await screen.findByTestId("project-rail-item-proj-active");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    const activeProjRow = await screen.findByTestId("project-switcher-item-proj-active");
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
     expect(screen.queryByText("ACP 已就绪")).toBeNull();
 
@@ -1005,10 +1006,9 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     expect(activeProjRow.querySelector(".gs-status-dot")).toBeNull();
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
-    // Background project DungeonCraft (status=working) shows in_progress signal on v3 ProjectRail
-    const bgProjRow = await screen.findByTestId("project-rail-item-proj-bg");
-    const bgWorkingDot = bgProjRow.querySelector('[data-status-signal="in_progress"]');
-    expect(bgWorkingDot).not.toBeNull();
+    // Background project DungeonCraft (status=working) shows running signal in Project Switcher
+    const bgProjRow = await screen.findByTestId("project-switcher-item-proj-bg");
+    expect(bgProjRow.getAttribute("data-status-signal")).toBe("running");
 
     // Simulate background project finishing while producer stays on StarRunner
     const nowDone = 1_765_400_900_000;
@@ -1053,20 +1053,22 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
 
     // Background project row settles to idle attribute with no visible dot after finishing (P1-03)
     await waitFor(() => {
-      const row = screen.getByTestId("project-rail-item-proj-bg");
+      const row = screen.getByTestId("project-switcher-item-proj-bg");
       expect(row.getAttribute("data-status-signal")).toBe("idle");
       expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
 
-    await user.click(screen.getByTestId("project-rail-item-proj-bg"));
+    await user.click(screen.getByTestId("project-switcher-item-proj-bg"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
     await waitFor(() => {
-      const row = screen.getByTestId("project-rail-item-proj-bg");
+      const row = screen.getByTestId("project-switcher-item-proj-bg");
       expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
 
-    await user.click(screen.getByTestId("project-rail-item-proj-active"));
+    await user.click(screen.getByTestId("project-switcher-item-proj-active"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
     await waitFor(() => {
-      const row = screen.getByTestId("project-rail-item-proj-bg");
+      const row = screen.getByTestId("project-switcher-item-proj-bg");
       expect(row.querySelector('[data-status-signal="in_progress"]')).toBeNull();
     });
   });

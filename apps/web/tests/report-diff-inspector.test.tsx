@@ -595,7 +595,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     render(<App />);
 
     // Navigate to project Task Reports view
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     await user.click(await screen.findByTestId("task-report-item"));
 
@@ -679,7 +679,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
     // External toggle collapses drawer in 1 click
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 

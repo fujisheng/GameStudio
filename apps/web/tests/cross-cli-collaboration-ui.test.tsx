@@ -603,7 +603,7 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
     render(<App />);
 
     // Open inspector drawer & focus ticket to trigger manual handoff
-    await user.click(await screen.findByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     await screen.findByTestId("execution-inspector-drawer");
 
     const handoffToggle = await screen.findByTestId("drawer-manual-handoff-toggle");
@@ -625,7 +625,7 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
     const menu = await screen.findByTestId("account-menu-popover");
     await user.click(within(menu).getByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(screen.getByTestId("settings-nav-dispatch"));
 
     const reviewModeSelect = await within(settingsView).findByTestId(
       "settings-failover-pre-merge-review-mode",

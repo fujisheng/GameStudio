@@ -815,10 +815,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-view-tab-board"));
     const sidebar = await screen.findByTestId("desktop-sidebar");
+    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     const peerButtons = [
-      screen.getByTestId("workspace-mode-tab-comm"),
+      screen.getByTestId("v1-nav-supervisor"),
       within(sidebar).getByTestId("project-view-tab-board"),
       within(sidebar).getByTestId("project-view-tab-kb"),
       within(sidebar).getByTestId("project-view-tab-skills"),
@@ -829,7 +830,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
 
     // Open right inspector: adaptive browser-like tab bar replaces fixed 3-tab chrome, NO skills/preview tabs
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-tab-skills")).toBeNull();
@@ -848,13 +849,13 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
 
     // Project skills sub-item uses clean label without permanent numeric count badge (unread indicator only on new changes)
     const projectSkillsBtn = within(sidebar).getByTestId("project-view-tab-skills");
-    expect(projectSkillsBtn.textContent?.trim()).toBe("能力与插件");
+    expect(projectSkillsBtn.textContent?.trim()).toBe("项目能力与插件");
     expect(projectSkillsBtn).toHaveAttribute("data-unread", "false");
 
-    // Clicking Global「全局总览」opens GlobalSidebar containing studio-wide management entry「成员模板与能力」
-    await user.click(screen.getByTestId("project-rail-global"));
-    const globalSidebar = await screen.findByTestId("global-sidebar");
-    const globalCapBtn = within(globalSidebar).getByRole("button", { name: "成员模板与能力" });
+    // Clicking Global「全部项目」opens GlobalOverview with studio tools bar containing「角色模板」
+    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    const globalTools = await screen.findByTestId("global-studio-tools-bar");
+    const globalCapBtn = within(globalTools).getByTestId("global-tool-templates");
     expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
     const globalCapView =
@@ -862,13 +863,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       (await screen.findByTestId("project-capabilities-view"));
     expect(globalCapView).toBeInTheDocument();
 
-    // Clicking RightDockUtilityRail「预览」in global scope shows project picker, selecting StarRunner opens click-to-start sandbox iframe + QA screenshots
-    await user.click(screen.getByTestId("right-dock-rail-preview"));
+    // Clicking preview in V1Sidebar with sidebarProject selected opens StarRunner preview directly
+    await user.click(screen.getByTestId("v1-nav-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
-    await within(previewDrawer).findByTestId("game-preview-select-project-empty");
-    await user.click(
-      await within(previewDrawer).findByTestId("game-preview-pick-project-star-runner"),
-    );
     const previewView = await within(previewDrawer).findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
     await user.click(within(previewView).getByTestId("preview-start-btn"));
@@ -878,7 +875,8 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(shots).getByText("02-combat-hud.png")).toBeInTheDocument();
 
     // Switching to another project in the v3 ProjectRail automatically switches the open preview pane
-    await user.click(screen.getByTestId("project-rail-item-proj-beta"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-beta"));
     await waitFor(() => {
       const panes = screen.getAllByTestId("right-dock-game-preview-pane");
       const activePane = panes.find((el) => el.closest('[aria-hidden="false"]'));
@@ -911,8 +909,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
-    // 2. Opening Project Overview Mode via topbar progress pill displays ONLY current task (cap-2) and excludes historical cap-1 tasks
-    await user.click(screen.getByTestId("right-dock-rail-files"));
+    // 2. Opening Project Overview Mode displays ONLY current task (cap-2) and excludes historical cap-1 tasks
+    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     const workerCards = within(overviewDrawer).getAllByTestId(/^drawer-worker-card-/);
@@ -936,13 +935,8 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(activeReportPane).toHaveTextContent("最新一轮成品视觉验收（最新）");
 
     // 3. Opening「协作轨迹」pane lists steps strictly newest -> oldest (#3 -> #2 -> #1)
-    await user.click(screen.getByTestId("right-dock-rail-files"));
-    await user.click(
-      within(await screen.findByTestId("execution-inspector-drawer")).getByRole(
-        "button",
-        { name: /协作轨迹/ },
-      ),
-    );
+    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-trace"));
     const traceView = await within(overviewDrawer).findByTestId("execution-trace-view");
     const timeline = within(traceView).getByTestId("trace-steps-timeline");
     const stepItems = within(timeline).getAllByTestId(/^trace-step-item-/);

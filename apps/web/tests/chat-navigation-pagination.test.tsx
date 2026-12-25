@@ -632,7 +632,9 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     });
 
     // Switch to projB (IDENTICAL 12 messages!) -> must land at bottom immediately
-    await user.click(screen.getByTestId(`project-rail-item-${projB.id}`));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId(`project-switcher-item-${projB.id}`));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await screen.findByText(msgsB[11]!.contentMd);
     const scrollB = screen.getByTestId("dispatch-chat-scroll-container");
     expect(scrollB.scrollTop).toBe(scrollB.scrollHeight);
@@ -642,12 +644,12 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
       scrollB.scrollTop = 100;
       fireEvent.scroll(scrollB);
     });
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-board"));
     await waitFor(() => {
       expect(screen.queryByTestId("dispatch-chat-scroll-container")).toBeNull();
     });
-    await user.click(screen.getByTestId("workspace-mode-tab-comm"));
+    await user.click(screen.getByTestId("v1-nav-supervisor"));
     await screen.findByText(msgsB[11]!.contentMd);
     const scrollB2 = screen.getByTestId("dispatch-chat-scroll-container");
     expect(scrollB2).toBeInTheDocument();

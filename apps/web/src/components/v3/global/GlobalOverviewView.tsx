@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useMemo } from "react";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { GlobalOverviewFilter } from "../../../lib/v3/workspace-state";
@@ -10,6 +10,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
+import { StudioIcon, type StudioIconName } from "../../icons";
 import { ProjectPulseCard } from "./ProjectPulseCard";
 
 const LazyNeedsYouQueuePane = lazy(() =>
@@ -36,7 +37,6 @@ export function GlobalOverviewView() {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const isCompact = useIsCompactViewport();
-  const autoOpenedDockRef = useRef(false);
 
   const filter: GlobalOverviewFilter = v3?.globalFilter ?? "all";
   const overview = v3?.overview ?? null;
@@ -52,24 +52,6 @@ export function GlobalOverviewView() {
     if (filter !== "attention" || !totals) return 0;
     return Math.max(0, totals.totalProjects - visibleCards.length);
   }, [filter, totals, visibleCards.length]);
-
-  // Auto-open cross-project NeedsYou queue ONCE on desktop when there are pending items and dock is empty/closed.
-  useEffect(() => {
-    if (autoOpenedDockRef.current) return;
-    if (!studio || !v3) return;
-    if (typeof window !== "undefined" && window.innerWidth < 1024) return;
-    const hasPending = v3.needsYouItems.length > 0;
-    const dockClosedAndEmpty =
-      !studio.rightDockOpen && (studio.rightDockTabs?.length ?? 0) === 0;
-    if (hasPending && dockClosedAndEmpty) {
-      autoOpenedDockRef.current = true;
-      studio.openRightDockPane?.({
-        kind: "needs_you_queue",
-        title: "待我拍板",
-        payload: {},
-      });
-    }
-  }, [studio, v3]);
 
   const handleEnterBoard = (projectId: string) => {
     if (v3) {
@@ -128,13 +110,111 @@ export function GlobalOverviewView() {
       ? 5
       : 4;
 
+  const studioTools: ReadonlyArray<{
+    id: string;
+    label: string;
+    icon: StudioIconName;
+    testId: string;
+    visible: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      id: "global_chat",
+      label: "全局调度",
+      icon: "message",
+      testId: "global-tool-global-chat",
+      visible: true,
+      onClick: () => studio?.setActiveTab("global_chat", { navigationMode: "peer" }),
+    },
+    {
+      id: "discussions",
+      label: "方案讨论室",
+      icon: "chat-outline",
+      testId: "global-tool-discussions",
+      visible: true,
+      onClick: () => studio?.setActiveTab("discussions", { navigationMode: "peer" }),
+    },
+    {
+      id: "workflows",
+      label: "工作流",
+      icon: "git-branch",
+      testId: "global-tool-workflows",
+      visible: true,
+      onClick: () => studio?.setActiveTab("workflows", { navigationMode: "peer" }),
+    },
+    {
+      id: "studio",
+      label: "创作工作室",
+      icon: "sparkles",
+      testId: "global-tool-studio",
+      visible: true,
+      onClick: () => studio?.setActiveTab("studio", { navigationMode: "peer" }),
+    },
+    {
+      id: "member_templates",
+      label: "角色模板",
+      icon: "blocks",
+      testId: "global-tool-templates",
+      visible: studio?.orgFeatureFlags?.org_member_templates_v1 !== false,
+      onClick: () => studio?.setActiveTab("member_templates", { navigationMode: "peer" }),
+    },
+    {
+      id: "users",
+      label: "用户与权限",
+      icon: "shield",
+      testId: "global-tool-users",
+      visible: Boolean(studio?.can?.("user_manage")),
+      onClick: () => studio?.setActiveTab("users", { navigationMode: "peer" }),
+    },
+    {
+      id: "nodes",
+      label: "节点与治理",
+      icon: "server",
+      testId: "global-tool-nodes",
+      visible: true,
+      onClick: () => studio?.setActiveTab("nodes", { navigationMode: "peer" }),
+    },
+  ];
+
   return (
     <div
       data-testid="global-overview-view"
-      className="gs-v3-global-overview flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--gs-surface)] px-4 py-3 lg:px-5 lg:py-4"
+      className="gs-v3-global-overview flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-surface))] px-4 py-3 lg:px-6 lg:py-5"
     >
       <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-3.5 lg:gap-4">
-        {/* Filter bar + actions */}
+        {/* Desktop title + actions (since desktop shell hides redundant Outlet header) */}
+        <div className="hidden lg:flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="gs-type-title font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              全部项目
+            </h1>
+            <p className="gs-type-caption text-[var(--muted-foreground,var(--gs-text-muted))]">
+              跨项目进度、风险与待拍板汇总
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="refresh"
+              loading={loading}
+              onClick={() => void v3?.refreshOverview(filter)}
+            >
+              刷新
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="plus"
+              testId="workspace-header-new-project"
+              onClick={() => studio?.openCreateProjectModal("idea")}
+            >
+              新建项目
+            </Button>
+          </div>
+        </div>
+
+        {/* Filter bar + mobile actions */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 lg:gap-3">
           <div className="w-full max-w-[320px] min-w-0">
             <SegmentedControl<GlobalOverviewFilter>
@@ -159,7 +239,7 @@ export function GlobalOverviewView() {
               testId="global-overview-filter"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 lg:hidden">
             <Button
               variant="ghost"
               size="md"
@@ -170,6 +250,28 @@ export function GlobalOverviewView() {
               刷新
             </Button>
           </div>
+        </div>
+
+        {/* Compact Studio Tools Bar */}
+        <div
+          data-testid="global-studio-tools-bar"
+          aria-label="工作室工具入口"
+          className="gs-v2-tools-bar"
+        >
+          {studioTools
+            .filter((t) => t.visible)
+            .map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                data-testid={tool.testId}
+                onClick={tool.onClick}
+                className="gs-v2-tool-pill"
+              >
+                <StudioIcon name={tool.icon} size="xs" />
+                <span>{tool.label}</span>
+              </button>
+            ))}
         </div>
 
         {/* Neutral KPI summary strip (real data only) */}

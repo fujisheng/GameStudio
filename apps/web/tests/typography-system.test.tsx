@@ -479,7 +479,7 @@ describe("3. Settings FontPickerSelect Search, Grouping, Preview, Persistence & 
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     const typoCard = within(settingsView).getByTestId("settings-typography-card");
     expect(typoCard).toBeInTheDocument();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
@@ -552,7 +552,7 @@ describe("3. Settings FontPickerSelect Search, Grouping, Preview, Persistence & 
     await user.click(await screen.findByTestId("account-menu-trigger"));
     await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
     const reopened = await screen.findByTestId("studio-settings-view");
-    await user.click(within(reopened).getByTestId("settings-nav-appearance"));
+    await user.click(screen.getByTestId("settings-nav-appearance"));
     await user.click(within(reopened).getByTestId("settings-typography-reset-button"));
 
     await waitFor(() => {

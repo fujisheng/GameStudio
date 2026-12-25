@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Project, Skill, User } from "@gamestudio/protocol";
-import { App } from "../src/App";
 import { CommandPalette } from "../src/components/v3/overlays/CommandPalette";
 import { NotificationCenter } from "../src/components/v3/overlays/NotificationCenter";
 import { StaleServerRecoveryDialog } from "../src/components/v3/overlays/StaleServerRecoveryDialog";
 import { ConnectionBanner } from "../src/components/v3/shell/ConnectionBanner";
+import { ProjectSidebar } from "../src/components/v3/shell/ProjectSidebar";
 import { ToastProvider, ToastStackPortal } from "../src/components/ui/Toast";
 import { CapabilityCuiPalette } from "../src/components/CapabilityCuiPalette";
 import { MediaLightbox } from "../src/components/media/MediaLightbox";
@@ -258,7 +258,11 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
 
     render(
       <ToastProvider>
-        <App />
+        <StudioProvider>
+          <WorkspaceV3Provider>
+            <ProjectSidebar onResizeStart={() => {}} onResizeEnd={() => {}} />
+          </WorkspaceV3Provider>
+        </StudioProvider>
       </ToastProvider>,
     );
 

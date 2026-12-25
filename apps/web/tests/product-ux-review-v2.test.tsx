@@ -461,7 +461,7 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
       .filter((b) => b.getAttribute("data-testid")?.startsWith("chat-outline-item-"));
     expect(outlineButtons[0]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-6`);
 
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     await screen.findByTestId("execution-inspector-drawer");
     await waitFor(() => {
       expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
@@ -503,24 +503,28 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await user.type(inputA, "项目 A 的草稿");
     expect(inputA.value).toBe("项目 A 的草稿");
 
-    await user.click(screen.getByTestId("project-rail-item-p-b"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-p-b"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe("");
     });
     await user.type(screen.getByTestId("dispatch-chat-input"), "项目 B 的草稿");
 
-    await user.click(screen.getByTestId("project-rail-item-p-a"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-p-a"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe(
         "项目 A 的草稿",
       );
     });
 
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
 
-    await user.click(screen.getByTestId("titlebar-command-trigger"));
+    await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     await user.click(await screen.findByTestId("palette-item-triage"));
     await screen.findByText("确认 UI 配色方案");
     await user.click(screen.getByRole("button", { name: /进入该项目对话/ }));
@@ -650,18 +654,20 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 2 条总控回复");
 
-    const rail = screen.getByTestId("project-rail");
-    expect(within(rail).getByTestId("project-rail-item-p-1")).toHaveAttribute("title", "tower-defense");
-    expect(within(rail).getByTestId("project-rail-item-p-2")).toHaveAttribute("title", "tower-defense");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    const popover = await screen.findByTestId("project-switcher-popover");
+    expect(within(popover).getByTestId("project-switcher-item-p-1")).toHaveTextContent("tower-defense");
+    expect(within(popover).getByTestId("project-switcher-item-p-2")).toHaveTextContent("tower-defense");
+    fireEvent.keyDown(window, { key: "Escape" });
 
-    await user.click(screen.getByTestId("titlebar-command-trigger"));
+    await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     const paletteInput = await screen.findByTestId("command-palette-input");
     await user.type(paletteInput, "GameFive");
     expect(screen.getByTestId("palette-item-proj-board-p-5")).toBeInTheDocument();
     expect(screen.queryByTestId("palette-item-proj-board-p-6")).toBeNull();
     fireEvent.keyDown(paletteInput, { key: "Escape" });
 
-    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await within(drawer).findByTestId("drawer-worker-card-job-run-1");
 
@@ -679,8 +685,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(visibleWorkerCards.length).toBe(1);
     expect(visibleWorkerCards[0]).toHaveAttribute("data-testid", "drawer-worker-card-job-run-1");
 
-    await user.click(within(rail).getByTestId("project-rail-item-p-3"));
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-p-3"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     const sidebar = screen.getByTestId("desktop-sidebar");
     await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
@@ -737,7 +744,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
 
@@ -817,7 +824,8 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
+    await user.click(screen.getByTestId("v1-section-bots-toggle"));
     await user.click(screen.getByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
 
@@ -876,7 +884,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("workspace-mode-tab-board"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     failOnce = true;
     await user.click(screen.getByTestId("project-view-tab-reports"));
     const repView = await screen.findByTestId("project-task-reports-view");
@@ -982,7 +990,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
 
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute(
+    expect(screen.getByTestId("settings-nav-quotas")).toHaveAttribute(
       "data-active",
       "true",
     );

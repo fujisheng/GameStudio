@@ -1,6 +1,7 @@
 export const MIN_LEFT_SIDEBAR_WIDTH = 200;
-export const MAX_LEFT_SIDEBAR_WIDTH = 420;
-export const DEFAULT_LEFT_SIDEBAR_WIDTH = 268;
+export const MAX_LEFT_SIDEBAR_WIDTH = 320;
+export const DEFAULT_LEFT_SIDEBAR_WIDTH = 246;
+export const DESKTOP_COLLAPSED_SIDEBAR_WIDTH = 52;
 export const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = "gamestudio_left_sidebar_width";
 
 export const MIN_RIGHT_PANEL_WIDTH = 340;
@@ -8,10 +9,9 @@ export const MAX_RIGHT_PANEL_WIDTH = 680;
 export const DEFAULT_RIGHT_PANEL_WIDTH = 382;
 export const RIGHT_PANEL_WIDTH_STORAGE_KEY = "gamestudio_right_panel_width";
 
-export const DESKTOP_PROJECT_RAIL_WIDTH = 56;
-export const DESKTOP_UTILITY_RAIL_WIDTH = 40;
-export const DESKTOP_FIXED_CHROME_WIDTH =
-  DESKTOP_PROJECT_RAIL_WIDTH + DESKTOP_UTILITY_RAIL_WIDTH;
+export const DESKTOP_PROJECT_RAIL_WIDTH = 0;
+export const DESKTOP_UTILITY_RAIL_WIDTH = 0;
+export const DESKTOP_FIXED_CHROME_WIDTH = 0;
 
 export const MIN_MAIN_CANVAS_WIDTH = 340;
 export const DESKTOP_LAYOUT_BREAKPOINT = 1024;
@@ -119,7 +119,7 @@ export function resolveEffectivePanelWidths(
     : 0;
   const availableVw = Math.max(0, vw - fixedChrome);
   const sideBudget = Math.max(0, availableVw - MIN_MAIN_CANVAS_WIDTH);
-  let leftWidth = input.leftCollapsed ? 0 : leftDesired;
+  let leftWidth = input.leftCollapsed ? DESKTOP_COLLAPSED_SIDEBAR_WIDTH : leftDesired;
   let rightWidth = input.rightOpen ? rightDesired : 0;
 
   if (leftWidth + rightWidth > sideBudget) {
