@@ -204,6 +204,7 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
       />,
     );
 
+    await user.click(screen.getByTestId("kanban-batch-actions-trigger"));
     await user.click(screen.getByTestId("kanban-batch-cleanup-trigger"));
     const modal = await screen.findByTestId("kanban-batch-cleanup-modal");
     expect(within(modal).getByText("过期阻塞工单")).toBeInTheDocument();
@@ -326,6 +327,7 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
       />,
     );
 
+    await user.click(screen.getByTestId("kanban-batch-actions-trigger"));
     await user.click(screen.getByTestId("kanban-archived-drawer-trigger"));
     expect(onLoadArchivedItems).toHaveBeenCalledTimes(1);
     const panel = await screen.findByTestId("kanban-archived-panel");
@@ -441,6 +443,7 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
       />,
     );
 
+    await user.click(screen.getByTestId("kanban-batch-actions-trigger"));
     await user.click(screen.getByTestId("kanban-batch-cleanup-trigger"));
     const modal = await screen.findByTestId("kanban-batch-cleanup-modal");
 
@@ -577,6 +580,7 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
     );
 
     // Open recycle bin panel first
+    await user.click(screen.getByTestId("kanban-batch-actions-trigger"));
     await user.click(screen.getByTestId("kanban-archived-drawer-trigger"));
     const panel = await screen.findByTestId("kanban-archived-panel");
     expect(within(panel).getByText("旧归档项")).toBeInTheDocument();

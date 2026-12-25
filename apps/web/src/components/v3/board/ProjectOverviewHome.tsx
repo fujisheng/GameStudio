@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Project } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { useProjectOverviewData } from "../../../lib/v3/use-project-overview-data";
+import {
+  useProjectOverviewData,
+  type BoardSidebarQuickFilter,
+} from "../../../lib/v3/use-project-overview-data";
 import { MemberAvatar } from "../../MemberAvatar";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -19,6 +22,8 @@ export interface ProjectOverviewHomeProps {
   project: Project;
   onOpenWorkItem: (itemId: string) => void;
   onCreateWorkItem: () => void;
+  embeddedInBoardShell?: boolean;
+  quickFilter?: BoardSidebarQuickFilter;
 }
 
 const ENGINE_LABELS: Record<string, string> = {
@@ -42,11 +47,27 @@ export function ProjectOverviewHome({
   project,
   onOpenWorkItem,
   onCreateWorkItem,
+  embeddedInBoardShell = false,
+  quickFilter = "none",
 }: ProjectOverviewHomeProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const data = useProjectOverviewData(project.id);
   const [askingDirector, setAskingDirector] = useState(false);
+
+  const displayedKeyTasks = useMemo(() => {
+    if (quickFilter === "needs_you") {
+      return data.workItems.filter(
+        (item) => item.archivedAt == null && item.status === "needs_you",
+      );
+    }
+    if (quickFilter === "running") {
+      return data.workItems.filter(
+        (item) => item.archivedAt == null && item.status === "in_progress",
+      );
+    }
+    return data.keyTasks;
+  }, [data.keyTasks, data.workItems, quickFilter]);
 
   const handleAskDirector = async () => {
     if (askingDirector) return;
@@ -97,15 +118,6 @@ export function ProjectOverviewHome({
       >
         进入看板
       </Button>
-      <Button
-        variant="primary"
-        size="md"
-        leadingIcon="plus"
-        onClick={onCreateWorkItem}
-        testId="board-overview-create-btn"
-      >
-        新建工作项
-      </Button>
     </>
   );
 
@@ -114,12 +126,30 @@ export function ProjectOverviewHome({
       data-testid="project-overview-home"
       className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-4 py-3 lg:px-5 lg:py-4"
     >
-      <BoardHeader
-        title={`${project.name} · 概览`}
-        subtitle={headerSubtitle}
-        actions={headerActions}
-        hideOnMobile
-      />
+      {embeddedInBoardShell ? (
+        <div
+          data-testid="overview-meta-strip"
+          className="flex min-w-0 items-center justify-between gap-2 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]"
+        >
+          <span className="truncate">{headerSubtitle}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon="refresh"
+            onClick={() => void data.refresh()}
+            testId="board-overview-refresh-btn"
+          >
+            刷新
+          </Button>
+        </div>
+      ) : (
+        <BoardHeader
+          title={`${project.name} · 概览`}
+          subtitle={headerSubtitle}
+          actions={headerActions}
+          hideOnMobile
+        />
+      )}
 
       {data.loading && data.workItems.length === 0 ? (
         <SkeletonGroup
@@ -190,13 +220,13 @@ export function ProjectOverviewHome({
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="min-w-0 space-y-4 lg:col-span-2">
               <KeyTasksList
-                items={data.keyTasks}
+                items={displayedKeyTasks}
                 onOpenWorkItem={onOpenWorkItem}
                 onViewAll={() => openBoardView("list")}
               />
 
-              <Card testId="overview-recent-reports" padding="none" className="overflow-hidden">
-                <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-3.5 py-2.5">
+              <Card testId="overview-recent-reports" padding="none" className="gs-v2-board-card-shell gs-squircle overflow-hidden">
+                <div className="gs-hairline-b flex items-center justify-between px-3.5 py-2.5">
                   <h2 className="gs-v3-board-section-title">近期报告</h2>
                   <button
                     type="button"
@@ -205,17 +235,17 @@ export function ProjectOverviewHome({
                         navigationMode: "peer",
                       })
                     }
-                    className="text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text-strong)]"
+                    className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     全部报告
                   </button>
                 </div>
                 {data.recentReports.length === 0 ? (
-                  <div className="px-4 py-5 text-[12px] text-[var(--gs-text-muted)]">
+                  <div className="px-4 py-5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                     暂无任务报告，执行工单完成后将自动汇总到此处。
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--gs-border)]">
+                  <div className="divide-y divide-[var(--border,var(--gs-border))]">
                     {data.recentReports.map((report) => (
                       <button
                         key={report.taskId}
@@ -225,19 +255,19 @@ export function ProjectOverviewHome({
                             navigationMode: "peer",
                           })
                         }
-                        className="flex w-full min-w-0 items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--gs-surface-hover)]"
+                        className="flex w-full min-w-0 items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[12.5px] font-medium text-[var(--gs-text-strong)]">
+                          <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                             {report.title}
                           </div>
                           {report.executiveSummary ? (
-                            <div className="mt-0.5 truncate text-[11px] text-[var(--gs-text-muted)]">
+                            <div className="mt-0.5 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {report.executiveSummary}
                             </div>
                           ) : null}
                         </div>
-                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--gs-text-subtle)]">
+                        <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                           {report.updatedAt ? formatTimeShort(report.updatedAt) : ""}
                         </span>
                       </button>
@@ -248,7 +278,7 @@ export function ProjectOverviewHome({
             </div>
 
             <div className="min-w-0 space-y-4">
-              <Card testId="overview-director-digest" padding="md" className="space-y-2">
+              <Card testId="overview-director-digest" padding="md" className="gs-v2-board-card-shell gs-squircle space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="gs-v3-board-section-title">主管摘要</h2>
                   <button
@@ -258,28 +288,28 @@ export function ProjectOverviewHome({
                         ? v3.enterProjectComm(project.id, { selection: { kind: "supervisor" } })
                         : studio?.openProjectView?.(project.id, "comm", { navigationMode: "peer" })
                     }
-                    className="text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text-strong)]"
+                    className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     联系主管
                   </button>
                 </div>
-                <p className="text-[12px] leading-5 text-[var(--gs-text-secondary)]">
+                <p className="text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   {data.digest?.markdownSummary?.trim() ||
                     data.dispatchState?.thread?.latestDigest?.trim() ||
                     `当前有 ${data.statusCounts.in_progress} 项进行中、${data.statusCounts.needs_you} 项待拍板、${data.statusCounts.waiting_blocked} 项受阻或等待外部。`}
                 </p>
               </Card>
 
-              <Card testId="overview-member-activity" padding="none" className="overflow-hidden">
-                <div className="border-b border-[var(--gs-border)] px-3.5 py-2.5">
+              <Card testId="overview-member-activity" padding="none" className="gs-v2-board-card-shell gs-squircle overflow-hidden">
+                <div className="gs-hairline-b px-3.5 py-2.5">
                   <h2 className="gs-v3-board-section-title">成员活动</h2>
                 </div>
                 {data.memberActivity.length === 0 ? (
-                  <div className="px-3.5 py-4 text-[12px] text-[var(--gs-text-muted)]">
+                  <div className="px-3.5 py-4 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                     暂无项目成员记录。
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--gs-border)]">
+                  <div className="divide-y divide-[var(--border,var(--gs-border))]">
                     {data.memberActivity.slice(0, 6).map((m) => (
                       <div
                         key={m.memberId}
@@ -294,15 +324,15 @@ export function ProjectOverviewHome({
                             size="xs"
                           />
                           <div className="min-w-0">
-                            <div className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
+                            <div className="truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))]">
                               {m.displayName}
                             </div>
-                            <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+                            <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {m.title || "项目成员"}
                             </div>
                           </div>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                           <StatusDot
                             tone={m.needsYouCount > 0 ? "warning" : m.isRunning ? "accent" : "neutral"}
                             size={6}
@@ -316,28 +346,28 @@ export function ProjectOverviewHome({
                 )}
               </Card>
 
-              <Card testId="overview-activity-timeline" padding="none" className="overflow-hidden">
-                <div className="border-b border-[var(--gs-border)] px-3.5 py-2.5">
+              <Card testId="overview-activity-timeline" padding="none" className="gs-v2-board-card-shell gs-squircle overflow-hidden">
+                <div className="gs-hairline-b px-3.5 py-2.5">
                   <h2 className="gs-v3-board-section-title">最近动态</h2>
                 </div>
                 {data.activity.length === 0 ? (
-                  <div className="px-3.5 py-4 text-[12px] text-[var(--gs-text-muted)]">
+                  <div className="px-3.5 py-4 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                     暂无最新动态。
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--gs-border)]">
+                  <div className="divide-y divide-[var(--border,var(--gs-border))]">
                     {data.activity.slice(0, 6).map((entry) => (
                       <div key={entry.id} className="px-3.5 py-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[12px] font-medium text-[var(--gs-text)]">
+                          <span className="truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text))]">
                             {entry.title}
                           </span>
-                          <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--gs-text-subtle)]">
+                          <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                             {formatTimeShort(entry.timestamp)}
                           </span>
                         </div>
                         {entry.summary ? (
-                          <div className="mt-0.5 truncate text-[11px] text-[var(--gs-text-muted)]">
+                          <div className="mt-0.5 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {entry.summary}
                           </div>
                         ) : null}

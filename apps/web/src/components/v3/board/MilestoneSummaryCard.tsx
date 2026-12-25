@@ -38,29 +38,29 @@ export function MilestoneSummaryCard({
   const dueDateLabel = formatIsoDate(milestone.dueAt);
 
   return (
-    <Card testId="milestone-summary-card" padding="md" className="space-y-3.5">
+    <Card testId="milestone-summary-card" padding="md" className="gs-v2-board-card-shell gs-squircle space-y-3.5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <StatusDot tone={milestone.isFallback ? "neutral" : "accent"} size={7} />
-            <span className="text-[11px] font-medium text-[var(--gs-text-muted)]">
+            <span className="text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {milestone.isFallback ? "项目整体进度" : "当前里程碑"}
             </span>
             {dueDateLabel ? (
-              <span className="text-[11px] tabular-nums text-[var(--gs-text-subtle)]">
+              <span className="text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                 截止 {dueDateLabel}
               </span>
             ) : null}
           </div>
-          <div className="mt-1 truncate text-[15px] font-semibold text-[var(--gs-text-strong)]">
+          <div className="mt-1 truncate text-[15px] font-semibold leading-[22px] text-[var(--foreground,var(--gs-text-strong))]">
             {milestone.title}
           </div>
         </div>
         <div className="shrink-0 text-right">
-          <div className="text-[20px] font-semibold leading-none tabular-nums text-[var(--gs-text-strong)]">
+          <div className="text-[20px] font-semibold leading-none tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
             {milestone.progressPct}%
           </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+          <div className="mt-1 text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {milestone.doneCount} 项已完成 · 共 {milestone.totalCount} 项
           </div>
         </div>
@@ -84,17 +84,15 @@ export function MilestoneSummaryCard({
               disabled={!clickable}
               data-testid={`milestone-status-${tile.key}`}
               onClick={() => onSelectStatus?.(tile.key)}
-              className={`gs-v3-board-kpi-tile text-left transition-colors ${
-                clickable
-                  ? "cursor-pointer hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
-                  : "cursor-default"
+              className={`gs-v3-board-kpi-tile gs-squircle text-left ${
+                clickable ? "cursor-pointer" : "cursor-default"
               }`}
             >
-              <span className="flex items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
+              <span className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 <StatusDot tone={tile.tone} size={6} />
                 <span className="truncate">{tile.label}</span>
               </span>
-              <span className="text-[16px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
+              <span className="text-[16px] font-semibold leading-6 tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                 {count}
               </span>
             </button>
