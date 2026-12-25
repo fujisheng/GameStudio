@@ -5,6 +5,9 @@ import { api } from "../src/lib/api";
 
 vi.mock("../src/lib/store", () => ({
   useStudio: () => ({
+    projects: [{ id: "p-1", name: "星尘塔防", slug: "stardust", engineType: "unity", status: "active" }],
+    selectedProjectId: "all",
+    globalBoardVersion: 0,
     dispatchOverview: { pendingDecisions: [], pendingEvolutions: [] },
     inbox: { blockers: [], gates: [] },
     orgInboxVersion: 0,
@@ -135,16 +138,19 @@ describe("QuickTriageView @/inbox, DirectorDigestCard & OrgThreadsPanel", () => 
     render(<QuickTriageView />);
 
     await waitFor(() => {
-      expect(screen.getByTestId("triage-org-tab-mentions").textContent).toContain("2");
-      expect(screen.getByTestId("triage-delivery-omsg-1")).toBeTruthy();
-      expect(screen.getByTestId("triage-digest-omsg-dig")).toBeTruthy();
-      expect(screen.getByText(/确认登录页主视觉/)).toBeTruthy();
+      expect(screen.getByTestId("inbox-section-needs-me")).toBeTruthy();
+      expect(screen.getByTestId("inbox-item-org_message:omsg-1")).toBeTruthy();
+      expect(screen.getByTestId("inbox-section-updates")).toBeTruthy();
+      expect(screen.getByTestId("inbox-item-digest:omsg-dig")).toBeTruthy();
+      expect(screen.getAllByText(/星尘塔防/).length).toBeGreaterThanOrEqual(2);
     });
 
-    fireEvent.click(screen.getByTestId("triage-delivery-act-omsg-1"));
-    await waitFor(() => expect(actSpy).toHaveBeenCalledWith("omsg-1", "act", 1));
+    fireEvent.click(screen.getByTestId("inbox-action-primary-org_message:omsg-1"));
+    await waitFor(() => expect(actSpy).toHaveBeenCalledWith("omsg-1", "act", 1), {
+      timeout: 4500,
+    });
 
-    fireEvent.click(screen.getByTestId("triage-mark-all-read"));
+    fireEvent.click(screen.getByTestId("inbox-mark-digests-read"));
     await waitFor(() => expect(markAllSpy).toHaveBeenCalled());
   });
 
