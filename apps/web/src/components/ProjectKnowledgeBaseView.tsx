@@ -13,6 +13,7 @@ import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { EmptyState } from "./ui/EmptyState";
 import { ErrorState } from "./ui/ErrorState";
 import "../styles/v3/pages.css";
+import "../styles/v3/reports-wiki-v2.css";
 import {
   api,
   type KnowledgeCategory,
@@ -799,6 +800,14 @@ export function ProjectKnowledgeBaseView({
     [items],
   );
 
+  const hasSyncedLedgers = useMemo(
+    () =>
+      resolvedCoreLedgers.some((ledger) =>
+        items.some((i) => i.path === ledger.docPath),
+      ),
+    [items, resolvedCoreLedgers],
+  );
+
   const filteredItems = useMemo(
     () => filterAndSortWikiItems(items, filters),
     [items, filters],
@@ -1414,170 +1423,188 @@ export function ProjectKnowledgeBaseView({
     <div
       data-testid="project-knowledge-base-view"
       data-mobile-pane={mobilePane}
-      className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
+      className="gs-split-view gs-split-pane gs-v2-wiki-view flex flex-1 min-h-0 flex-col w-full overflow-hidden"
     >
+      {/* Desktop (>=1024) 48px Multica PageHeader */}
+      <header
+        data-testid="wiki-page-header"
+        className="gs-v2-page-header gs-v2-rw-page-header hidden lg:flex"
+      >
+        <div className="gs-v2-rw-crumb">
+          <span title={projectName} className="min-w-0 max-w-[200px] truncate">
+            {projectName}
+          </span>
+          <span aria-hidden="true" className="gs-v2-rw-crumb-sep">
+            /
+          </span>
+          <span className="gs-v2-rw-crumb-title">Wiki 文档</span>
+        </div>
+
+        <div ref={governanceMenuRef} className="relative flex shrink-0 items-center gap-1.5">
+          {hasSyncedLedgers && (
+            <span
+              data-testid="wiki-ledgers-sync-chip"
+              className="gs-v2-rw-status-chip gs-v2-rw-status-chip-ok"
+            >
+              三账本已同步
+            </span>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="wiki-governance-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={governanceMenuOpen}
+              data-active={
+                governanceMenuOpen || structurePanelOpen || governanceOpen
+                  ? "true"
+                  : "false"
+              }
+              title="Wiki 治理、结构合规体检与账本刷新"
+              onClick={() => setGovernanceMenuOpen((v) => !v)}
+              className="gs-v2-rw-header-icon-btn relative"
+            >
+              <StudioIcon name="shield-check" size="xs" />
+              {((listing?.governance?.excludedCount ?? 0) > 0 ||
+                (structureAudit && structureAudit.complianceScore < 80)) && (
+                <span aria-hidden="true" className="gs-v2-rw-dot-warn" />
+              )}
+            </button>
+            {governanceMenuOpen && (
+              <div
+                data-testid="wiki-governance-menu-popover"
+                role="menu"
+                className="gs-v2-rw-popover gs-ring-hairline-menu gs-squircle absolute right-0 top-9 z-40 w-60 max-w-full rounded-xl p-1.5 text-xs space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="wiki-structure-health-trigger"
+                  data-active={structurePanelOpen ? "true" : "false"}
+                  onClick={() => {
+                    setGovernanceMenuOpen(false);
+                    setCreateOpen(false);
+                    setStructurePanelOpen((v) => {
+                      const next = !v;
+                      if (next) setMobilePane("reader");
+                      return next;
+                    });
+                  }}
+                  className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <StudioIcon name="shield-check" size="xs" tone="muted" />
+                    <span>结构合规体检</span>
+                  </span>
+                  {structureAudit && (
+                    <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
+                      {structureAudit.complianceScore} 分
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="kb-refresh-ledgers-button"
+                  disabled={refreshingLedgers}
+                  onClick={() => {
+                    setGovernanceMenuOpen(false);
+                    void handleRefreshLedgers();
+                  }}
+                  className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition disabled:opacity-50"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
+                    <span>{refreshingLedgers ? "刷新账本中…" : "0-Token 刷新三账本"}</span>
+                  </span>
+                </button>
+
+                {listing?.governance && listing.governance.excludedCount > 0 && (
+                  <>
+                    <div className="my-1 border-t border-[var(--gs-hairline)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="wiki-governance-toggle"
+                      aria-expanded={governanceOpen}
+                      onClick={() => {
+                        setGovernanceMenuOpen(false);
+                        setGovernanceOpen((v) => !v);
+                      }}
+                      className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <StudioIcon name="archive" size="xs" tone="muted" />
+                        <span>{governanceOpen ? "收起治理审计" : "治理审计（已隔离）"}</span>
+                      </span>
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                        {listing.governance.excludedCount}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label="刷新 Wiki"
+            title="刷新 Wiki 目录"
+            onClick={() => void loadKnowledge({ showLoading: true })}
+            className="gs-v2-rw-header-icon-btn"
+          >
+            <StudioIcon name="refresh" size="xs" spin={loadingList} />
+          </button>
+          <button
+            type="button"
+            data-testid="kb-new-doc-button"
+            onClick={() => {
+              setStructurePanelOpen(false);
+              setCreateOpen((v) => {
+                const next = !v;
+                if (next) {
+                  setMobilePane("reader");
+                }
+                return next;
+              });
+            }}
+            className="gs-v2-rw-header-btn-primary"
+          >
+            <StudioIcon name="plus" size="xs" />
+            <span>新建</span>
+          </button>
+        </div>
+      </header>
+
       <div
         data-testid="wiki-v3-layout"
         className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden"
       >
       {/* 左侧 Wiki 目录与多维筛选栏（需要转任务时从此处按需划出批注栏） */}
       <aside
-        className={`gs-wiki-sidebar gs-split-aside relative w-full lg:w-[320px] xl:w-[344px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+        className={`gs-wiki-sidebar gs-split-aside gs-v2-wiki-aside relative w-full lg:w-[320px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 ${
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
-        <div className="gs-wiki-header px-3 pt-2.5 pb-2.5 lg:px-4 lg:pt-4 lg:pb-3 border-b flex flex-col gap-2 lg:gap-3 min-w-0">
-          {/* 1. 顶部标题与操作行（桌面显示；移动端已由 MobileAppHeader 承载标题，动作收口进搜索行） */}
-          <div ref={governanceMenuRef} className="hidden lg:flex relative items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
-                <StudioIcon name="book-open" size="sm" tone="primary" />
-              </span>
-              <div className="min-w-0 flex items-center gap-1.5">
-                <h1 className="shrink-0 text-[14px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
-                  Wiki
-                </h1>
-                <StudioHelpTip
-                  testId="wiki-admission-help"
-                  title={UI_HELP_COPY.wikiAdmission.title}
-                  content={UI_HELP_COPY.wikiAdmission.body}
-                />
-                <span className="min-w-0 text-[11px] gs-text-muted tabular-nums truncate">
-                  {canonicalCount === counts.all
-                    ? `共 ${counts.all} 篇`
-                    : `现行 ${canonicalCount} / 共 ${counts.all}`}
-                </span>
-              </div>
+        <div className="gs-wiki-header gs-v2-rw-aside-header px-3 pt-2.5 pb-2.5 lg:px-3.5 lg:pt-3 lg:pb-2.5 border-b flex flex-col gap-2 lg:gap-2.5 min-w-0">
+          {/* 1. 目录小标题与篇数统计（主操作已收口至上方 48px PageHeader） */}
+          <div className="hidden lg:flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="shrink-0 text-[12px] font-semibold tracking-tight text-[var(--muted-foreground,var(--gs-text-muted))]">
+                Wiki
+              </h1>
+              <StudioHelpTip
+                testId="wiki-admission-help"
+                title={UI_HELP_COPY.wikiAdmission.title}
+                content={UI_HELP_COPY.wikiAdmission.body}
+              />
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div>
-                <button
-                  type="button"
-                  data-testid="wiki-governance-menu-trigger"
-                  aria-haspopup="menu"
-                  aria-expanded={governanceMenuOpen}
-                  title="Wiki 治理、结构合规体检与账本刷新"
-                  onClick={() => setGovernanceMenuOpen((v) => !v)}
-                  className={`gs-icon-btn gs-btn-ghost relative inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
-                    governanceMenuOpen || structurePanelOpen || governanceOpen
-                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                      : ""
-                  }`}
-                >
-                  <StudioIcon name="shield-check" size="sm" />
-                  {((listing?.governance?.excludedCount ?? 0) > 0 ||
-                    (structureAudit && structureAudit.complianceScore < 80)) && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot gs-dot-warning ring-2 ring-[var(--gs-sidebar)]"
-                    />
-                  )}
-                </button>
-                {governanceMenuOpen && (
-                  <div
-                    data-testid="wiki-governance-menu-popover"
-                    role="menu"
-                    className="gs-surface-elevated gs-popover absolute right-0 top-9 z-40 w-60 max-w-full rounded-xl border p-1.5 text-xs space-y-0.5"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="wiki-structure-health-trigger"
-                      data-active={structurePanelOpen ? "true" : "false"}
-                      onClick={() => {
-                        setGovernanceMenuOpen(false);
-                        setCreateOpen(false);
-                        setStructurePanelOpen((v) => {
-                          const next = !v;
-                          if (next) setMobilePane("reader");
-                          return next;
-                        });
-                      }}
-                      className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <StudioIcon name="shield-check" size="xs" tone="muted" />
-                        <span>结构合规体检</span>
-                      </span>
-                      {structureAudit && (
-                        <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
-                          {structureAudit.complianceScore} 分
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="kb-refresh-ledgers-button"
-                      disabled={refreshingLedgers}
-                      onClick={() => {
-                        setGovernanceMenuOpen(false);
-                        void handleRefreshLedgers();
-                      }}
-                      className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition disabled:opacity-50"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
-                        <span>{refreshingLedgers ? "刷新账本中…" : "0-Token 刷新三账本"}</span>
-                      </span>
-                    </button>
-
-                    {listing?.governance && listing.governance.excludedCount > 0 && (
-                      <>
-                        <div className="my-1 border-t border-[var(--gs-hairline)]" />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="wiki-governance-toggle"
-                          aria-expanded={governanceOpen}
-                          onClick={() => {
-                            setGovernanceMenuOpen(false);
-                            setGovernanceOpen((v) => !v);
-                          }}
-                          className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
-                        >
-                          <span className="inline-flex items-center gap-2">
-                            <StudioIcon name="archive" size="xs" tone="muted" />
-                            <span>{governanceOpen ? "收起治理审计" : "治理审计（已隔离）"}</span>
-                          </span>
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
-                            {listing.governance.excludedCount}
-                          </span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-label="刷新 Wiki"
-                title="刷新 Wiki 目录"
-                onClick={() => void loadKnowledge({ showLoading: true })}
-                className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
-              >
-                <StudioIcon name="refresh" size="sm" spin={loadingList} />
-              </button>
-              <button
-                type="button"
-                data-testid="kb-new-doc-button"
-                onClick={() => {
-                  setStructurePanelOpen(false);
-                  setCreateOpen((v) => {
-                    const next = !v;
-                    if (next) {
-                      setMobilePane("reader");
-                    }
-                    return next;
-                  });
-                }}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-medium"
-              >
-                <StudioIcon name="plus" size="sm" />
-                <span>新建</span>
-              </button>
-            </div>
+            <span className="min-w-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums truncate">
+              {canonicalCount === counts.all
+                ? `共 ${counts.all} 篇`
+                : `现行 ${canonicalCount} / 共 ${counts.all}`}
+            </span>
           </div>
 
           {/* 2. Raycast 风格命令搜索栏（移动端同排收纳筛选切换与治理/新建溢出菜单） */}
@@ -2184,7 +2211,7 @@ export function ProjectKnowledgeBaseView({
       {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
       <main
         ref={attachReaderRef}
-        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
+        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
@@ -2856,6 +2883,7 @@ export function ProjectKnowledgeBaseView({
                 flashedAnnotationId={flashedAnnotationId}
                 onHoverAnnotation={setHoveredAnnotationId}
                 onRequestConvertInDrawer={handleRequestConvertInDrawer}
+                convertActionLabel="一键转总控"
                 onQuoteSelection={(anchor) =>
                   stageWikiQuote(
                     buildWikiDocSelectionQuote({
