@@ -4292,6 +4292,31 @@ export const api = {
     );
   },
 
+  updateProjectKnowledgeFile(
+    projectId: string,
+    payload: {
+      path: string;
+      content: string;
+    },
+  ) {
+    return requestJson<{ item: ProjectKnowledgeItem; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/file`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  deleteProjectKnowledgeFile(projectId: string, filePath: string) {
+    return requestJson<{ ok: true; deletedPath: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/file?path=${encodeURIComponent(filePath)}`,
+      {
+        method: "DELETE",
+      },
+    );
+  },
+
   getProjectLedgers(projectId: string) {
     return requestJson<ProjectLedgersPayload>(
       `/api/projects/${encodeURIComponent(projectId)}/knowledge/ledgers`,

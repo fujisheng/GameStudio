@@ -52,7 +52,7 @@ export function TaskReportChangedFilesList({
         data-open={expanded ? "true" : "false"}
         title={expanded ? "折叠改动文件列表" : "展开查看改动文件列表"}
         onClick={() => setExpanded((prev) => !prev)}
-        className="gs-changed-files-toggle gs-v2-changed-files-toggle gs-ring-hairline"
+        className="gs-changed-files-toggle gs-v2-changed-files-toggle"
       >
         <span className="inline-flex flex-wrap items-center gap-1.5 min-w-0">
           {compact && (
@@ -64,12 +64,12 @@ export function TaskReportChangedFilesList({
             />
           )}
           <span
-            className={`${compact ? "text-xs font-semibold text-[var(--gs-text-strong)]" : "text-[11.5px] font-semibold text-[var(--gs-text-strong)]"} inline-flex items-center gap-1.5`}
+            className={`${compact ? "text-xs font-semibold text-[var(--gs-text-strong)]" : "text-[12px] font-semibold text-[var(--gs-text-strong)]"} inline-flex items-center gap-1.5`}
           >
             <span>关键改动文件 ({files.length})</span>
           </span>
           {expanded && (
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
               点击查看 Diff
             </span>
           )}
@@ -78,7 +78,7 @@ export function TaskReportChangedFilesList({
 
         <span className="inline-flex items-center gap-2 shrink-0">
           {totals && (totals.additions > 0 || totals.deletions > 0) && (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] shrink-0">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] shrink-0">
               {totals.additions > 0 && (
                 <span className="gs-diff-stat-add font-semibold">
                   +{totals.additions}
@@ -91,7 +91,7 @@ export function TaskReportChangedFilesList({
               )}
             </span>
           )}
-          <span className="text-[10.5px] font-medium gs-text-muted">
+          <span className="text-[11px] font-medium gs-text-muted">
             {expanded ? "折叠" : "展开"}
           </span>
           <StudioIcon
@@ -111,7 +111,7 @@ export function TaskReportChangedFilesList({
           className="flex flex-col gap-2 min-w-0"
         >
           {unavailableReason && files.length > 0 && (
-            <div className="rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-inspector-band-bg)] px-2.5 py-1.5 text-[10.5px] gs-text-muted leading-snug">
+            <div className="rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-inspector-band-bg)] px-2.5 py-1.5 text-[11px] gs-text-muted leading-snug">
               {unavailableReason}（仍可点击条目查看状态说明）
             </div>
           )}
@@ -148,12 +148,12 @@ export function TaskReportChangedFilesList({
                       : `${file.path}（点击查看 Diff）`
                   }
                   onClick={() => onSelectFile(file)}
-                  className="gs-changed-file-row gs-v2-changed-file-row gs-ring-hairline group cursor-pointer"
+                  className="gs-changed-file-row gs-v2-changed-file-row group cursor-pointer border-0 bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-surface-active))]"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                     <span
                       title={statusMeta.label}
-                      className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 font-mono text-[10px] font-semibold`}
+                      className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 font-mono text-[11px] font-semibold`}
                     >
                       {statusMeta.code}
                     </span>
@@ -170,24 +170,24 @@ export function TaskReportChangedFilesList({
                       className="shrink-0"
                     />
                     <span className="min-w-0 flex-1 overflow-hidden">
-                      <span className="block truncate font-mono text-[11.5px] font-medium text-[var(--gs-text)]">
+                      <span className="block truncate font-mono text-[12px] font-medium text-[var(--gs-text)]">
                         {displayTitle}
                       </span>
                       {displaySub && (
-                        <span className="block truncate font-mono text-[10px] gs-text-muted">
+                        <span className="block truncate font-mono text-[11px] gs-text-muted">
                           {displaySub}
                         </span>
                       )}
                     </span>
                   </span>
 
-                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
+                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
                     {file.isImage ? (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                         图片
                       </span>
                     ) : file.isBinary ? (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                         二进制
                       </span>
                     ) : file.additions > 0 || file.deletions > 0 ? (
@@ -204,7 +204,7 @@ export function TaskReportChangedFilesList({
                         )}
                       </span>
                     ) : file.status === "renamed" ? (
-                      <span className="text-[10px] gs-text-muted">
+                      <span className="text-[11px] gs-text-muted">
                         {file.similarity !== null && file.similarity !== undefined
                           ? `${file.similarity}%`
                           : "重命名"}
@@ -214,8 +214,8 @@ export function TaskReportChangedFilesList({
                     <span
                       className={
                         isActive
-                          ? "rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface-active)] px-1.5 py-0 font-sans text-[9.5px] font-semibold text-[var(--gs-text-strong)]"
-                          : "rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0 font-sans text-[9.5px] font-medium gs-text-secondary transition group-hover:border-[var(--gs-border-strong)] group-hover:text-[var(--gs-text)]"
+                          ? "px-1 py-0 font-sans text-[11px] font-semibold text-[var(--gs-text-strong)]"
+                          : "px-1 py-0 font-sans text-[11px] font-medium gs-text-muted transition group-hover:text-[var(--gs-text)]"
                       }
                     >
                       {isActive ? "查看中" : "Diff"}

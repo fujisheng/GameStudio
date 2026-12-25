@@ -1255,7 +1255,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     expect(changedToggle).toHaveAttribute("data-open", "true");
 
     await userEvt.click(
-      within(detailArticle).getByTestId("task-report-annotations-toggle"),
+      screen.getByTestId("task-report-annotations-toggle"),
     );
     const annSidebar = await screen.findByTestId(
       "task-report-annotations-sidebar",
@@ -1302,7 +1302,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     expect(
       changedToggle.querySelector('[data-studio-icon="loader"]'),
     ).toBeNull();
-    const refreshBtn = screen.getByRole("button", { name: "刷新任务报告" });
+    const refreshBtn = screen.getByTestId("reports-aside-refresh-btn");
     expect(
       refreshBtn.querySelector(".gs-icon-spin"),
     ).toBeNull();

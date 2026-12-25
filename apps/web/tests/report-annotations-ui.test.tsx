@@ -579,6 +579,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     });
     expect(screen.queryByTestId("report-annotations-panel")).toBeNull();
     const pin1 = await screen.findByTestId("annotation-margin-pin-ann-1");
+    expect(pin1).toHaveAttribute("data-annotation-cluster", "true");
     expect(pin1).toHaveTextContent("1");
     expect(
       screen.getByTestId("annotation-quote-underline-ann-1"),
@@ -610,7 +611,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       expect(api.createReportAnnotation).toHaveBeenCalledTimes(2);
     });
     const pin2 = await screen.findByTestId("annotation-margin-pin-ann-2");
-    expect(pin2).toHaveTextContent("2");
+    expect(pin2).toHaveAttribute("data-annotation-cluster", "true");
+    expect(pin2).toHaveTextContent("1");
 
     // 划词后点击「引用」，直达项目总控对话并携带 task_report 划词引用
     sel.removeAllRanges();
@@ -630,8 +632,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       expect.objectContaining({ navigateToChat: true }),
     );
 
-    // 点击序号图标 1：就地弹出查看/编辑浮卡，可直接修改并保存
-    await user.click(pin1);
+    // 点击琥珀细下划线所在坐标：就地弹出查看/编辑浮卡，可直接修改并保存
+    fireEvent.click(detailArticle, { clientX: 130, clientY: 208 });
     const popover = await screen.findByTestId("inline-annotation-popover");
     expect(popover).toHaveTextContent("这里仅作备忘记录，暂时不需要派发任务。");
     await user.click(within(popover).getByTestId("inline-popover-edit-btn"));
@@ -663,9 +665,10 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       expect.objectContaining({ navigateToChat: true }),
     );
 
-    // 需要转任务时点击顶部「批注转任务 (2)」，左侧划出批注栏（无整篇输入表单）
+    // 需要转任务时点击顶部批注图标按钮或条件出现的「转总控 2」，左侧划出批注栏（无整篇输入表单）
     const topToggle = screen.getByTestId("task-report-annotations-toggle");
-    expect(topToggle).toHaveTextContent("批注转任务 (2)");
+    expect(topToggle).toHaveAttribute("aria-label", "批注 (2)");
+    expect(screen.getByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 2");
     await user.click(topToggle);
 
     const leftDrawer = await screen.findByTestId(
@@ -702,7 +705,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     await user.click(
       within(panel).getByTestId("annotation-goto-coordinator-btn"),
     );
-    expect(mockOpenProjectView).toHaveBeenCalledWith(report.projectId, "chat", {
+    expect(mockOpenProjectView).toHaveBeenCalledWith(report.projectId, "comm", {
       navigationMode: "drill",
     });
   });
@@ -1021,7 +1024,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     expect(screen.queryByTestId("report-annotations-panel")).toBeNull();
 
     const toggleBtn = await screen.findByTestId("wiki-doc-annotations-toggle");
-    expect(toggleBtn).toHaveTextContent("批注转任务 (1)");
+    expect(toggleBtn).toHaveAttribute("aria-label", "批注 (1)");
     await user.click(toggleBtn);
 
     const leftDrawer = await screen.findByTestId("wiki-annotations-sidebar");
@@ -1529,8 +1532,11 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
       const u1 = screen.getByTestId("annotation-quote-underline-ann-dup-1");
       const u2 = screen.getByTestId("annotation-quote-underline-ann-dup-2");
-      expect(screen.getByTestId("annotation-margin-pin-ann-dup-1")).toBeInTheDocument();
-      expect(screen.getByTestId("annotation-margin-pin-ann-dup-2")).toBeInTheDocument();
+      const clusterBtn = screen.getByTestId("annotation-margin-pin-ann-dup-1");
+      expect(clusterBtn).toHaveAttribute("data-annotation-cluster", "true");
+      expect(clusterBtn).toHaveAttribute("data-cluster-count", "2");
+      expect(clusterBtn).toHaveAttribute("data-annotation-ids", "ann-dup-1,ann-dup-2");
+      expect(clusterBtn).toHaveTextContent("2");
       expect(u1.getAttribute("data-overlap-suppressed")).toBe("false");
       expect(u2.getAttribute("data-overlap-suppressed")).toBe("true");
       expect(u1.style.height).toBe(`${18 + ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX}px`);
