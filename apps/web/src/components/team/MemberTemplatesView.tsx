@@ -158,7 +158,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
               <button
                 type="button"
                 onClick={() => setShowImport((v) => !v)}
-                className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
                 <StudioIcon name="file-up" size="xs" />
                 <span>导入</span>
@@ -167,7 +167,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 type="button"
                 data-testid="create-member-template-btn"
                 onClick={() => setEditorTarget({ open: true, template: null })}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
                 <StudioIcon name="plus" size="xs" />
                 <span>新建模板</span>
@@ -180,7 +180,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
           <button
             type="button"
             onClick={() => setShowImport((v) => !v)}
-            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
             <StudioIcon name="file-up" size="xs" />
             <span>导入</span>
@@ -189,7 +189,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
             type="button"
             data-testid="create-member-template-btn"
             onClick={() => setEditorTarget({ open: true, template: null })}
-            className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+            className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
             <StudioIcon name="plus" size="xs" />
             <span>新建模板</span>

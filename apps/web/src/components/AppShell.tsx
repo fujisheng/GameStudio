@@ -1788,7 +1788,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onStop?.()
                       }
-                      className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                      className="gs-btn-danger inline-flex h-[28px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
                     >
                       <StudioIcon name="stop" size="xs" />
                       <span>停止</span>
@@ -1804,7 +1804,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
                       }
-                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                      className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
                     >
                       <StudioIcon name="retry" size="xs" />
                       <span>增量续跑</span>
@@ -1830,9 +1830,9 @@ export function AppShell() {
                       }
                     }}
                     title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
                       executionDrawerOpen
-                        ? "w-7 justify-center px-0"
+                        ? "w-[28px] justify-center px-0"
                         : "px-2"
                     }`}
                   >
@@ -1845,7 +1845,7 @@ export function AppShell() {
                   type="button"
                   data-testid="workspace-header-new-project"
                   onClick={() => openCreateProjectModal("idea")}
-                  className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
                 >
                   <StudioIcon name="plus" size="xs" />
                   <span>新建项目</span>
@@ -1976,7 +1976,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onStop?.()
                       }
-                      className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                      className="gs-btn-danger inline-flex h-[28px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
                     >
                       <StudioIcon name="stop" size="xs" />
                       <span>停止</span>
@@ -1992,7 +1992,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
                       }
-                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                      className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
                     >
                       <StudioIcon name="retry" size="xs" />
                       <span>增量续跑</span>
@@ -2018,9 +2018,9 @@ export function AppShell() {
                       }
                     }}
                     title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
                       executionDrawerOpen
-                        ? "w-7 justify-center px-0"
+                        ? "w-[28px] justify-center px-0"
                         : "px-2"
                     }`}
                   >
@@ -2033,7 +2033,7 @@ export function AppShell() {
                   type="button"
                   data-testid="workspace-header-new-project"
                   onClick={() => openCreateProjectModal("idea")}
-                  className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
                 >
                   <StudioIcon name="plus" size="xs" />
                   <span>新建项目</span>

@@ -154,6 +154,10 @@ export function SupervisorBriefCard({
   const riskCount = digest?.risksAndBlocked.length ?? 0;
   const totalForPct = completedCount + inProgressCount + effectiveNeedsYou.length + riskCount;
   const progressPct = totalForPct > 0 ? Math.round((completedCount / totalForPct) * 100) : null;
+  const shortDateKey =
+    digest && /^\d{4}-\d{2}-\d{2}$/.test(digest.dateKey)
+      ? digest.dateKey.slice(5)
+      : digest?.dateKey ?? "";
 
   return (
     <div
@@ -174,12 +178,21 @@ export function SupervisorBriefCard({
               onClick={() => setCollapsed((v) => !v)}
               className="gs-v2-digest-toggle"
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                 <span className="gs-v2-sup-dot-run" aria-hidden="true" />
                 <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                  今日简报 · {digest.dateKey}
-                  {progressPct !== null ? ` · ${progressPct}%` : ""}
+                  <span>今日简报 · </span>
+                  <span className="sm:hidden tabular-nums">{shortDateKey}</span>
+                  <span className="hidden sm:inline tabular-nums">{digest.dateKey}</span>
                 </span>
+                {progressPct !== null ? (
+                  <span
+                    data-testid="supervisor-brief-progress-pct"
+                    className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    · {progressPct}%
+                  </span>
+                ) : null}
                 <span className="hidden sm:inline shrink-0 tabular-nums">
                   · 完成 {completedCount} · {inProgressCount} 运行中
                   {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}

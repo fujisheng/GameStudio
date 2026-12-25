@@ -307,7 +307,7 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-project`}
         title={projectSeg.tooltip}
         onClick={onNavigateProject}
-        className="max-w-[132px] shrink-0 truncate rounded-md px-1.5 py-0.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] max-w-[132px] shrink-0 items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
         {projectSeg.label}
       </button>
@@ -325,7 +325,7 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-task`}
         title={taskSeg.tooltip}
         onClick={onNavigateTask}
-        className="min-w-[48px] max-w-[260px] flex-initial truncate rounded-md px-1.5 py-0.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
         {taskSeg.label}
       </button>
@@ -347,7 +347,7 @@ export function WorkerSessionBreadcrumb({
           aria-expanded={switcherOpen}
           title="切换并行 Worker 或查看执行轮次"
           onClick={() => setSwitcherOpen((prev) => !prev)}
-          className={`inline-flex min-w-[100px] max-w-[240px] shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] ${
+          className={`inline-flex h-[24px] min-w-[100px] max-w-[240px] shrink items-center gap-1 rounded-md px-1.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] ${
             switcherOpen ? "bg-[var(--gs-surface-hover)]" : ""
           }`}
         >

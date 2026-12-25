@@ -695,7 +695,7 @@ export function GameCreatorStudioView() {
               type="button"
               onClick={() => void handleToggleMode()}
               disabled={!canDiscuss}
-              className={`h-7 rounded-md px-2 text-[12px] font-medium transition ${
+              className={`inline-flex h-[28px] items-center rounded-md px-2 text-[12px] font-medium transition ${
                 activeDiscussion.mode === "editable"
                   ? "gs-btn-warning"
                   : "gs-btn-ghost text-[var(--gs-text-secondary)]"
@@ -721,7 +721,7 @@ export function GameCreatorStudioView() {
                 );
                 setReviseModalOpen(true);
               }}
-              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md px-2.5 font-medium"
+              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
             >
               <StudioIcon name="edit" size="xs" />
               <span>中途改方案</span>
@@ -731,7 +731,7 @@ export function GameCreatorStudioView() {
           <button
             type="button"
             onClick={() => setStageTab("preview")}
-            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md px-2.5 font-medium"
+            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
           >
             <StudioIcon name="eye" size="xs" />
             <span>

@@ -448,7 +448,7 @@ export function WorkflowsView() {
               type="button"
               data-testid="new-workflow-template-button"
               onClick={() => openNewTemplate()}
-              className="inline-flex h-7 items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
+              className="inline-flex h-[28px] items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
             >
               <StudioIcon name="plus" size="xs" />
               <span>新建模板</span>

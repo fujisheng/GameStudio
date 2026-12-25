@@ -100,7 +100,7 @@ export function GlobalOverviewView() {
               type="button"
               data-testid="workspace-header-new-project"
               onClick={() => studio?.openCreateProjectModal("idea")}
-              className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
+              className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
             >
               <StudioIcon name="plus" size="xs" />
               <span>新建项目</span>
@@ -283,7 +283,7 @@ export function GlobalOverviewView() {
             type="button"
             data-testid="workspace-header-new-project"
             onClick={() => studio?.openCreateProjectModal("idea")}
-            className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
+            className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
           >
             <StudioIcon name="plus" size="xs" />
             <span>新建项目</span>

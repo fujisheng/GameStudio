@@ -269,8 +269,8 @@ describe("2. <StudioSelect /> Rendering, Portal Listbox, Keyboard & A11y", () =>
     expect(getFlatButtonClass("danger")).toBe("gs-btn-danger");
     expect(getFlatButtonClass("warning")).toBe("gs-btn-warning");
     expect(getFlatButtonClass("success")).toBe("gs-btn-success");
-    expect(getFlatControlSizeClass("sm")).toContain("h-7");
-    expect(getFlatControlSizeClass("md")).toContain("h-8");
+    expect(getFlatControlSizeClass("sm")).toContain("h-[28px]");
+    expect(getFlatControlSizeClass("md")).toContain("h-[32px]");
   });
 });
 

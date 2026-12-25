@@ -972,7 +972,7 @@ export function ProjectCapabilitiesView({
             </span>
             {!isEmptyProjectOnly && (
               <>
-                <div className="gs-wiki-search-shell ml-1 relative flex h-7 w-48 items-center rounded-lg px-2">
+                <div className="gs-wiki-search-shell ml-1 relative flex h-[28px] w-48 items-center rounded-lg px-2">
                   <StudioIcon name="search" size="xs" tone="muted" />
                   <input
                     type="text"
@@ -1075,7 +1075,7 @@ export function ProjectCapabilitiesView({
                 type="button"
                 data-testid="new-capability-button"
                 onClick={openCreateEditor}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium"
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium"
               >
                 <StudioIcon name="plus" size="xs" />
                 <span>新建</span>

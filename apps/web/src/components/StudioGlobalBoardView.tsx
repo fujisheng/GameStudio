@@ -278,7 +278,7 @@ export function StudioGlobalBoardView() {
                   payload: {},
                 })
               }
-              className="inline-flex h-6 shrink-0 items-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
+              className="inline-flex h-[24px] shrink-0 items-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
             >
               算力 {board.capacity.used}/{board.capacity.max}
               {board.capacity.queued > 0 ? ` · ${board.capacity.queued} 排队` : ""}
@@ -355,7 +355,7 @@ export function StudioGlobalBoardView() {
               type="button"
               data-testid="global-board-open-chat"
               onClick={() => setActiveTab("global_chat", { navigationMode: "drill" })}
-              className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+              className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
             >
               <StudioIcon name="sparkles" size="xs" />
               <span>全局调度</span>

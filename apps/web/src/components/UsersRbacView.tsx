@@ -211,7 +211,7 @@ export function UsersRbacView() {
             type="button"
             data-testid="new-user-button"
             onClick={openCreateModal}
-            className="inline-flex h-7 items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
+            className="inline-flex h-[28px] items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
           >
             <StudioIcon name="plus" size="xs" />
             <span>新建账号</span>

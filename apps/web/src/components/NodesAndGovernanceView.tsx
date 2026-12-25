@@ -536,7 +536,7 @@ export function NodesAndGovernanceView() {
                 type="button"
                 data-testid="nodes-open-token-modal-btn"
                 onClick={() => setTokenModalOpen(true)}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
                 <StudioIcon name="plus" size="xs" />
                 <span>配对令牌</span>
@@ -546,7 +546,7 @@ export function NodesAndGovernanceView() {
                 type="button"
                 data-testid="nodes-open-project-modal-btn"
                 onClick={() => setProjectModalOpen(true)}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
                 <StudioIcon name="plus" size="xs" />
                 <span>新建项目</span>
