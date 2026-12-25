@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * GameStudio UI v3 · 视觉对照 QA 工具（plan §3.2 P0-C / §4.2）
+ * GameStudio Multica UI v2 · 视觉对照 QA 工具
  *
  * 真实 Chromium（复用 verify-web-real 的 CDP 直连模式与 ms-playwright 缓存中的 Chromium /
  * headless-shell，零新增依赖、零 CDN）按屏截图并执行自动断言：
  *   1. console：0 console.error / 0 未捕获异常；
  *   2. no-horizontal-scroll：document.scrollingElement.scrollWidth <= innerWidth；
- *   3. geometry：project-rail 56 · desktop-sidebar 268 · workspace-mode-switcher 两段宽差 ≤1px / 高 30 ·
- *      bottom-status-bar 26 · titlebar 32 · 右栏 340..680 且不遮挡主区；移动：mobile-tab-bar 贴底 ·
- *      分段器 358×32。元素不存在 → SKIP（计数，不误报失败）；
+ *   3. geometry（Multica UI v2）：
+ *      桌面：desktop-sidebar(V1Sidebar) 246 / 折叠 52 · app-shell-card ≥78%（1440 下 ≥1120）·
+ *      legacy-chrome-absent（旧五件套缺席）· v1-sidebar-footer 44 · page-header 48 ·
+ *      右栏 340..680 且不遮挡主区；
+ *      移动：mobile-header 44 · mobile-legacy-mode-switcher-absent（旧分段条缺席）·
+ *      mobile-tab-bar 贴底 · mobile-tab-bar-items（4 直达 Tab + 更多，5 等分 ≥44px 零溢出）。
+ *      元素或作用域不存在 → SKIP（计数，不误报失败）；
  *   4. color：禁用色（core/_src/tokens.py BANNED_HEXES）为 FAIL；非透明背景色须属于当前主题
- *      `--gs-*` token 集合（允许 alpha / 两 token 线性混合误差 ≤3/255）；文字色非 token 仅 WARN；
+ *      Multica OKLCH/OKLab + `--gs-*` token 集合（允许 alpha / 两 token 线性混合误差 ≤3/255）；文字色非 token 仅 WARN；
  *   5. copy：禁用文案「团队与机器人」、`143/144` 式计数芯片、标题行「项目总管」/「添加」芯片。
  *
  * 用法：
@@ -69,17 +73,85 @@ export const TITLE_ROW_SELECTOR =
 
 const COLOR_TOLERANCE = 3;
 
+export const MULTICA_COLOR_TOKENS = Object.freeze([
+  "--app-shell",
+  "--sidebar",
+  "--page-canvas",
+  "--surface",
+  "--surface-raised",
+  "--surface-hover",
+  "--surface-selected",
+  "--sidebar-accent",
+  "--sidebar-accent-foreground",
+  "--muted-fill",
+  "--board-column-bg",
+  "--foreground",
+  "--muted-foreground",
+  "--faint-foreground",
+  "--border",
+  "--surface-border",
+  "--sidebar-border",
+  "--input-border",
+  "--page-border",
+  "--primary",
+  "--primary-foreground",
+  "--brand",
+  "--success",
+  "--warning",
+  "--status-in-progress",
+  "--info",
+  "--destructive",
+  "--category",
+  "--priority-high",
+  "--brand-soft",
+  "--success-soft",
+  "--warning-soft",
+  "--info-soft",
+  "--destructive-soft",
+  "--category-soft",
+  "--priority-high-soft",
+]);
+
 export const GEOMETRY_SPEC = Object.freeze({
   desktop: [
-    { id: "geometry:project-rail", selector: '[data-testid="project-rail"]', prop: "width", expect: 56 },
-    { id: "geometry:desktop-sidebar", selector: '[data-testid="desktop-sidebar"]', prop: "width", expect: 268 },
-    { id: "geometry:mode-switcher-equal", selector: '[data-testid="workspace-mode-switcher"]', kind: "segments-equal" },
-    { id: "geometry:mode-switcher-height", selector: '[data-testid="workspace-mode-switcher"]', prop: "height", expect: 30 },
-    { id: "geometry:bottom-status-bar", selector: '[data-testid="bottom-status-bar"]', prop: "height", expect: 26 },
-    { id: "geometry:titlebar", selector: '[data-testid="titlebar"]', prop: "height", expect: 32 },
+    {
+      id: "geometry:desktop-sidebar",
+      selector: '[data-testid="desktop-sidebar"]',
+      kind: "sidebar-v2",
+      expectExpanded: 246,
+      expectCollapsed: 52,
+      minExpanded: 200,
+      maxExpanded: 320,
+    },
+    {
+      id: "geometry:app-shell-card",
+      selector: '[data-testid="app-shell-card"]',
+      kind: "shell-card",
+      minRatio: 0.78,
+      minWidthAt1440: 1120,
+    },
+    {
+      id: "geometry:legacy-chrome-absent",
+      scopeSelector: '[data-testid="desktop-sidebar"], [data-testid="app-shell-card"]',
+      selector:
+        '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"]',
+      kind: "absent",
+    },
+    {
+      id: "geometry:v1-sidebar-footer",
+      selector: '[data-testid="desktop-sidebar"]:not([data-collapsed="true"]) [data-testid="v1-sidebar-footer"]',
+      prop: "height",
+      expect: 44,
+    },
+    {
+      id: "geometry:page-header",
+      selector: '[data-testid="board-page-header"], [data-v2-page-header="true"], .gs-v2-page-header',
+      prop: "height",
+      expect: 48,
+    },
     {
       id: "geometry:right-dock",
-      selector: '[data-testid="right-dock"], [data-right-dock="true"]',
+      selector: '[data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="right-dock"], [data-right-dock="true"]',
       kind: "dock",
       mainSelector: '[data-testid="workspace-outlet"], main',
       min: 340,
@@ -87,13 +159,31 @@ export const GEOMETRY_SPEC = Object.freeze({
     },
   ],
   mobile: [
-    { id: "geometry:mobile-tab-bar", selector: '[data-testid="mobile-tab-bar"]', kind: "bottom-anchored" },
     {
-      id: "geometry:mode-switcher-mobile",
+      id: "geometry:mobile-header",
+      selector: '[data-testid="mobile-project-header"], [data-testid="mobile-app-header"], [data-testid="mobile-top-bar"]',
+      prop: "height",
+      expect: 44,
+      tol: 2,
+    },
+    {
+      id: "geometry:mobile-legacy-mode-switcher-absent",
+      scopeSelector: '[data-testid="mobile-project-header"], [data-testid="mobile-tab-bar"]',
       selector: '[data-testid="workspace-mode-switcher"]',
-      kind: "size",
-      width: 358,
-      height: 32,
+      kind: "absent",
+    },
+    {
+      id: "geometry:mobile-tab-bar",
+      selector: '[data-testid="mobile-tab-bar"]',
+      kind: "bottom-anchored",
+    },
+    {
+      id: "geometry:mobile-tab-bar-items",
+      selector: '[data-testid="mobile-tab-bar"]',
+      kind: "mobile-tabs-v2",
+      expectCount: 5,
+      minHeight: 44,
+      maxWidthDiff: 4,
     },
   ],
 });
@@ -200,10 +290,11 @@ export const SCREEN_RECIPES = {
   "core-global-overview-cross-needs-you": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "all" },
-    ready: '[data-testid="global-overview-view"]',
+    ready: '[data-testid="v1-sidebar-search-trigger"]',
     steps: [
-      { waitFor: '[data-testid="global-sidebar-needs-you"]' },
-      { click: '[data-testid="global-sidebar-needs-you"]' },
+      { click: '[data-testid="v1-sidebar-search-trigger"]' },
+      { waitFor: '[data-testid="palette-item-global-needs-you"]' },
+      { click: '[data-testid="palette-item-global-needs-you"]' },
       { waitFor: '[data-testid="needs-you-queue-pane"]' },
       { sleep: 300 },
     ],
@@ -227,11 +318,10 @@ export const SCREEN_RECIPES = {
   "ext-triage-needs-you": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="titlebar-command-trigger"]',
+    ready: '[data-testid="v1-nav-inbox"]',
     steps: [
-      { click: '[data-testid="titlebar-command-trigger"]' },
-      { clickText: "待我拍板（工作台）" },
-      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="v1-nav-inbox"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
       { sleep: 400 },
     ],
     settleMs: 600,
@@ -239,11 +329,10 @@ export const SCREEN_RECIPES = {
   "ext-triage-needs-you-light": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="titlebar-command-trigger"]',
+    ready: '[data-testid="v1-nav-inbox"]',
     steps: [
-      { click: '[data-testid="titlebar-command-trigger"]' },
-      { clickText: "待我拍板（工作台）" },
-      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="v1-nav-inbox"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
       { sleep: 400 },
     ],
     settleMs: 600,
@@ -251,11 +340,10 @@ export const SCREEN_RECIPES = {
   "ext-triage-empty": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="titlebar-command-trigger"]',
+    ready: '[data-testid="v1-nav-inbox"]',
     steps: [
-      { click: '[data-testid="titlebar-command-trigger"]' },
-      { clickText: "待我拍板（工作台）" },
-      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="v1-nav-inbox"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
       { click: '[data-testid="triage-org-tab-assigned"]' },
       { waitFor: '[data-testid="triage-empty-state"]' },
       { sleep: 250 },
@@ -265,11 +353,10 @@ export const SCREEN_RECIPES = {
   "ext-global-inbox": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="titlebar-command-trigger"]',
+    ready: '[data-testid="v1-nav-inbox"]',
     steps: [
-      { click: '[data-testid="titlebar-command-trigger"]' },
-      { clickText: "待我拍板（工作台）" },
-      { waitFor: '[data-testid="quick-triage-view"]' },
+      { click: '[data-testid="v1-nav-inbox"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
       { click: '[data-testid="triage-org-tab-mentions"]' },
       { sleep: 350 },
     ],
@@ -512,9 +599,11 @@ export const SCREEN_RECIPES = {
   "ext-project-create-new": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="project-rail-create"]',
+    ready: '[data-testid="project-switcher-trigger"]',
     steps: [
-      { click: '[data-testid="project-rail-create"]' },
+      { click: '[data-testid="project-switcher-trigger"]' },
+      { waitFor: '[data-testid="project-switcher-create-project"]' },
+      { click: '[data-testid="project-switcher-create-project"]' },
       { waitFor: '[data-testid="create-project-tab-idea"]' },
       { sleep: 300 },
     ],
@@ -523,9 +612,11 @@ export const SCREEN_RECIPES = {
   "ext-project-import-error": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="project-rail-create"]',
+    ready: '[data-testid="project-switcher-trigger"]',
     steps: [
-      { click: '[data-testid="project-rail-create"]' },
+      { click: '[data-testid="project-switcher-trigger"]' },
+      { waitFor: '[data-testid="project-switcher-create-project"]' },
+      { click: '[data-testid="project-switcher-create-project"]' },
       { waitFor: '[data-testid="create-project-tab-import"]' },
       { click: '[data-testid="create-project-tab-import"]' },
       {
@@ -563,9 +654,9 @@ export const SCREEN_RECIPES = {
   "ext-global-discussions": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-sidebar"]',
+    ready: '[data-testid="global-studio-tools-bar"]',
     steps: [
-      { clickText: "方案讨论室" },
+      { click: '[data-testid="global-tool-discussions"]' },
       { waitFor: '[data-testid="discussions-view"]' },
       { sleep: 400 },
     ],
@@ -574,9 +665,9 @@ export const SCREEN_RECIPES = {
   "ext-global-workflows": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-sidebar"]',
+    ready: '[data-testid="global-studio-tools-bar"]',
     steps: [
-      { clickText: "工作流编排" },
+      { click: '[data-testid="global-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
       { sleep: 400 },
     ],
@@ -585,9 +676,9 @@ export const SCREEN_RECIPES = {
   "ext-global-workflow-launch": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-sidebar"]',
+    ready: '[data-testid="global-studio-tools-bar"]',
     steps: [
-      { clickText: "工作流编排" },
+      { click: '[data-testid="global-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
       { clickText: "一键启动" },
       { waitFor: '[data-testid="workflow-launch-submit-btn"]' },
@@ -600,9 +691,9 @@ export const SCREEN_RECIPES = {
   "ext-global-creator-studio": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-sidebar"]',
+    ready: '[data-testid="global-studio-tools-bar"]',
     steps: [
-      { clickText: "创作工作室" },
+      { click: '[data-testid="global-tool-studio"]' },
       { waitFor: '[data-testid="game-creator-studio"]' },
       { sleep: 450 },
     ],
@@ -611,9 +702,9 @@ export const SCREEN_RECIPES = {
   "ext-global-nodes": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="nav-nodes"]',
+    ready: '[data-testid="global-studio-tools-bar"]',
     steps: [
-      { click: '[data-testid="nav-nodes"]' },
+      { click: '[data-testid="global-tool-nodes"]' },
       { waitFor: '[data-testid="nodes-governance-view"]' },
       { sleep: 400 },
     ],
@@ -647,7 +738,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "supervisor" }),
           ready: '[data-testid="supervisor-report-view"]',
-          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 400 }],
+          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
           settleMs: 700,
         };
       },
@@ -658,7 +749,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "supervisor" }),
           ready: '[data-testid="supervisor-report-view"]',
-          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 400 }],
+          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
           settleMs: 700,
         };
       },
@@ -669,7 +760,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "group", threadId: "__empty__" }),
           ready: '[data-testid="comm-group-empty-state"]',
-          steps: [{ waitFor: '[data-testid="comm-sidebar-groups-empty"]' }, { sleep: 300 }],
+          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 300 }],
           settleMs: 600,
         };
       },
@@ -679,9 +770,9 @@ export const SCREEN_RECIPES = {
         return {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "group", threadId: "__empty__" }),
-          ready: '[data-testid="comm-sidebar-create-group-btn"]',
+          ready: '[data-testid="v1-sessions-create-group"]',
           steps: [
-            { click: '[data-testid="comm-sidebar-create-group-btn"]' },
+            { click: '[data-testid="v1-sessions-create-group"]' },
             { waitFor: '[data-testid="create-group-modal"]' },
             { sleep: 250 },
           ],
@@ -718,7 +809,7 @@ export const SCREEN_RECIPES = {
             devId ? { [devId]: { expanded: true } } : undefined,
           ),
           ready: '[data-testid="member-chat-view"]',
-          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 350 }],
+          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
           settleMs: 700,
         };
       },
@@ -735,7 +826,7 @@ export const SCREEN_RECIPES = {
             devId ? { [devId]: { expanded: true } } : undefined,
           ),
           ready: '[data-testid="member-chat-view"]',
-          steps: [{ waitFor: '[data-testid="comm-sidebar"]' }, { sleep: 350 }],
+          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
           settleMs: 700,
         };
       },
@@ -849,9 +940,11 @@ export const SCREEN_RECIPES = {
       "ext-dock-browser": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="right-dock-rail-browser"]',
+        ready: '[data-testid="v1-sidebar-search-trigger"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-browser"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-dock-browser"]' },
+          { click: '[data-testid="palette-item-dock-browser"]' },
           { waitFor: '[data-testid="browser-toolbar"], [data-testid="browser-workspace"]', timeoutMs: 8000 },
           { sleep: 400 },
         ],
@@ -880,9 +973,9 @@ export const SCREEN_RECIPES = {
               }
             : {}),
         },
-        ready: '[data-testid="right-dock-rail-preview"]',
+        ready: '[data-testid="v1-nav-preview"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-preview"]' },
+          { click: '[data-testid="v1-nav-preview"]' },
           { waitFor: '[data-testid="right-dock-game-preview-pane"]', timeoutMs: 8000 },
           { waitFor: '[data-testid="preview-idle-start-screen"], [data-testid="project-preview-view"]', timeoutMs: 8000 },
           { sleep: 400 },
@@ -927,9 +1020,11 @@ export const SCREEN_RECIPES = {
       "ext-dock-trace": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="right-dock-rail-trace"]',
+        ready: '[data-testid="v1-sidebar-search-trigger"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-trace"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-dock-trace"]' },
+          { click: '[data-testid="palette-item-dock-trace"]' },
           { waitFor: '[data-testid="execution-inspector-drawer"]' },
           { sleep: 350 },
         ],
@@ -960,14 +1055,17 @@ export const SCREEN_RECIPES = {
         localStorage: {
           gamestudio_v3_startup: "last_location",
           gamestudio_active_tab: "chat",
-          gamestudio_project_view: "knowledge",
+          gamestudio_project_view: "comm",
           ...(ctx.projectIdBySlug["uiv3-star-survivor"]
-            ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+            ? {
+                gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"],
+                [`gamestudio_v3_comm_sel:${ctx.projectIdBySlug["uiv3-star-survivor"]}`]: JSON.stringify({ kind: "supervisor" }),
+              }
             : {}),
         },
-        ready: '[data-testid="right-dock-rail-files"]',
+        ready: '[data-testid="supervisor-open-overview-dock"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-files"]' },
+          { click: '[data-testid="supervisor-open-overview-dock"]' },
           { waitFor: '[data-testid="execution-inspector-drawer"]' },
           { sleep: 350 },
         ],
@@ -976,9 +1074,11 @@ export const SCREEN_RECIPES = {
       "ext-dock-connectors": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="right-dock-rail-connectors"]',
+        ready: '[data-testid="v1-sidebar-search-trigger"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-connectors"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-dock-connectors"]' },
+          { click: '[data-testid="palette-item-dock-connectors"]' },
           { waitFor: '[data-testid="right-dock-connectors-pane"]' },
           { sleep: 350 },
         ],
@@ -992,15 +1092,19 @@ export const SCREEN_RECIPES = {
       "ext-dock-multitab-wide": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="right-dock-rail-needs-you"]',
+        ready: '[data-testid="v1-sidebar-search-trigger"]',
         steps: [
-          { click: '[data-testid="right-dock-rail-needs-you"]' },
-          { click: '[data-testid="right-dock-rail-files"]' },
-          { click: '[data-testid="right-dock-rail-trace"]' },
-          { click: '[data-testid="right-dock-rail-connectors"]' },
-          { click: '[data-testid="right-dock-rail-preview"]' },
-          { waitFor: '[data-testid="right-dock-tab-overflow-trigger"]' },
-          { click: '[data-testid="right-dock-tab-overflow-trigger"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-global-needs-you"]' },
+          { click: '[data-testid="palette-item-global-needs-you"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-dock-trace"]' },
+          { click: '[data-testid="palette-item-dock-trace"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
+          { waitFor: '[data-testid="palette-item-dock-connectors"]' },
+          { click: '[data-testid="palette-item-dock-connectors"]' },
+          { click: '[data-testid="v1-nav-preview"]' },
+          { waitFor: '[data-testid="right-dock-tab-overflow-trigger"], [data-testid="right-dock-wide-toggle"]' },
           { sleep: 250 },
         ],
         settleMs: 500,
@@ -1040,9 +1144,9 @@ export const SCREEN_RECIPES = {
       "ext-command-palette": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="titlebar-command-trigger"]',
+        ready: '[data-testid="v1-sidebar-search-trigger"]',
         steps: [
-          { click: '[data-testid="titlebar-command-trigger"]' },
+          { click: '[data-testid="v1-sidebar-search-trigger"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
           {
             eval: `(() => {
@@ -1518,10 +1622,10 @@ export const SCREEN_RECIPES = {
       "core-mobile-project-switcher": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-drawer-trigger"]',
+        ready: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-drawer-trigger"]',
         steps: [
-          { click: '[data-testid="mobile-drawer-trigger"]' },
-          { waitFor: '[data-testid="mobile-nav-drawer"]' },
+          { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-drawer-trigger"]' },
+          { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
           { sleep: 300 },
         ],
         geometry: false,
@@ -1717,8 +1821,8 @@ export const SCREEN_RECIPES = {
       "ext-m-nav-drawer": (ctx) =>
         mBoard(ctx, "overview", {
           steps: [
-            { click: '[data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
-            { waitFor: '[data-testid="mobile-nav-drawer"]' },
+            { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
+            { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
             { sleep: 300 },
           ],
           geometry: false,
@@ -1726,8 +1830,8 @@ export const SCREEN_RECIPES = {
       "ext-m-nav-drawer-light": (ctx) =>
         mBoard(ctx, "overview", {
           steps: [
-            { click: '[data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
-            { waitFor: '[data-testid="mobile-nav-drawer"]' },
+            { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
+            { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
             { sleep: 300 },
           ],
           geometry: false,
@@ -1922,8 +2026,8 @@ export const SCREEN_RECIPES = {
         localStorage: { gamestudio_v3_startup: "global_overview" },
         ready: '[data-testid="mobile-tab-bar"]',
         steps: [
-          { click: '[data-testid="mobile-tab-triage"]' },
-          { waitFor: '[data-testid="mobile-needs-you-page"]' },
+          { click: '[data-testid="mobile-tab-inbox"], [data-testid="mobile-tab-triage"]' },
+          { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="mobile-needs-you-page"]' },
           { sleep: 400 },
         ],
         geometry: true,
@@ -1935,8 +2039,8 @@ export const SCREEN_RECIPES = {
         localStorage: { gamestudio_v3_startup: "global_overview" },
         ready: '[data-testid="mobile-tab-bar"]',
         steps: [
-          { click: '[data-testid="mobile-tab-triage"]' },
-          { waitFor: '[data-testid="mobile-needs-you-page"]' },
+          { click: '[data-testid="mobile-tab-inbox"], [data-testid="mobile-tab-triage"]' },
+          { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="mobile-needs-you-page"]' },
           { sleep: 400 },
         ],
         geometry: true,
@@ -2178,20 +2282,78 @@ export function hexToRgb(hex) {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
 }
 
-/** 解析 Chrome computed 颜色：rgb()/rgba()/空格语法/color(srgb …)。返回 [r,g,b,a] 或 null。 */
+function parseCssAlpha(raw) {
+  if (raw === undefined || raw === null || raw === "") return 1;
+  const s = String(raw).trim().toLowerCase();
+  if (s === "none") return 0;
+  return s.endsWith("%") ? parseFloat(s) / 100 : parseFloat(s);
+}
+
+function parseCssComponent(raw, ref = 1) {
+  if (!raw) return 0;
+  const s = String(raw).trim().toLowerCase();
+  if (s === "none") return 0;
+  return s.endsWith("%") ? (parseFloat(s) / 100) * ref : parseFloat(s);
+}
+
+function parseCssAngleRad(raw) {
+  if (!raw) return 0;
+  const s = String(raw).trim().toLowerCase();
+  if (s === "none") return 0;
+  if (s.endsWith("rad")) return parseFloat(s);
+  if (s.endsWith("grad")) return (parseFloat(s) * Math.PI) / 200;
+  if (s.endsWith("turn")) return parseFloat(s) * 2 * Math.PI;
+  return (parseFloat(s) * Math.PI) / 180;
+}
+
+function linearToSrgb255(c) {
+  const clamped = Math.max(0, Math.min(1, c));
+  const gamma =
+    clamped <= 0.0031308
+      ? 12.92 * clamped
+      : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+  return gamma * 255;
+}
+
+function oklabToRgba(L, a, b, alpha) {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+  return [linearToSrgb255(r), linearToSrgb255(g), linearToSrgb255(bl), alpha];
+}
+
+/** 解析 Chrome computed 颜色：rgb()/rgba()/空格语法/color(srgb …)/oklab()/oklch()。返回 [r,g,b,a] 或 null。 */
 export function parseCssColor(value) {
   if (!value) return null;
   const v = String(value).trim().toLowerCase();
   if (v === "transparent") return [0, 0, 0, 0];
   let m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(v);
   if (m) {
-    const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-    return [Number(m[1]), Number(m[2]), Number(m[3]), a];
+    return [Number(m[1]), Number(m[2]), Number(m[3]), parseCssAlpha(m[4])];
   }
   m = /^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/.exec(v);
   if (m) {
-    const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-    return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, a];
+    return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, parseCssAlpha(m[4])];
+  }
+  m = /^oklab\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(v);
+  if (m) {
+    const L = parseCssComponent(m[1], 1);
+    const a = parseCssComponent(m[2], 0.4);
+    const b = parseCssComponent(m[3], 0.4);
+    return oklabToRgba(L, a, b, parseCssAlpha(m[4]));
+  }
+  m = /^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/.exec(v);
+  if (m) {
+    const L = parseCssComponent(m[1], 1);
+    const C = parseCssComponent(m[2], 0.4);
+    const H = parseCssAngleRad(m[3]);
+    return oklabToRgba(L, C * Math.cos(H), C * Math.sin(H), parseCssAlpha(m[4]));
   }
   return null;
 }
@@ -2274,12 +2436,38 @@ function pageAudit(cfg) {
   };
 
   for (const spec of cfg.geometry) {
+    if (spec.kind === "absent") {
+      const scope = spec.scopeSelector ? firstVisible(spec.scopeSelector) : { found: true, el: document.body };
+      if (!scope.el) {
+        out.geometry[spec.id] = { found: false, visible: false, scopeVisible: false, matches: [] };
+        continue;
+      }
+      const matches = Array.from(document.querySelectorAll(spec.selector)).filter(visible).map(describe);
+      out.geometry[spec.id] = { found: matches.length > 0, visible: true, scopeVisible: true, matches };
+      continue;
+    }
     const { found, el } = firstVisible(spec.selector);
     const entry = { found, visible: Boolean(el) };
     if (el) {
       entry.rect = rectOf(el);
+      if (spec.kind === "sidebar-v2") {
+        entry.collapsed = el.getAttribute("data-collapsed") === "true";
+        entry.isV2 = el.getAttribute("data-v2-sidebar") === "true";
+      }
       if (spec.kind === "segments-equal") {
         entry.segments = Array.from(el.querySelectorAll('[role="tab"]')).map((t) => t.getBoundingClientRect().width);
+      }
+      if (spec.kind === "mobile-tabs-v2") {
+        entry.items = Array.from(el.querySelectorAll('button[data-testid^="mobile-tab-"], a[data-testid^="mobile-tab-"], [role="tab"]'))
+          .filter((item) => {
+            const tid = item.getAttribute("data-testid") || "";
+            if (tid === "mobile-tab-bar" || tid === "mobile-tab-bar-quota-strip" || tid.endsWith("-badge")) return false;
+            return visible(item);
+          })
+          .map((item) => {
+            const r = item.getBoundingClientRect();
+            return { id: item.getAttribute("data-testid") || (item.textContent || "").trim(), width: r.width, height: r.height, left: r.left, right: r.right };
+          });
       }
       if (spec.kind === "dock") {
         const main = firstVisible(spec.mainSelector).el;
@@ -2299,14 +2487,16 @@ function pageAudit(cfg) {
     if (!probe.style.color) return null;
     return getComputedStyle(probe).color;
   };
-  const names = new Set();
+  const allowedMultica = new Set(cfg.multicaColorTokens || []);
+  const isTrackedToken = (name) => name.startsWith("--gs-") || allowedMultica.has(name);
+  const names = new Set(allowedMultica);
   const rootCs = getComputedStyle(document.documentElement);
-  for (let i = 0; i < rootCs.length; i += 1) if (rootCs[i].startsWith("--gs-")) names.add(rootCs[i]);
+  for (let i = 0; i < rootCs.length; i += 1) if (isTrackedToken(rootCs[i])) names.add(rootCs[i]);
   const inline = document.documentElement.style;
-  for (let i = 0; i < inline.length; i += 1) if (inline[i].startsWith("--gs-")) names.add(inline[i]);
+  for (let i = 0; i < inline.length; i += 1) if (isTrackedToken(inline[i])) names.add(inline[i]);
   const walk = (rules) => {
     for (const rule of Array.from(rules || [])) {
-      if (rule.style) for (let i = 0; i < rule.style.length; i += 1) if (rule.style[i].startsWith("--gs-")) names.add(rule.style[i]);
+      if (rule.style) for (let i = 0; i < rule.style.length; i += 1) if (isTrackedToken(rule.style[i])) names.add(rule.style[i]);
       if (rule.cssRules) walk(rule.cssRules);
     }
   };
@@ -2378,6 +2568,7 @@ function pageAudit(cfg) {
 export function buildAuditConfig(platform) {
   return {
     geometry: GEOMETRY_SPEC[platform] ?? [],
+    multicaColorTokens: [...MULTICA_COLOR_TOKENS],
     bannedCopy: [...BANNED_COPY],
     countChipPattern: COUNT_CHIP_PATTERN,
     titleRowSelector: TITLE_ROW_SELECTOR,
@@ -2414,12 +2605,58 @@ export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions 
       continue;
     }
     const g = audit.geometry?.[spec.id];
+    if (spec.kind === "absent") {
+      if (!g || !g.visible) {
+        push(spec.id, "SKIP", "shell scope not present");
+        continue;
+      }
+      const hits = g.matches ?? [];
+      push(
+        spec.id,
+        hits.length === 0 ? "PASS" : "FAIL",
+        hits.length === 0 ? "legacy elements absent" : hits.slice(0, 6).join(" | "),
+      );
+      continue;
+    }
     if (!g || !g.visible) {
       push(spec.id, "SKIP", g?.found ? "element hidden / not open" : "element not present");
       continue;
     }
     const r = g.rect;
-    if (spec.kind === "segments-equal") {
+    if (spec.kind === "sidebar-v2") {
+      const expectWidth = g.collapsed ? spec.expectCollapsed : spec.expectExpanded;
+      const ok = within(r.width, expectWidth, spec.tol ?? 1);
+      push(
+        spec.id,
+        ok ? "PASS" : "FAIL",
+        `width=${r.width.toFixed(1)} (expect ${expectWidth}, collapsed=${Boolean(g.collapsed)})`,
+      );
+    } else if (spec.kind === "shell-card") {
+      const ratioMin = Math.floor(audit.innerWidth * (spec.minRatio ?? 0.78));
+      const minWidth = audit.innerWidth >= 1440 ? Math.max(spec.minWidthAt1440 ?? 1120, ratioMin) : ratioMin;
+      const ratio = audit.innerWidth > 0 ? (r.width / audit.innerWidth) * 100 : 0;
+      push(
+        spec.id,
+        r.width >= minWidth - 1 ? "PASS" : "FAIL",
+        `width=${r.width.toFixed(1)} (${ratio.toFixed(1)}%, min=${minWidth})`,
+      );
+    } else if (spec.kind === "mobile-tabs-v2") {
+      const items = g.items ?? [];
+      if (items.length !== spec.expectCount) {
+        push(spec.id, "FAIL", `count=${items.length} (expect ${spec.expectCount})`);
+        continue;
+      }
+      const widths = items.map((item) => item.width);
+      const minH = Math.min(...items.map((item) => item.height));
+      const diff = Math.max(...widths) - Math.min(...widths);
+      const overflow = items.some((item) => item.left < -1 || item.right > audit.innerWidth + 1);
+      const ok = diff <= (spec.maxWidthDiff ?? 4) && minH >= (spec.minHeight ?? 44) - 1 && !overflow;
+      push(
+        spec.id,
+        ok ? "PASS" : "FAIL",
+        `count=${items.length} widths=${widths.map((w) => w.toFixed(1)).join("/")} diff=${diff.toFixed(1)} minH=${minH.toFixed(1)} overflow=${overflow}`,
+      );
+    } else if (spec.kind === "segments-equal") {
       const segs = g.segments ?? [];
       if (segs.length < 2) {
         push(spec.id, "SKIP", `segments=${segs.length}`);
@@ -2443,7 +2680,7 @@ export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions 
       push(spec.id, ok ? "PASS" : "FAIL", `${r.width.toFixed(1)}×${r.height.toFixed(1)} (expect ${spec.width}×${spec.height})`);
     } else {
       const actual = r[spec.prop];
-      push(spec.id, within(actual, spec.expect) ? "PASS" : "FAIL", `${spec.prop}=${actual.toFixed(1)} (expect ${spec.expect})`);
+      push(spec.id, within(actual, spec.expect, spec.tol ?? 1) ? "PASS" : "FAIL", `${spec.prop}=${actual.toFixed(1)} (expect ${spec.expect})`);
     }
   }
 
@@ -2462,8 +2699,8 @@ export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions 
     .filter((c) => c && c[3] > 0)
     .map((c) => [c[0], c[1], c[2]]);
   if (tokenRgbs.length === 0) {
-    push("color:token-background", "SKIP", "no --gs-* color tokens found on :root");
-    push("color:token-text", "SKIP", "no --gs-* color tokens found on :root");
+    push("color:token-background", "SKIP", "no Multica / --gs-* color tokens found on :root");
+    push("color:token-text", "SKIP", "no Multica / --gs-* color tokens found on :root");
   } else {
     const offBg = parsed.filter(
       (c) => c.prop === "background-color" && c.rgba && c.rgba[3] > 0 && !matchesTokenSet(c.rgba, tokenRgbs),
@@ -2901,24 +3138,70 @@ export function resolveDesignDir(explicit) {
 
 const DEMO_TOKENS = {
   dark: {
-    "--gs-bg": "#141517", "--gs-rail": "#141517", "--gs-sidebar": "#18191c", "--gs-surface": "#1e2024",
-    "--gs-card": "#24262b", "--gs-surface-elevated": "#2a2d33", "--gs-surface-hover": "#282b31",
-    "--gs-sidebar-active": "#2c313b", "--gs-input": "#191b1f", "--gs-text": "#eceef2",
-    "--gs-text-secondary": "#b7bcc6", "--gs-text-muted": "#8a909b", "--gs-text-subtle": "#686e7a",
-    "--gs-accent": "#4c7bb0", "--gs-accent-text": "#8eb4de", "--gs-accent-fg": "#f4f7fb",
-    "--gs-success": "#52a878", "--gs-warning": "#cfa14a", "--gs-danger": "#c96767",
-    "--gs-segment-track": "#24272e", "--gs-segment-thumb": "#313640",
+    "--app-shell": "oklch(0.135 0.005 285.823)",
+    "--sidebar": "oklch(0.154 0.005 285.823)",
+    "--page-canvas": "oklch(0.168 0.005 285.823)",
+    "--surface": "oklch(0.205 0.006 285.885)",
+    "--surface-raised": "oklch(0.248 0.007 285.885)",
+    "--surface-hover": "oklch(0.286 0.006 286.033)",
+    "--surface-selected": "oklch(0.308 0.006 286.033)",
+    "--sidebar-accent": "oklch(0.286 0.006 286.033)",
+    "--sidebar-accent-foreground": "oklch(0.96 0.004 286)",
+    "--muted-fill": "oklch(0.286 0.006 286.033)",
+    "--foreground": "oklch(0.945 0.004 286)",
+    "--muted-foreground": "oklch(0.705 0.015 286.067)",
+    "--faint-foreground": "oklch(0.60 0.015 286.067)",
+    "--border": "oklch(1 0 0 / 6%)",
+    "--surface-border": "oklch(1 0 0 / 8%)",
+    "--sidebar-border": "oklch(1 0 0 / 7%)",
+    "--primary": "oklch(0.92 0.004 286.32)",
+    "--primary-foreground": "oklch(0.21 0.006 285.885)",
+    "--brand": "oklch(0.65 0.16 255)",
+    "--success": "oklch(0.72 0.15 145)",
+    "--warning": "oklch(0.79 0.145 78)",
+    "--status-in-progress": "oklch(0.79 0.145 78)",
+    "--destructive": "oklch(0.73 0.18 22.216)",
+    "--gs-bg": "#08080a", "--gs-rail": "#08080a", "--gs-sidebar": "#0c0c0e", "--gs-surface": "#0f0f11",
+    "--gs-card": "#17171a", "--gs-surface-elevated": "#212124", "--gs-surface-hover": "#2a2a2d",
+    "--gs-sidebar-active": "#2a2a2d", "--gs-input": "#17171a", "--gs-text": "#ececef",
+    "--gs-text-secondary": "#c4c4cc", "--gs-text-muted": "#9f9fa9", "--gs-text-subtle": "#7f7f89",
+    "--gs-accent": "#e4e4e7", "--gs-accent-text": "#4390ee", "--gs-accent-fg": "#18181b",
+    "--gs-success": "#61bd67", "--gs-warning": "#edae3b", "--gs-danger": "#ff7172",
+    "--gs-segment-track": "#17171a", "--gs-segment-thumb": "#2a2a2d",
     "--gs-border": "rgba(255, 255, 255, 0.08)", "--gs-border-strong": "rgba(255, 255, 255, 0.14)",
   },
   light: {
-    "--gs-bg": "#f1f3f6", "--gs-rail": "#eceef2", "--gs-sidebar": "#f6f7f9", "--gs-surface": "#ffffff",
-    "--gs-card": "#ffffff", "--gs-surface-elevated": "#f3f5f8", "--gs-surface-hover": "#edeff4",
-    "--gs-sidebar-active": "#e6ebf2", "--gs-input": "#f5f7fa", "--gs-text": "#171a1f",
-    "--gs-text-secondary": "#3e4450", "--gs-text-muted": "#6b7280", "--gs-text-subtle": "#8b929e",
-    "--gs-accent": "#356396", "--gs-accent-text": "#356396", "--gs-accent-fg": "#ffffff",
-    "--gs-success": "#2c7a52", "--gs-warning": "#a16b17", "--gs-danger": "#b54545",
-    "--gs-segment-track": "#e9ecf1", "--gs-segment-thumb": "#ffffff",
-    "--gs-border": "rgba(0, 0, 0, 0.09)", "--gs-border-strong": "rgba(0, 0, 0, 0.15)",
+    "--app-shell": "oklch(0.952 0.002 286.375)",
+    "--sidebar": "oklch(0.978 0.001 286.375)",
+    "--page-canvas": "oklch(0.992 0 0)",
+    "--surface": "oklch(1 0 0)",
+    "--surface-raised": "oklch(1 0 0)",
+    "--surface-hover": "oklch(0.962 0.002 286.375)",
+    "--surface-selected": "oklch(0.945 0.002 286.375)",
+    "--sidebar-accent": "oklch(0.922 0.003 286.375)",
+    "--sidebar-accent-foreground": "oklch(0.23 0.005 285.823)",
+    "--muted-fill": "oklch(0.964 0.001 286.375)",
+    "--foreground": "oklch(0.265 0.005 285.823)",
+    "--muted-foreground": "oklch(0.495 0.012 285.938)",
+    "--faint-foreground": "oklch(0.598 0.012 285.938)",
+    "--border": "oklch(0 0 0 / 6%)",
+    "--surface-border": "oklch(0 0 0 / 8%)",
+    "--sidebar-border": "oklch(0 0 0 / 6.5%)",
+    "--primary": "oklch(0.21 0.006 285.885)",
+    "--primary-foreground": "oklch(0.985 0 0)",
+    "--brand": "oklch(0.5608 0.1945 256.41)",
+    "--success": "oklch(0.485 0.15 145)",
+    "--warning": "oklch(0.495 0.145 72)",
+    "--status-in-progress": "oklch(0.79 0.165 80)",
+    "--destructive": "oklch(0.515 0.22 27.325)",
+    "--gs-bg": "#efeff0", "--gs-rail": "#efeff0", "--gs-sidebar": "#f8f8f8", "--gs-surface": "#fcfcfc",
+    "--gs-card": "#ffffff", "--gs-surface-elevated": "#ffffff", "--gs-surface-hover": "#f2f2f4",
+    "--gs-sidebar-active": "#e5e5e7", "--gs-input": "#fcfcfc", "--gs-text": "#252528",
+    "--gs-text-secondary": "#45454d", "--gs-text-muted": "#616169", "--gs-text-subtle": "#7f7f87",
+    "--gs-accent": "#18181b", "--gs-accent-text": "#0070e3", "--gs-accent-fg": "#fafafa",
+    "--gs-success": "#06731e", "--gs-warning": "#924f00", "--gs-danger": "#c70006",
+    "--gs-segment-track": "#f3f3f4", "--gs-segment-thumb": "#ffffff",
+    "--gs-border": "rgba(0, 0, 0, 0.08)", "--gs-border-strong": "rgba(0, 0, 0, 0.14)",
   },
 };
 
@@ -2930,67 +3213,81 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const css = `
 :root{${vars}color-scheme:${theme}}
 *{box-sizing:border-box} html,body{margin:0;height:100%}
-body{background:var(--gs-bg);color:var(--gs-text);font:13px/1.4 -apple-system,"PingFang SC",sans-serif;overflow-x:auto}
-.desk{display:flex;flex-direction:column;height:100vh}
-.row{display:flex;flex:1;min-height:0}
-[data-testid=titlebar]{height:32px;flex:none;background:var(--gs-rail);border-bottom:1px solid var(--gs-border)}
-[data-testid=project-rail]{width:56px;flex:none;background:var(--gs-rail);border-right:1px solid var(--gs-border)}
-[data-testid=desktop-sidebar]{width:${bad ? 252 : 268}px;flex:none;background:var(--gs-sidebar);border-right:1px solid var(--gs-border);padding:8px}
-.seg{display:grid;grid-template-columns:${bad ? "1fr 2fr" : "repeat(2,minmax(0,1fr))"};gap:2px;padding:2px;border-radius:8px;background:var(--gs-segment-track)}
-.seg button{min-width:0;border:0;border-radius:6px;background:transparent;color:var(--gs-text-muted);font:inherit}
-.seg button[aria-selected=true]{background:var(--gs-segment-thumb);color:var(--gs-text)}
-.desk .seg{height:30px}
-main{flex:1;min-width:0;background:var(--gs-surface);padding:16px}
-.title{display:flex;align-items:baseline;gap:8px} .title h1{font-size:15px;margin:0} .title span{color:var(--gs-text-muted)}
-.card{background:var(--gs-card);border:1px solid var(--gs-border);border-radius:10px;padding:12px;margin-top:12px}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gs-success)}
-.btn{background:var(--gs-accent);color:var(--gs-accent-fg);border:0;border-radius:6px;height:28px;padding:0 10px}
-[data-testid=right-dock]{width:382px;flex:none;background:var(--gs-sidebar);border-left:1px solid var(--gs-border)}
-[data-testid=right-dock-utility-rail]{width:40px;flex:none;background:var(--gs-rail)}
-[data-testid=bottom-status-bar]{height:${bad ? 30 : 26}px;flex:none;background:var(--gs-rail);color:var(--gs-text-muted);padding:0 12px;display:flex;align-items:center;border-top:1px solid var(--gs-border)}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif;overflow-x:auto}
+.desk{display:flex;height:100vh;width:100%}
+[data-testid=desktop-sidebar]{width:${bad ? 268 : 246}px;flex:none;display:flex;flex-direction:column;background:var(--app-shell);color:var(--foreground)}
+.sb-body{flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.sb-item{height:30px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;color:var(--muted-foreground)}
+.sb-item.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+[data-testid=v1-sidebar-footer]{height:${bad ? 30 : 44}px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border-top:1px solid var(--sidebar-border)}
+[data-testid=app-shell-card]{flex:1;min-width:0;display:flex;margin:${bad ? "0 300px 0 0" : "8px 8px 8px 0"};border-radius:12px;overflow:hidden;background:var(--page-canvas)}
+[data-testid=workspace-outlet]{flex:1;min-width:0;display:flex;flex-direction:column}
+[data-testid=board-page-header]{height:${bad ? 60 : 48}px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--border);background:var(--page-canvas)}
+main{flex:1;min-width:0;background:var(--page-canvas);padding:16px}
+.title{display:flex;align-items:baseline;gap:8px} .title h1{font-size:16px;margin:0} .title span{color:var(--muted-foreground)}
+.card{background:var(--surface);border:1px solid var(--surface-border);border-radius:12px;padding:12px;margin-top:12px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--status-in-progress)}
+.btn{background:var(--primary);color:var(--primary-foreground);border:0;border-radius:8px;height:28px;padding:0 10px}
+[data-testid=execution-inspector-drawer]{width:382px;flex:none;background:var(--sidebar);border-left:1px solid var(--sidebar-border)}
+[data-testid=project-rail]{width:56px;flex:none;background:var(--sidebar)}
+[data-testid=right-dock-utility-rail]{width:40px;flex:none;background:var(--sidebar)}
 .mob{display:none}
 @media (max-width:1023px){
   .desk{display:none}
   .mob{display:flex;flex-direction:column;height:100vh}
-  .mob header{height:44px;flex:none;background:var(--gs-rail);display:flex;align-items:center;padding:0 16px}
-  .mob .seg{height:32px;margin:8px 16px}
-  .mob .content{flex:1;background:var(--gs-surface);padding:16px}
-  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:56px;background:var(--gs-rail);border-top:1px solid var(--gs-border);display:flex}
-  [data-testid=mobile-tab-bar] span{flex:1;text-align:center;line-height:56px;color:var(--gs-text-muted)}
+  [data-testid=mobile-project-header]{height:44px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+  .mob .content{flex:1;background:var(--page-canvas);padding:16px}
+  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+  [data-testid=mobile-tab-bar] button{border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
 }
-.neon{background:#38bdf8;color:var(--gs-text);padding:4px}
-.offtoken{background:#7a4bd1;color:var(--gs-text);padding:4px}
-.wide{width:1700px;height:4px;background:var(--gs-border)}
+.neon{background:#38bdf8;color:var(--foreground);padding:4px}
+.offtoken{background:#7a4bd1;color:var(--foreground);padding:4px}
+.wide{width:1700px;height:4px;background:var(--border)}
 `;
   if (bare) {
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>bare</title><style>${css}</style></head>
-<body><div style="padding:24px"><h1 style="font-size:15px">空白演示页</h1><p style="color:var(--gs-text-muted)">无外壳元素：几何断言应全部 SKIP。</p></div></body></html>`;
+<body><div style="padding:24px"><h1 style="font-size:16px">空白演示页</h1><p style="color:var(--muted-foreground)">无外壳元素：几何断言应全部 SKIP。</p></div></body></html>`;
   }
-  const seg = (sel) => `<div class="seg" role="tablist" data-testid="workspace-mode-switcher" aria-label="工作区模式">
-      <button role="tab" aria-selected="${sel === "board"}">项目看板</button><button role="tab" aria-selected="${sel === "comm"}">沟通</button></div>`;
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ui-v3 self-test ${variant}</title><style>${css}</style>
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>multica-ui-v2 self-test ${variant}</title><style>${css}</style>
 ${bad ? "<script>console.error('self-test: intentional console error');</script>" : ""}</head>
 <body>
 <div class="desk">
-  <div data-testid="titlebar"></div>
-  <div class="row">
-    <nav data-testid="project-rail"></nav>
-    <aside data-testid="desktop-sidebar">${seg("board")}${bad ? `<div style="margin-top:8px">团队与机器人</div>` : ""}</aside>
-    <main>
-      <div class="title" data-v3-title-row><h1>项目概览</h1><span>星际幸存者 · Unity 6</span>${bad ? `<span>项目总管</span>` : ""}</div>
-      <div class="card"><span class="dot"></span> 运行中 · 周程序 执行 WI-211 压测 <button class="btn">进入看板</button></div>
-      ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="wide"></div>` : ""}
-    </main>
-    <section data-testid="right-dock"></section>
-    <div data-testid="right-dock-utility-rail"></div>
+  ${bad ? `<nav data-testid="project-rail"></nav>` : ""}
+  <aside data-testid="desktop-sidebar" data-v2-sidebar="true" data-collapsed="false">
+    <div class="sb-body">
+      <div class="sb-item active" data-testid="project-switcher-trigger">星际幸存者 ▾</div>
+      <div class="sb-item" data-testid="v1-nav-inbox">收件箱</div>
+      <div class="sb-item" data-testid="v1-nav-all-projects">全部项目</div>
+      ${bad ? `<div style="margin-top:8px">团队与机器人</div>` : ""}
+    </div>
+    <footer data-testid="v1-sidebar-footer"><span>68%</span><span>⚙</span></footer>
+  </aside>
+  <div data-testid="app-shell-card">
+    <div data-testid="workspace-outlet">
+      <header data-testid="board-page-header" data-v2-page-header="true" class="gs-v2-page-header">
+        <span>星际幸存者 / 任务看板</span>
+        <button class="btn">新建任务</button>
+      </header>
+      <main>
+        <div class="title" data-v3-title-row><h1>任务看板</h1><span>M2 冲刺</span>${bad ? `<span>项目总管</span>` : ""}</div>
+        <div class="card"><span class="dot"></span> 进行中 · WI-211 战斗手感调优</div>
+        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="wide"></div>` : ""}
+      </main>
+    </div>
+    <section data-testid="execution-inspector-drawer" data-right-dock="true"></section>
   </div>
-  <footer data-testid="bottom-status-bar">● 已连接 · 3 运行中 · v0.7.0</footer>
+  ${bad ? `<div data-testid="right-dock-utility-rail"></div>` : ""}
 </div>
 <div class="mob">
-  <header>星际幸存者</header>
-  ${seg("comm")}
-  <div class="content"><div class="card">主管汇报 · 今日简报</div></div>
-  <nav data-testid="mobile-tab-bar"><span>总览</span><span>项目</span><span>拍板</span><span>我的</span></nav>
+  <header data-testid="mobile-project-header"><button type="button" data-testid="mobile-project-switcher-trigger">星际幸存者 ▾</button></header>
+  <div class="content"><div class="card">收件箱 · 轮到你</div></div>
+  <nav data-testid="mobile-tab-bar">
+    <button type="button" data-testid="mobile-tab-inbox">收件箱</button>
+    <button type="button" data-testid="mobile-tab-board">看板</button>
+    <button type="button" data-testid="mobile-tab-comm">会话</button>
+    <button type="button" data-testid="mobile-tab-preview">预览</button>
+    <button type="button" data-testid="mobile-tab-more">更多</button>
+  </nav>
 </div>
 </body></html>`;
 }
@@ -3024,8 +3321,10 @@ const EXPECTED_BAD_FAILURES = Object.freeze([
   "console",
   "no-horizontal-scroll",
   "geometry:desktop-sidebar",
-  "geometry:mode-switcher-equal",
-  "geometry:bottom-status-bar",
+  "geometry:app-shell-card",
+  "geometry:legacy-chrome-absent",
+  "geometry:v1-sidebar-footer",
+  "geometry:page-header",
   "color:banned",
   "color:token-background",
   "copy:banned-text",
@@ -3095,7 +3394,7 @@ async function runSelfTest({ outDir, skipSeed, port, username, password }) {
     await browser.close();
     await local.close();
   }
-  const compare = writeCompareHtml(phaseDir, "UI v3 visual QA · self-test", entries);
+  const compare = writeCompareHtml(phaseDir, "Multica UI v2 visual QA · self-test", entries);
   fs.writeFileSync(path.join(phaseDir, "report.json"), JSON.stringify({ failures, entries }, null, 2));
   console.log(`\ncompare: ${compare}`);
   if (failures.length) {
@@ -3433,7 +3732,7 @@ async function runScreens(opts) {
     await browser.close();
     await qa.close();
   }
-  const compare = writeCompareHtml(outDir, `UI v3 visual QA · ${label}`, entries);
+  const compare = writeCompareHtml(outDir, `Multica UI v2 visual QA · ${label}`, entries);
   const totals = summarizeChecks(entries.flatMap((e) => e.checks));
   fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify({ label, totals, entries }, null, 2));
   console.log(`\ncompare: ${compare}`);
