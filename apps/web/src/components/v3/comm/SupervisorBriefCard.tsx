@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DirectorDailyDigest, ProjectOrgMember } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
-import { useSnoozedInboxIds } from "../../../lib/v3/inbox-sections";
+import {
+  usePendingHiddenInboxIds,
+  useSnoozedInboxIds,
+} from "../../../lib/v3/inbox-sections";
 import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
@@ -35,6 +38,7 @@ export function SupervisorBriefCard({
   const rightDock = useOptionalRightDockActions();
   const v3 = useOptionalWorkspaceV3();
   const snoozedIds = useSnoozedInboxIds();
+  const pendingHiddenIds = usePendingHiddenInboxIds();
 
   const [digest, setDigest] = useState<DirectorDailyDigest | null>(
     initialDigest ?? null,
@@ -84,11 +88,11 @@ export function SupervisorBriefCard({
     if (needsYouItems !== undefined) {
       return needsYouItems;
     }
-    const snoozedSet = new Set(snoozedIds);
+    const suppressedSet = new Set<string>([...snoozedIds, ...pendingHiddenIds]);
     return (v3?.needsYouItems ?? []).filter(
-      (item) => item.projectId === projectId && !snoozedSet.has(item.id),
+      (item) => item.projectId === projectId && !suppressedSet.has(item.id),
     );
-  }, [needsYouItems, projectId, snoozedIds, v3?.needsYouItems]);
+  }, [needsYouItems, pendingHiddenIds, projectId, snoozedIds, v3?.needsYouItems]);
 
   const handleDeliverDigest = async () => {
     setBusyDeliver(true);

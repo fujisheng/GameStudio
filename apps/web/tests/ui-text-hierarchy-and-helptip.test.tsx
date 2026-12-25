@@ -445,7 +445,7 @@ describe("5. Component Integration: Copy Cleanup, De-Boxed Surfaces & Interactiv
     );
 
     const rollupView = await screen.findByTestId("task-reports-rollup-view");
-    expect(rollupView.querySelectorAll(".gs-doc-surface").length).toBeGreaterThanOrEqual(4);
+    expect(rollupView.querySelectorAll(".gs-v2-rw-kpi-card, .gs-doc-surface").length).toBeGreaterThanOrEqual(4);
     expect(rollupView.querySelectorAll(".gs-wiki-paper").length).toBe(0);
 
     const rollupHelp = within(rollupView).getByTestId("reports-rollup-help");

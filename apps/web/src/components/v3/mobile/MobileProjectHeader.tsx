@@ -95,9 +95,7 @@ export function MobileProjectHeader({
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
   const showBackButton = Boolean(canGoBack && onNavigateBack);
-  const showInspectorButton = Boolean(
-    onToggleInspector && (executionDrawerOpen || activeWorkersCount > 0),
-  );
+  const showInspectorButton = Boolean(onToggleInspector);
   const handleSearch =
     onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
 
@@ -171,7 +169,7 @@ export function MobileProjectHeader({
             ) : null}
             <StudioIcon
               name="chevron-down"
-              size={13}
+              size="xs"
               className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
             />
           </button>

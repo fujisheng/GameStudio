@@ -680,7 +680,10 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       </ToastProvider>,
     );
     expect(screen.getByTestId("mobile-needs-you-page")).toBeTruthy();
-    expect(screen.getByText("暂无待拍板事项")).toBeTruthy();
+    expect(screen.getByTestId("turn-based-inbox-view")).toBeTruthy();
+    expect(screen.getByTestId("triage-empty-state")).toHaveTextContent(
+      "当前范围内没有待拍板事项。",
+    );
     unmount();
 
     const onClosePalette = vi.fn();

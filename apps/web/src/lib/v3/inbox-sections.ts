@@ -220,6 +220,53 @@ export function resetSnoozedInboxIdsForTests(): void {
   for (const listener of snoozeListeners) {
     listener();
   }
+  resetPendingHiddenInboxIdsForTests();
+}
+
+let pendingHiddenIdsState: string[] = [];
+const pendingHiddenListeners = new Set<() => void>();
+
+function emitPendingHidden(next: string[]): void {
+  pendingHiddenIdsState = next;
+  for (const listener of pendingHiddenListeners) {
+    listener();
+  }
+}
+
+export function readPendingHiddenInboxIds(): string[] {
+  return pendingHiddenIdsState;
+}
+
+export function subscribePendingHiddenInboxIds(listener: () => void): () => void {
+  pendingHiddenListeners.add(listener);
+  return () => {
+    pendingHiddenListeners.delete(listener);
+  };
+}
+
+export function usePendingHiddenInboxIds(): string[] {
+  return useSyncExternalStore(
+    subscribePendingHiddenInboxIds,
+    readPendingHiddenInboxIds,
+    readPendingHiddenInboxIds,
+  );
+}
+
+export function addPendingHiddenInboxId(id: string): void {
+  const normalized = id.trim();
+  if (!normalized || pendingHiddenIdsState.includes(normalized)) return;
+  emitPendingHidden([...pendingHiddenIdsState, normalized].slice(-MAX_SNOOZED_IDS));
+}
+
+export function removePendingHiddenInboxId(id: string): void {
+  const normalized = id.trim();
+  if (!normalized || !pendingHiddenIdsState.includes(normalized)) return;
+  emitPendingHidden(pendingHiddenIdsState.filter((entry) => entry !== normalized));
+}
+
+export function resetPendingHiddenInboxIdsForTests(): void {
+  if (pendingHiddenIdsState.length === 0) return;
+  emitPendingHidden([]);
 }
 
 function toIdSet(input?: ReadonlyArray<string> | ReadonlySet<string>): ReadonlySet<string> {

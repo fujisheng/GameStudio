@@ -3,21 +3,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DirectorDailyDigest, OrgInboxMessageItem, ProjectOrgMember } from "@gamestudio/protocol";
 import { api } from "../src/lib/api";
 
+const mockStudio = {
+  projects: [{ id: "p-1", name: "星尘塔防", slug: "stardust", engineType: "unity", status: "active" }],
+  selectedProjectId: "all",
+  globalBoardVersion: 0,
+  dispatchOverview: { pendingDecisions: [], pendingEvolutions: [] },
+  inbox: { blockers: [], gates: [] },
+  orgInboxVersion: 0,
+  orgMessagesVersionByProject: {},
+  bumpWorkItemsVersion: vi.fn(),
+  openProjectChat: vi.fn(),
+  setActiveTab: vi.fn(),
+  markDecisionResolved: vi.fn(),
+  refreshRuntimeAndDispatch: vi.fn(),
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    projects: [{ id: "p-1", name: "星尘塔防", slug: "stardust", engineType: "unity", status: "active" }],
-    selectedProjectId: "all",
-    globalBoardVersion: 0,
-    dispatchOverview: { pendingDecisions: [], pendingEvolutions: [] },
-    inbox: { blockers: [], gates: [] },
-    orgInboxVersion: 0,
-    orgMessagesVersionByProject: {},
-    bumpWorkItemsVersion: vi.fn(),
-    openProjectChat: vi.fn(),
-    setActiveTab: vi.fn(),
-    markDecisionResolved: vi.fn(),
-    refreshRuntimeAndDispatch: vi.fn(),
-  }),
+  useStudio: () => mockStudio,
+  useOptionalStudio: () => mockStudio,
 }));
 
 import { QuickTriageView } from "../src/components/QuickTriageView";

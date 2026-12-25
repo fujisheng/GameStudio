@@ -22,7 +22,10 @@ import {
   type OrgInboxLike,
   type ProjectAttentionSummary,
 } from "./needs-you";
-import { useSnoozedInboxIds } from "./inbox-sections";
+import {
+  usePendingHiddenInboxIds,
+  useSnoozedInboxIds,
+} from "./inbox-sections";
 import {
   deriveWorkspaceMode,
   readBoardLastSubview,
@@ -532,20 +535,21 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   ]);
 
   const snoozedIds = useSnoozedInboxIds();
-  const snoozedActiveCount = useMemo(() => {
-    if (snoozedIds.length === 0) return 0;
-    const snoozedSet = new Set(snoozedIds);
+  const pendingHiddenIds = usePendingHiddenInboxIds();
+  const suppressedActiveCount = useMemo(() => {
+    if (snoozedIds.length === 0 && pendingHiddenIds.length === 0) return 0;
+    const suppressedSet = new Set<string>([...snoozedIds, ...pendingHiddenIds]);
     return needsYouItems.reduce(
-      (count, item) => count + (snoozedSet.has(item.id) ? 1 : 0),
+      (count, item) => count + (suppressedSet.has(item.id) ? 1 : 0),
       0,
     );
-  }, [needsYouItems, snoozedIds]);
+  }, [needsYouItems, pendingHiddenIds, snoozedIds]);
 
   const needsYouCount = useMemo(() => {
     const queueCount = needsYouItems.length;
     const overviewCount = overview?.totals.needsYou ?? 0;
-    return Math.max(0, Math.max(queueCount, overviewCount) - snoozedActiveCount);
-  }, [needsYouItems.length, overview?.totals.needsYou, snoozedActiveCount]);
+    return Math.max(0, Math.max(queueCount, overviewCount) - suppressedActiveCount);
+  }, [needsYouItems.length, overview?.totals.needsYou, suppressedActiveCount]);
 
   const projectAttentionById = useMemo(
     () =>

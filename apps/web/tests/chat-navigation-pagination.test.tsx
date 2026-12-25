@@ -858,9 +858,9 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     });
 
     render(<App />);
-    await user.click(await screen.findByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("drawer-project-mob-game"));
-    await user.click(await screen.findByTestId("mode-switcher-comm"));
+    await user.click(await screen.findByTestId("mobile-project-pill"));
+    await user.click(await screen.findByTestId("mobile-project-sheet-item-proj-mob"));
+    await user.click(await screen.findByTestId("mobile-tab-comm"));
     await screen.findByText(mobMsgs[17]!.contentMd);
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
     expect(screen.queryByTestId("chat-outline-mobile-panel")).toBeNull();

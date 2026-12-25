@@ -437,8 +437,17 @@
 
 @media (max-width: 767px) {
   .gs-v2-inbox-header {
-    padding: 0 12px;
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .gs-v2-inbox-header-right {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 6px;
   }
 
   .gs-v2-inbox-wrap {
@@ -453,6 +462,7 @@
 
   .gs-v2-ib-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
 }

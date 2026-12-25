@@ -128,7 +128,9 @@ export function MobileShellHeader({
 
   const onToggleInspector =
     projectHeaderProps?.onToggleInspector ??
-    (headerProps.activeTab === "chat" && activeProject
+    (headerProps.activeTab === "global_board" ||
+    headerProps.activeTab === "global_home" ||
+    (headerProps.activeTab === "chat" && activeProject)
       ? headerProps.onToggleExecutionDrawer
       : undefined);
 

@@ -743,12 +743,13 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     expect(toolbar).toBeInTheDocument();
     unmount();
 
-    // QuickTriageView empty state hides redundant header card on mobile
+    // QuickTriageView mounts TurnBasedInboxView with a single 48px PageHeader and empty state
     render(<QuickTriageView />);
     const triageRoot = screen.getByTestId("quick-triage-view");
-    const triageH1 = within(triageRoot).getByRole("heading", { level: 1, name: "待我拍板" });
-    expect(triageH1.closest(".gs-card")?.className).toContain("hidden");
-    expect(triageH1.closest(".gs-card")?.className).toContain("lg:flex");
+    expect(within(triageRoot).getByTestId("turn-based-inbox-view")).toBeInTheDocument();
+    expect(within(triageRoot).getByTestId("inbox-page-header")).toBeInTheDocument();
+    expect(within(triageRoot).getByTestId("triage-empty-state")).toBeInTheDocument();
+    expect(triageRoot.querySelector(".gs-card")).toBeNull();
   });
 
   it("8. ExecutionInspectorDrawer & ProjectWorkerLiveSessionView: mobile sheet close button and accurate mobile detail action label", async () => {

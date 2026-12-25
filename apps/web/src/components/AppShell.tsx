@@ -1296,6 +1296,7 @@ export function AppShell() {
         projectViewMode === "overview" ||
         projectViewMode === "comm" ||
         projectViewMode === "board" ||
+        projectViewMode === "preview" ||
         projectViewMode === "knowledge" ||
         projectViewMode === "reports" ||
         projectViewMode === "skills" ||

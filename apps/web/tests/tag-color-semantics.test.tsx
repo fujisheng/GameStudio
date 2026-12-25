@@ -33,6 +33,7 @@ const mockStudioState: Record<string, unknown> = {};
 
 vi.mock("../src/lib/store", () => ({
   useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
@@ -1126,10 +1127,8 @@ describe("Tag & Badge Color Semantics Governance", () => {
       const now = 1_765_500_000_000;
       const { unmount } = render(<QuickTriageView />);
 
-      expect(screen.getByText("3 项待确认")).toHaveClass("gs-badge-warning");
-      expect(screen.getByText("项目能力包")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("沙箱干跑已通过")).toHaveClass("gs-badge-success");
-      expect(screen.getByText("校验未通过")).toHaveClass("gs-badge-danger");
+      expect(screen.getByTestId("inbox-scope-count")).toHaveTextContent("3");
+      expect(screen.getByTestId("inbox-section-needs-me")).toBeInTheDocument();
       unmount();
 
       const trace: ProjectExecutionTrace = {

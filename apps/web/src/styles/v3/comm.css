@@ -99,8 +99,28 @@
 }
 
 @media (max-width: 767px) {
+  .gs-v2-supervisor-header {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .gs-v2-digest-toggle {
+    padding: 0 12px;
+  }
+
+  .gs-v2-digest-body {
+    padding: 0 12px 10px;
+  }
+
   .gs-v2-digest-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gs-v2-inline-decisions {
+    padding: 8px 12px 10px;
   }
 }
 

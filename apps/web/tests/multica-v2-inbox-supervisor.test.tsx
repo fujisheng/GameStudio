@@ -16,6 +16,8 @@ import {
   resetSnoozedInboxIdsForTests,
   snoozeInboxItem,
   unsnoozeInboxItem,
+  usePendingHiddenInboxIds,
+  useSnoozedInboxIds,
 } from "../src/lib/v3/inbox-sections";
 import {
   buildNeedsYouQueue,
@@ -705,5 +707,77 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     await waitFor(() => {
       expect(screen.getByTestId("drawer-global-queue-panel")).toBeInTheDocument();
     });
+  });
+
+  it("syncs pending-hidden and snoozed IDs to external badge counts immediately during 2.5s undo window", () => {
+    const respondA = vi.fn().mockResolvedValue(undefined);
+    const items: NeedsYouItem[] = [
+      {
+        id: "work_item:wi-sync-1",
+        source: "work_item",
+        rawEntityId: "wi-sync-1",
+        projectId: "p-star",
+        projectName: "星际幸存者",
+        itemKey: "WI-1",
+        title: "待同步决策一",
+        summary: "测试 Undo 与角标同步",
+        options: [{ label: "通过", value: "approve", tone: "primary" }],
+        createdAt: NOW,
+        respond: respondA,
+      },
+      {
+        id: "work_item:wi-sync-2",
+        source: "work_item",
+        rawEntityId: "wi-sync-2",
+        projectId: "p-star",
+        projectName: "星际幸存者",
+        itemKey: "WI-2",
+        title: "待同步决策二",
+        summary: "测试 Snooze 与角标同步",
+        options: [{ label: "通过", value: "approve", tone: "primary" }],
+        createdAt: NOW - 1000,
+        respond: vi.fn().mockResolvedValue(undefined),
+      },
+    ];
+    mockV3State.current = {
+      needsYouItems: items,
+      refreshOverview: mockV3RefreshOverview,
+      refreshOrgInbox: mockV3RefreshOrgInbox,
+    };
+
+    function LiveBadgeMirror() {
+      const snoozed = useSnoozedInboxIds();
+      const pendingHidden = usePendingHiddenInboxIds();
+      const suppressed = new Set([...snoozed, ...pendingHidden]);
+      const count = items.reduce((acc, it) => acc + (suppressed.has(it.id) ? 0 : 1), 0);
+      return <span data-testid="mirror-inbox-badge">{count}</span>;
+    }
+
+    vi.useFakeTimers();
+    render(
+      <>
+        <LiveBadgeMirror />
+        <TurnBasedInboxView undoWindowMs={2500} />
+      </>,
+    );
+
+    expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("2");
+
+    // Click Approve -> enters 2.5s undo window and immediately decrements badge
+    fireEvent.click(screen.getByTestId("inbox-action-primary-work_item:wi-sync-1"));
+    expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("1");
+    expect(respondA).not.toHaveBeenCalled();
+
+    // Undo restores badge immediately to 2
+    fireEvent.click(screen.getByTestId("inbox-undo-button"));
+    expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("2");
+
+    // Snooze decrements badge immediately to 1
+    fireEvent.click(screen.getByTestId("inbox-snooze-work_item:wi-sync-2"));
+    expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("1");
+
+    // Restore from waiting section brings badge back to 2
+    fireEvent.click(screen.getByTestId("inbox-restore-work_item:wi-sync-2"));
+    expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("2");
   });
 });

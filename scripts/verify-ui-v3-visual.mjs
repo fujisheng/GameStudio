@@ -343,9 +343,9 @@ export const SCREEN_RECIPES = {
     ready: '[data-testid="v1-nav-inbox"]',
     steps: [
       { click: '[data-testid="v1-nav-inbox"]' },
-      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
-      { click: '[data-testid="triage-org-tab-assigned"]' },
-      { waitFor: '[data-testid="triage-empty-state"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"]' },
+      { click: '[data-testid="inbox-scope-current"]' },
+      { waitFor: '[data-testid="inbox-section-needs-me"]' },
       { sleep: 250 },
     ],
     settleMs: 500,
@@ -356,8 +356,9 @@ export const SCREEN_RECIPES = {
     ready: '[data-testid="v1-nav-inbox"]',
     steps: [
       { click: '[data-testid="v1-nav-inbox"]' },
-      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="quick-triage-view"]' },
-      { click: '[data-testid="triage-org-tab-mentions"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"]' },
+      { click: '[data-testid="inbox-scope-all"]' },
+      { waitFor: '[data-testid="inbox-section-updates"]' },
       { sleep: 350 },
     ],
     settleMs: 600,
@@ -834,19 +835,16 @@ export const SCREEN_RECIPES = {
         const star = starInfo(ctx);
         const pid = star?.id ?? "";
         const devId = star?.members?.dev ?? "";
-        const artId = star?.members?.art ?? devId;
         return {
           path: "/",
           localStorage: commBaseStorage(
             pid,
             devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
-            devId ? { [devId]: { expanded: true } } : undefined,
           ),
-          ready: '[data-testid="comm-sidebar"]',
+          ready: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]',
           steps: [
-            { waitFor: `[data-testid="comm-member-more-${artId}"]` },
-            { click: `[data-testid="comm-member-more-${artId}"]` },
-            { waitFor: `[data-testid="member-context-menu-${artId}"]` },
+            { click: '[data-testid="v1-section-bots-toggle"]' },
+            ...(devId ? [{ waitFor: `[data-testid="v1-nav-bot-${devId}"]` }] : []),
             { sleep: 250 },
           ],
           settleMs: 500,
@@ -858,16 +856,16 @@ export const SCREEN_RECIPES = {
         const devId = star?.members?.dev ?? "";
         return {
           path: "/",
-          localStorage: commBaseStorage(
-            pid,
-            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
-            devId ? { [devId]: { expanded: true } } : undefined,
-          ),
-          ready: '[data-testid="comm-sidebar"]',
+          localStorage: {
+            gamestudio_v3_startup: "last_location",
+            gamestudio_active_tab: "chat",
+            gamestudio_project_view: "team",
+            ...(pid ? { gamestudio_selected_project_id: pid } : {}),
+          },
+          ready: '[data-testid="project-team-panel"]',
           steps: [
-            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
-            { click: `[data-testid="comm-member-more-${devId}"]` },
-            { click: '[data-testid="member-menu-profile"]' },
+            { waitFor: `[data-testid="member-open-profile-${devId}"]` },
+            { click: `[data-testid="member-open-profile-${devId}"]` },
             { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
             { waitFor: '[data-testid="profile-tab-profile"]' },
             { sleep: 500 },
@@ -881,17 +879,18 @@ export const SCREEN_RECIPES = {
         const devId = star?.members?.dev ?? "";
         return {
           path: "/",
-          localStorage: commBaseStorage(
-            pid,
-            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
-            devId ? { [devId]: { expanded: true } } : undefined,
-          ),
-          ready: '[data-testid="comm-sidebar"]',
+          localStorage: {
+            gamestudio_v3_startup: "last_location",
+            gamestudio_active_tab: "chat",
+            gamestudio_project_view: "team",
+            ...(pid ? { gamestudio_selected_project_id: pid } : {}),
+          },
+          ready: '[data-testid="project-team-panel"]',
           steps: [
-            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
-            { click: `[data-testid="comm-member-more-${devId}"]` },
-            { click: '[data-testid="member-menu-memory"]' },
+            { waitFor: `[data-testid="member-open-profile-${devId}"]` },
+            { click: `[data-testid="member-open-profile-${devId}"]` },
             { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
+            { click: '[data-testid="profile-tab-memory"]' },
             { waitFor: '[data-testid="member-memory-panel"]' },
             { sleep: 500 },
           ],
@@ -904,17 +903,18 @@ export const SCREEN_RECIPES = {
         const devId = star?.members?.dev ?? "";
         return {
           path: "/",
-          localStorage: commBaseStorage(
-            pid,
-            devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
-            devId ? { [devId]: { expanded: true } } : undefined,
-          ),
-          ready: '[data-testid="comm-sidebar"]',
+          localStorage: {
+            gamestudio_v3_startup: "last_location",
+            gamestudio_active_tab: "chat",
+            gamestudio_project_view: "team",
+            ...(pid ? { gamestudio_selected_project_id: pid } : {}),
+          },
+          ready: '[data-testid="project-team-panel"]',
           steps: [
-            { waitFor: `[data-testid="comm-member-more-${devId}"]` },
-            { click: `[data-testid="comm-member-more-${devId}"]` },
-            { click: '[data-testid="member-menu-config"]' },
+            { waitFor: `[data-testid="member-open-profile-${devId}"]` },
+            { click: `[data-testid="member-open-profile-${devId}"]` },
             { waitFor: '[data-testid="member-profile-right-dock-pane"]' },
+            { click: '[data-testid="profile-tab-config"]' },
             { waitFor: '[data-testid="profile-config-save-btn"]' },
             { sleep: 500 },
           ],
@@ -926,10 +926,15 @@ export const SCREEN_RECIPES = {
         const pid = star?.id ?? "";
         return {
           path: "/",
-          localStorage: commBaseStorage(pid, { kind: "supervisor" }),
-          ready: '[data-testid="comm-sidebar-add-member-btn"]',
+          localStorage: {
+            gamestudio_v3_startup: "last_location",
+            gamestudio_active_tab: "chat",
+            gamestudio_project_view: "team",
+            ...(pid ? { gamestudio_selected_project_id: pid } : {}),
+          },
+          ready: '[data-testid="team-open-add-member-btn"]',
           steps: [
-            { click: '[data-testid="comm-sidebar-add-member-btn"]' },
+            { click: '[data-testid="team-open-add-member-btn"]' },
             { waitFor: '[data-testid="add-member-modal"]' },
             { sleep: 400 },
           ],
@@ -1467,10 +1472,10 @@ export const SCREEN_RECIPES = {
     }),
   "core-board-create-work-item-modal": (ctx) =>
     boardRecipe(ctx, "overview", {
-      ready: '[data-testid="board-overview-create-btn"]',
+      ready: '[data-testid="board-header-create-btn"]',
       steps: [
         { waitFor: '[data-testid="milestone-summary-card"]' },
-        { click: '[data-testid="board-overview-create-btn"]' },
+        { click: '[data-testid="board-header-create-btn"]' },
         { waitFor: '[data-testid="work-item-create-modal"]' },
         { sleep: 300 },
       ],
@@ -1552,10 +1557,11 @@ export const SCREEN_RECIPES = {
       "core-mobile-global-running": mGlobal("running"),
       "core-mobile-global-needs-you": {
         path: "/",
-        localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_v3_global_filter: "needs_you" },
-        ready: '[data-testid="global-overview-view"]',
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-tab-inbox"]',
         steps: [
-          { waitFor: '[data-testid="needs-you-queue-pane"]', timeoutMs: 8000 },
+          { click: '[data-testid="mobile-tab-inbox"]' },
+          { waitFor: '[data-testid="turn-based-inbox-view"]', timeoutMs: 8000 },
           { sleep: 350 },
         ],
         settleMs: 600,
@@ -1622,23 +1628,27 @@ export const SCREEN_RECIPES = {
       "core-mobile-project-switcher": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-drawer-trigger"]',
+        ready: '[data-testid="mobile-project-pill"]',
         steps: [
-          { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-drawer-trigger"]' },
-          { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
+          { click: '[data-testid="mobile-project-pill"]' },
+          { waitFor: '[data-testid="mobile-project-sheet"]' },
           { sleep: 300 },
         ],
         geometry: false,
       },
-      "core-mobile-quota-popover": (ctx) =>
-        mBoard(ctx, "overview", {
-          steps: [
-            { click: '[data-testid="mobile-tab-bar"] [data-testid="subscription-quota-trigger"]' },
-            { waitFor: '[data-testid="subscription-quota-popover"]' },
-            { sleep: 300 },
-          ],
-          geometry: false,
-        }),
+      "core-mobile-quota-popover": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-tab-more"]',
+        steps: [
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { click: '[data-testid="mobile-more-item-settings"]' },
+          { waitFor: '[data-testid="studio-settings-view"]' },
+          { sleep: 300 },
+        ],
+        geometry: false,
+      },
       // 沟通 (9)
       "core-mobile-comm-supervisor": (ctx) =>
         mComm(starInfo(ctx), "supervisor", {
@@ -1821,8 +1831,8 @@ export const SCREEN_RECIPES = {
       "ext-m-nav-drawer": (ctx) =>
         mBoard(ctx, "overview", {
           steps: [
-            { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
-            { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
+            { click: '[data-testid="mobile-project-pill"]' },
+            { waitFor: '[data-testid="mobile-project-sheet"]' },
             { sleep: 300 },
           ],
           geometry: false,
@@ -1830,8 +1840,8 @@ export const SCREEN_RECIPES = {
       "ext-m-nav-drawer-light": (ctx) =>
         mBoard(ctx, "overview", {
           steps: [
-            { click: '[data-testid="mobile-project-switcher-trigger"], [data-testid="mobile-project-header"] [data-testid="mobile-drawer-trigger"]' },
-            { waitFor: '[data-testid="mobile-project-switcher-sheet"], [data-testid="mobile-nav-drawer"]' },
+            { click: '[data-testid="mobile-project-pill"]' },
+            { waitFor: '[data-testid="mobile-project-sheet"]' },
             { sleep: 300 },
           ],
           geometry: false,
@@ -1839,12 +1849,12 @@ export const SCREEN_RECIPES = {
       "ext-m-quota-sheet": {
         path: "/",
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        ready: '[data-testid="mobile-tab-more"]',
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-quota-card"]' },
-          { click: '[data-testid="mobile-me-quota-card"]' },
-          { waitFor: '[data-testid="subscription-quota-popover"]' },
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { click: '[data-testid="mobile-more-item-settings"]' },
+          { waitFor: '[data-testid="studio-settings-view"]' },
           { sleep: 350 },
         ],
         geometry: false,
@@ -1903,10 +1913,12 @@ export const SCREEN_RECIPES = {
       path: "/",
       beforeCapture: closeOnboarding,
       localStorage: { gamestudio_v3_startup: "global_overview" },
-      ready: '[data-testid="mobile-tab-bar"]',
+      ready: '[data-testid="mobile-tab-more"]',
       steps: [
-        { click: '[data-testid="mobile-tab-me"]' },
-        { waitFor: '[data-testid="mobile-settings-home"]' },
+        { click: '[data-testid="mobile-tab-more"]' },
+        { waitFor: '[data-testid="mobile-more-popover"]' },
+        { click: '[data-testid="mobile-more-item-settings"]' },
+        { waitFor: '[data-testid="studio-settings-view"]' },
         { sleep: 350 },
       ],
       geometry: true,
@@ -1915,12 +1927,12 @@ export const SCREEN_RECIPES = {
     const mSettings = (sectionId, extra = []) => ({
       path: "/",
       beforeCapture: closeOnboarding,
-      localStorage: { gamestudio_v3_startup: "global_overview" },
-      ready: '[data-testid="mobile-tab-bar"]',
+      localStorage: { gamestudio_v3_startup: "global_overview", gamestudio_settings_section: sectionId },
+      ready: '[data-testid="mobile-tab-more"]',
       steps: [
-        { click: '[data-testid="mobile-tab-me"]' },
-        { waitFor: `[data-testid="mobile-me-settings-${sectionId}"]` },
-        { click: `[data-testid="mobile-me-settings-${sectionId}"]` },
+        { click: '[data-testid="mobile-tab-more"]' },
+        { waitFor: '[data-testid="mobile-more-popover"]' },
+        { click: '[data-testid="mobile-more-item-settings"]' },
         { waitFor: '[data-testid="studio-settings-view"]' },
         { sleep: 400 },
         ...extra,
@@ -1999,10 +2011,10 @@ export const SCREEN_RECIPES = {
       "ext-m-settings-account-avatar": {
         ...mSettingsHome,
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-avatar-btn"]' },
-          { click: '[data-testid="mobile-me-avatar-btn"]' },
-          { waitFor: '[role="dialog"]' },
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { click: '[data-testid="mobile-more-item-settings"]' },
+          { waitFor: '[data-testid="studio-settings-view"]' },
           { sleep: 350 },
         ],
         geometry: false,
@@ -2026,8 +2038,9 @@ export const SCREEN_RECIPES = {
         localStorage: { gamestudio_v3_startup: "global_overview" },
         ready: '[data-testid="mobile-tab-bar"]',
         steps: [
-          { click: '[data-testid="mobile-tab-inbox"], [data-testid="mobile-tab-triage"]' },
-          { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="mobile-needs-you-page"]' },
+          { click: '[data-testid="mobile-tab-inbox"]' },
+          { waitFor: '[data-testid="turn-based-inbox-view"]' },
+          { waitFor: '[data-testid="mobile-needs-you-page"]' },
           { sleep: 400 },
         ],
         geometry: true,
@@ -2039,8 +2052,9 @@ export const SCREEN_RECIPES = {
         localStorage: { gamestudio_v3_startup: "global_overview" },
         ready: '[data-testid="mobile-tab-bar"]',
         steps: [
-          { click: '[data-testid="mobile-tab-inbox"], [data-testid="mobile-tab-triage"]' },
-          { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="mobile-needs-you-page"]' },
+          { click: '[data-testid="mobile-tab-inbox"]' },
+          { waitFor: '[data-testid="turn-based-inbox-view"]' },
+          { waitFor: '[data-testid="mobile-needs-you-page"]' },
           { sleep: 400 },
         ],
         geometry: true,
@@ -2111,13 +2125,11 @@ export const SCREEN_RECIPES = {
         path: "/",
         beforeCapture: closeOnboarding,
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        ready: '[data-testid="mobile-project-pill"]',
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-search-btn"]' },
-          { click: '[data-testid="mobile-me-search-btn"]' },
-          { waitFor: '[data-testid="palette-item-action-new-project"]' },
-          { click: '[data-testid="palette-item-action-new-project"]' },
+          { click: '[data-testid="mobile-project-pill"]' },
+          { waitFor: '[data-testid="mobile-project-sheet-create-project"]' },
+          { click: '[data-testid="mobile-project-sheet-create-project"]' },
           { waitFor: '[data-testid="create-project-modal"]' },
           { sleep: 350 },
         ],
@@ -2128,13 +2140,11 @@ export const SCREEN_RECIPES = {
         path: "/",
         beforeCapture: closeOnboarding,
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        ready: '[data-testid="mobile-project-pill"]',
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-search-btn"]' },
-          { click: '[data-testid="mobile-me-search-btn"]' },
-          { waitFor: '[data-testid="palette-item-action-new-project"]' },
-          { click: '[data-testid="palette-item-action-new-project"]' },
+          { click: '[data-testid="mobile-project-pill"]' },
+          { waitFor: '[data-testid="mobile-project-sheet-create-project"]' },
+          { click: '[data-testid="mobile-project-sheet-create-project"]' },
           { waitFor: '[data-testid="create-project-tab-import"]' },
           { click: '[data-testid="create-project-tab-import"]' },
           {
@@ -2169,12 +2179,10 @@ export const SCREEN_RECIPES = {
         path: "/",
         beforeCapture: closeOnboarding,
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        ready: '[data-testid="mobile-tab-more"]',
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-studio-pages"]' },
-          { click: '[data-testid="mobile-me-studio-pages"]' },
-          { waitFor: '[data-testid="mobile-studio-pages-list"]' },
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
           { sleep: 350 },
         ],
         geometry: true,
@@ -2203,11 +2211,9 @@ export const SCREEN_RECIPES = {
         path: "/",
         beforeCapture: closeOnboarding,
         localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="mobile-tab-bar"]',
+        ready: '[data-testid="mobile-header-search-btn"]',
         steps: [
-          { click: '[data-testid="mobile-tab-me"]' },
-          { waitFor: '[data-testid="mobile-me-search-btn"]' },
-          { click: '[data-testid="mobile-me-search-btn"]' },
+          { click: '[data-testid="mobile-header-search-btn"]' },
           { waitFor: '[data-testid="command-palette-dialog"]' },
           {
             eval: `(() => {
@@ -3271,15 +3277,16 @@ ${bad ? "<script>console.error('self-test: intentional console error');</script>
       <main>
         <div class="title" data-v3-title-row><h1>任务看板</h1><span>M2 冲刺</span>${bad ? `<span>项目总管</span>` : ""}</div>
         <div class="card"><span class="dot"></span> 进行中 · WI-211 战斗手感调优</div>
-        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="wide"></div>` : ""}
+        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div>` : ""}
       </main>
     </div>
     <section data-testid="execution-inspector-drawer" data-right-dock="true"></section>
   </div>
   ${bad ? `<div data-testid="right-dock-utility-rail"></div>` : ""}
 </div>
+${bad ? `<div class="wide"></div>` : ""}
 <div class="mob">
-  <header data-testid="mobile-project-header"><button type="button" data-testid="mobile-project-switcher-trigger">星际幸存者 ▾</button></header>
+  <header data-testid="mobile-project-header"><button type="button" data-testid="mobile-project-pill">星际幸存者 ▾</button></header>
   <div class="content"><div class="card">收件箱 · 轮到你</div></div>
   <nav data-testid="mobile-tab-bar">
     <button type="button" data-testid="mobile-tab-inbox">收件箱</button>

@@ -1080,15 +1080,14 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("mobile-header-back")).toBeNull();
 
-    // Open Drawer -> enter StarRunner overview -> switch to Comm -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("drawer-project-star-runner"));
-    await user.click(await screen.findByTestId("mode-switcher-comm"));
+    // Open Sheet -> enter StarRunner overview -> switch to Comm -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
+    await user.click(screen.getByTestId("mobile-project-pill"));
+    await user.click(await screen.findByTestId("mobile-project-sheet-item-proj-alpha"));
+    await user.click(await screen.findByTestId("mobile-tab-comm"));
     await screen.findByTestId("dispatch-chat-input");
 
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    await user.click(await screen.findByTestId("mobile-drawer-account-trigger"));
-    await user.click(await screen.findByTestId("mobile-drawer-nav-settings"));
+    await user.click(screen.getByTestId("mobile-tab-more"));
+    await user.click(await screen.findByTestId("mobile-more-item-settings"));
     await screen.findByTestId("studio-settings-view");
 
     const mobileBackBtn = await screen.findByTestId("mobile-header-back");
@@ -1096,7 +1095,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("dispatch-chat-input");
 
     // Enter Reports via ProjectOverviewHome "全部报告" -> open task report -> click linked Wiki doc -> lands directly on reader -> hardware back returns to task report!
-    await user.click(await screen.findByTestId("mode-switcher-board"));
+    await user.click(await screen.findByTestId("mobile-tab-board"));
     const recentReports = await screen.findByTestId("overview-recent-reports");
     await user.click(within(recentReports).getByRole("button", { name: "全部报告" }));
     await screen.findByTestId("project-task-reports-view");
@@ -1220,7 +1219,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(enterProjBtn);
     await screen.findByTestId("dispatch-chat-input");
 
-    await user.click(await screen.findByTestId("mobile-header-back"));
+    fireEvent(window, new Event("focus"));
+    backListeners[backListeners.length - 1]!();
     await screen.findByTestId("global-overview-view");
   });
 });

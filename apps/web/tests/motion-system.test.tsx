@@ -676,18 +676,18 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
         });
         window.dispatchEvent(new Event("resize"));
       });
-      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
-      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
-      const scrim = screen.getByTestId("mobile-drawer-scrim");
+      await user.click(await screen.findByTestId("mobile-project-pill"));
+      const navDrawer = await screen.findByTestId("mobile-project-sheet");
+      const scrim = screen.getByTestId("mobile-project-sheet-scrim");
       await waitFor(() => {
         expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
         expect(scrim).toHaveAttribute("data-motion-state", "entered");
       });
 
-      await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
+      await user.click(scrim);
       expect(navDrawer).toHaveAttribute("data-motion-state", "exiting");
       await waitFor(() => {
-        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+        expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
     } finally {
       act(() => {
@@ -729,11 +729,11 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
         });
         window.dispatchEvent(new Event("resize"));
       });
-      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
-      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+      await user.click(await screen.findByTestId("mobile-project-pill"));
+      const navDrawer = await screen.findByTestId("mobile-project-sheet");
       expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
-      await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
-      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+      await user.click(screen.getByTestId("mobile-project-sheet-scrim"));
+      expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     } finally {
       act(() => {
         Object.defineProperty(window, "innerWidth", {

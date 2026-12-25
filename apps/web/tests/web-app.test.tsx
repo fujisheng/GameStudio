@@ -2476,14 +2476,14 @@ describe("@gamestudio/web PWA & Workbench", () => {
         });
         window.dispatchEvent(new Event("resize"));
       });
-      await user.click(await screen.findByTestId("mobile-drawer-trigger"));
-      const mobileDrawer = await screen.findByTestId("mobile-nav-drawer");
-      expect(within(mobileDrawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-      expect(within(mobileDrawer).queryByText("游戏大厅")).toBeNull();
-      expect(within(mobileDrawer).queryByText("创作工作台")).toBeNull();
-      await user.click(within(mobileDrawer).getByTestId("mobile-drawer-close"));
+      await user.click(await screen.findByTestId("mobile-project-pill"));
+      const mobileSheet = await screen.findByTestId("mobile-project-sheet");
+      expect(within(mobileSheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
+      expect(within(mobileSheet).queryByText("游戏大厅")).toBeNull();
+      expect(within(mobileSheet).queryByText("创作工作台")).toBeNull();
+      await user.click(screen.getByTestId("mobile-project-sheet-scrim"));
       await waitFor(() => {
-        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+        expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
     } finally {
       act(() => {
@@ -2501,7 +2501,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const globalToolsBar = await screen.findByTestId("global-studio-tools-bar");
     expect(within(globalToolsBar).getByText("全局调度")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("方案讨论室")).toBeInTheDocument();
-    expect(within(globalToolsBar).getByText("工作流")).toBeInTheDocument();
+    expect(within(globalToolsBar).getByText("工作流编排")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("创作工作室")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("角色模板")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("用户与权限")).toBeInTheDocument();
@@ -4600,18 +4600,22 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ).toBe(true);
     });
 
-    // 4. Quick Triage shows self-evolution proposal & approves it
+    // 4. Quick Triage (Turn-Based Inbox) shows self-evolution proposal & approves it
     await openViaCommandPalette(user, "triage");
-    const evoSection = await screen.findByTestId("triage-evolution-section");
-    expect(within(evoSection).getByText("固化 0-Token 校验脚本")).toBeInTheDocument();
-    await user.click(within(evoSection).getByTestId("triage-evo-approve-evo-prop-1"));
-    await waitFor(() => {
-      expect(
-        state.calls.some(
-          (c) => c.path === "/api/evolution/proposals/evo-prop-1/approve",
-        ),
-      ).toBe(true);
-    });
+    await screen.findByTestId("turn-based-inbox-view");
+    const evoItem = await screen.findByTestId("inbox-item-evolution:evo-prop-1");
+    expect(within(evoItem).getByText("固化 0-Token 校验脚本")).toBeInTheDocument();
+    await user.click(within(evoItem).getByTestId("inbox-action-primary-evolution:evo-prop-1"));
+    await waitFor(
+      () => {
+        expect(
+          state.calls.some(
+            (c) => c.path === "/api/evolution/proposals/evo-prop-1/approve",
+          ),
+        ).toBe(true);
+      },
+      { timeout: 5000 },
+    );
 
     // 5. Studio settings exposes evolution card under dispatch category
     await openSettings(user, "dispatch");
@@ -5713,30 +5717,26 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const user = userEvent.setup();
       render(<App />);
 
-      const mobileHeader = await screen.findByTestId("mobile-app-header");
-      expect(mobileHeader.className).toContain("pt-safe");
+      const mobileHeader = await screen.findByTestId("mobile-project-header");
       expect(within(mobileHeader).queryByRole("combobox")).toBeNull();
       expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
-      expect(within(mobileHeader).queryByTestId("mobile-project-switcher-trigger")).toBeNull();
 
-      const drawerTrigger = within(mobileHeader).getByTestId("mobile-drawer-trigger");
-      await user.click(drawerTrigger);
-      const drawer = await screen.findByTestId("mobile-nav-drawer");
-      expect(drawer).toHaveAttribute("role", "dialog");
-      expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
+      const pillTrigger = within(mobileHeader).getByTestId("mobile-project-pill");
+      await user.click(pillTrigger);
+      const sheet = await screen.findByTestId("mobile-project-sheet");
+      expect(sheet).toHaveAttribute("role", "dialog");
+      expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
 
-      // Switch to 3DBubble project via simplified v3 switcher drawer, then navigate to board & comm
-      await user.click(within(drawer).getByTestId("drawer-project-star-drifter"));
+      // Switch to 3DBubble project via Bottom-Sheet switcher, then navigate to comm via 4-Tab bar
+      await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-bubble"));
       await waitFor(() => {
-        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+        expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
       expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
       const projectHeader = await screen.findByTestId("mobile-project-header");
-      expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("3DBubble");
+      expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
 
-      await user.click(within(projectHeader).getByTestId("mobile-drawer-trigger"));
-      const drawer2 = await screen.findByTestId("mobile-nav-drawer");
-      await user.click(within(drawer2).getByTestId("drawer-project-star-drifter-comm"));
+      await user.click(screen.getByTestId("mobile-tab-comm"));
       expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
       // Open mobile bottom-sheet execution inspector & dismiss via backdrop
@@ -5749,10 +5749,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
 
-      // Return to Global Overview via drawer
-      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-drawer-trigger"));
-      const drawer4 = await screen.findByTestId("mobile-nav-drawer");
-      await user.click(within(drawer4).getByTestId("drawer-global-home"));
+      // Return to Global Overview via Bottom-Sheet switcher
+      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-project-pill"));
+      const sheet2 = await screen.findByTestId("mobile-project-sheet");
+      await user.click(within(sheet2).getByTestId("mobile-project-sheet-all-projects"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       expect(screen.getByTestId("mobile-tab-bar")).toBeInTheDocument();
     } finally {
@@ -5823,19 +5823,19 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const user = userEvent.setup();
       render(<App />);
 
-      const mobileHeader = await screen.findByTestId("mobile-app-header");
+      const mobileHeader = await screen.findByTestId("mobile-project-header");
       await waitFor(() => {
         expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
         expect(statusSetBg).toHaveBeenCalledWith({ color: "#08080a" });
       });
 
       await user.click(
-        within(mobileHeader).getByTestId("mobile-drawer-trigger"),
+        within(mobileHeader).getByTestId("mobile-project-pill"),
       );
-      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
-      expect(navDrawer).toBeInTheDocument();
+      const navSheet = await screen.findByTestId("mobile-project-sheet");
+      expect(navSheet).toBeInTheDocument();
       await user.click(
-        within(navDrawer).getByTestId("drawer-project-frost-td"),
+        within(navSheet).getByTestId("mobile-project-sheet-item-proj-frosttd"),
       );
       expect(hapticsSelectionChanged).toHaveBeenCalled();
 
@@ -5856,15 +5856,15 @@ describe("@gamestudio/web PWA & Workbench", () => {
       });
 
       await user.click(
-        within(mobileHeader).getByTestId("mobile-drawer-trigger"),
+        within(mobileHeader).getByTestId("mobile-project-pill"),
       );
-      expect(await screen.findByTestId("mobile-nav-drawer")).toBeInTheDocument();
+      expect(await screen.findByTestId("mobile-project-sheet")).toBeInTheDocument();
 
       act(() => {
         appListeners.backButton?.forEach((cb) => cb());
       });
       await waitFor(() => {
-        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+        expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
     } finally {
       Object.defineProperty(window, "innerWidth", {

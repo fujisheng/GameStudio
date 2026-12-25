@@ -1,8 +1,8 @@
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { NeedsYouQueuePane } from "../global/NeedsYouQueuePane";
+import { TurnBasedInboxView } from "../inbox/TurnBasedInboxView";
 
 /**
- * UI v3 移动端「拍板」Tab 全屏页：直接复用跨项目 NeedsYouQueuePane。
+ * Multica UI v2 移动端「收件箱」Tab 全屏页：直接挂载 Turn-Based 四段收件箱。
  */
 export function MobileNeedsYouPage() {
   const v3 = useOptionalWorkspaceV3();
@@ -20,7 +20,7 @@ export function MobileNeedsYouPage() {
           拉取跨项目待拍板列表失败：{v3.overviewError}
         </div>
       ) : null}
-      <NeedsYouQueuePane />
+      <TurnBasedInboxView />
     </div>
   );
 }

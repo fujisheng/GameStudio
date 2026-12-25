@@ -527,7 +527,14 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     await user.click(await screen.findByTestId("palette-item-triage"));
     await screen.findByText("确认 UI 配色方案");
-    await user.click(screen.getByRole("button", { name: /进入该项目对话/ }));
+    await user.click(screen.getByTestId("inbox-open-context-dispatch:dec-1"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-p-b"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
 
     await waitFor(() => {
       expect(screen.getByTestId("dispatch-chat-input")).toBeInTheDocument();
@@ -1042,24 +1049,24 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     render(<App />);
     await screen.findByTestId("global-overview-view");
 
-    const drawerBtn = screen.getByTestId("mobile-drawer-trigger");
-    await user.click(drawerBtn);
-    const drawer = await screen.findByTestId("mobile-nav-drawer");
+    const pillBtn = screen.getByTestId("mobile-project-pill");
+    await user.click(pillBtn);
+    const sheet = await screen.findByTestId("mobile-project-sheet");
 
-    expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-project-mob-game")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-global-settings")).toBeInTheDocument();
-    expect(within(drawer).queryByTestId("drawer-project-mob-game-preview")).toBeNull();
-    expect(within(drawer).queryByTestId("drawer-project-mob-game-reports")).toBeNull();
-    expect(within(drawer).queryByTestId("drawer-project-mob-game-skills")).toBeNull();
+    expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
+    expect(within(sheet).getByTestId("mobile-project-sheet-item-p-mob")).toBeInTheDocument();
+    expect(within(sheet).getByTestId("mobile-project-sheet-create-project")).toBeInTheDocument();
 
-    await user.click(within(drawer).getByTestId("drawer-project-mob-game"));
+    await user.click(within(sheet).getByTestId("mobile-project-sheet-item-p-mob"));
     expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
 
-    await user.click(screen.getByTestId("mobile-drawer-trigger"));
-    const reopened = await screen.findByTestId("mobile-nav-drawer");
-    expect(within(reopened).getByTestId("drawer-project-mob-game-board")).toBeInTheDocument();
-    expect(within(reopened).getByTestId("drawer-project-mob-game-comm")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-tab-more"));
+    const morePopover = await screen.findByTestId("mobile-more-popover");
+    expect(within(morePopover).getByTestId("mobile-more-item-reports")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-wiki")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-overview")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
   });
 
   it("P2-2: removes noisy auto-refresh polling switch & clock on Kanban and compacts empty columns when all tasks are done", () => {

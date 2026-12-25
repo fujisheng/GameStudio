@@ -6,15 +6,18 @@ import type {
 } from "@gamestudio/protocol";
 import { api, type ProjectDispatchThread } from "../../../lib/api";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
-import { useStudio } from "../../../lib/store";
+import { useOptionalStudio } from "../../../lib/store";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
 import {
+  addPendingHiddenInboxId,
   buildTurnBasedInbox,
   countTurnBasedInbox,
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
+  removePendingHiddenInboxId,
   snoozeInboxItem,
   unsnoozeInboxItem,
+  usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxContextTarget,
   type InboxRecentReportLike,
@@ -30,6 +33,7 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { StudioHelpTip } from "../../ui/StudioHelpTip";
+import { InboxCardsView } from "../pages/InboxCardsView";
 import "../../../styles/v3/inbox.css";
 
 export interface TurnBasedInboxViewProps {
@@ -142,24 +146,22 @@ export function TurnBasedInboxView({
   fromInboxAlias = false,
   undoWindowMs = INBOX_UNDO_WINDOW_MS,
 }: TurnBasedInboxViewProps = {}) {
-  const studio = useStudio();
+  const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
 
-  const {
-    projects = [],
-    selectedProjectId = "all",
-    dispatchOverview,
-    inbox,
-    orgInboxVersion = 0,
-    globalBoardVersion = 0,
-    bumpWorkItemsVersion,
-    markDecisionResolved,
-    refreshRuntimeAndDispatch,
-    refreshInbox,
-    openProjectView,
-    openTaskInspector,
-  } = studio;
+  const projects = studio?.projects ?? [];
+  const selectedProjectId = studio?.selectedProjectId ?? "all";
+  const dispatchOverview = studio?.dispatchOverview;
+  const inbox = studio?.inbox;
+  const orgInboxVersion = studio?.orgInboxVersion ?? 0;
+  const globalBoardVersion = studio?.globalBoardVersion ?? 0;
+  const bumpWorkItemsVersion = studio?.bumpWorkItemsVersion;
+  const markDecisionResolved = studio?.markDecisionResolved;
+  const refreshRuntimeAndDispatch = studio?.refreshRuntimeAndDispatch;
+  const refreshInbox = studio?.refreshInbox;
+  const openProjectView = studio?.openProjectView;
+  const openTaskInspector = studio?.openTaskInspector;
 
   const currentProjectId =
     selectedProjectId && selectedProjectId !== "all"
@@ -200,6 +202,7 @@ export function TurnBasedInboxView({
   const [recentReports, setRecentReports] = useState<InboxRecentReportLike[]>([]);
 
   const snoozedIds = useSnoozedInboxIds();
+  const pendingHiddenIdsExternal = usePendingHiddenInboxIds();
   const pendingUndoRef = useRef<PendingUndoAction | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -217,13 +220,15 @@ export function TurnBasedInboxView({
       if (pending && pending.kind === "respond" && pending.item.respond) {
         void Promise.resolve(
           pending.item.respond(pending.choice ?? "", pending.freeText),
-        ).catch(() => undefined);
+        ).catch(() => {
+          removePendingHiddenInboxId(pending.id);
+        });
       }
     };
   }, []);
 
   const loadInboxData = useCallback(async () => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || !studio) return;
     setLoading(true);
     setError(null);
     try {
@@ -260,7 +265,7 @@ export function TurnBasedInboxView({
         setLoading(false);
       }
     }
-  }, []);
+  }, [studio]);
 
   useEffect(() => {
     void loadInboxData();
@@ -425,9 +430,9 @@ export function TurnBasedInboxView({
 
   // Clear resolvedIds once upstream stops returning them.
   useEffect(() => {
+    const aliveIds = new Set(combinedNeedsYouItems.map((item) => item.id));
     setResolvedIds((prev) => {
       if (prev.size === 0) return prev;
-      const aliveIds = new Set(combinedNeedsYouItems.map((item) => item.id));
       let changed = false;
       const next = new Set<string>();
       for (const id of prev) {
@@ -439,15 +444,27 @@ export function TurnBasedInboxView({
       }
       return changed ? next : prev;
     });
-  }, [combinedNeedsYouItems]);
+    if (pendingHiddenIdsExternal.length > 0) {
+      const activeUndoId =
+        pendingUndoRef.current?.kind === "respond" ? pendingUndoRef.current.id : null;
+      for (const id of pendingHiddenIdsExternal) {
+        if (!aliveIds.has(id) && id !== activeUndoId) {
+          removePendingHiddenInboxId(id);
+        }
+      }
+    }
+  }, [combinedNeedsYouItems, pendingHiddenIdsExternal]);
 
   const hiddenPendingIds = useMemo(() => {
     const next = new Set<string>(resolvedIds);
+    for (const id of pendingHiddenIdsExternal) {
+      next.add(id);
+    }
     if (pendingUndo && pendingUndo.kind === "respond") {
       next.add(pendingUndo.id);
     }
     return next;
-  }, [pendingUndo, resolvedIds]);
+  }, [pendingHiddenIdsExternal, pendingUndo, resolvedIds]);
 
   const allSections = useMemo(
     () =>
@@ -485,6 +502,32 @@ export function TurnBasedInboxView({
     [scopedSections],
   );
 
+  const richProjectFilter =
+    scope === "current_project" ? (currentProjectId ?? "all") : "all";
+  const hasRichGateOrBlockerCards = useMemo(() => {
+    if (!studio) return false;
+    const snoozedSet = new Set(snoozedIds);
+    const matchesScope = (pid: string | null | undefined) =>
+      richProjectFilter === "all" || pid === richProjectFilter;
+    const hasGate = (inbox?.gates ?? []).some(
+      (g) => matchesScope(g.projectId) && !snoozedSet.has(`gate:${g.id}`),
+    );
+    const hasBlocker = (inbox?.blockers ?? []).some(
+      (b) => matchesScope(b.projectId) && !snoozedSet.has(`blocker:${b.id}`),
+    );
+    return hasGate || hasBlocker;
+  }, [inbox?.blockers, inbox?.gates, richProjectFilter, snoozedIds, studio]);
+
+  const visibleNeedsMeItems = useMemo(
+    () =>
+      hasRichGateOrBlockerCards
+        ? scopedSections.needs_me.filter(
+            (item) => item.sourceKind !== "gate" && item.sourceKind !== "blocker",
+          )
+        : scopedSections.needs_me,
+    [hasRichGateOrBlockerCards, scopedSections.needs_me],
+  );
+
   const commitPendingAction = useCallback(async (pending: PendingUndoAction) => {
     if (pending.kind !== "respond") return;
     const { item, choice, freeText } = pending;
@@ -518,6 +561,7 @@ export function TurnBasedInboxView({
         });
       }
     } catch (err) {
+      removePendingHiddenInboxId(item.id);
       if (mountedRef.current) {
         setResolvedIds((prev) => {
           if (!prev.has(item.id)) return prev;
@@ -550,6 +594,8 @@ export function TurnBasedInboxView({
       flushActiveUndo();
       if (next.kind === "snooze") {
         snoozeInboxItem(next.item.id);
+      } else if (next.kind === "respond") {
+        addPendingHiddenInboxId(next.item.id);
       }
       pendingUndoRef.current = next;
       setPendingUndo(next);
@@ -579,6 +625,8 @@ export function TurnBasedInboxView({
     if (!current) return;
     if (current.kind === "snooze") {
       unsnoozeInboxItem(current.item.id);
+    } else if (current.kind === "respond") {
+      removePendingHiddenInboxId(current.item.id);
     }
   }, []);
 
@@ -767,7 +815,16 @@ export function TurnBasedInboxView({
               <span className="gs-v2-ib-sec-hint">拍板后支持 2.5s 撤销</span>
             </div>
 
-            {scopedSections.needs_me.length === 0 ? (
+            {hasRichGateOrBlockerCards ? (
+              <div
+                data-testid="inbox-rich-cards-slot"
+                className="mb-2.5 flex flex-col gap-2.5"
+              >
+                <InboxCardsView compact projectIdOverride={richProjectFilter} />
+              </div>
+            ) : null}
+
+            {visibleNeedsMeItems.length === 0 && !hasRichGateOrBlockerCards ? (
               <div
                 data-testid="triage-empty-state"
                 className="gs-v2-ib-list-box gs-v2-ib-empty"
@@ -777,7 +834,7 @@ export function TurnBasedInboxView({
                   : "当前范围内没有待拍板事项。"}
               </div>
             ) : (
-              scopedSections.needs_me.map((item) => {
+              visibleNeedsMeItems.map((item) => {
                 const options = item.options ?? [];
                 const primaryOpt = options[0] ?? {
                   label: "确认处理",
