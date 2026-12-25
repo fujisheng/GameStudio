@@ -163,8 +163,8 @@ describe("Windows Electron integrated titlebar fusion", () => {
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#141517",
-        titleBarBgHex: "#141517",
+        bgHex: "#08080a",
+        titleBarBgHex: "#08080a",
       });
     });
 
@@ -172,8 +172,8 @@ describe("Windows Electron integrated titlebar fusion", () => {
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "light",
-        bgHex: "#f1f3f6",
-        titleBarBgHex: "#f1f3f6",
+        bgHex: "#efeff0",
+        titleBarBgHex: "#efeff0",
       });
     });
   });
@@ -213,8 +213,8 @@ describe("Windows Electron integrated titlebar fusion", () => {
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#141517",
-        titleBarBgHex: "#141517",
+        bgHex: "#08080a",
+        titleBarBgHex: "#08080a",
       });
     });
   });
@@ -249,7 +249,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#141517",
+        bgHex: "#08080a",
       });
     });
   });

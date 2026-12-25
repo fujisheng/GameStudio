@@ -25,42 +25,42 @@
 :root,
 html[data-theme="light"] {
   color-scheme: light;
-  --gs-bg: #f1f3f6;
-  --gs-rail: #eceef2;
-  --gs-sidebar: #f6f7f9;
+  --gs-bg: #efeff0;
+  --gs-rail: #efeff0;
+  --gs-sidebar: #f8f8f8;
   --gs-shell-frame: var(--gs-sidebar);
-  --gs-shell-inset: 6px;
-  --gs-shell-radius: 8px;
-  --gs-surface: #ffffff;
+  --gs-shell-inset: 8px;
+  --gs-shell-radius: 12px;
+  --gs-surface: #fcfcfc;
   --gs-card: #ffffff;
-  --gs-surface-subtle: #f3f5f8;
-  --gs-surface-hover: #edeff4;
-  --gs-sidebar-active: #e6ebf2;
-  --gs-surface-elevated: #f3f5f8;
-  --gs-composer: #f5f7fa;
-  --gs-input: #f5f7fa;
-  --gs-segment-track: #e9ecf1;
+  --gs-surface-subtle: #f3f3f4;
+  --gs-surface-hover: #f2f2f4;
+  --gs-sidebar-active: #e5e5e7;
+  --gs-surface-elevated: #ffffff;
+  --gs-composer: #fcfcfc;
+  --gs-input: #fcfcfc;
+  --gs-segment-track: #f3f3f4;
   --gs-segment-thumb: #ffffff;
-  --gs-border-subtle: rgba(0, 0, 0, 0.06);
+  --gs-border-subtle: rgba(0, 0, 0, 0.05);
   --gs-hairline: rgba(0, 0, 0, 0.06);
-  --gs-border: rgba(0, 0, 0, 0.09);
-  --gs-border-strong: rgba(0, 0, 0, 0.15);
-  --gs-text: #171a1f;
-  --gs-text-strong: #171a1f;
+  --gs-border: rgba(0, 0, 0, 0.08);
+  --gs-border-strong: rgba(0, 0, 0, 0.14);
+  --gs-text: #252528;
+  --gs-text-strong: #18181b;
   --gs-text-primary: var(--gs-text);
-  --gs-text-secondary: #3e4450;
-  --gs-text-muted: #6b7280;
-  --gs-text-subtle: #8b929e;
-  --gs-accent: #356396;
-  --gs-accent-text: #356396;
-  --gs-accent-fg: #ffffff;
-  --gs-accent-soft: rgba(23, 26, 31, 0.055);
-  --gs-user-bubble: #edf1f7;
-  --gs-user-bubble-text: #171a1f;
-  --gs-code-bg: rgba(53, 99, 150, 0.08);
-  --gs-code-border: rgba(53, 99, 150, 0.15);
-  --gs-code-text: #356396;
-  --gs-ring: #356396;
+  --gs-text-secondary: #45454d;
+  --gs-text-muted: #616169;
+  --gs-text-subtle: #7f7f87;
+  --gs-accent: #18181b;
+  --gs-accent-text: #0070e3;
+  --gs-accent-fg: #fafafa;
+  --gs-accent-soft: rgba(24, 24, 27, 0.055);
+  --gs-user-bubble: #ececee;
+  --gs-user-bubble-text: #252528;
+  --gs-code-bg: rgba(0, 112, 227, 0.08);
+  --gs-code-border: rgba(0, 112, 227, 0.15);
+  --gs-code-text: #0070e3;
+  --gs-ring: #0070e3;
   --gs-inner-highlight: transparent;
   --gs-glass-bg: var(--gs-surface);
   --gs-glass-popover: var(--gs-surface-elevated);
@@ -87,19 +87,19 @@ html[data-theme="light"] {
   --gs-sheet-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
   --gs-scrim: rgba(0, 0, 0, 0.36);
 
-  /* 语义状态令牌（Light Quiet 克制冷灰低饱和） */
-  --gs-success: #2c7a52;
-  --gs-success-soft: rgba(44, 122, 82, 0.09);
-  --gs-success-border: rgba(44, 122, 82, 0.22);
-  --gs-warning: #a16b17;
-  --gs-warning-soft: rgba(161, 107, 23, 0.09);
-  --gs-warning-border: rgba(161, 107, 23, 0.22);
-  --gs-danger: #b54545;
-  --gs-danger-soft: rgba(181, 69, 69, 0.085);
-  --gs-danger-border: rgba(181, 69, 69, 0.22);
-  --gs-info: #356396;
-  --gs-info-soft: rgba(53, 99, 150, 0.085);
-  --gs-info-border: rgba(53, 99, 150, 0.22);
+  /* 语义状态令牌（Light Quiet 对齐 Multica OKLCH） */
+  --gs-success: #06731e;
+  --gs-success-soft: rgba(6, 115, 30, 0.09);
+  --gs-success-border: rgba(6, 115, 30, 0.22);
+  --gs-warning: #924f00;
+  --gs-warning-soft: rgba(146, 79, 0, 0.09);
+  --gs-warning-border: rgba(146, 79, 0, 0.22);
+  --gs-danger: #c70006;
+  --gs-danger-soft: rgba(199, 0, 6, 0.085);
+  --gs-danger-border: rgba(199, 0, 6, 0.22);
+  --gs-info: #005ebf;
+  --gs-info-soft: rgba(0, 94, 191, 0.085);
+  --gs-info-border: rgba(0, 94, 191, 0.22);
 
   /* 头像底色 6 套中性令牌（取自 core/_src/avatars.py light 三元组） */
   --gs-avatar-slate-bg: #e5eaf1;
@@ -133,8 +133,8 @@ html[data-theme="light"] {
   --gs-diff-del-accent: color-mix(in srgb, var(--gs-danger) 84%, var(--gs-text));
 
   /* 代码块与终端暗色画布令牌 */
-  --gs-terminal-bg: #18191c;
-  --gs-terminal-header: #24262b;
+  --gs-terminal-bg: #0f0f11;
+  --gs-terminal-header: #17171a;
   --gs-terminal-border: rgba(255, 255, 255, 0.06);
   --gs-terminal-text: #f0f0f0;
   --gs-terminal-muted: #9c9c9c;
@@ -152,42 +152,42 @@ html[data-theme="light"] {
 
 html[data-theme="dark"] {
   color-scheme: dark;
-  --gs-bg: #141517;
-  --gs-rail: #141517;
-  --gs-sidebar: #18191c;
+  --gs-bg: #08080a;
+  --gs-rail: #08080a;
+  --gs-sidebar: #0c0c0e;
   --gs-shell-frame: var(--gs-sidebar);
-  --gs-shell-inset: 6px;
-  --gs-shell-radius: 8px;
-  --gs-surface: #1e2024;
-  --gs-card: #24262b;
-  --gs-surface-subtle: #24262b;
-  --gs-surface-hover: #282b31;
-  --gs-sidebar-active: #2c313b;
-  --gs-surface-elevated: #2a2d33;
-  --gs-composer: #191b1f;
-  --gs-input: #191b1f;
-  --gs-segment-track: #24272e;
-  --gs-segment-thumb: #313640;
+  --gs-shell-inset: 8px;
+  --gs-shell-radius: 12px;
+  --gs-surface: #0f0f11;
+  --gs-card: #17171a;
+  --gs-surface-subtle: #17171a;
+  --gs-surface-hover: #2a2a2d;
+  --gs-sidebar-active: #2a2a2d;
+  --gs-surface-elevated: #212124;
+  --gs-composer: #17171a;
+  --gs-input: #17171a;
+  --gs-segment-track: #17171a;
+  --gs-segment-thumb: #2a2a2d;
   --gs-border-subtle: rgba(255, 255, 255, 0.05);
-  --gs-hairline: rgba(255, 255, 255, 0.05);
+  --gs-hairline: rgba(255, 255, 255, 0.06);
   --gs-border: rgba(255, 255, 255, 0.08);
   --gs-border-strong: rgba(255, 255, 255, 0.14);
-  --gs-text: #eceef2;
-  --gs-text-strong: #eceef2;
+  --gs-text: #ececef;
+  --gs-text-strong: #ececef;
   --gs-text-primary: var(--gs-text);
-  --gs-text-secondary: #b7bcc6;
-  --gs-text-muted: #8a909b;
-  --gs-text-subtle: #686e7a;
-  --gs-accent: #4c7bb0;
-  --gs-accent-text: #8eb4de;
-  --gs-accent-fg: #f4f7fb;
-  --gs-accent-soft: rgba(236, 238, 242, 0.075);
-  --gs-user-bubble: #262930;
-  --gs-user-bubble-text: #eceef2;
-  --gs-code-bg: rgba(142, 180, 222, 0.12);
-  --gs-code-border: rgba(142, 180, 222, 0.2);
-  --gs-code-text: #8eb4de;
-  --gs-ring: #4c7bb0;
+  --gs-text-secondary: #c4c4cc;
+  --gs-text-muted: #9f9fa9;
+  --gs-text-subtle: #7f7f89;
+  --gs-accent: #e4e4e7;
+  --gs-accent-text: #4390ee;
+  --gs-accent-fg: #18181b;
+  --gs-accent-soft: rgba(236, 236, 239, 0.075);
+  --gs-user-bubble: #212124;
+  --gs-user-bubble-text: #ececef;
+  --gs-code-bg: rgba(67, 144, 238, 0.12);
+  --gs-code-border: rgba(67, 144, 238, 0.2);
+  --gs-code-text: #4390ee;
+  --gs-ring: #4390ee;
   --gs-inner-highlight: transparent;
   --gs-glass-bg: var(--gs-surface);
   --gs-glass-popover: var(--gs-surface-elevated);
@@ -212,19 +212,19 @@ html[data-theme="dark"] {
   --gs-sheet-shadow: 0 -10px 28px rgba(0, 0, 0, 0.46);
   --gs-scrim: rgba(0, 0, 0, 0.56);
 
-  /* 语义状态令牌（Dark Quiet 低饱和克制点缀） */
-  --gs-success: #52a878;
-  --gs-success-soft: rgba(82, 168, 120, 0.12);
-  --gs-success-border: rgba(82, 168, 120, 0.24);
-  --gs-warning: #cfa14a;
-  --gs-warning-soft: rgba(207, 161, 74, 0.12);
-  --gs-warning-border: rgba(207, 161, 74, 0.24);
-  --gs-danger: #c96767;
-  --gs-danger-soft: rgba(201, 103, 103, 0.13);
-  --gs-danger-border: rgba(201, 103, 103, 0.25);
-  --gs-info: #8eb4de;
-  --gs-info-soft: rgba(142, 180, 222, 0.12);
-  --gs-info-border: rgba(142, 180, 222, 0.24);
+  /* 语义状态令牌（Dark Quiet 对齐 Multica OKLCH） */
+  --gs-success: #61bd67;
+  --gs-success-soft: rgba(97, 189, 103, 0.12);
+  --gs-success-border: rgba(97, 189, 103, 0.24);
+  --gs-warning: #edae3b;
+  --gs-warning-soft: rgba(237, 174, 59, 0.12);
+  --gs-warning-border: rgba(237, 174, 59, 0.24);
+  --gs-danger: #ff7172;
+  --gs-danger-soft: rgba(255, 113, 114, 0.13);
+  --gs-danger-border: rgba(255, 113, 114, 0.25);
+  --gs-info: #50b0ff;
+  --gs-info-soft: rgba(80, 176, 255, 0.12);
+  --gs-info-border: rgba(80, 176, 255, 0.24);
 
   /* 头像底色 6 套中性令牌（取自 core/_src/avatars.py dark 三元组） */
   --gs-avatar-slate-bg: #272d36;
@@ -257,8 +257,8 @@ html[data-theme="dark"] {
   --gs-diff-del-gutter-bg: color-mix(in srgb, var(--gs-danger) 20%, var(--gs-surface));
   --gs-diff-del-accent: color-mix(in srgb, var(--gs-danger) 82%, var(--gs-text));
 
-  --gs-terminal-bg: #141517;
-  --gs-terminal-header: #18191c;
+  --gs-terminal-bg: #08080a;
+  --gs-terminal-header: #0c0c0e;
   --gs-terminal-border: rgba(255, 255, 255, 0.06);
   --gs-terminal-text: #f0f0f0;
   --gs-terminal-muted: #9c9c9c;
@@ -393,8 +393,8 @@ body,
   text-size-adjust: 100%;
   font-size: var(--gs-ui-font-size-effective);
   letter-spacing: 0.005em;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: style;
+  text-autospace: ideograph-alpha ideograph-numeric;
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
   font-kerning: normal;
@@ -671,7 +671,7 @@ img {
 
 @media (min-width: 1024px) {
   .gs-page {
-    background-color: var(--gs-shell-frame, var(--gs-sidebar));
+    background-color: var(--app-shell, var(--gs-bg));
   }
 }
 
