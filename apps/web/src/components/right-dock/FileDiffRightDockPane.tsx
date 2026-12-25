@@ -84,7 +84,7 @@ export function FileDiffRightDockPane({
   return (
     <div
       data-testid="right-dock-file-diff-pane"
-      className="flex flex-1 min-h-0 flex-col overflow-hidden p-3 bg-[var(--gs-surface)]"
+      className="flex flex-1 min-h-0 min-w-0 w-full max-w-full flex-col overflow-hidden p-3 bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <TaskReportFileDiffPanel
         projectId={projectId}

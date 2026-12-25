@@ -18,6 +18,7 @@ import {
   splitDiffFilePath,
 } from "../lib/report-diff-utils";
 import { preserveIfUnchanged } from "../lib/stable-refresh";
+import "../styles/v3/reports-wiki-v2.css";
 
 export interface TaskReportFileDiffPanelProps {
   projectId: string;
@@ -272,10 +273,10 @@ export function TaskReportFileDiffPanel({
   return (
     <div
       data-testid="task-report-file-diff-panel"
-      className="gs-diff-shell flex-1 min-h-0 min-w-0"
+      className="gs-diff-shell gs-v2-diff-shell gs-ring-hairline gs-squircle flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden"
     >
       {/* 顶部工具与文件切换条（固定在右侧栏顶部） */}
-      <div className="gs-diff-toolbar shrink-0 px-3 py-2.5 space-y-2 min-w-0">
+      <div className="gs-diff-toolbar gs-v2-diff-toolbar shrink-0 px-3 py-2.5 space-y-2 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -407,7 +408,7 @@ export function TaskReportFileDiffPanel({
       </div>
 
       {/* 主体 Diff 内容与边界状态容器 */}
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+      <div className="gs-v2-diff-body flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col overflow-hidden">
         {loading ? (
           <div
             data-testid="diff-state-loading"
@@ -669,7 +670,10 @@ export function TaskReportFileDiffPanel({
           </div>
         ) : (
           <>
-            <div className="gs-diff-code-scroll gs-scroll-pane flex-1 min-h-0">
+            <div
+              data-testid="diff-code-scroll"
+              className="gs-diff-code-scroll gs-v2-diff-code-scroll gs-scroll-pane flex-1 min-h-0 min-w-0 w-full max-w-full"
+            >
               {diffData.truncatedBySize && (
                 <div className="gs-callout gs-callout-warning m-2.5 rounded-lg px-3 py-1.5 text-[11px]">
                   Diff 原文超过单文件体积上限，已按安全上限截断展示。
@@ -680,6 +684,12 @@ export function TaskReportFileDiffPanel({
                 className="gs-diff-table"
                 data-wrap={wrapLines ? "true" : "false"}
               >
+                <colgroup>
+                  <col className="gs-v2-diff-col-gutter" />
+                  <col className="gs-v2-diff-col-gutter" />
+                  <col className="gs-v2-diff-col-sign" />
+                  <col className="gs-v2-diff-col-code" />
+                </colgroup>
                 <tbody>
                   {hunks.map((hunk, hunkIdx) => (
                     <FragmentHunk
