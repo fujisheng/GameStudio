@@ -177,8 +177,9 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 9999px;
-  background-color: var(--brand, var(--gs-accent));
-  color: var(--primary-foreground, var(--gs-accent-fg));
+  border: var(--gs-ring-w, 1px) solid var(--warning-border, color-mix(in oklab, var(--warning, var(--gs-warning)) 30%, transparent));
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--warning, var(--gs-warning));
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -186,6 +187,21 @@
   align-items: center;
   justify-content: center;
   box-shadow: 0 0 0 1.5px var(--page-canvas, var(--gs-surface));
+}
+
+@media (max-width: 1023px) {
+  .gs-settings-nav,
+  .gs-wiki-category-tray,
+  .gs-mobile-pill-rail {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .gs-settings-nav::-webkit-scrollbar,
+  .gs-wiki-category-tray::-webkit-scrollbar,
+  .gs-mobile-pill-rail::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Shared mobile scrim */

@@ -1127,7 +1127,7 @@ describe("Tag & Badge Color Semantics Governance", () => {
       const now = 1_765_500_000_000;
       const { unmount } = render(<QuickTriageView />);
 
-      expect(screen.getByTestId("inbox-scope-count")).toHaveTextContent("3");
+      expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("3");
       expect(screen.getByTestId("inbox-section-needs-me")).toBeInTheDocument();
       unmount();
 

@@ -21,6 +21,7 @@ import {
 } from "../src/lib/v3/inbox-sections";
 import {
   buildNeedsYouQueue,
+  buildProjectAttentionMap,
   type NeedsYouItem,
 } from "../src/lib/v3/needs-you";
 import {
@@ -519,13 +520,14 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
 
     render(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
 
-    // Scope switcher filters between all projects (2) and current project (1)
-    expect(screen.getByTestId("inbox-scope-count")).toHaveTextContent("2 项轮到你");
+    // Scope switcher filters between all projects (2) and current project (1); duplicate header pill removed (P2-07)
+    expect(screen.queryByTestId("inbox-scope-count")).toBeNull();
+    expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
     fireEvent.click(screen.getByTestId("inbox-scope-current"));
-    expect(screen.getByTestId("inbox-scope-count")).toHaveTextContent("1 项轮到你");
+    expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("1");
     expect(screen.queryByTestId("inbox-item-org_proposal:prop-rogue")).toBeNull();
     fireEvent.click(screen.getByTestId("inbox-scope-all"));
-    expect(screen.getByTestId("inbox-scope-count")).toHaveTextContent("2 项轮到你");
+    expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
 
     // Clicking title / running row / report row opens RightDock
     fireEvent.click(screen.getByTestId("inbox-open-context-work_item:wi-star"));
@@ -638,7 +640,11 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
       }),
     );
 
-    // Bi-directional sync with inbox snooze/restore
+    // Bi-directional sync with inbox snooze/restore (collapsed by default to <=12% header budget)
+    expect(screen.queryByTestId("supervisor-needs-you-queue")).toBeNull();
+    const decisionsToggle = screen.getByTestId("supervisor-needs-you-toggle");
+    expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(decisionsToggle);
     expect(screen.getByTestId("supervisor-needs-you-item-work_item:wi-1")).toBeInTheDocument();
     act(() => {
       snoozeInboxItem("work_item:wi-1");
@@ -776,8 +782,60 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     fireEvent.click(screen.getByTestId("inbox-snooze-work_item:wi-sync-2"));
     expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("1");
 
-    // Restore from waiting section brings badge back to 2
+    // Restore from waiting section brings badge back to 2 AND clears the active snooze undo toast (P1-04)
+    expect(screen.getByTestId("inbox-undo-toast")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("inbox-restore-work_item:wi-sync-2"));
     expect(screen.getByTestId("mirror-inbox-badge")).toHaveTextContent("2");
+    expect(screen.queryByTestId("inbox-undo-toast")).toBeNull();
+  });
+
+  it("excludes suppressed snoozed and pending-hidden IDs from buildProjectAttentionMap (P1-03)", () => {
+    const items = [
+      { id: "work_item:wi-a", projectId: "p-star", source: "work_item" as const },
+      { id: "org_proposal:prop-b", projectId: "p-star", source: "org_proposal" as const },
+      { id: "work_item:wi-c", projectId: "p-rogue", source: "work_item" as const },
+    ];
+    const base = buildProjectAttentionMap({
+      projects: [{ id: "p-star" }, { id: "p-rogue" }],
+      needsYouItems: items,
+      overviewProjects: [
+        { pulse: { projectId: "p-star", status: "idle" }, needsYouCount: 2 },
+        { pulse: { projectId: "p-rogue", status: "idle" }, needsYouCount: 1 },
+      ],
+    });
+    expect(base["p-star"]?.needsYouCount).toBe(2);
+    expect(base["p-star"]?.signal).toBe("waiting_for_user");
+    expect(base["p-rogue"]?.needsYouCount).toBe(1);
+
+    const suppressed = buildProjectAttentionMap({
+      projects: [{ id: "p-star" }, { id: "p-rogue" }],
+      needsYouItems: items,
+      suppressedIds: new Set(["work_item:wi-a", "org_proposal:prop-b"]),
+      overviewProjects: [
+        { pulse: { projectId: "p-star", status: "idle" }, needsYouCount: 2 },
+        { pulse: { projectId: "p-rogue", status: "idle" }, needsYouCount: 1 },
+      ],
+    });
+    expect(suppressed["p-star"]?.needsYouCount).toBe(0);
+    expect(suppressed["p-star"]?.hasNeedsYou).toBe(false);
+    expect(suppressed["p-star"]?.signal).toBe("idle");
+    expect(suppressed["p-rogue"]?.needsYouCount).toBe(1);
+    expect(suppressed["p-rogue"]?.signal).toBe("waiting_for_user");
+  });
+
+  it("sanitizes banned 项目总管 title and expands visual gate title-row selectors (P1-06)", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const repoRoot = path.resolve(__dirname, "../../..");
+    const chatSrc = fs.readFileSync(
+      path.join(repoRoot, "apps/web/src/components/ProjectDispatcherChatView.tsx"),
+      "utf8",
+    );
+    const seedSrc = fs.readFileSync(path.join(repoRoot, "scripts/seed-ui-v3-demo.mjs"), "utf8");
+    const visualSrc = fs.readFileSync(path.join(repoRoot, "scripts/verify-ui-v3-visual.mjs"), "utf8");
+    expect(chatSrc).toContain('.replaceAll("项目总管", "项目主管")');
+    expect(seedSrc).toContain('title: "项目主管"');
+    expect(seedSrc).not.toContain('title: "项目总管"');
+    expect(visualSrc).toContain("main h3, .gs-badge");
   });
 });

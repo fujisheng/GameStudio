@@ -31,7 +31,7 @@ export function DeleteProjectConfirmDialog({
   onCancel,
   onDeleted,
   navigateToGlobalOnDelete = true,
-  testId = "confirm-delete-project-dialog",
+  testId = "delete-project-confirm-dialog",
 }: DeleteProjectConfirmDialogProps) {
   const studio = useOptionalStudio();
   const toast = useToast();
@@ -43,6 +43,7 @@ export function DeleteProjectConfirmDialog({
   return (
     <ConfirmDialog
       open={open}
+      role="dialog"
       testId={testId}
       tone="danger"
       title={`删除项目「${project.name}」`}

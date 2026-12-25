@@ -228,7 +228,8 @@ export interface ProjectAttentionSummary {
 
 export interface BuildProjectAttentionMapInput {
   projects: ReadonlyArray<{ id: string }>;
-  needsYouItems?: ReadonlyArray<Pick<NeedsYouItem, "projectId" | "source">>;
+  needsYouItems?: ReadonlyArray<Pick<NeedsYouItem, "projectId" | "source"> & { id?: string }>;
+  suppressedIds?: ReadonlySet<string> | ReadonlyArray<string>;
   overviewProjects?: ReadonlyArray<{
     pulse: { id?: string; projectId?: string; runningCount?: number; status?: string };
     runningMembers?: ReadonlyArray<unknown>;
@@ -250,13 +251,26 @@ export interface BuildProjectAttentionMapInput {
 export function buildProjectAttentionMap(
   input: BuildProjectAttentionMapInput,
 ): Record<string, ProjectAttentionSummary> {
+  const suppressedSet =
+    input.suppressedIds instanceof Set
+      ? input.suppressedIds
+      : input.suppressedIds
+        ? new Set(input.suppressedIds)
+        : null;
   const queueCountByProject = new Map<string, number>();
+  const suppressedCountByProject = new Map<string, number>();
   for (const item of input.needsYouItems ?? []) {
     if (!item.projectId) continue;
     queueCountByProject.set(
       item.projectId,
       (queueCountByProject.get(item.projectId) ?? 0) + 1,
     );
+    if (suppressedSet && item.id && suppressedSet.has(item.id)) {
+      suppressedCountByProject.set(
+        item.projectId,
+        (suppressedCountByProject.get(item.projectId) ?? 0) + 1,
+      );
+    }
   }
 
   const overviewByProject = new Map<
@@ -286,10 +300,14 @@ export function buildProjectAttentionMap(
   for (const pid of allIds) {
     const card = overviewByProject.get(pid);
     const dp = dispatchByProject.get(pid);
-    const needsYouCount = Math.max(
+    const rawNeedsYouCount = Math.max(
       queueCountByProject.get(pid) ?? 0,
       card?.needsYouCount ?? 0,
       dp?.pendingDecisionCount ?? 0,
+    );
+    const needsYouCount = Math.max(
+      0,
+      rawNeedsYouCount - (suppressedCountByProject.get(pid) ?? 0),
     );
     const hasNeedsYou = needsYouCount > 0;
     const cardBotRunningCount = card?.runningMembers?.length ?? 0;

@@ -329,8 +329,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     vi.restoreAllMocks();
   });
 
-  function renderBoardHome() {
-    const studio = makeStudioValue();
+  function renderBoardHome(overrides: Partial<StudioContextValue> = {}) {
+    const studio = makeStudioValue(overrides);
     return render(
       <StudioContext.Provider value={studio}>
         <RightDockActionsContext.Provider
@@ -552,5 +552,76 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     await user.click(screen.getByTestId("board-view-switcher-dependency"));
     const depView = await screen.findByTestId("board-dependency-view");
     expect(depView.querySelector(".gs-v3-dep-canvas")).not.toBeNull();
+  });
+
+  it("routes legacy board mode into ProjectBoardHome with 48px header, 5 tabs, and default kanban (P1-01)", async () => {
+    const appShellSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/components/AppShell.tsx"),
+      "utf8",
+    );
+    expect(appShellSrc).toContain('if (projectViewMode === "overview" || projectViewMode === "board")');
+
+    mockBoardState.boardView = "overview";
+    renderBoardHome({ projectViewMode: "board" });
+
+    const header = await screen.findByTestId("board-page-header");
+    expect(header.className).toContain("gs-v2-page-header");
+    for (const tab of ["overview", "kanban", "list", "gantt", "dependency"]) {
+      expect(within(header).getByTestId(`board-view-switcher-${tab}`)).toBeInTheDocument();
+    }
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-column-planned")).toBeInTheDocument();
+  });
+
+  it("scrubs internal item:N IDs from overview director digest (P2-06)", async () => {
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: {
+        projectId: PROJECT.id,
+        status: "idle",
+        latestDigest: "待拍板 item:1 阻塞 item:8 请尽快处理",
+      },
+      jobs: [makeJob()],
+      archivedJobsCount: 0,
+      archivedDagTasksCount: 0,
+    } as never);
+    mockBoardState.boardView = "overview";
+    renderBoardHome();
+
+    const digestCard = await screen.findByTestId("overview-director-digest");
+    await waitFor(() => {
+      expect(digestCard.textContent).toContain("WI-1");
+      expect(digestCard.textContent).toContain("WI-8");
+    });
+    expect(digestCard.textContent).not.toContain("item:1");
+    expect(digestCard.textContent).not.toContain("item:8");
+  });
+
+  it("keeps hook order stable when projects load after initial empty render (React #310)", async () => {
+    const emptyStudio = makeStudioValue({ projects: [] });
+    const loadedStudio = makeStudioValue({ projects: [PROJECT] });
+    const dockValue = {
+      openRightDockPane,
+      activateRightDockTab: vi.fn(),
+      closeRightDockTab: vi.fn(),
+      closeRightDock: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <StudioContext.Provider value={emptyStudio}>
+        <RightDockActionsContext.Provider value={dockValue}>
+          <ProjectBoardHome />
+        </RightDockActionsContext.Provider>
+      </StudioContext.Provider>,
+    );
+    expect(screen.getByTestId("v3-project-board-empty")).toBeInTheDocument();
+
+    rerender(
+      <StudioContext.Provider value={loadedStudio}>
+        <RightDockActionsContext.Provider value={dockValue}>
+          <ProjectBoardHome />
+        </RightDockActionsContext.Provider>
+      </StudioContext.Provider>,
+    );
+    expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
   });
 });

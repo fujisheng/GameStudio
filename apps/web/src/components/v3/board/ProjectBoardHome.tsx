@@ -239,6 +239,20 @@ export function ProjectBoardHome() {
     [rawJobs, liveWorkerActivityByTicketId],
   );
 
+  const quickNeedsYouCount = useMemo(
+    () =>
+      workItems.filter((w) => w.archivedAt == null && w.status === "needs_you").length +
+      jobs.filter((j) => j.status === "needs_input").length,
+    [workItems, jobs],
+  );
+
+  const quickRunningCount = useMemo(
+    () =>
+      workItems.filter((w) => w.archivedAt == null && w.status === "in_progress").length +
+      jobs.filter((j) => j.status === "running" || j.status === "starting").length,
+    [workItems, jobs],
+  );
+
   if (!project || !studio) {
     return (
       <div
@@ -257,20 +271,6 @@ export function ProjectBoardHome() {
       </div>
     );
   }
-
-  const quickNeedsYouCount = useMemo(
-    () =>
-      workItems.filter((w) => w.archivedAt == null && w.status === "needs_you").length +
-      jobs.filter((j) => j.status === "needs_input").length,
-    [workItems, jobs],
-  );
-
-  const quickRunningCount = useMemo(
-    () =>
-      workItems.filter((w) => w.archivedAt == null && w.status === "in_progress").length +
-      jobs.filter((j) => j.status === "running" || j.status === "starting").length,
-    [workItems, jobs],
-  );
 
   const handleSelectBoardView = (nextView: BoardView) => {
     if (nextView === "overview") {
@@ -518,7 +518,7 @@ export function ProjectBoardHome() {
                 onOpenWorkerChat={(jobId) => {
                   studio.openWorkerLiveSession(jobId, {
                     projectId: project.id,
-                    returnView: "board",
+                    returnView: "overview",
                   });
                 }}
                 onSelectDagTask={(taskId) => studio.openTaskInspector(taskId)}

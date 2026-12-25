@@ -43,6 +43,49 @@ function formatTimeShort(ts: number): string {
   return `${mm}-${dd} ${hh}:${min}`;
 }
 
+function scrubDigestInternalIds(raw: string): string {
+  return raw
+    .replace(/\bitem:(\d+)\b/g, "WI-$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatOverviewDirectorDigest(data: {
+  digest?: {
+    completed: ReadonlyArray<{ number: number; title: string }>;
+    inProgressCount: number;
+    needsYou: ReadonlyArray<{ number: number; title: string }>;
+    risksAndBlocked: ReadonlyArray<{ number: number; title: string }>;
+    markdownSummary?: string;
+  } | null;
+  dispatchState?: { thread?: { latestDigest?: string | null } | null } | null;
+  statusCounts: { in_progress: number; needs_you: number; waiting_blocked: number };
+}): string {
+  if (data.digest) {
+    const parts = [
+      `已完成 ${data.digest.completed.length} 项`,
+      `进行中 ${data.digest.inProgressCount} 项`,
+      `待拍板 ${data.digest.needsYou.length} 项`,
+    ];
+    if (data.digest.risksAndBlocked.length > 0) {
+      parts.push(`风险或阻塞 ${data.digest.risksAndBlocked.length} 项`);
+    }
+    const leadRisk = data.digest.risksAndBlocked[0];
+    const leadDone = data.digest.completed[0];
+    const tail = leadRisk
+      ? `；优先关注 WI-${leadRisk.number} ${leadRisk.title}。`
+      : leadDone
+        ? `；最新完成 WI-${leadDone.number} ${leadDone.title}。`
+        : "。";
+    return `${parts.join("、")}${tail}`;
+  }
+  const latest = data.dispatchState?.thread?.latestDigest?.trim();
+  if (latest) {
+    return scrubDigestInternalIds(latest);
+  }
+  return `当前有 ${data.statusCounts.in_progress} 项进行中、${data.statusCounts.needs_you} 项待拍板、${data.statusCounts.waiting_blocked} 项受阻或等待外部。`;
+}
+
 export function ProjectOverviewHome({
   project,
   onOpenWorkItem,
@@ -294,9 +337,7 @@ export function ProjectOverviewHome({
                   </button>
                 </div>
                 <p className="text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  {data.digest?.markdownSummary?.trim() ||
-                    data.dispatchState?.thread?.latestDigest?.trim() ||
-                    `当前有 ${data.statusCounts.in_progress} 项进行中、${data.statusCounts.needs_you} 项待拍板、${data.statusCounts.waiting_blocked} 项受阻或等待外部。`}
+                  {formatOverviewDirectorDigest(data)}
                 </p>
               </Card>
 

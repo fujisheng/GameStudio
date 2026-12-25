@@ -139,7 +139,12 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     expect(briefCard.textContent).toContain("WI-198 冲刺无敌帧修复");
     expect(briefCard.textContent).toContain("WI-214 Android 签名证书");
 
-    // Inline decision reply
+    // Inline decisions collapsed by default (top occupancy <= 12%); expand to reply
+    expect(screen.queryByTestId("supervisor-needs-you-queue")).toBeNull();
+    const decisionsToggle = screen.getByTestId("supervisor-needs-you-toggle");
+    expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(decisionsToggle);
+    expect(decisionsToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.change(screen.getByTestId("supervisor-decision-note-work_item:wi-204"), {
       target: { value: "按留存优先" },
     });

@@ -470,4 +470,52 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
       expect(document.body.textContent).not.toContain("知识库");
     });
   });
+
+  it("5. strips duplicate leading H1 title and loose status: canonical line in Wiki markdown body (P2-03)", async () => {
+    vi.spyOn(api, "getProjectKnowledge").mockResolvedValue(makeWikiListing());
+    vi.spyOn(api, "getProjectKnowledgeFile").mockResolvedValue({
+      item: makeWikiListing().items[1]!,
+      content: "# 核心战斗设计规范\n\nstatus: canonical\n\n## 1. 核心循环\n\n规范正文。",
+    });
+    vi.spyOn(api, "getProjectStandardization").mockResolvedValue({
+      audit: {
+        workspaceRoot: "/mock/b2",
+        exists: true,
+        isDirectory: true,
+        isGitRepo: true,
+        detectedEngine: "unity",
+        hasManifest: true,
+        complianceScore: 96,
+        grade: "standard",
+        summary: "已符合标准结构",
+        checks: [],
+        protectedZones: [],
+        legacyDocDirs: [],
+        discoveredSkillsCount: 0,
+        docStats: {
+          total: 2,
+          coreWikiCount: 2,
+          processQuarantineCount: 0,
+          historicalCount: 0,
+          unclassifiedCount: 0,
+          missingFrontmatterCount: 0,
+        },
+        classifiedDocs: [],
+        backups: [],
+        manifest: null,
+      },
+    });
+
+    render(
+      <ProjectKnowledgeBaseView projectId="proj-b2" projectName="星际幸存者" />,
+    );
+
+    const view = await screen.findByTestId("project-knowledge-base-view");
+    await waitFor(() => {
+      expect(view.textContent).toContain("1. 核心循环");
+      expect(view.textContent).toContain("规范正文。");
+    });
+    expect(view.textContent).not.toContain("status: canonical");
+    expect(view.querySelectorAll("h1").length).toBeLessThanOrEqual(1);
+  });
 });

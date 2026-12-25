@@ -69,7 +69,7 @@ export const BANNED_COPY = Object.freeze(["团队与机器人"]);
 export const COUNT_CHIP_PATTERN = "^\\d{2,3}\\/\\d{2,3}$";
 export const TITLE_ROW_BANNED_CHIPS = Object.freeze(["项目总管", "添加", "+ 添加", "＋ 添加", "+添加"]);
 export const TITLE_ROW_SELECTOR =
-  '[data-testid="workspace-title-row"], [data-v3-title-row], main h1, main h2';
+  '[data-testid="workspace-title-row"], [data-v3-title-row], main h1, main h2, main h3, .gs-badge';
 
 const COLOR_TOLERANCE = 3;
 
@@ -1192,7 +1192,7 @@ export const SCREEN_RECIPES = {
         steps: [
           { click: '[data-testid="project-sidebar-menu-trigger"]' },
           { click: '[data-testid="project-sidebar-delete-action"]' },
-          { waitFor: '[data-testid="confirm-delete-project-dialog"]' },
+          { waitFor: '[data-testid="delete-project-confirm-dialog"]' },
           { sleep: 250 },
         ],
         settleMs: 500,
@@ -2557,11 +2557,16 @@ function pageAudit(cfg) {
   }
   const rows = new Set();
   for (const h of Array.from(document.querySelectorAll(cfg.titleRowSelector))) {
-    const row = h.matches('[data-testid="workspace-title-row"], [data-v3-title-row]') ? h : h.parentElement;
+    const isSelfScoped = h.matches(
+      '[data-testid="workspace-title-row"], [data-v3-title-row], .gs-badge',
+    );
+    const row = isSelfScoped ? h : h.parentElement;
     if (row) rows.add(row);
   }
   for (const row of rows) {
-    for (const el of Array.from(row.querySelectorAll("*"))) {
+    const candidates =
+      row.children.length === 0 ? [row] : [row, ...Array.from(row.querySelectorAll("*"))];
+    for (const el of candidates) {
       if (el.children.length > 0 || !visible(el)) continue;
       const t = (el.textContent || "").trim();
       if (cfg.titleRowBannedChips.includes(t)) out.titleRowChips.push(describe(el));

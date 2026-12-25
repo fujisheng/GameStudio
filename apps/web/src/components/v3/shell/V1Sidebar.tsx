@@ -429,9 +429,10 @@ export function V1Sidebar({
     (projectViewMode === "overview" || projectViewMode === "board");
   const isReportsActive = isCurrentProjectTab && projectViewMode === "reports";
   const isWikiActive = isCurrentProjectTab && projectViewMode === "knowledge";
-  const isPreviewActive =
-    (isCurrentProjectTab && projectViewMode === "preview") ||
-    Boolean(rightDockOpen && activeRightDockTab?.kind === "game_preview");
+  const isPreviewActive = isCurrentProjectTab && projectViewMode === "preview";
+  const isPreviewDockOpen = Boolean(
+    rightDockOpen && activeRightDockTab?.kind === "game_preview",
+  );
   const isSupervisorActive =
     isCurrentProjectTab &&
     (projectViewMode === "comm" || projectViewMode === "chat") &&
@@ -944,6 +945,8 @@ export function V1Sidebar({
                   type="button"
                   data-testid="v1-nav-preview"
                   data-active={isPreviewActive ? "true" : "false"}
+                  data-dock-open={isPreviewDockOpen ? "true" : "false"}
+                  aria-current={isPreviewActive ? "page" : undefined}
                   aria-label="游戏预览"
                   title="游戏预览"
                   onClick={handleOpenPreview}
@@ -1322,12 +1325,14 @@ export function V1Sidebar({
                         type="button"
                         data-testid="v1-nav-preview"
                         data-active={isPreviewActive ? "true" : "false"}
+                        data-dock-open={isPreviewDockOpen ? "true" : "false"}
+                        aria-current={isPreviewActive ? "page" : undefined}
                         onClick={handleOpenPreview}
                         className="gs-v2-sb-item"
                       >
                         <StudioIcon name="play" size="sm" className="gs-v2-sb-item-icon shrink-0" />
                         <span className="min-w-0 flex-1 truncate">游戏预览</span>
-                        {isPreviewActive ? (
+                        {isPreviewActive || isPreviewDockOpen ? (
                           <StatusDot tone="success" size={6} pulse />
                         ) : null}
                       </button>

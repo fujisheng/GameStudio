@@ -480,7 +480,8 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
-    expect(railPreview).toHaveAttribute("data-active", "true");
+    expect(railPreview).toHaveAttribute("data-active", "false");
+    expect(railPreview).toHaveAttribute("data-dock-open", "true");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
     await user.click(await screen.findByTestId("outcome-open-report-msg-out-1"));

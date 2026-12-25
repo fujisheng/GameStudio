@@ -271,8 +271,9 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
     const deleteAction = await screen.findByTestId("project-sidebar-delete-action");
     fireEvent.click(deleteAction);
 
-    const dialog = await screen.findByTestId("confirm-delete-project-dialog");
-    const confirmBtn = screen.getByTestId("confirm-delete-project-dialog-confirm") as HTMLButtonElement;
+    const dialog = await screen.findByTestId("delete-project-confirm-dialog");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    const confirmBtn = screen.getByTestId("delete-project-confirm-dialog-confirm") as HTMLButtonElement;
     expect(confirmBtn.disabled).toBe(true);
 
     const input = within(dialog).getByRole("textbox");

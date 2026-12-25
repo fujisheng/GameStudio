@@ -496,9 +496,10 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     // Settings project danger zone opens DeleteProjectConfirmDialog requiring exact name
     const settingsDeleteBtn = await screen.findByTestId("settings-project-delete-btn");
     await user.click(settingsDeleteBtn);
-    const settingsDialog = await screen.findByTestId("confirm-delete-project-dialog");
+    const settingsDialog = await screen.findByTestId("delete-project-confirm-dialog");
+    expect(settingsDialog).toHaveAttribute("role", "dialog");
     const confirmBtn1 = screen.getByTestId(
-      "confirm-delete-project-dialog-confirm",
+      "delete-project-confirm-dialog-confirm",
     ) as HTMLButtonElement;
     expect(confirmBtn1.disabled).toBe(true);
     await user.click(within(settingsDialog).getByRole("button", { name: "取消" }));
@@ -515,9 +516,10 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     // Open DeleteProjectConfirmDialog from V1Sidebar project menu and confirm delete
     await user.click(await screen.findByTestId("project-sidebar-menu-trigger"));
     await user.click(await screen.findByTestId("project-sidebar-delete-action"));
-    const menuDialog = await screen.findByTestId("confirm-delete-project-dialog");
+    const menuDialog = await screen.findByTestId("delete-project-confirm-dialog");
+    expect(menuDialog).toHaveAttribute("role", "dialog");
     const confirmBtn2 = screen.getByTestId(
-      "confirm-delete-project-dialog-confirm",
+      "delete-project-confirm-dialog-confirm",
     ) as HTMLButtonElement;
     expect(confirmBtn2.disabled).toBe(true);
     await user.type(within(menuDialog).getByRole("textbox"), "深渊棋局");
@@ -618,5 +620,21 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     );
     expect(controlsSrc).toMatch(/gs-switch-control relative/);
     expect(controlsSrc).toMatch(/sr-only top-0 left-0/);
+  });
+
+  it("splits isPreviewActive from isPreviewDockOpen to avoid dual sidebar highlights (P1-05)", async () => {
+    const user = userEvent.setup();
+    installTrackCMockFetch();
+    renderApp();
+
+    const previewBtn = await screen.findByTestId("v1-nav-preview");
+    expect(previewBtn).toHaveAttribute("data-active", "false");
+    expect(previewBtn).toHaveAttribute("data-dock-open", "false");
+
+    await user.click(previewBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("v1-nav-preview")).toHaveAttribute("data-dock-open", "true");
+    });
+    expect(screen.getByTestId("v1-nav-preview")).toHaveAttribute("data-active", "false");
   });
 });

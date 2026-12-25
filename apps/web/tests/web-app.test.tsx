@@ -4195,7 +4195,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const kanban = await screen.findByTestId("project-task-kanban-board");
     const summary = within(kanban).getByTestId("project-kanban-summary");
     expect(within(summary).getByText("29%")).toBeInTheDocument();
-    expect(within(summary).getByText("已完成 2 / 7")).toBeInTheDocument();
+    expect(within(summary).getByText("完成 2/7")).toBeInTheDocument();
 
     const colQueued = within(kanban).getByTestId("kanban-column-planned");
     const colRunning = within(kanban).getByTestId("kanban-column-in_progress");

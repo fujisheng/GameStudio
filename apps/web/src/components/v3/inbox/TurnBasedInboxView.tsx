@@ -630,6 +630,19 @@ export function TurnBasedInboxView({
     }
   }, []);
 
+  const handleRestoreSnoozed = useCallback((itemId: string) => {
+    const current = pendingUndoRef.current;
+    if (current && current.kind === "snooze" && current.item.id === itemId) {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
+      }
+      pendingUndoRef.current = null;
+      setPendingUndo(null);
+    }
+    unsnoozeInboxItem(itemId);
+  }, []);
+
   const handleTriggerAction = (
     item: TurnBasedInboxItem,
     choice: string,
@@ -758,13 +771,6 @@ export function TurnBasedInboxView({
               仅当前项目
             </button>
           </div>
-
-          <span
-            data-testid="inbox-scope-count"
-            className="gs-v2-ib-chip gs-v2-ib-chip-brand tabular-nums hidden sm:inline-flex"
-          >
-            {scopedCounts.needsMe} 项轮到你
-          </span>
 
           <button
             type="button"
@@ -1032,7 +1038,7 @@ export function TurnBasedInboxView({
                           {item.title}
                         </div>
                         <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {item.projectName} · {item.summary}
+                          {item.projectName} · {item.summary.replace(/\bitem:(\d+)\b/g, "WI-$1")}
                         </div>
                       </div>
                     </div>
@@ -1088,7 +1094,7 @@ export function TurnBasedInboxView({
                           {item.title}
                         </div>
                         <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {item.projectName} · {item.summary}
+                          {item.projectName} · {item.summary.replace(/\bitem:(\d+)\b/g, "WI-$1")}
                         </div>
                       </div>
                     </button>
@@ -1167,7 +1173,7 @@ export function TurnBasedInboxView({
                         <button
                           type="button"
                           data-testid={`inbox-restore-${item.id}`}
-                          onClick={() => unsnoozeInboxItem(item.id)}
+                          onClick={() => handleRestoreSnoozed(item.id)}
                           className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
                         >
                           恢复

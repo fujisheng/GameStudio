@@ -231,6 +231,19 @@
   border-radius: 8px;
 }
 
+@media (max-width: 1023px) {
+  .gs-v2-reports-view .gs-wiki-category-tray,
+  .gs-v2-wiki-view .gs-wiki-category-tray {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .gs-v2-reports-view .gs-wiki-category-tray::-webkit-scrollbar,
+  .gs-v2-wiki-view .gs-wiki-category-tray::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 .gs-v2-reports-view .gs-wiki-category-tab,
 .gs-v2-wiki-view .gs-wiki-category-tab {
   border: 0;

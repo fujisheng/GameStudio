@@ -404,10 +404,12 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     expect(detailArticle.className).toContain("lg:pr-10");
     expect(detailArticle.className).not.toContain("pr-9");
 
-    // Title promoted above badges on mobile via flex order
+    // Title sits above badges on both mobile and desktop in crisp 2-row header order (P2-06)
     const h2 = within(detailArticle).getByRole("heading", { level: 2, name: rep.title });
-    expect(h2.className).toContain("order-1");
-    expect(h2.className).toContain("lg:order-2");
+    const typeBadge = within(detailArticle).getByTestId("task-report-type-badge");
+    expect(
+      Boolean(h2.compareDocumentPosition(typeBadge) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
 
     // Desktop 5-button cluster hidden on mobile (including "右侧栏对比")
     const dockCompareBtn = within(detailArticle).getByRole("button", { name: "右侧栏对比" });
@@ -428,11 +430,14 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
 
     // Technical metadata collapsed by default on mobile and toggleable
     const metaToggle = within(detailArticle).getByTestId("report-mobile-meta-toggle");
-    const taskIdText = within(detailArticle).getByText(rep.taskId);
-    expect(taskIdText.parentElement?.className).toContain("hidden");
-    expect(taskIdText.parentElement?.className).toContain("lg:flex");
+    expect(metaToggle).toHaveAttribute("aria-expanded", "false");
+    const desktopTaskId = within(detailArticle).getByText(rep.taskId);
+    expect(desktopTaskId.className).toContain("hidden");
+    expect(desktopTaskId.className).toContain("lg:inline");
     await user.click(metaToggle);
-    expect(taskIdText.parentElement?.className).not.toContain("hidden");
+    expect(metaToggle).toHaveAttribute("aria-expanded", "true");
+    const expandedTaskIds = within(detailArticle).getAllByText(rep.taskId);
+    expect(expandedTaskIds.some((el) => !el.className.includes("hidden"))).toBe(true);
   });
 
   it("2. ProjectKnowledgeBaseView: uses horizontal pill rail on mobile, hides duplicate header, and removes reader dead-space", async () => {

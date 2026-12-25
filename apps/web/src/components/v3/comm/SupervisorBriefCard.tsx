@@ -47,6 +47,7 @@ export function SupervisorBriefCard({
     todaySpendUsd === undefined ? null : todaySpendUsd,
   );
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  const [decisionsOpen, setDecisionsOpen] = useState(false);
   const [busyDeliver, setBusyDeliver] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyDecisionId, setBusyDecisionId] = useState<string | null>(null);
@@ -159,33 +160,52 @@ export function SupervisorBriefCard({
     >
       {digest ? (
         <section data-testid="supervisor-digest-bar">
-          <button
-            type="button"
-            data-testid="supervisor-brief-toggle"
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed((v) => !v)}
-            className="gs-v2-digest-toggle"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="gs-v2-sup-dot-run" aria-hidden="true" />
-              <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                今日简报 · {digest.dateKey}
-                {progressPct !== null ? ` · ${progressPct}%` : ""}
+          <div className="gs-v2-digest-row">
+            <button
+              type="button"
+              data-testid="supervisor-brief-toggle"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((v) => !v)}
+              className="gs-v2-digest-toggle"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="gs-v2-sup-dot-run" aria-hidden="true" />
+                <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                  今日简报 · {digest.dateKey}
+                  {progressPct !== null ? ` · ${progressPct}%` : ""}
+                </span>
+                <span className="hidden sm:inline shrink-0 tabular-nums">
+                  · 完成 {completedCount} · {inProgressCount} 运行中
+                  {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
+                </span>
               </span>
-              <span className="hidden sm:inline shrink-0 tabular-nums">
-                · 完成 {completedCount} · {inProgressCount} 运行中 · {effectiveNeedsYou.length} 待拍板
-                {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span>{collapsed ? "展开简报" : "收起"}</span>
+                <StudioIcon
+                  name="chevron-down"
+                  size="xs"
+                  className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
+                />
               </span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              <span>{collapsed ? "展开简报" : "收起"}</span>
-              <StudioIcon
-                name="chevron-down"
-                size="xs"
-                className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
-              />
-            </span>
-          </button>
+            </button>
+            {effectiveNeedsYou.length > 0 ? (
+              <button
+                type="button"
+                data-testid="supervisor-needs-you-toggle"
+                aria-expanded={decisionsOpen}
+                onClick={() => setDecisionsOpen((v) => !v)}
+                className="gs-v2-digest-decision-chip shrink-0"
+              >
+                <StatusDot tone="warning" size={5} />
+                <span className="tabular-nums">待拍板 {effectiveNeedsYou.length}</span>
+                <StudioIcon
+                  name="chevron-down"
+                  size="xs"
+                  className={decisionsOpen ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+              </button>
+            ) : null}
+          </div>
 
           {!collapsed ? (
             <div className="gs-v2-digest-body">
@@ -296,10 +316,37 @@ export function SupervisorBriefCard({
         </section>
       ) : null}
 
-      {effectiveNeedsYou.length > 0 ? (
+      {!digest && effectiveNeedsYou.length > 0 ? (
+        <div className="gs-v2-digest-row">
+          <button
+            type="button"
+            data-testid="supervisor-needs-you-toggle"
+            aria-expanded={decisionsOpen}
+            onClick={() => setDecisionsOpen((v) => !v)}
+            className="gs-v2-digest-toggle"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <StatusDot tone="warning" size={6} />
+              <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
+                待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）
+              </span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <span>{decisionsOpen ? "收起" : "展开"}</span>
+              <StudioIcon
+                name="chevron-down"
+                size="xs"
+                className={decisionsOpen ? "rotate-180 transition-transform" : "transition-transform"}
+              />
+            </span>
+          </button>
+        </div>
+      ) : null}
+
+      {decisionsOpen && effectiveNeedsYou.length > 0 ? (
         <section
           data-testid="supervisor-needs-you-queue"
-          className="gs-v2-inline-decisions"
+          className="gs-v2-inline-decisions max-h-[280px] overflow-y-auto"
         >
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
             <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">

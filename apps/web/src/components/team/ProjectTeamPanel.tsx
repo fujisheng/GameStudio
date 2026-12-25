@@ -88,8 +88,27 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
   const [replacementDirectorId, setReplacementDirectorId] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [openMemberMenuId, setOpenMemberMenuId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMemberMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-member-menu-root]")) return;
+      setOpenMemberMenuId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMemberMenuId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMemberMenuId]);
 
   const load = useCallback(async () => {
     try {
@@ -419,34 +438,67 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                       >
                         档案与设置
                       </button>
-                      {isBot && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveAsTemplate(m)}
-                          className="gs-v2-preview-icon-btn h-7 px-2 text-[11px]"
-                        >
-                          另存模板
-                        </button>
-                      )}
-                      {m.orgRole !== "owner" && canManageOrg && (
-                        <button
-                          type="button"
-                          data-testid={`member-remove-btn-${m.memberId}`}
-                          onClick={() => {
-                            setRemoveTarget(m);
-                            setReplacementDirectorId(
-                              members.find(
-                                (other) =>
-                                  other.memberId !== m.memberId &&
-                                  other.enabled &&
-                                  isBotMemberKind(other.kind),
-                              )?.memberId ?? "",
-                            );
-                          }}
-                          className="gs-v2-btn-danger h-7 px-2 text-[11px]"
-                        >
-                          移除
-                        </button>
+                      {(isBot || (m.orgRole !== "owner" && canManageOrg)) && (
+                        <div className="relative" data-member-menu-root>
+                          <button
+                            type="button"
+                            data-testid={`member-card-more-${m.memberId}`}
+                            aria-label={`${m.displayName} 更多操作`}
+                            aria-haspopup="menu"
+                            aria-expanded={openMemberMenuId === m.memberId}
+                            onClick={() =>
+                              setOpenMemberMenuId((prev) =>
+                                prev === m.memberId ? null : m.memberId,
+                              )
+                            }
+                            className="gs-v2-preview-icon-btn inline-flex h-7 w-7 items-center justify-center"
+                          >
+                            <StudioIcon name="more-horizontal" size="xs" />
+                          </button>
+                          {openMemberMenuId === m.memberId && (
+                            <div
+                              role="menu"
+                              data-testid={`member-card-menu-${m.memberId}`}
+                              className="gs-v2-board-menu gs-squircle absolute bottom-8 right-0 z-30 min-w-[132px] space-y-0.5"
+                            >
+                              {isBot && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMemberMenuId(null);
+                                    void handleSaveAsTemplate(m);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-medium text-[var(--foreground,var(--gs-text))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                                >
+                                  另存模板
+                                </button>
+                              )}
+                              {m.orgRole !== "owner" && canManageOrg && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  data-testid={`member-remove-btn-${m.memberId}`}
+                                  onClick={() => {
+                                    setOpenMemberMenuId(null);
+                                    setRemoveTarget(m);
+                                    setReplacementDirectorId(
+                                      members.find(
+                                        (other) =>
+                                          other.memberId !== m.memberId &&
+                                          other.enabled &&
+                                          isBotMemberKind(other.kind),
+                                      )?.memberId ?? "",
+                                    );
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+                                >
+                                  移除
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

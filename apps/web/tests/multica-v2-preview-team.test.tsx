@@ -590,6 +590,13 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
 
     const memberCard = await screen.findByTestId("team-member-card-bot-dir");
     expect(memberCard.className).toContain("gs-ring-hairline");
+    // P2-02: Remove and Save-as-template actions live inside the ⋯ overflow menu, not inline red buttons
+    expect(within(memberCard).queryByTestId("member-remove-btn-bot-dir")).toBeNull();
+    await user.click(within(memberCard).getByTestId("member-card-more-bot-dir"));
+    expect(await screen.findByTestId("member-card-menu-bot-dir")).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "另存模板" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("member-card-menu-bot-dir")).toBeNull();
 
     // Preserve header actions
     expect(screen.getByTestId("team-goto-comm-btn")).toBeInTheDocument();

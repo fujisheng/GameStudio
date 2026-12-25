@@ -502,7 +502,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     navigationMode: "peer",
                   });
                 } else {
-                  studio.openProjectView(activeProjectId, "board", {
+                  studio.openProjectView(activeProjectId, "overview", {
                     navigationMode: "peer",
                   });
                 }
@@ -661,7 +661,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 navigationMode: "drill",
               });
             } else {
-              studio.openProjectView(targetProjectId, "board", {
+              studio.openProjectView(targetProjectId, "overview", {
                 navigationMode: "drill",
               });
             }

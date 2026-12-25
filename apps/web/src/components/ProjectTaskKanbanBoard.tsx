@@ -1638,11 +1638,17 @@ export function ProjectTaskKanbanBoard({
         data-testid="project-kanban-summary"
         className={
           hostedInPageHeader
-            ? "gs-v2-board-subbar space-y-2 pb-2.5"
+            ? "gs-v2-board-subbar flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 pb-2"
             : "gs-v2-board-card-shell gs-squircle space-y-2.5 px-3 py-2.5 sm:space-y-3 sm:px-4 sm:py-3"
         }
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className={
+            hostedInPageHeader
+              ? "flex shrink-0 flex-wrap items-center gap-2"
+              : "flex flex-wrap items-center justify-between gap-2.5"
+          }
+        >
           <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
             {!hostedInPageHeader && (
               <h1 className="hidden lg:inline text-[14px] font-semibold tracking-tight text-[var(--foreground,var(--gs-text))]">
@@ -1653,7 +1659,7 @@ export function ProjectTaskKanbanBoard({
               {progressPct}%
             </span>
             <span className="text-[12px] leading-4 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-              已完成 {doneCount} / {totalCount}
+              {hostedInPageHeader ? `完成 ${doneCount}/${totalCount}` : `已完成 ${doneCount} / ${totalCount}`}
             </span>
             {(threadStatus === "planning" || runningCount > 0) &&
               activeWorkerJobs.length === 0 && (
@@ -1768,47 +1774,57 @@ export function ProjectTaskKanbanBoard({
           </div>
         </div>
 
-        {/* 多段式语义进度条 */}
-        <div className="space-y-1.5">
-          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
-            {donePct > 0 && (
-              <div
-                className="h-full transition-all duration-500"
-                style={{
-                  width: `${donePct}%`,
-                  backgroundColor: "var(--gs-success)",
-                }}
-              />
-            )}
-            {runningPct > 0 && (
-              <div
-                className="h-full transition-all duration-500"
-                style={{
-                  width: `${runningPct}%`,
-                  backgroundColor: "var(--gs-info)",
-                }}
-              />
-            )}
-            {attentionPct > 0 && (
-              <div
-                className="h-full transition-all duration-500"
-                style={{
-                  width: `${attentionPct}%`,
-                  backgroundColor: "var(--gs-warning)",
-                }}
-              />
-            )}
+        {/* 多段式语义进度条（宿主 PageHeader 模式下收隐，避免厚重双栏头） */}
+        {!hostedInPageHeader && (
+          <div className="space-y-1.5">
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
+              {donePct > 0 && (
+                <div
+                  className="h-full transition-all duration-500"
+                  style={{
+                    width: `${donePct}%`,
+                    backgroundColor: "var(--gs-success)",
+                  }}
+                />
+              )}
+              {runningPct > 0 && (
+                <div
+                  className="h-full transition-all duration-500"
+                  style={{
+                    width: `${runningPct}%`,
+                    backgroundColor: "var(--gs-info)",
+                  }}
+                />
+              )}
+              {attentionPct > 0 && (
+                <div
+                  className="h-full transition-all duration-500"
+                  style={{
+                    width: `${attentionPct}%`,
+                    backgroundColor: "var(--gs-warning)",
+                  }}
+                />
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 第二行工具条：搜索、视图筛选、批量清理与归档回收站（移动端随搜索按钮展开） */}
         <div
           className={`${
             mobileToolbarOpen ? "flex" : "hidden md:flex"
-          } flex-wrap items-center justify-between gap-2 pt-2 md:pt-1 border-t border-[var(--gs-board-hairline)]`}
+          } ${
+            hostedInPageHeader
+              ? "flex-1 min-w-0 flex-wrap items-center justify-end gap-1.5"
+              : "flex-wrap items-center justify-between gap-2 pt-2 md:pt-1 border-t border-[var(--gs-board-hairline)]"
+          }`}
         >
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-            <div className="relative flex-1 min-w-[180px] max-w-[300px]">
+          <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[180px]">
+            <div
+              className={`relative flex-1 ${
+                hostedInPageHeader ? "min-w-[150px] max-w-[220px]" : "min-w-[180px] max-w-[300px]"
+              }`}
+            >
               <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"

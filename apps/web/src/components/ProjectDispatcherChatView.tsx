@@ -2534,7 +2534,7 @@ export function ProjectDispatcherChatView({
             onOpenWorkerChat={(jobId) => {
               openWorkerLiveSession(jobId, {
                 projectId: activeProject.id,
-                returnView: "board",
+                returnView: "overview",
               });
             }}
             onStopJob={(jobId) => void handleStopJob(jobId)}
@@ -2796,9 +2796,9 @@ export function ProjectDispatcherChatView({
                           ? directorMember.displayName
                           : `「${activeProject.name}」总控`}
                       </h3>
-                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                         {directorMember
-                          ? directorMember.title || formatOrgRoleLabel(directorMember.orgRole)
+                          ? (directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")
                           : "项目总控"}
                       </span>
                     </div>
@@ -3816,8 +3816,8 @@ export function ProjectDispatcherChatView({
                             >
                               {directorMember.displayName}
                             </button>
-                            <span className="text-[10px] text-[var(--gs-text-muted)]">
-                              {directorMember.title || formatOrgRoleLabel(directorMember.orgRole)}
+                            <span className="text-[11px] text-[var(--gs-text-muted)]">
+                              {(directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")}
                             </span>
                           </div>
                         )}

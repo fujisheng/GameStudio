@@ -261,7 +261,8 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     // 2. Click sidebar preview -> opens AlphaUnity preview in right dock; toggle closes it
     await user.click(railPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    expect(railPreview).toHaveAttribute("data-active", "true");
+    expect(railPreview).toHaveAttribute("data-active", "false");
+    expect(railPreview).toHaveAttribute("data-dock-open", "true");
     await within(drawer).findByTestId("right-dock-game-preview-pane");
     expect(await within(drawer).findByTestId("unity-live-stage")).toBeInTheDocument();
 
@@ -272,6 +273,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     await user.keyboard("{Control>}.{/Control}");
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
     expect(railPreview).toHaveAttribute("data-active", "false");
+    expect(railPreview).toHaveAttribute("data-dock-open", "false");
     await user.click(railPreview);
     const reopened = await screen.findByTestId("execution-inspector-drawer");
     await within(reopened).findByTestId("unity-live-stage");

@@ -294,7 +294,7 @@ export function WorkItemCard({
                 e.stopPropagation();
                 onClaim(item);
               }}
-              className="gs-ring-hairline rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              className="gs-ring-hairline shrink-0 whitespace-nowrap rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               认领
             </button>

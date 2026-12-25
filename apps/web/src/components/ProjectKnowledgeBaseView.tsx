@@ -1064,8 +1064,21 @@ export function ProjectKnowledgeBaseView({
 
   const displayMarkdown = useMemo(() => {
     if (!fileContent) return "";
-    return stripMarkdownFrontmatter(fileContent);
-  }, [fileContent]);
+    let body = stripMarkdownFrontmatter(fileContent).replace(/^\s+/, "");
+    body = body.replace(
+      /^(#\s+[^\r\n]+\r?\n[ \t]*\r?\n?)status:\s*(?:canonical|draft|superseded)\s*(?:\r?\n|$)/i,
+      "$1",
+    );
+    const expectedTitle = activeItem?.title?.trim().toLowerCase();
+    if (expectedTitle) {
+      const h1Match = body.match(/^#\s+([^\r\n]+)\r?\n*/);
+      if (h1Match && h1Match[1].trim().toLowerCase() === expectedTitle) {
+        body = body.slice(h1Match[0].length);
+      }
+    }
+    body = body.replace(/^status:\s*(?:canonical|draft|superseded)\s*(?:\r?\n|$)/i, "");
+    return body.replace(/^\s+/, "");
+  }, [activeItem?.title, fileContent]);
 
   const readingMinutes = useMemo(() => {
     if (!fileContent || activeItem?.kind !== "markdown") return null;

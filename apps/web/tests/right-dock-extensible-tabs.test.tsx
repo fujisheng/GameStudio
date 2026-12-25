@@ -1900,11 +1900,12 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await screen.findByTestId("kb-doc-viewer");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Switching Wiki doc rows stays center-only
+    // Switching Wiki doc rows stays center-only (duplicate H1 inside body stripped per P2-03)
     await user.click(screen.getByText("HUD 架构规范"));
     await waitFor(() => {
-      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("HUD 架构规范");
+      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("扁平层级与语义令牌约束。");
     });
+    expect(screen.getByTestId("project-knowledge-base-view")).toHaveTextContent("HUD 架构规范");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Switch back to doc produced by job-1

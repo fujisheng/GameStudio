@@ -18,6 +18,7 @@ import { resolveWorkerJobSignal } from "../../lib/status-signals";
 import { StatusSignalIndicator } from "../ui/StatusSignalIndicator";
 import { useStudio } from "../../lib/store";
 import { useProjectOverviewData } from "../../lib/v3/use-project-overview-data";
+import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { ProgressBar } from "../ui/ProgressBar";
 import { StatusDot } from "../ui/StatusDot";
 import { getStatusBadgeClass } from "../../lib/theme-tokens";
@@ -62,6 +63,7 @@ export function ProjectOverviewRightDockPane({
     loadState,
   } = useProjectTaskData(projectId);
   const overviewData = useProjectOverviewData(projectId);
+  const v3 = useOptionalWorkspaceV3();
   const { scrollRef } = useScrollFeather<HTMLDivElement>();
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
@@ -313,7 +315,14 @@ export function ProjectOverviewRightDockPane({
             <button
               type="button"
               onClick={() => {
-                openProjectView(projectId, "board", { navigationMode: "drill" });
+                if (v3?.enterProjectBoard) {
+                  v3.enterProjectBoard(projectId, {
+                    view: "kanban",
+                    navigationMode: "drill",
+                  });
+                } else {
+                  openProjectView(projectId, "overview", { navigationMode: "drill" });
+                }
                 if (isMobileViewport) closeDock();
               }}
               className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"

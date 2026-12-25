@@ -954,7 +954,7 @@ export function AppShell() {
         if (focusedWorkerSessionJobId) {
           return <ProjectDispatcherChatView />;
         }
-        if (projectViewMode === "overview") {
+        if (projectViewMode === "overview" || projectViewMode === "board") {
           return <ProjectBoardHome />;
         }
         if (projectViewMode === "comm") {
@@ -974,9 +974,7 @@ export function AppShell() {
             externalSidebarNav={!isMobileViewport}
             searchQuery={settingsSearchQuery}
             onSearchQueryChange={setSettingsSearchQuery}
-            onBackToSettingsHome={
-              isMobileViewport ? () => setMobileMeOpen(true) : undefined
-            }
+            onBackToSettingsHome={undefined}
           />
         );
       case "dashboard":
