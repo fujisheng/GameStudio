@@ -1,4 +1,9 @@
+import type { ReactNode } from "react";
 import { StudioIcon } from "../../../components/icons";
+import {
+  isExternalLinkBypassEvent,
+  useOptionalRightDockActions,
+} from "../../right-dock";
 import {
   classifyMediaUrl,
   extractResourceExtension,
@@ -6,6 +11,53 @@ import {
   resolveWorkspaceRelativePath,
 } from "../resource-resolver";
 import type { MarkdownRendererPlugin } from "../types";
+
+function WikiDocLinkButton({
+  targetDoc,
+  projectId,
+  label,
+  children,
+  onOpenKnowledgeDoc,
+}: {
+  targetDoc: string;
+  projectId?: string | null;
+  label: string;
+  children: ReactNode;
+  onOpenKnowledgeDoc?: (docPath: string) => void;
+}) {
+  const rightDockActions = useOptionalRightDockActions();
+  const displayTitle = label.trim() || targetDoc.split("/").pop() || targetDoc;
+
+  return (
+    <button
+      type="button"
+      data-testid="markdown-wiki-doc-link"
+      onClick={(e) => {
+        if (isExternalLinkBypassEvent(e) && onOpenKnowledgeDoc) {
+          onOpenKnowledgeDoc(targetDoc);
+          return;
+        }
+        if (rightDockActions && projectId) {
+          rightDockActions.openRightDockPane({
+            kind: "knowledge_doc",
+            title: displayTitle,
+            payload: {
+              projectId,
+              path: targetDoc,
+              title: displayTitle,
+            },
+          });
+          return;
+        }
+        onOpenKnowledgeDoc?.(targetDoc);
+      }}
+      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-subtle)] transition align-baseline"
+    >
+      <StudioIcon name="book-open" size="xs" tone="muted" />
+      <span>{children}</span>
+    </button>
+  );
+}
 
 export const attachmentLinkPlugin: MarkdownRendererPlugin = {
   id: "gs.attachment-links",
@@ -21,7 +73,7 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
       if (rawHref.startsWith("#")) return true;
       const kind = classifyMediaUrl(resolvedHref || rawHref);
       if (kind === "attachment") return true;
-      if (kind === "wiki-doc" && context.onOpenKnowledgeDoc) {
+      if (kind === "wiki-doc" && (context.projectId || context.onOpenKnowledgeDoc)) {
         return !/^(https?:)?\/\//i.test(rawHref);
       }
       return false;
@@ -56,19 +108,18 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
       }
 
       const kind = classifyMediaUrl(resolvedHref || href);
-      if (kind === "wiki-doc" && context.onOpenKnowledgeDoc) {
+      if (kind === "wiki-doc" && (context.projectId || context.onOpenKnowledgeDoc)) {
         const targetDoc =
           resolveWorkspaceRelativePath(href, context.docPath) ?? href;
         return (
-          <button
-            type="button"
-            data-testid="markdown-wiki-doc-link"
-            onClick={() => context.onOpenKnowledgeDoc?.(targetDoc)}
-            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-subtle)] transition align-baseline"
+          <WikiDocLinkButton
+            targetDoc={targetDoc}
+            projectId={context.projectId}
+            label={text}
+            onOpenKnowledgeDoc={context.onOpenKnowledgeDoc}
           >
-            <StudioIcon name="book-open" size="xs" tone="muted" />
-            <span>{children}</span>
-          </button>
+            {children}
+          </WikiDocLinkButton>
         );
       }
 
@@ -92,11 +143,11 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
             {text || fileName}
           </span>
           {text && text !== fileName && (
-            <span className="font-mono text-[10.5px] gs-text-muted truncate max-w-[160px]">
+            <span className="font-mono text-[11px] gs-text-muted truncate max-w-[160px]">
               ({fileName})
             </span>
           )}
-          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] font-mono shrink-0">
+          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono shrink-0">
             {extLabel}
           </span>
           <StudioIcon name="download" size="xs" tone="muted" />

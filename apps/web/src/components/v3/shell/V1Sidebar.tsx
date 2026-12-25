@@ -34,6 +34,7 @@ import { StudioIcon } from "../../icons";
 import { MemberAvatar } from "../../MemberAvatar";
 import { SubscriptionQuotaEntry } from "../../SubscriptionQuotaEntry";
 import { UserAvatar } from "../../UserAvatar";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
 import { StatusDot } from "../../ui/StatusDot";
 import {
@@ -92,6 +93,9 @@ function writeSectionPrefs(prefs: SidebarSectionPrefs): void {
 
 export interface V1SidebarProps {
   onOpenCommandPalette: () => void;
+  onOpenNotifications?: () => void;
+  unreadNotificationsCount?: number;
+  notificationAnchorRef?: RefObject<HTMLButtonElement | null>;
   accountMenuOpen: boolean;
   setAccountMenuOpen: (next: boolean | ((prev: boolean) => boolean)) => void;
   accountMenuRef: RefObject<HTMLDivElement | null>;
@@ -138,6 +142,9 @@ export interface V1SidebarProps {
  */
 export function V1Sidebar({
   onOpenCommandPalette,
+  onOpenNotifications,
+  unreadNotificationsCount = 0,
+  notificationAnchorRef,
   accountMenuOpen,
   setAccountMenuOpen,
   accountMenuRef,
@@ -396,9 +403,6 @@ export function V1Sidebar({
     resetLeftSidebarWidth,
     openProjectView,
     openCreateProjectModal,
-    openRightDockPane,
-    rightDockOpen,
-    activeRightDockTab,
     openSettings,
     setActiveTab,
     setAccountModalOpen,
@@ -419,6 +423,15 @@ export function V1Sidebar({
   const isInboxActive = activeTab === "triage" || activeTab === "inbox";
   const isAllProjectsActive =
     activeTab === "global_board" || activeTab === "global_home";
+  const isGlobalToolParentActive =
+    activeTab === "global_chat" ||
+    activeTab === "discussions" ||
+    activeTab === "workflows" ||
+    activeTab === "studio" ||
+    activeTab === "users" ||
+    activeTab === "nodes" ||
+    activeTab === "member_templates" ||
+    activeTab === "capabilities";
   const isCurrentProjectTab =
     activeTab === "chat" &&
     Boolean(sidebarProject) &&
@@ -430,9 +443,6 @@ export function V1Sidebar({
   const isReportsActive = isCurrentProjectTab && projectViewMode === "reports";
   const isWikiActive = isCurrentProjectTab && projectViewMode === "knowledge";
   const isPreviewActive = isCurrentProjectTab && projectViewMode === "preview";
-  const isPreviewDockOpen = Boolean(
-    rightDockOpen && activeRightDockTab?.kind === "game_preview",
-  );
   const isSupervisorActive =
     isCurrentProjectTab &&
     (projectViewMode === "comm" || projectViewMode === "chat") &&
@@ -472,6 +482,14 @@ export function V1Sidebar({
   };
 
   const handleSelectProject = (projectId: string) => {
+    if (v3?.switchProjectPreservingView) {
+      v3.switchProjectPreservingView(projectId);
+      return;
+    }
+    if (studio.switchProjectPreservingView) {
+      studio.switchProjectPreservingView(projectId, { navigationMode: "peer" });
+      return;
+    }
     if (activeTab === "chat" && (projectViewMode === "comm" || projectViewMode === "chat")) {
       if (v3) {
         v3.enterProjectComm(projectId, {
@@ -485,6 +503,16 @@ export function V1Sidebar({
     }
     handleOpenBoard(projectId);
   };
+
+  const handleOpenNotifications = () => {
+    if (onOpenNotifications) {
+      onOpenNotifications();
+      return;
+    }
+    v3?.setNotificationCenterOpen(true);
+  };
+
+  const hasUnreadNotifications = unreadNotificationsCount > 0;
 
   const handleOpenAllProjects = () => {
     if (v3) {
@@ -502,12 +530,7 @@ export function V1Sidebar({
 
   const handleOpenPreview = () => {
     if (!sidebarProject) return;
-    openRightDockPane?.({
-      kind: "game_preview",
-      singletonKey: "game_preview",
-      title: `预览 · ${sidebarProject.name}`,
-      payload: { projectId: sidebarProject.id, mode: null },
-    });
+    openProjectView(sidebarProject.id, "preview", { navigationMode: "peer" });
   };
 
   const handleOpenSupervisor = () => {
@@ -894,6 +917,7 @@ export function V1Sidebar({
               type="button"
               data-testid="v1-nav-all-projects"
               data-active={isAllProjectsActive ? "true" : "false"}
+              data-parent-active={isGlobalToolParentActive ? "true" : undefined}
               aria-label="全部项目"
               title="全部项目"
               onClick={handleOpenAllProjects}
@@ -945,7 +969,6 @@ export function V1Sidebar({
                   type="button"
                   data-testid="v1-nav-preview"
                   data-active={isPreviewActive ? "true" : "false"}
-                  data-dock-open={isPreviewDockOpen ? "true" : "false"}
                   aria-current={isPreviewActive ? "page" : undefined}
                   aria-label="游戏预览"
                   title="游戏预览"
@@ -978,6 +1001,19 @@ export function V1Sidebar({
                 >
                   <StudioIcon name="users" size="sm" />
                 </button>
+                <button
+                  type="button"
+                  data-testid="project-view-tab-skills"
+                  data-active={isSkillsActive ? "true" : "false"}
+                  aria-label="项目能力与插件"
+                  title="项目能力与插件"
+                  onClick={() =>
+                    openProjectView(sidebarProject.id, "skills", { navigationMode: "peer" })
+                  }
+                  className="gs-v2-rail-btn"
+                >
+                  <StudioIcon name="sliders" size="sm" />
+                </button>
               </>
             ) : null}
           </div>
@@ -986,6 +1022,16 @@ export function V1Sidebar({
             data-testid="v1-sidebar-footer"
             className="gs-v2-sb-footer gs-v2-sb-footer-collapsed"
           >
+            <IconActionButton
+              ref={notificationAnchorRef}
+              icon="bell"
+              label="通知中心"
+              testId="v1-footer-notifications-btn"
+              tooltipPlacement="right"
+              dotTone={hasUnreadNotifications ? "brand" : null}
+              dotTestId="v1-footer-notifications-dot"
+              onClick={handleOpenNotifications}
+            />
             <button
               type="button"
               data-testid="v1-footer-settings-btn"
@@ -1123,6 +1169,7 @@ export function V1Sidebar({
                 type="button"
                 data-testid="v1-nav-all-projects"
                 data-active={isAllProjectsActive ? "true" : "false"}
+                data-parent-active={isGlobalToolParentActive ? "true" : undefined}
                 aria-current={isAllProjectsActive ? "page" : undefined}
                 onClick={handleOpenAllProjects}
                 className="gs-v2-sb-item"
@@ -1325,14 +1372,13 @@ export function V1Sidebar({
                         type="button"
                         data-testid="v1-nav-preview"
                         data-active={isPreviewActive ? "true" : "false"}
-                        data-dock-open={isPreviewDockOpen ? "true" : "false"}
                         aria-current={isPreviewActive ? "page" : undefined}
                         onClick={handleOpenPreview}
                         className="gs-v2-sb-item"
                       >
                         <StudioIcon name="play" size="sm" className="gs-v2-sb-item-icon shrink-0" />
                         <span className="min-w-0 flex-1 truncate">游戏预览</span>
-                        {isPreviewActive || isPreviewDockOpen ? (
+                        {isPreviewActive ? (
                           <StatusDot tone="success" size={6} pulse />
                         ) : null}
                       </button>
@@ -1552,6 +1598,16 @@ export function V1Sidebar({
             />
 
             <div className="flex shrink-0 items-center gap-0.5">
+              <IconActionButton
+                ref={notificationAnchorRef}
+                icon="bell"
+                label="通知中心"
+                testId="v1-footer-notifications-btn"
+                tooltipPlacement="top"
+                dotTone={hasUnreadNotifications ? "brand" : null}
+                dotTestId="v1-footer-notifications-dot"
+                onClick={handleOpenNotifications}
+              />
               <button
                 type="button"
                 data-testid="v1-footer-settings-btn"

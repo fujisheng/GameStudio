@@ -1,4 +1,6 @@
-export type IconSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+export type BaseIconSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+
+export type IconSize = BaseIconSize | "toolbar";
 
 export type IconWeight =
   | "thin"
@@ -33,13 +35,21 @@ export type StudioIconSource = "lucide" | "studio-craft";
  * Optical icon sizing aligned to the 4/8px grid (with 14px inline step for
  * 12-13px compact Chinese UI typography).
  */
-export const ICON_SIZE_PX: Readonly<Record<IconSize, number>> = {
+export const ICON_SIZE_PX: Readonly<Record<BaseIconSize, number>> = {
   xs: 12,
   sm: 14,
   md: 16,
   lg: 20,
   xl: 24,
   "2xl": 32,
+};
+
+export const TOOLBAR_ICON_SIZE_PX = 15;
+export const TOOLBAR_ICON_STROKE_WIDTH = 1.6;
+
+export const SEMANTIC_ICON_SIZE_PX: Readonly<Record<IconSize, number>> = {
+  ...ICON_SIZE_PX,
+  toolbar: TOOLBAR_ICON_SIZE_PX,
 };
 
 export function resolveIconPixelSize(size: IconSize | number = "sm"): number {
@@ -49,7 +59,7 @@ export function resolveIconPixelSize(size: IconSize | number = "sm"): number {
     }
     return Math.round(size);
   }
-  return ICON_SIZE_PX[size] ?? ICON_SIZE_PX.sm;
+  return SEMANTIC_ICON_SIZE_PX[size] ?? ICON_SIZE_PX.sm;
 }
 
 /**
@@ -85,6 +95,8 @@ export function resolveOpticalStrokeWidth(
     base = 2.0;
   } else if (px <= 14) {
     base = 1.85;
+  } else if (Math.round(px) === TOOLBAR_ICON_SIZE_PX) {
+    base = TOOLBAR_ICON_STROKE_WIDTH;
   } else if (px <= 16) {
     base = 1.75;
   } else if (px <= 20) {

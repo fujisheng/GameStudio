@@ -258,23 +258,24 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     expect(railPreview).toHaveTextContent("游戏预览");
     expect(railPreview).toHaveAttribute("data-active", "false");
 
-    // 2. Click sidebar preview -> opens AlphaUnity preview in right dock; toggle closes it
-    await user.click(railPreview);
+    // 2. Click header [▶] -> opens AlphaUnity preview in right dock (left sidebar preview stays center-only, zero dual highlight)
+    const headerPreview = await screen.findByTestId("header-tool-preview");
+    expect(railPreview).not.toHaveAttribute("data-dock-open");
+    await user.click(headerPreview);
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(railPreview).toHaveAttribute("data-active", "false");
-    expect(railPreview).toHaveAttribute("data-dock-open", "true");
+    expect(railPreview).not.toHaveAttribute("data-dock-open");
     await within(drawer).findByTestId("right-dock-game-preview-pane");
     expect(await within(drawer).findByTestId("unity-live-stage")).toBeInTheDocument();
 
     // Wide toggle works
     await user.click(within(drawer).getByTestId("right-dock-wide-toggle"));
 
-    // Toggle off via Ctrl+. and back on via preview item
+    // Toggle off via Ctrl+. and back on via header preview button
     await user.keyboard("{Control>}.{/Control}");
     await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
     expect(railPreview).toHaveAttribute("data-active", "false");
-    expect(railPreview).toHaveAttribute("data-dock-open", "false");
-    await user.click(railPreview);
+    await user.click(headerPreview);
     const reopened = await screen.findByTestId("execution-inspector-drawer");
     await within(reopened).findByTestId("unity-live-stage");
 
@@ -283,7 +284,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     await user.click(await screen.findByTestId("right-dock-empty-open-connectors"));
     await within(reopened).findByTestId("right-dock-connectors-pane");
     // Note: gs:v3-open-empty-dock cleared previous tabs; reopen AlphaUnity live stream before testing A -> B stop cleanup
-    await user.click(railPreview);
+    await user.click(headerPreview);
     await within(reopened).findByTestId("unity-live-stage");
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-p-beta"));
@@ -293,7 +294,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     expect(startUnitySpy).not.toHaveBeenCalled();
 
     // Re-focus preview tab -> shows BetaWeb preview in idle click-to-start state
-    await user.click(railPreview);
+    await user.click(headerPreview);
     await waitFor(() => {
       expect(within(reopened).getByRole("tab", { name: /预览 · BetaWeb/ })).toBeInTheDocument();
     });

@@ -1732,7 +1732,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const reportItems = await screen.findAllByTestId("task-report-item");
     await user.click(reportItems[0]!);
     expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    // V-03: center navigation never implicitly force-closes an open right dock
+    expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
   });
 
   it("keeps master-detail list selection center-only without creative-plan snap-back", async () => {
@@ -1870,9 +1871,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     // "会话回看" / "进入实时会话" navigates center to worker live session canvas
     await user.click(within(detail).getByTestId("task-report-open-worker-center"));
     const canvas = await screen.findByTestId("worker-live-session-canvas");
-    await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    });
+    // V-03: opening center worker live session keeps the open right dock intact
+    expect(canvas).toBeInTheDocument();
+    expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
     // Running capability from Worker live session opens capability_run (NOT task_report)
     const input = await within(canvas).findByTestId("drawer-steer-input");
@@ -1944,7 +1945,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(await screen.findByTestId("capability-detail-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    await user.click(screen.getByTestId("v1-nav-preview"));
+    await user.click(await screen.findByTestId("header-tool-preview"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(
       await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),

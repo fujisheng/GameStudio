@@ -7,11 +7,15 @@ export {
 } from "./icon-registry";
 export {
   ICON_SIZE_PX,
+  SEMANTIC_ICON_SIZE_PX,
+  TOOLBAR_ICON_SIZE_PX,
+  TOOLBAR_ICON_STROKE_WIDTH,
   resolveIconPixelSize,
   resolveIconWeight,
   resolveOpticalStrokeWidth,
   resolveIconToneClass,
   buildStudioIconClassName,
+  type BaseIconSize,
   type IconSize,
   type IconWeight,
   type IconTone,

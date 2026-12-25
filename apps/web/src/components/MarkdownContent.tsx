@@ -23,7 +23,10 @@ import {
   type MarkdownPluginSnapshot,
   type MarkdownRenderContext,
 } from "../lib/markdown-plugins";
-import { useOptionalRightDockActions } from "../lib/right-dock/context";
+import {
+  isExternalLinkBypassEvent,
+  useOptionalRightDockActions,
+} from "../lib/right-dock";
 import { StudioIcon } from "./icons";
 import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { MediaGalleryScope } from "./media";
@@ -77,7 +80,7 @@ function PlainCodeFallback({
       data-testid="markdown-code-block"
       className="gs-keep-dark gs-terminal my-3 overflow-hidden rounded-xl border"
     >
-      <div className="gs-terminal-header flex items-center justify-between border-b px-3 py-1.5 text-[10px]">
+      <div className="gs-terminal-header flex items-center justify-between border-b px-3 py-1.5 text-[11px]">
         <span className="font-mono uppercase tracking-wider">{language || "text"}</span>
         <button
           type="button"
@@ -384,12 +387,14 @@ function MarkdownAnchor({
   const linkSurface =
     context.surface === "chat" ||
     context.surface === "report" ||
-    context.surface === "wiki"
+    context.surface === "wiki" ||
+    context.surface === "capability" ||
+    context.surface === "generic"
       ? context.surface
-      : undefined;
-  const shouldOpenInRightDock =
-    Boolean(linkSurface) &&
-    Boolean(rightDockActions?.canHandleExternalLink?.(finalHref, linkSurface));
+      : "generic";
+  const shouldOpenInRightDock = Boolean(
+    rightDockActions?.canHandleExternalLink?.(finalHref, linkSurface),
+  );
   return (
     <a
       href={finalHref}
@@ -410,13 +415,7 @@ function MarkdownAnchor({
       onClick={
         shouldOpenInRightDock
           ? (e) => {
-              if (
-                e.metaKey ||
-                e.ctrlKey ||
-                e.shiftKey ||
-                e.altKey ||
-                e.button !== 0
-              ) {
+              if (isExternalLinkBypassEvent(e)) {
                 return;
               }
               if (rightDockActions?.openExternalLink?.(finalHref, linkSurface)) {

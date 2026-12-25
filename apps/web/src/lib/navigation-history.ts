@@ -5,6 +5,7 @@ import type { BoardView, CommSelection } from "./v3/workspace-state";
 export type NavigationTrigger = "peer" | "drill";
 export type MobileSubPane = "list" | "reader";
 
+/** @deprecated Legacy single-drawer snapshot preserved only for backwards type compatibility. */
 export interface NavigationDrawerSnapshot {
   open: boolean;
   tab: ExecutionDrawerTab;
@@ -182,7 +183,8 @@ export function isSameNavigationSnapshot(
   if (a.focusedWorkerSessionJobId) {
     return true;
   }
-  if (a.projectViewMode !== b.projectViewMode) return false;
+  const normView = (m: ProjectViewMode) => (m === "chat" ? "comm" : m);
+  if (normView(a.projectViewMode) !== normView(b.projectViewMode)) return false;
   if (a.boardView !== b.boardView) return false;
   if (JSON.stringify(a.commSelection ?? null) !== JSON.stringify(b.commSelection ?? null)) {
     return false;

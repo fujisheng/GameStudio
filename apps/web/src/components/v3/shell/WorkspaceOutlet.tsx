@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { RightDockUtilityCluster } from "../../right-dock/RightDockUtilityCluster";
 import { Button, IconButton } from "../../ui/Button";
 
 export interface WorkspaceOutletProps {
@@ -10,6 +11,8 @@ export interface WorkspaceOutletProps {
   titleSlot?: ReactNode;
   /** 最多 3 个动作，禁止在标题行渲染项目应用 Tab、计数芯片或"项目总管/添加"胶囊。 */
   actions?: ReactNode;
+  /** 是否在页眉最右端挂载常驻工具簇 `[🌐][▶][⊞]`（默认 true）。 */
+  showRightDockTools?: boolean;
   showBackToGlobal?: boolean;
   onBackToGlobal?: () => void;
   showExpandSidebar?: boolean;
@@ -20,7 +23,7 @@ export interface WorkspaceOutletProps {
 }
 
 /**
- * UI v3 主工作区容器：极简标题行（标题 + 副标题 + ≤3 动作）+ 可滚动业务出口。
+ * UI v3 主工作区容器：统一 48px 单行标题行 + 最右端常驻 RightDockUtilityCluster。
  */
 export function WorkspaceOutlet({
   title,
@@ -28,6 +31,7 @@ export function WorkspaceOutlet({
   leading,
   titleSlot,
   actions,
+  showRightDockTools = true,
   showBackToGlobal = false,
   onBackToGlobal,
   showExpandSidebar = false,
@@ -44,7 +48,7 @@ export function WorkspaceOutlet({
         <header
           data-testid="workspace-outlet-header"
           data-v3-title-row="true"
-          className="hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-4"
+          className="hidden lg:flex h-12 shrink-0 items-center justify-between gap-3 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4"
         >
         <div className="flex min-w-0 items-center gap-2">
           {showExpandSidebar && onExpandSidebar ? (
@@ -81,8 +85,13 @@ export function WorkspaceOutlet({
             </div>
           )}
         </div>
-        {actions ? (
-          <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
+        {actions || showRightDockTools ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {actions}
+            {showRightDockTools ? (
+              <RightDockUtilityCluster showDivider={Boolean(actions)} />
+            ) : null}
+          </div>
         ) : null}
         </header>
       ) : null}
