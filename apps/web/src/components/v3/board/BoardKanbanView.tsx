@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Task, WorkItem, WorkItemStatus } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../../lib/api";
 import { StudioIcon } from "../../icons";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import type { StatusDotTone } from "../../ui/StatusDot";
 import { WorkItemCard } from "../../board/WorkItemCard";
 
 export type KanbanFiveColumnKey =
@@ -184,7 +184,7 @@ export function BoardKanbanView({
         })}
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto pb-2">
+      <div className="gs-v2-board-scroll">
         {KANBAN_FIVE_COLUMNS.map((col) => {
           if (mobileLane !== "all" && mobileLane !== col.key) return null;
           const bucket = columns[col.key];
@@ -213,6 +213,7 @@ export function BoardKanbanView({
             <section
               key={col.key}
               data-testid={`kanban-column-${col.key}`}
+              data-drag-over={dragOverCol === col.key ? "true" : undefined}
               onDragOver={(e) => {
                 if (!draggingItemId) return;
                 e.preventDefault();
@@ -225,26 +226,35 @@ export function BoardKanbanView({
                 e.preventDefault();
                 handleDrop(col);
               }}
-              className={`gs-v3-board-column min-h-[260px] ${
-                dragOverCol === col.key ? "border-[var(--gs-accent)]" : ""
-              }`}
+              className="gs-v2-board-column gs-squircle min-h-[260px]"
             >
-              <div className="gs-v3-board-column-header">
-                <div className="flex min-w-0 items-center gap-2">
+              <div className="gs-v2-board-column-header">
+                <div className="flex min-w-0 items-center gap-1.5">
                   {/* status-signal-system: done column header MUST NOT render .gs-dot-success */}
                   {isDone ? (
                     <StudioIcon
                       name="check-circle"
                       size="xs"
-                      className="shrink-0 text-[var(--gs-text-muted)]"
+                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
                     />
                   ) : (
-                    <StatusDot tone={col.tone} size={6} />
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        col.key === "in_progress"
+                          ? "bg-[var(--status-in-progress,var(--gs-warning))]"
+                          : col.key === "needs_you"
+                            ? "bg-[var(--warning,var(--gs-warning))]"
+                            : col.key === "waiting_blocked"
+                              ? "bg-[var(--destructive,var(--gs-danger))]"
+                              : "bg-[var(--faint-foreground,var(--gs-text-subtle))]"
+                      }`}
+                    />
                   )}
-                  <h3 className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="truncate text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                     {col.title}
                   </h3>
-                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--gs-text-subtle)]">
+                  <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {totalCount}
                   </span>
                 </div>
@@ -253,7 +263,7 @@ export function BoardKanbanView({
                     type="button"
                     aria-label={`在${col.title}新建工作项`}
                     onClick={() => onRequestCreateInColumn(col.key)}
-                    className="rounded p-0.5 text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     <StudioIcon name="plus" size="xs" />
                   </button>
@@ -262,12 +272,12 @@ export function BoardKanbanView({
 
               <div
                 data-testid={useVirtualContainer ? "kanban-done-virtual-viewport" : undefined}
-                className={`flex min-h-0 flex-1 flex-col gap-2 p-2 ${
+                className={`flex min-h-0 flex-1 flex-col gap-2 pt-1 ${
                   useVirtualContainer ? "max-h-[560px] overflow-y-auto" : ""
                 }`}
               >
                 {totalCount === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11.5px] text-[var(--gs-text-subtle)]">
+                  <div className="rounded-[8px] border border-dashed border-[var(--border,var(--gs-border))] px-3 py-6 text-center text-[12px] leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     暂无卡片
                   </div>
                 ) : null}
@@ -299,20 +309,20 @@ export function BoardKanbanView({
                       type="button"
                       data-testid={`kanban-job-card-${job.id}`}
                       onClick={() => onOpenJob(job.id)}
-                      className="flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1.5 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-2.5 text-left transition-colors hover:border-[var(--gs-border-strong)]"
+                      className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1.5 text-left"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--gs-text-muted)]">
+                      <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         <span className="inline-flex min-w-0 items-center gap-1.5">
                           <StudioIcon name="terminal" size="xs" className="shrink-0" />
                           <span className="truncate">{job.roleLabel || "执行工单"}</span>
                         </span>
                         {running ? (
-                          <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--gs-success)]" />
+                          <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
                         ) : doneUnread ? (
                           <span className="gs-dot-success h-1.5 w-1.5 shrink-0 rounded-full" />
                         ) : null}
                       </div>
-                      <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-[var(--gs-text-strong)]">
+                      <div className="line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                         {job.taskTitle}
                       </div>
                     </button>
@@ -325,13 +335,13 @@ export function BoardKanbanView({
                     type="button"
                     data-testid={`kanban-dag-card-${task.id}`}
                     onClick={() => onOpenDagTask(task.id)}
-                    className="flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-2.5 text-left transition-colors hover:border-[var(--gs-border-strong)]"
+                    className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1 text-left"
                   >
-                    <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--gs-text-muted)]">
+                    <div className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       <StudioIcon name="git-branch" size="xs" />
                       <span className="truncate">DAG 任务</span>
                     </div>
-                    <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-[var(--gs-text-strong)]">
+                    <div className="line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                       {task.title}
                     </div>
                   </button>

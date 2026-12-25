@@ -197,7 +197,7 @@ export function BoardDependencyView({
     return (
       <div
         data-testid="board-dependency-view"
-        className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)] p-6"
+        className="gs-v2-board-surface gs-squircle p-6"
       >
         <EmptyState
           size="sm"
@@ -218,16 +218,16 @@ export function BoardDependencyView({
             data-testid="dependency-critical-toggle"
             aria-pressed={highlightCritical}
             onClick={() => setHighlightCritical((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+            className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
               highlightCritical
-                ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text-strong))]"
+                : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             }`}
           >
             <StatusDot tone="accent" size={6} />
             <span>关键路径</span>
             {criticalState.result ? (
-              <span className="tabular-nums text-[10.5px] text-[var(--gs-text-muted)]">
+              <span className="tabular-nums text-[11px] opacity-80">
                 {criticalState.result.totalHours}h
               </span>
             ) : null}
@@ -238,10 +238,10 @@ export function BoardDependencyView({
             data-testid="dependency-blocked-only-toggle"
             aria-pressed={blockedOnly}
             onClick={() => setBlockedOnly((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors ${
+            className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
               blockedOnly
-                ? "border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] text-[var(--gs-text-strong)]"
-                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+                ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-text-strong))]"
+                : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             }`}
           >
             <StatusDot tone="danger" size={6} />
@@ -249,13 +249,13 @@ export function BoardDependencyView({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-muted)]">
+        <div className="flex items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-[2px] w-3 bg-[var(--gs-accent)]" />
+            <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
             关键边
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-[1px] w-3 bg-[var(--gs-border-strong)]" />
+            <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
             普通依赖
           </span>
           {onAddDependency ? (
@@ -394,7 +394,7 @@ export function BoardDependencyView({
       </div>
 
       {/* Desktop horizontal DAG canvas */}
-      <div className="gs-v3-dep-canvas hidden flex-1 md:block">
+      <div className="gs-v3-dep-canvas gs-squircle hidden flex-1 md:block">
         <div className="relative" style={{ width: `${width}px`, height: `${height}px` }}>
           <svg
             aria-hidden="true"
@@ -417,7 +417,11 @@ export function BoardDependencyView({
                   key={`${dep.dependsOnItemId}->${dep.itemId}`}
                   d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
                   fill="none"
-                  stroke={isCritical ? "var(--gs-accent)" : "var(--gs-border-strong)"}
+                  stroke={
+                    isCritical
+                      ? "var(--brand, var(--gs-accent))"
+                      : "var(--faint-foreground, var(--gs-border-strong))"
+                  }
                   strokeWidth={isCritical ? 2 : 1.25}
                   data-critical={isCritical ? "true" : "false"}
                 />
@@ -437,10 +441,10 @@ export function BoardDependencyView({
                 data-critical={isCritical ? "true" : "false"}
                 data-blocked={isBlocked ? "true" : "false"}
                 onClick={() => onOpenWorkItem(item.id)}
-                className="gs-v3-dep-node"
+                className="gs-v3-dep-node gs-squircle"
                 style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--gs-text-muted)]">
+                <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                     <StatusDot
                       tone={STATUS_TONE[item.status] ?? "neutral"}
@@ -451,13 +455,13 @@ export function BoardDependencyView({
                   </span>
                   <span className="tabular-nums">{dur}h</span>
                 </div>
-                <div className="truncate text-[12.5px] font-medium text-[var(--gs-text-strong)]">
+                <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                   {item.title}
                 </div>
-                <div className="flex items-center justify-between text-[10.5px] text-[var(--gs-text-subtle)]">
+                <div className="flex items-center justify-between text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                   <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
                   {isCritical ? (
-                    <span className="text-[var(--gs-accent-text,var(--gs-accent))]">关键</span>
+                    <span className="font-medium text-[var(--brand,var(--gs-accent-text))]">关键</span>
                   ) : null}
                 </div>
               </button>

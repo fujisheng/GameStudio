@@ -50,11 +50,11 @@ function readAvatarField(
 
 export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListProps) {
   return (
-    <Card testId="key-tasks-list" padding="none" className="overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3.5 py-2.5">
+    <Card testId="key-tasks-list" padding="none" className="gs-v2-board-card-shell gs-squircle overflow-hidden">
+      <div className="gs-hairline-b flex items-center justify-between gap-2 px-3.5 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="gs-v3-board-section-title truncate">重点任务</h2>
-          <span className="text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+          <span className="text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {items.length} 项
           </span>
         </div>
@@ -62,7 +62,7 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
           <button
             type="button"
             onClick={onViewAll}
-            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             <span>查看全部</span>
             <StudioIcon name="arrow-right" size="xs" aria-hidden />
@@ -71,11 +71,11 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
       </div>
 
       {items.length === 0 ? (
-        <div className="px-4 py-6 text-center text-[12px] text-[var(--gs-text-muted)]">
-          当前暂无进行中或高优先级的重点任务。
+        <div className="px-4 py-6 text-center text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+          当前筛选下暂无重点任务。
         </div>
       ) : (
-        <div className="divide-y divide-[var(--gs-border)]">
+        <div className="divide-y divide-[var(--border,var(--gs-border))]">
           {items.map((item) => {
             const st = STATUS_META[item.status] ?? { label: item.status, tone: "neutral" as const };
             const focus = isFocusWorkItem(item);
@@ -88,19 +88,19 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                 type="button"
                 data-testid={`key-task-row-${item.id}`}
                 onClick={() => onOpenWorkItem(item.id)}
-                className="flex w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--gs-surface-hover)]"
+                className="flex w-full min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <StatusDot
                   tone={st.tone}
                   size={7}
                   pulse={item.status === "in_progress"}
                 />
-                <span className="w-11 shrink-0 font-mono text-[11px] tabular-nums text-[var(--gs-text-muted)]">
+                <span className="w-12 shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {formatWorkItemKey(item)}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-[13px] font-medium text-[var(--gs-text-strong)]">
+                    <span className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                       {item.title}
                     </span>
                     {focus ? <Badge tone="accent">重点</Badge> : null}
@@ -120,14 +120,14 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                 </div>
                 {due ? (
                   <span
-                    className={`hidden w-16 shrink-0 text-right text-[11px] tabular-nums md:inline ${
-                      overdue ? "font-medium text-[var(--gs-danger)]" : "text-[var(--gs-text-muted)]"
+                    className={`hidden w-16 shrink-0 text-right text-[11px] leading-[15px] tabular-nums md:inline ${
+                      overdue ? "font-medium text-[var(--destructive,var(--gs-danger))]" : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                     }`}
                   >
                     截止 {due}
                   </span>
                 ) : (
-                  <span className="hidden w-16 shrink-0 text-right text-[11px] text-[var(--gs-text-subtle)] md:inline">
+                  <span className="hidden w-16 shrink-0 text-right text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))] md:inline">
                     未排期
                   </span>
                 )}
@@ -141,15 +141,15 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                         displayName={assignee.displayName}
                         size="xs"
                       />
-                      <span className="truncate text-[11px] text-[var(--gs-text-secondary)]">
+                      <span className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         {assignee.displayName}
                       </span>
                     </>
                   ) : (
-                    <span className="text-[11px] text-[var(--gs-text-subtle)]">未指派</span>
+                    <span className="text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">未指派</span>
                   )}
                 </div>
-                <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)] sm:hidden">
+                <span className="shrink-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] sm:hidden">
                   {st.label}
                 </span>
               </button>

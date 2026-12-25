@@ -358,23 +358,20 @@ export function ProjectBoardGanttView({
 
   return (
     <div
-      className="flex flex-col rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden"
+      className="gs-v2-board-surface gs-squircle flex flex-col overflow-hidden"
       data-testid="board-gantt-view"
     >
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2">
+      <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
+          <div className="gs-v2-view-seg">
             {ZOOM_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
+                data-active={zoom === opt.value ? "true" : "false"}
                 onClick={() => setZoom(opt.value)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  zoom === opt.value
-                    ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
-                    : "text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                }`}
+                className="gs-v2-view-seg-btn"
               >
                 {opt.label}
               </button>
@@ -383,7 +380,7 @@ export function ProjectBoardGanttView({
           <button
             type="button"
             onClick={handleJumpToday}
-            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+            className="gs-ring-hairline h-7 rounded-[7px] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             今日
           </button>
@@ -426,8 +423,8 @@ export function ProjectBoardGanttView({
       {/* Split frozen left tree + right SVG/bars canvas */}
       <div className="flex max-h-[520px] min-h-[260px]">
         {/* Left frozen tree */}
-        <div className="w-[240px] shrink-0 border-r border-[var(--gs-border)] flex flex-col">
-          <div className="h-9 shrink-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 flex items-center text-[11px] font-medium text-[var(--gs-text-muted)]">
+        <div className="gs-hairline-r flex w-[240px] shrink-0 flex-col bg-[var(--page-canvas,var(--gs-surface))]">
+          <div className="gs-hairline-b flex h-9 shrink-0 items-center bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] px-3 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             任务 ({scheduledRows.length})
           </div>
           <div
@@ -537,7 +534,7 @@ export function ProjectBoardGanttView({
               {todayX >= 0 && todayX <= canvasWidth && (
                 <div
                   style={{ left: todayX }}
-                  className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-[var(--gs-danger)]"
+                  className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-[var(--brand,var(--gs-accent))] opacity-70"
                 />
               )}
 
@@ -618,6 +615,7 @@ export function ProjectBoardGanttView({
                         />
                       ) : (
                         <div
+                          title={r.title}
                           onPointerDown={(e) => {
                             if (!r.canEditSchedule) return;
                             e.preventDefault();
@@ -638,14 +636,20 @@ export function ProjectBoardGanttView({
                             top: 7,
                             height: 22,
                           }}
-                          className={`group absolute flex items-center rounded-md px-2 text-[10px] font-medium select-none ${
+                          className={`group absolute flex items-center rounded-[6px] ${
+                            Math.max(16, geom.width + dragDeltaW) >= 36 ? "px-2" : "px-1"
+                          } text-[11px] font-medium leading-[15px] select-none ${
                             r.canEditSchedule ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                           } ${
                             isDashed
-                              ? "border border-dashed border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
+                              ? "border border-dashed border-[var(--surface-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                               : overdue
-                                ? "border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
-                                : "border border-[var(--gs-accent)]/50 bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                                ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
+                                : r.status === "done"
+                                  ? "bg-[var(--info-soft,var(--gs-info-soft))] text-[var(--info,var(--gs-info))]"
+                                  : r.status === "needs_you"
+                                    ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
+                                    : "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text))]"
                           }`}
                         >
                           {/* Progress fill */}
@@ -655,7 +659,9 @@ export function ProjectBoardGanttView({
                               style={{ width: `${Math.min(100, r.progressPct)}%` }}
                             />
                           )}
-                          <span className="relative truncate">{r.title}</span>
+                          {Math.max(16, geom.width + dragDeltaW) >= 36 && (
+                            <span className="relative truncate">{r.title}</span>
+                          )}
 
                           {/* Actual CLI execution micro-track */}
                           {r.executions.length > 0 && (
