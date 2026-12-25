@@ -76,7 +76,7 @@ export function CapabilityResultViewer({
                   : result.ok
                     ? "gs-badge-success"
                     : "gs-badge-danger"
-              } px-1.5 py-0.5 text-[10px]`}
+              } px-1.5 py-0.5 text-[11px]`}
             >
               {result.approvalRequired
                 ? "待消费估价审批"
@@ -84,7 +84,7 @@ export function CapabilityResultViewer({
                   ? `执行成功 · ${result.durationMs}ms`
                   : `校验未通过 (exit ${result.exitCode})`}
             </span>
-            <span className="font-mono text-[10.5px] gs-text-muted">
+            <span className="font-mono text-[11px] gs-text-muted">
               {result.slug}:{result.actionId}
             </span>
           </div>
@@ -97,7 +97,7 @@ export function CapabilityResultViewer({
           <button
             type="button"
             onClick={copyCommand}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[10.5px]"
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px]"
           >
             <StudioIcon name={copiedCmd ? "check" : "copy"} size="xs" />
             <span>{copiedCmd ? "已复制 CLI" : "复制 CLI"}</span>
@@ -107,7 +107,7 @@ export function CapabilityResultViewer({
               type="button"
               data-testid="pin-capability-result-btn"
               onClick={onPinToInspector}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[10.5px]"
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px]"
             >
               <StudioIcon name="eye" size="xs" />
               <span>右侧栏预览</span>
@@ -125,7 +125,7 @@ export function CapabilityResultViewer({
           <div className="font-semibold text-[var(--gs-text)]">
             消费前估价审批（预估 ${result.approvalRequired.estimatedCostUsd.toFixed(2)}）
           </div>
-          <p className="text-[11.5px] leading-relaxed">{result.approvalRequired.message}</p>
+          <p className="text-[12px] leading-relaxed">{result.approvalRequired.message}</p>
           {onApproveCostAndRetry && (
             <button
               type="button"
@@ -149,7 +149,7 @@ export function CapabilityResultViewer({
             <span className="font-semibold text-[11px] text-[var(--gs-text)]">
               VFX 6 宫格连拍胶片与像素质检
             </span>
-            <div className="inline-flex items-center gap-1 text-[10px]">
+            <div className="inline-flex items-center gap-1 text-[11px]">
               {(
                 [
                   ["dark", "暗底"],
@@ -181,7 +181,7 @@ export function CapabilityResultViewer({
             />
           )}
           {Boolean(data.qa) && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px] tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] tabular-nums">
               {(() => {
                 const qa = data.qa as {
                   verdict?: string;
@@ -192,19 +192,19 @@ export function CapabilityResultViewer({
                 return (
                   <>
                     <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[10px]">盲审像素门禁</div>
+                      <div className="gs-text-muted text-[11px]">盲审像素门禁</div>
                       <div className="font-semibold text-[var(--gs-text)]">{qa.verdict ?? "PASS"}</div>
                     </div>
                     <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[10px]">纯白过曝率</div>
+                      <div className="gs-text-muted text-[11px]">纯白过曝率</div>
                       <div className="font-semibold text-[var(--gs-text)]">{qa.overexposurePct ?? 0}%</div>
                     </div>
                     <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[10px]">边界裁切像素</div>
+                      <div className="gs-text-muted text-[11px]">边界裁切像素</div>
                       <div className="font-semibold text-[var(--gs-text)]">{qa.edgeClipPixels ?? 0}</div>
                     </div>
                     <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[10px]">峰值画面占比</div>
+                      <div className="gs-text-muted text-[11px]">峰值画面占比</div>
                       <div className="font-semibold text-[var(--gs-text)]">{qa.peakCoveragePct ?? 0}%</div>
                     </div>
                   </>
@@ -225,7 +225,7 @@ export function CapabilityResultViewer({
             <span className="font-semibold text-[var(--gs-text)]">
               单图切图 BBox 与 9-Slice 预览
             </span>
-            <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
+            <span className="font-mono text-[11px] gs-text-muted tabular-nums">
               {String(data.width ?? 0)}×{String(data.height ?? 0)} · {String(data.count ?? 0)} 切片
             </span>
           </div>
@@ -252,7 +252,7 @@ export function CapabilityResultViewer({
               ).map((s) => (
                 <div
                   key={s.id}
-                  className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5 flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums"
+                  className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums"
                 >
                   <span className="font-semibold text-[var(--gs-text)] truncate">{s.id}</span>
                   <span className="gs-text-muted shrink-0">
@@ -277,23 +277,23 @@ export function CapabilityResultViewer({
           </div>
           {data.chartKind === "gacha" && (
             <div className="space-y-2">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10.5px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">均值抽数</div>
+                  <div className="gs-text-muted text-[11px]">均值抽数</div>
                   <div className="font-semibold text-[var(--gs-text)]">{String(data.meanPulls)}</div>
                 </div>
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">综合出率</div>
+                  <div className="gs-text-muted text-[11px]">综合出率</div>
                   <div className="font-semibold text-[var(--gs-text)]">{String(data.consolidatedRatePct)}%</div>
                 </div>
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">P50 / P90</div>
+                  <div className="gs-text-muted text-[11px]">P50 / P90</div>
                   <div className="font-semibold text-[var(--gs-text)]">
                     {String(data.p50)} / {String(data.p90)}
                   </div>
                 </div>
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">P99 极值</div>
+                  <div className="gs-text-muted text-[11px]">P99 极值</div>
                   <div className="font-semibold text-[var(--gs-text)]">{String(data.p99)}</div>
                 </div>
               </div>
@@ -303,7 +303,7 @@ export function CapabilityResultViewer({
                     const bins = data.histogram as Array<{ range: string; count: number }>;
                     const max = Math.max(1, ...bins.map((b) => b.count));
                     return bins.map((b) => (
-                      <div key={b.range} className="flex items-center gap-2 text-[10px]">
+                      <div key={b.range} className="flex items-center gap-2 text-[11px]">
                         <span className="w-12 font-mono gs-text-muted shrink-0">{b.range}</span>
                         <div className="flex-1 h-2 rounded-full bg-[var(--gs-surface)] overflow-hidden">
                           <div
@@ -322,19 +322,19 @@ export function CapabilityResultViewer({
 
           {data.chartKind === "economy" && Array.isArray(data.series) && (
             <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">回收/产出比</div>
+                  <div className="gs-text-muted text-[11px]">回收/产出比</div>
                   <div className="font-semibold text-[var(--gs-text)]">
                     {Math.round(Number(data.sinkToFaucetRatio || 0) * 1000) / 10}%
                   </div>
                 </div>
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">通胀倍数</div>
+                  <div className="gs-text-muted text-[11px]">通胀倍数</div>
                   <div className="font-semibold text-[var(--gs-text)]">{String(data.inflationRatio)}x</div>
                 </div>
                 <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[10px]">期末存量</div>
+                  <div className="gs-text-muted text-[11px]">期末存量</div>
                   <div className="font-semibold text-[var(--gs-text)]">{String(data.finalStock)}</div>
                 </div>
               </div>
@@ -374,7 +374,7 @@ export function CapabilityResultViewer({
                   <div
                     key={st.wave}
                     title={`波次 ${st.wave}: C/S=${st.ratio} (${st.zone})`}
-                    className={`rounded-md p-1 text-center font-mono text-[9.5px] border ${
+                    className={`rounded-md p-1 text-center font-mono text-[11px] border ${
                       st.zone === "flow"
                         ? "gs-badge-success"
                         : st.zone === "anxiety"
@@ -421,11 +421,11 @@ export function CapabilityResultViewer({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-semibold text-[var(--gs-text)]">{n.id}</span>
-                  <span className="gs-text-muted text-[10px]">
+                  <span className="gs-text-muted text-[11px]">
                     {n.choices && n.choices.length > 0 ? `→ ${n.choices.join(", ")}` : "END"}
                   </span>
                 </div>
-                <div className="text-[10.5px] gs-text-muted truncate">{n.speaker}: {n.text}</div>
+                <div className="text-[11px] gs-text-muted truncate">{n.speaker}: {n.text}</div>
               </div>
             ))}
           </EmbeddedScrollRegion>
@@ -471,7 +471,7 @@ export function CapabilityResultViewer({
                 ))}
               </div>
               {typeof data.positivePrompt === "string" && (
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-words">
+                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[11px] text-[var(--gs-text-secondary)] break-words">
                   {data.positivePrompt}
                 </div>
               )}
@@ -497,7 +497,7 @@ export function CapabilityResultViewer({
           className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2 text-[11px]"
         >
           {typeof data.sha256 === "string" && (
-            <div className="font-mono text-[10px] gs-text-muted break-all">
+            <div className="font-mono text-[11px] gs-text-muted break-all">
               Session Receipt SHA-256: {data.sha256}
             </div>
           )}
@@ -511,7 +511,7 @@ export function CapabilityResultViewer({
                   <div className="font-semibold text-[var(--gs-text)]">
                     [{t.tier}] {t.name}
                   </div>
-                  <code className="block font-mono text-[10px] gs-text-muted break-all mt-0.5">
+                  <code className="block font-mono text-[11px] gs-text-muted break-all mt-0.5">
                     {t.command}
                   </code>
                 </div>
@@ -523,7 +523,7 @@ export function CapabilityResultViewer({
               {(
                 data.violations as Array<{ file: string; rule: string; message: string }>
               ).map((v, i) => (
-                <div key={i} className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[10.5px]">
+                <div key={i} className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[11px]">
                   <span className="font-mono font-semibold">{v.file}</span> · {v.message}
                 </div>
               ))}
@@ -541,19 +541,19 @@ export function CapabilityResultViewer({
           {typeof data.estimatedTriangles === "number" && (
             <div className="grid grid-cols-3 gap-1.5">
               <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[10px]">三角面数</div>
+                <div className="gs-text-muted text-[11px]">三角面数</div>
                 <div className="font-semibold text-[var(--gs-text)]">
                   {String(data.estimatedTriangles)} / {String(data.budgetTriangles)}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[10px]">材质 / 骨骼</div>
+                <div className="gs-text-muted text-[11px]">材质 / 骨骼</div>
                 <div className="font-semibold text-[var(--gs-text)]">
                   {String(data.materials ?? 0)} / {String(data.skins ?? 0)}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[10px]">预算门禁</div>
+                <div className="gs-text-muted text-[11px]">预算门禁</div>
                 <div className="font-semibold text-[var(--gs-text)]">
                   {data.withinBudget ? "通过" : "超预算"}
                 </div>
@@ -561,7 +561,7 @@ export function CapabilityResultViewer({
             </div>
           )}
           {typeof data.ffmpegNormalizeCmd === "string" && (
-            <code className="block rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[10px] text-[var(--gs-text-secondary)] break-all">
+            <code className="block rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[11px] text-[var(--gs-text-secondary)] break-all">
               {data.ffmpegNormalizeCmd}
             </code>
           )}
@@ -592,7 +592,7 @@ export function CapabilityResultViewer({
               href={resolveMediaUrl(art.url)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-1 font-mono text-[10.5px] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-1 font-mono text-[11px] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
             >
               <StudioIcon name="file-text" size="xs" />
               <span>{art.name}</span>

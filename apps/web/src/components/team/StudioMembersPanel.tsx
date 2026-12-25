@@ -9,13 +9,18 @@ import { api } from "../../lib/api";
 import { V3_BOT_AVATAR_PRESETS } from "../../lib/v3/avatar-presets";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Dialog } from "../ui/Dialog";
+import { FilterTrigger } from "../ui/FilterTrigger";
+import { IconActionButton } from "../ui/IconActionButton";
 import { StudioSelect } from "../ui/StudioSelect";
+import { InlineMenu } from "../v3/pages/PageHeader";
 
-export function StudioMembersPanel() {
+export function StudioMembersPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [members, setMembers] = useState<StudioDirectoryMember[]>([]);
   const [sharedOnly, setSharedOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | "human" | "bot">("all");
+  const [createOpen, setCreateOpen] = useState(false);
   const [newKind, setNewKind] = useState<"bot" | "human">("bot");
   const [newAvatarId, setNewAvatarId] = useState<V3AvatarPresetId>(DEFAULT_V3_BOT_AVATAR_PRESET_ID);
   const [newName, setNewName] = useState("");
@@ -57,6 +62,7 @@ export function StudioMembersPanel() {
       setNewName("");
       setNewNote("");
       setNewCharter("");
+      setCreateOpen(false);
       setNotice("已创建工作室跨项目共享成员（人设跨项目共享，项目权限/预算/消息严格隔离）");
       await load();
     } catch (err) {
@@ -95,54 +101,83 @@ export function StudioMembersPanel() {
   }, [kindFilter, members, search]);
 
   return (
-    <div className="space-y-4" data-testid="studio-members-panel">
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
-              创建跨项目共享成员
-            </h3>
-            <p className="text-[11px] text-[var(--gs-text-muted)]">
-              仅共享头像与人设（章程与人类维护偏好），各项目的权限、预算、消息与任务严格隔离。
-            </p>
-          </div>
-          <label className="inline-flex min-h-[32px] items-center gap-1.5 text-xs text-[var(--gs-text-muted)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={sharedOnly}
-              onChange={(e) => setSharedOnly(e.target.checked)}
-              className="h-3.5 w-3.5"
-            />
-            <span>仅看跨项目共享</span>
-          </label>
+    <div className={embedded ? "space-y-3" : "space-y-4"} data-testid="studio-members-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <input
+            type="text"
+            data-testid="studio-members-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索成员名称、备注或所属项目…"
+            className="gs-input h-8 w-full max-w-xs rounded-lg px-3 text-[12px]"
+          />
+          <InlineMenu
+            align="start"
+            trigger={(tp) => (
+              <FilterTrigger
+                {...tp}
+                label={
+                  kindFilter === "all" && !sharedOnly
+                    ? "筛选"
+                    : `${kindFilter === "bot" ? "机器人" : kindFilter === "human" ? "人类" : "全部"}${sharedOnly ? " · 仅共享" : ""}`
+                }
+                active={kindFilter !== "all" || sharedOnly}
+                testId="studio-members-filter-trigger"
+              />
+            )}
+            items={[
+              { id: "all", label: kindFilter === "all" ? "✓ 全部类型" : "全部类型", testId: "studio-members-filter-all", onSelect: () => setKindFilter("all") },
+              { id: "human", label: kindFilter === "human" ? "✓ 人类" : "人类", testId: "studio-members-filter-human", onSelect: () => setKindFilter("human") },
+              { id: "bot", label: kindFilter === "bot" ? "✓ 机器人" : "机器人", testId: "studio-members-filter-bot", onSelect: () => setKindFilter("bot") },
+              { id: "shared", label: sharedOnly ? "✓ 仅看跨项目共享" : "仅看跨项目共享", dividerBefore: true, onSelect: () => setSharedOnly((v) => !v) },
+            ]}
+          />
         </div>
+        <button
+          type="button"
+          data-testid="studio-member-open-create-btn"
+          onClick={() => setCreateOpen(true)}
+          className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+        >
+          <StudioIcon name="plus" size="xs" />
+          <span>新建共享成员</span>
+        </button>
+      </div>
 
-        {newKind === "bot" && (
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-            {V3_BOT_AVATAR_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                data-testid={`studio-member-avatar-${preset.id}`}
-                onClick={() => setNewAvatarId(preset.id)}
-                title={preset.name}
-                className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
-                  newAvatarId === preset.id
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                    : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
-                }`}
-              >
-                <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.name} size="md" />
-                <span className="text-[9.5px] text-[var(--gs-text-secondary)] truncate max-w-full">
-                  {preset.name}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+      <Dialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="创建跨项目共享成员"
+        description="仅共享头像与人设，各项目的权限、预算、消息与任务严格隔离。"
+        size="md"
+      >
+        <div className="space-y-3 text-xs">
+          {newKind === "bot" && (
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              {V3_BOT_AVATAR_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`studio-member-avatar-${preset.id}`}
+                  onClick={() => setNewAvatarId(preset.id)}
+                  title={preset.name}
+                  className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
+                    newAvatarId === preset.id
+                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
+                      : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
+                  }`}
+                >
+                  <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.name} size="md" />
+                  <span className="text-[11px] text-[var(--gs-text-secondary)] truncate max-w-full">
+                    {preset.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="w-full sm:w-[96px] shrink-0">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <StudioSelect
               ariaLabel="共享成员类型"
               testId="studio-member-kind-select"
@@ -154,44 +189,52 @@ export function StudioMembersPanel() {
                 { value: "human", label: "人类" },
               ]}
             />
+            <input
+              type="text"
+              data-testid="studio-member-name-input"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="成员名称，例如 QA 盲审官"
+              className="gs-input w-full rounded-lg px-2.5 py-1.5 text-[12px]"
+            />
           </div>
-          <input
-            type="text"
-            data-testid="studio-member-name-input"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="成员名称，例如 QA 盲审官"
-            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:min-w-[160px] sm:flex-1 sm:py-1.5 sm:text-xs"
-          />
           <input
             type="text"
             value={newNote}
             onChange={(e) => setNewNote(e.target.value)}
             placeholder="工作室备注（可选）"
-            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:min-w-[150px] sm:flex-1 sm:py-1.5 sm:text-xs"
+            className="gs-input w-full rounded-lg px-2.5 py-1.5 text-[12px]"
           />
-          <button
-            type="button"
-            data-testid="studio-member-create-btn"
-            disabled={!newName.trim()}
-            onClick={() => void handleCreate()}
-            className="gs-btn-primary inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
-          >
-            <StudioIcon name="plus" size="xs" />
-            <span>创建</span>
-          </button>
+          {newKind === "bot" && (
+            <textarea
+              rows={3}
+              value={newCharter}
+              onChange={(e) => setNewCharter(e.target.value)}
+              placeholder="人设章程（跨项目共享，请勿写入具体项目路径或机密）"
+              className="gs-input w-full rounded-lg px-2.5 py-1.5 text-[12px]"
+            />
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="gs-btn-ghost h-8 rounded-lg px-3 text-[12px]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="studio-member-create-btn"
+              disabled={!newName.trim()}
+              onClick={() => void handleCreate()}
+              className="gs-btn-primary inline-flex h-8 items-center gap-1 rounded-lg px-3.5 text-[12px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name="plus" size="xs" />
+              <span>创建</span>
+            </button>
+          </div>
         </div>
-
-        {newKind === "bot" && (
-          <textarea
-            rows={2}
-            value={newCharter}
-            onChange={(e) => setNewCharter(e.target.value)}
-            placeholder="人设章程（跨项目共享，请勿写入具体项目路径或机密）"
-            className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
-          />
-        )}
-      </div>
+      </Dialog>
 
       {error && (
         <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
@@ -201,43 +244,6 @@ export function StudioMembersPanel() {
       {notice && (
         <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text-secondary)]">
           {notice}
-        </div>
-      )}
-
-      {members.length > 0 && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input
-            type="text"
-            data-testid="studio-members-search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索成员名称、备注或所属项目…"
-            className="gs-input w-full rounded-lg px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
-          />
-          <div className="flex items-center gap-1">
-            {(
-              [
-                ["all", "全部"],
-                ["human", "人类"],
-                ["bot", "机器人"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-testid={`studio-members-filter-${id}`}
-                data-selected={kindFilter === id ? "true" : "false"}
-                onClick={() => setKindFilter(id)}
-                className={`min-h-[34px] shrink-0 rounded-full px-3 text-[11px] font-medium transition sm:min-h-[28px] ${
-                  kindFilter === id
-                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                    : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
         </div>
       )}
 
@@ -269,11 +275,11 @@ export function StudioMembersPanel() {
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                        <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
                           {m.displayName}
                         </span>
                         {m.studioShared && (
-                          <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent)]">
+                          <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[11px] font-medium text-[var(--gs-accent)]">
                             跨项目共享
                           </span>
                         )}
@@ -284,24 +290,34 @@ export function StudioMembersPanel() {
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    data-testid={`studio-member-toggle-shared-${m.memberId}`}
-                    onClick={() => void handleToggleShared(m)}
-                    className="gs-btn-ghost shrink-0 min-h-[30px] rounded-md border border-[var(--gs-border)] px-2 text-[10.5px]"
-                  >
-                    {m.studioShared ? "取消共享" : "设为共享"}
-                  </button>
+                  <InlineMenu
+                    align="end"
+                    trigger={(tp) => (
+                      <IconActionButton
+                        {...tp}
+                        icon="more-horizontal"
+                        label="管理成员共享"
+                        testId={`studio-member-toggle-shared-${m.memberId}`}
+                      />
+                    )}
+                    items={[
+                      {
+                        id: "toggle-shared",
+                        label: m.studioShared ? "取消跨项目共享" : "设为跨项目共享",
+                        onSelect: () => void handleToggleShared(m),
+                      },
+                    ]}
+                  />
                 </div>
 
                 {m.studioMemberNote && (
-                  <p className="text-[11.5px] text-[var(--gs-text-secondary)]">
+                  <p className="text-[12px] text-[var(--gs-text-secondary)]">
                     {m.studioMemberNote}
                   </p>
                 )}
 
                 <div className="border-t border-[var(--gs-hairline)] pt-2">
-                  <div className="text-[10.5px] text-[var(--gs-text-muted)]">
+                  <div className="text-[11px] text-[var(--gs-text-muted)]">
                     已加入 {m.bindings.length} 个项目
                     {m.bindings.length > 0 && (
                       <span>

@@ -14,6 +14,8 @@ import { formatModKey } from "../../lib/platform-shortcuts";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
 import {
   defaultRightDockPaneRegistry,
+  resolveRightDockTabIcon,
+  resolveRightDockTabShortTitle,
   resolveRightDockTabTitle,
   useRightDockPanes,
   type OpenRightDockPaneInput,
@@ -35,8 +37,16 @@ import {
 } from "../../lib/plugins";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { StudioIcon } from "../icons";
+import { IconActionButton } from "../ui/IconActionButton";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
+import {
+  RIGHT_DOCK_OPEN_MAIN_EVENT,
+  RightDockShellBridgeProvider,
+  useRightDockShellRegistry,
+  type RightDockOpenMainEventDetail,
+} from "./RightDockShellBridge";
 
 const LazyRightDockEmptyState = lazy(() =>
   import("../v3/dock/RightDockEmptyState").then((m) => ({
@@ -72,9 +82,9 @@ export function RightDockUtilityRail() {
     projects,
     selectedProjectId,
     activeTab,
-    studioPlugins,
     rightDockOpen,
     activeRightDockTab,
+    studioPlugins,
     openRightDockPane,
     toggleExecutionDrawer,
     closeRightDock,
@@ -431,12 +441,21 @@ export interface RightDockHostProps {
 }
 
 export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) {
+  return (
+    <RightDockShellBridgeProvider>
+      <RightDockHostInner inShellCard={inShellCard} />
+    </RightDockShellBridgeProvider>
+  );
+}
+
+function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
   const isWindowsElectron = isWindowsElectronRuntime();
+  const shellRegistry = useRightDockShellRegistry();
+  const v3 = useOptionalWorkspaceV3();
   const {
     projects,
     selectedProjectId,
     activeTab,
-    studioPlugins,
     rightDockOpen,
     rightDockTabs,
     activeRightDockTabId,
@@ -456,18 +475,15 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
     rightPanelMaxAllowed,
     setRightPanelWidth,
     resetRightPanelWidth,
+    openProjectView,
+    openTaskReport,
+    openKnowledgeDoc,
+    openWorkerLiveSession,
+    openSettings,
+    setActiveTab,
   } = useStudio();
   const registeredPanes = useRightDockPanes(defaultRightDockPaneRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
-  const utilityBadges = usePluginUtilityBadges();
-  const activeUtilities = useMemo(
-    () =>
-      resolveActiveRightDockUtilities(
-        defaultStudioToolPluginRegistry,
-        studioPlugins,
-      ),
-    [studioPlugins],
-  );
 
   const resolvedOpen = rightDockOpen ?? executionDrawerOpen ?? false;
   const resolvedTabs: RightDockTab[] = useMemo(
@@ -520,12 +536,136 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
 
   const [isResizing, setIsResizing] = useState(false);
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const overflowWrapRef = useRef<HTMLDivElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const [tabListWidth, setTabListWidth] = useState(0);
   const [sheetDragY, setSheetDragY] = useState(0);
   const sheetTouchStartYRef = useRef<number | null>(null);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
   );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpenMain = (ev: Event) => {
+      const detail = (ev as CustomEvent<RightDockOpenMainEventDetail>).detail;
+      if (!detail) return;
+      const pid =
+        detail.projectId?.trim() ||
+        (selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : projects[0]?.id) ||
+        null;
+      switch (detail.target) {
+        case "board":
+          if (pid && v3?.enterProjectBoard) {
+            v3.enterProjectBoard(pid, {
+              view: detail.boardView ?? "kanban",
+              navigationMode: "drill",
+            });
+          } else if (pid) {
+            openProjectView?.(pid, "board", { navigationMode: "drill" });
+          }
+          break;
+        case "reports":
+          openTaskReport?.(detail.taskId ?? null, pid ?? undefined, {
+            navigationMode: "drill",
+            target: "center",
+          });
+          break;
+        case "knowledge":
+          if (detail.path) {
+            openKnowledgeDoc?.(detail.path, pid ?? undefined, {
+              navigationMode: "drill",
+              target: "center",
+            });
+          }
+          break;
+        case "worker_session":
+          if (detail.jobId) {
+            openWorkerLiveSession?.(detail.jobId, {
+              projectId: pid ?? undefined,
+              target: "center",
+            });
+          }
+          break;
+        case "comm_member":
+          if (pid && v3?.enterProjectComm) {
+            v3.enterProjectComm(pid, { navigationMode: "drill" });
+          } else if (pid) {
+            openProjectView?.(pid, "comm", { navigationMode: "drill" });
+          }
+          break;
+        case "comm_thread":
+          if (pid && v3?.enterProjectComm) {
+            v3.enterProjectComm(pid, { navigationMode: "drill" });
+          } else if (pid) {
+            openProjectView?.(pid, "comm", { navigationMode: "drill" });
+          }
+          break;
+        case "team":
+          if (pid) {
+            if (detail.teamSection && v3?.setProjectTeamSection) {
+              v3.setProjectTeamSection(pid, detail.teamSection as never);
+            }
+            openProjectView?.(pid, "team", { navigationMode: "drill" });
+          }
+          break;
+        case "preview":
+          if (pid) {
+            openProjectView?.(pid, "preview", { navigationMode: "peer" });
+          }
+          break;
+        case "skills":
+          if (pid) {
+            openProjectView?.(pid, "skills", { navigationMode: "peer" });
+          } else {
+            setActiveTab?.("capabilities", { navigationMode: "drill" });
+          }
+          break;
+        case "settings":
+          openSettings?.((detail.settingsSection as never) ?? "general", detail.settingsAnchor ?? null);
+          break;
+        case "triage":
+          setActiveTab?.("triage", { navigationMode: "peer" });
+          break;
+        case "global_board":
+          setActiveTab?.("global_board", { navigationMode: "peer" });
+          break;
+        case "studio":
+          setActiveTab?.("studio", { navigationMode: "drill" });
+          break;
+        case "external_url":
+          if (detail.url) {
+            window.open(detail.url, "_blank", "noopener,noreferrer");
+          }
+          break;
+      }
+    };
+    window.addEventListener(RIGHT_DOCK_OPEN_MAIN_EVENT, handleOpenMain);
+    return () => window.removeEventListener(RIGHT_DOCK_OPEN_MAIN_EVENT, handleOpenMain);
+  }, [
+    openKnowledgeDoc,
+    openProjectView,
+    openSettings,
+    openTaskReport,
+    openWorkerLiveSession,
+    projects,
+    selectedProjectId,
+    setActiveTab,
+    v3,
+  ]);
+
+  useEffect(() => {
+    const el = tabListRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect?.width ?? 0);
+      setTabListWidth(next);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [resolvedOpen]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -607,7 +747,12 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
     toggleWide: () => handleToggleWide(),
   });
 
-  const maxVisibleTabs = rightDockWide ? 6 : 4;
+  const maxVisibleTabs =
+    tabListWidth > 0
+      ? Math.max(1, Math.floor((tabListWidth - 44) / 104))
+      : rightDockWide
+        ? 5
+        : 3;
   const { visibleTabs, overflowTabs } = useMemo(() => {
     if (resolvedTabs.length <= maxVisibleTabs) {
       return { visibleTabs: resolvedTabs, overflowTabs: [] as RightDockTab[] };
@@ -715,10 +860,76 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
   const activeCtx = effectiveTab
     ? buildRenderContext(effectiveTab, true)
     : null;
-  const activeHeaderActions =
-    activeDef?.resolveHeaderActions && activeCtx
-      ? activeDef.resolveHeaderActions(activeCtx)
-      : [];
+  const activeShellReg = effectiveTab ? shellRegistry[effectiveTab.id] : undefined;
+  const resolvedOpenInMain =
+    activeShellReg?.openInMain !== undefined
+      ? activeShellReg.openInMain
+      : activeDef?.resolveOpenInMain && activeCtx
+        ? activeDef.resolveOpenInMain(activeCtx)
+        : null;
+  const resolvedRefresh =
+    activeShellReg?.onRefresh !== undefined
+      ? activeShellReg.onRefresh
+      : activeDef?.resolveRefresh && activeCtx
+        ? activeDef.resolveRefresh(activeCtx)
+        : null;
+  const isRefreshing = Boolean(activeShellReg?.refreshing);
+  const paneOverflowItems =
+    activeShellReg?.overflowItems && activeShellReg.overflowItems.length > 0
+      ? activeShellReg.overflowItems
+      : activeDef?.resolveOverflowMenu && activeCtx
+        ? activeDef.resolveOverflowMenu(activeCtx)
+        : [];
+  const moreMenuItems: MenuItem[] = [
+    ...paneOverflowItems.map((item) => ({
+      id: `pane-${item.id}`,
+      label: item.label,
+      icon: item.icon,
+      shortcut: item.shortcut,
+      tone: item.tone,
+      disabled: item.disabled,
+      dividerBefore: item.dividerBefore,
+      testId: item.testId,
+      onSelect: item.onSelect,
+    })),
+    ...(activeDef?.supportsWide
+      ? [
+          {
+            id: "dock-toggle-wide",
+            label: rightDockWide ? "恢复默认宽度" : "加宽至 640px",
+            icon: rightDockWide ? ("minimize" as const) : ("maximize" as const),
+            dividerBefore: paneOverflowItems.length > 0,
+            testId: "right-dock-wide-toggle",
+            onSelect: () => handleToggleWide(),
+          },
+        ]
+      : []),
+    ...(resolvedTabs.length > 1
+      ? [
+          {
+            id: "dock-close-others",
+            label: "关闭其他标签",
+            icon: "layers" as const,
+            dividerBefore: paneOverflowItems.length > 0 && !activeDef?.supportsWide,
+            testId: "right-dock-menu-close-others",
+            onSelect: handleCloseOtherTabs,
+          },
+        ]
+      : []),
+    ...(hasTabs
+      ? [
+          {
+            id: "dock-close-all",
+            label: "关闭全部标签",
+            icon: "trash" as const,
+            tone: "danger" as const,
+            dividerBefore: paneOverflowItems.length > 0 && !activeDef?.supportsWide && resolvedTabs.length <= 1,
+            testId: "right-dock-close-all",
+            onSelect: handleCloseAllTabs,
+          },
+        ]
+      : []),
+  ];
 
   const keepAliveTabs = resolvedTabs.filter(
     (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
@@ -825,19 +1036,20 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
           </div>
           )}
 
-          {/* Browser-like top tab bar */}
+          {/* Unified 48px single-layer shell header aligned flush with center PageHeader */}
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="flex h-10 lg:h-9 shrink-0 items-center justify-between gap-1.5 bg-[var(--gs-surface)] px-1.5 overflow-hidden"
+            className="gs-v3-dock-header flex h-12 shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
           >
             <div
+              ref={tabListRef}
               role="tablist"
               aria-label="右侧栏已打开标签页"
-              className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden gs-scroll-pane py-0.5"
+              className="flex flex-1 min-w-0 items-center gap-1 overflow-hidden py-0.5"
             >
               {!hasTabs ? (
-                <span className="truncate px-1.5 text-[11.5px] font-medium text-[var(--gs-text-muted)]">
+                <span className="truncate px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   右侧查看器
                 </span>
               ) : (
@@ -846,6 +1058,8 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                     const def = defsByKind.get(tab.kind);
                     const isActive = tab.id === (effectiveTab?.id ?? activeRightDockTabId);
                     const fullTitle = resolveRightDockTabTitle(tab, def);
+                    const shortTitle = resolveRightDockTabShortTitle(tab, def);
+                    const tabIcon = resolveRightDockTabIcon(tab, def);
                     return (
                       <div
                         key={tab.id}
@@ -853,16 +1067,17 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                         data-pane-kind={tab.kind}
                         data-active={isActive ? "true" : "false"}
                         data-tauri-drag-region="false"
-                        className={`group inline-flex h-7 max-w-[190px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-[11.5px] transition ${
+                        className={`group inline-flex h-7 min-w-[84px] max-w-[148px] shrink-0 items-center gap-1 rounded-[6px] pl-2 pr-1 text-[12px] leading-4 transition ${
                           isActive
-                            ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text)] font-medium"
-                            : "bg-transparent gs-text-muted hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+                            ? "bg-[var(--surface,var(--gs-surface-elevated))] gs-ring-hairline text-[var(--foreground,var(--gs-text-strong))] font-medium"
+                            : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
                         }`}
                       >
                         <button
                           type="button"
                           role="tab"
                           aria-selected={isActive}
+                          aria-label={fullTitle}
                           title={fullTitle}
                           onClick={() => handleActivateTab(tab.id)}
                           onAuxClick={(e) => {
@@ -874,13 +1089,14 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                           className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left"
                         >
                           <StudioIcon
-                            name={def?.icon ?? "layers"}
-                            size="xs"
+                            name={tabIcon}
+                            size="sm"
+                            strokeWidth={1.6}
                             weight={isActive ? "bold" : "regular"}
                             tone={isActive ? "primary" : "muted"}
                             className="shrink-0"
                           />
-                          <span className="truncate max-w-[128px]">{fullTitle}</span>
+                          <span className="truncate">{shortTitle}</span>
                         </button>
                         <button
                           type="button"
@@ -891,9 +1107,9 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                             e.stopPropagation();
                             handleCloseTab(tab.id);
                           }}
-                          className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
+                          className="inline-flex h-4 w-0 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-transparent text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-4 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-4 group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
                         >
-                          <StudioIcon name="close" size="xs" />
+                          <StudioIcon name="close" size="xs" strokeWidth={1.6} />
                         </button>
                       </div>
                     );
@@ -906,17 +1122,18 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                         data-testid="right-dock-tab-overflow-trigger"
                         aria-haspopup="menu"
                         aria-expanded={overflowMenuOpen}
+                        title={`展开其余 ${overflowTabs.length} 个标签`}
                         onClick={() => setOverflowMenuOpen((prev) => !prev)}
-                        className="gs-v3-dock-tab-overflow inline-flex h-6 items-center justify-center rounded-md px-1.5 font-mono text-[10.5px] font-medium tabular-nums"
+                        className="gs-v3-dock-tab-overflow inline-flex h-6 items-center justify-center gap-0.5 rounded-[6px] px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
-                        +{overflowTabs.length}
+                        <span>+{overflowTabs.length}</span>
                       </button>
                       {overflowMenuOpen && (
                         <div
                           role="menu"
                           data-testid="right-dock-tab-overflow-menu"
                           data-gs-overlay="true"
-                          className="gs-select-popover fixed z-[80] mt-1 w-[220px] rounded-lg border border-[var(--gs-border-strong)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-1 text-xs"
+                          className="gs-select-popover fixed z-[80] mt-1 w-[220px] rounded-[10px] gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))] p-1 text-[12px]"
                           style={{
                             top:
                               (overflowWrapRef.current?.getBoundingClientRect().bottom ?? 72) + 4,
@@ -932,10 +1149,11 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                             {overflowTabs.map((tab) => {
                               const def = defsByKind.get(tab.kind);
                               const fullTitle = resolveRightDockTabTitle(tab, def);
+                              const tabIcon = resolveRightDockTabIcon(tab, def);
                               return (
                                 <div
                                   key={tab.id}
-                                  className="flex items-center gap-1 rounded-md hover:bg-[var(--gs-surface-hover)] pr-1"
+                                  className="flex items-center gap-1 rounded-md hover:bg-[var(--surface-hover,var(--gs-surface-hover))] pr-1"
                                 >
                                   <button
                                     type="button"
@@ -945,11 +1163,12 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                                       handleActivateTab(tab.id);
                                       setOverflowMenuOpen(false);
                                     }}
-                                    className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)]"
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))]"
                                   >
                                     <StudioIcon
-                                      name={def?.icon ?? "layers"}
-                                      size="xs"
+                                      name={tabIcon}
+                                      size="sm"
+                                      strokeWidth={1.6}
                                       tone="muted"
                                       className="shrink-0"
                                     />
@@ -962,7 +1181,7 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                                       e.stopPropagation();
                                       handleCloseTab(tab.id);
                                     }}
-                                    className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                                    className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
                                   >
                                     <StudioIcon name="close" size="xs" />
                                   </button>
@@ -970,13 +1189,13 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                               );
                             })}
                           </div>
-                          <div className="my-1 border-t border-[var(--gs-border)]" />
+                          <div className="my-1 border-t border-[var(--border,var(--gs-border))]" />
                           <button
                             type="button"
                             role="menuitem"
                             data-testid="right-dock-close-others"
                             onClick={handleCloseOtherTabs}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                           >
                             <StudioIcon name="layers" size="xs" tone="muted" />
                             <span>关闭其他标签</span>
@@ -989,7 +1208,7 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
                               setOverflowMenuOpen(false);
                               handleCloseAllTabs();
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] text-[var(--destructive,var(--gs-danger))] hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                           >
                             <StudioIcon name="trash" size="xs" />
                             <span>全部关闭</span>
@@ -1004,162 +1223,66 @@ export function RightDockHost({ inShellCard = false }: RightDockHostProps = {}) 
 
             <div
               data-tauri-drag-region="false"
-              className="flex shrink-0 items-center gap-0.5 pl-0.5"
+              className="flex shrink-0 items-center gap-0.5 pl-1"
             >
-              {activeHeaderActions.map((action) => (
-                <button
-                  key={action.id}
-                  type="button"
-                  data-testid={action.testId}
-                  disabled={action.disabled}
-                  title={action.label}
-                  aria-label={action.label}
-                  onClick={action.onClick}
-                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent transition disabled:opacity-50 ${
-                    action.active
-                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
-                      : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
-                  }`}
-                >
-                  {action.icon ? (
-                    <StudioIcon name={action.icon} size="xs" />
-                  ) : (
-                    <span className="text-[10px] font-medium px-1">{action.label}</span>
-                  )}
-                </button>
-              ))}
-
-              {activeDef?.supportsWide && (
-                <button
-                  type="button"
-                  data-testid="right-dock-wide-toggle"
-                  aria-label={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
-                  title={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
-                  onClick={handleToggleWide}
-                  className="gs-icon-btn hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon
-                    name={rightDockWide ? "minimize" : "maximize"}
-                    size="xs"
+              {hasTabs && resolvedOpenInMain ? (
+                <IconActionButton
+                  icon="external-link"
+                  label={resolvedOpenInMain.label}
+                  disabled={resolvedOpenInMain.disabled}
+                  testId="right-dock-open-in-main"
+                  onClick={() => resolvedOpenInMain.onClick()}
+                />
+              ) : null}
+              {hasTabs && resolvedRefresh ? (
+                <IconActionButton
+                  icon="refresh"
+                  label="刷新"
+                  loading={isRefreshing}
+                  testId="right-dock-refresh"
+                  onClick={() => void resolvedRefresh()}
+                />
+              ) : null}
+              {hasTabs && moreMenuItems.length > 0 ? (
+                <>
+                  <IconActionButton
+                    ref={moreBtnRef}
+                    icon="more-horizontal"
+                    label="更多"
+                    active={moreMenuOpen}
+                    testId="right-dock-more-menu-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded={moreMenuOpen}
+                    onClick={() => setMoreMenuOpen((prev) => !prev)}
                   />
-                </button>
-              )}
-
-              {!hasTabs && (
-                <button
-                  type="button"
-                  data-testid="right-dock-empty-close"
-                  aria-label="收起右侧查看器"
-                  title="收起右侧查看器"
-                  onClick={handleCloseDock}
-                  className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon name="close" size="xs" />
-                </button>
-              )}
-
-              {resolvedTabs.length >= 2 && (
-                <button
-                  type="button"
-                  data-testid="right-dock-close-all"
-                  aria-label="关闭全部标签页"
-                  title="关闭全部标签页"
-                  onClick={handleCloseAllTabs}
-                  className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon name="trash" size="xs" />
-                </button>
-              )}
-
-              {/* Mobile quick access to persistent utility tools */}
-              {activeUtilities
-                .filter(({ plugin, utility }) => !utility.desktopOnly && !plugin.desktopOnly)
-                .map(({ plugin, utility }) => {
-                const badge = utilityBadges[plugin.id];
-                return (
-                  <button
-                    key={utility.id}
-                    type="button"
-                    aria-label={utility.label}
-                    title={badge?.label ? `${utility.label} · ${badge.label}` : utility.label}
-                    onClick={() =>
-                      handleOpenPane({
-                        kind: utility.paneKind,
-                        singletonKey: utility.singletonKey ?? utility.id,
-                        payload: {},
-                      })
-                    }
-                    className="lg:hidden gs-icon-btn relative inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                  >
-                    <StudioIcon name={utility.icon} size="xs" />
-                    {badge && badge.count > 0 && (
-                      <span
-                        data-testid={`right-dock-mobile-badge-${utility.id}`}
-                        className="pointer-events-none absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--gs-warning)]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                data-testid="right-dock-mobile-preview"
-                aria-label="预览"
-                title="预览"
+                  <Menu
+                    open={moreMenuOpen}
+                    items={moreMenuItems}
+                    anchorRef={moreBtnRef}
+                    align="end"
+                    ariaLabel="右侧栏更多操作"
+                    testId="right-dock-more-menu"
+                    onClose={() => setMoreMenuOpen(false)}
+                    ignoreOutsideRefs={[moreBtnRef]}
+                  />
+                </>
+              ) : null}
+              <IconActionButton
+                icon="close"
+                label="关闭右侧栏"
+                shortcut="Esc"
+                testId={hasTabs ? "right-dock-close-btn" : "right-dock-empty-close"}
                 onClick={() => {
-                  const scope = resolveActiveScopeProject({
-                    projects,
-                    selectedProjectId,
-                    activeTab,
-                  });
-                  handleOpenPane({
-                    kind: "game_preview",
-                    singletonKey: "game_preview",
-                    title: scope.project ? `预览 · ${scope.project.name}` : "游戏预览",
-                    payload: { projectId: scope.projectId, mode: null },
-                  });
+                  void triggerHapticFeedback("light");
+                  handleCloseDock();
                 }}
-                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-              >
-                <StudioIcon name="gamepad" size="xs" />
-              </button>
-              <button
-                type="button"
-                aria-label="连接器"
-                title="连接器"
-                onClick={() =>
-                  openRightDockPane({
-                    kind: "connectors",
-                    singletonKey: "connectors",
-                    payload: {},
-                  })
-                }
-                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-              >
-                <StudioIcon name="link" size="xs" />
-              </button>
-
-              {isMobileViewport && (
-                <button
-                  type="button"
-                  data-testid="execution-drawer-mobile-close"
-                  aria-label="收起详情面板"
-                  title="收起详情面板"
-                  onClick={() => {
-                    void triggerHapticFeedback("light");
-                    handleCloseDock();
-                  }}
-                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon name="close" size="sm" />
-                </button>
-              )}
+              />
             </div>
           </div>
 
           {/* Pane content stage */}
           <div
-            className={`relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden ${
+            className={`relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))] ${
               isResizing ? "pointer-events-none select-none" : ""
             }`}
           >

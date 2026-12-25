@@ -448,8 +448,8 @@ export function ThemePickerSection({
         <span className="flex min-w-0 flex-1 items-center gap-2.5">
           <ThemeSwatchDots theme={item} />
           <span className="min-w-0 flex-1 truncate text-left">
-            <span className="text-[12.5px] font-medium">{item.label}</span>
-            <span className="ml-1.5 text-[10.5px] gs-text-muted">
+            <span className="text-[13px] font-medium">{item.label}</span>
+            <span className="ml-1.5 text-[11px] gs-text-muted">
               {item.family}
             </span>
           </span>
@@ -539,7 +539,7 @@ export function ThemePickerSection({
             </div>
 
             {flatThemes.length === 0 ? (
-              <div className="px-2.5 py-4 text-center text-[11.5px] gs-text-muted">
+              <div className="px-2.5 py-4 text-center text-[12px] gs-text-muted">
                 无匹配主题
               </div>
             ) : (
@@ -712,7 +712,7 @@ export function ThemePickerSection({
                     <StudioIcon name="check" size="xs" tone="primary" className="shrink-0" />
                   ) : null}
                 </span>
-                <span className="truncate text-[10.5px] gs-text-muted">
+                <span className="truncate text-[11px] gs-text-muted">
                   {choice.isDefault ? "默认 · " : ""}
                   {choice.hint.replace(/^默认 · /, "")}
                 </span>
@@ -768,7 +768,7 @@ export function ThemePickerSection({
                     <span className="font-medium text-[var(--gs-text)]">
                       {activeTheme.label}
                     </span>
-                    <span className="ml-1.5 text-[10.5px] font-normal gs-text-muted">
+                    <span className="ml-1.5 text-[11px] font-normal gs-text-muted">
                       {activeTheme.family}
                     </span>
                   </span>
@@ -792,15 +792,15 @@ export function ThemePickerSection({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[11.5px] font-semibold text-[var(--gs-text)]">
+              <span className="text-[12px] font-semibold text-[var(--gs-text)]">
                 切换预览
               </span>
-              <span className="text-[11.5px] gs-text-secondary truncate">
+              <span className="text-[12px] gs-text-secondary truncate">
                 {previewTheme.label}
               </span>
               <span
                 data-testid="settings-theme-preview-status"
-                className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
               >
                 {isHoverPreviewing ? "预览中 · 点击应用" : "当前已应用"}
               </span>
@@ -847,25 +847,25 @@ export function ThemePickerSection({
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 px-1 pb-1.5">
                     <span className="h-3.5 w-3.5 rounded-[4px] bg-[var(--gs-accent)] inline-block shrink-0" />
-                    <span className="text-[10px] font-semibold truncate text-[var(--gs-text-strong)]">
+                    <span className="text-[11px] font-semibold truncate text-[var(--gs-text-strong)]">
                       GameStudio
                     </span>
                   </div>
-                  <div className="rounded-md px-1.5 py-1 text-[10px] font-medium bg-[var(--gs-sidebar-active)] text-[var(--gs-text)] truncate">
+                  <div className="rounded-md px-1.5 py-1 text-[11px] font-medium bg-[var(--gs-sidebar-active)] text-[var(--gs-text)] truncate">
                     项目看板
                   </div>
-                  <div className="rounded-md px-1.5 py-1 text-[10px] text-[var(--gs-text-muted)] truncate">
+                  <div className="rounded-md px-1.5 py-1 text-[11px] text-[var(--gs-text-muted)] truncate">
                     沟通
                   </div>
-                  <div className="rounded-md px-1.5 py-1 text-[10px] text-[var(--gs-text-muted)] truncate">
+                  <div className="rounded-md px-1.5 py-1 text-[11px] text-[var(--gs-text-muted)] truncate">
                     项目 Wiki
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 px-1 pt-1">
-                  <span className="h-4 w-4 rounded-full bg-[var(--gs-surface-hover)] text-[var(--gs-text-secondary)] text-[9px] font-semibold inline-flex items-center justify-center shrink-0">
+                  <span className="h-4 w-4 rounded-full bg-[var(--gs-surface-hover)] text-[var(--gs-text-secondary)] text-[11px] font-semibold inline-flex items-center justify-center shrink-0">
                     制
                   </span>
-                  <span className="text-[9.5px] text-[var(--gs-text-muted)] truncate">
+                  <span className="text-[11px] text-[var(--gs-text-muted)] truncate">
                     {previewTheme.mode === "dark" ? "深色" : "浅色"}
                   </span>
                 </div>
@@ -874,7 +874,7 @@ export function ThemePickerSection({
               {/* Mini Center Workspace Card */}
               <div className="flex flex-1 min-w-0 flex-col justify-between gap-2 rounded-[7px] p-2.5 bg-[var(--gs-bg)] text-[var(--gs-text)]">
                 <div className="space-y-2 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1 min-w-0 overflow-hidden">
                       <span className="text-[var(--gs-text-muted)]">StarRunner</span>
                       <span className="text-[var(--gs-text-subtle)]">/</span>
@@ -883,7 +883,7 @@ export function ThemePickerSection({
                       </span>
                     </div>
                     <span
-                      className="rounded-full px-1.5 py-0.5 text-[9px] font-medium shrink-0"
+                      className="rounded-full px-1.5 py-0.5 text-[11px] font-medium shrink-0"
                       style={{
                         backgroundColor: "var(--gs-success-soft)",
                         color: "var(--gs-success)",
@@ -893,15 +893,15 @@ export function ThemePickerSection({
                     </span>
                   </div>
 
-                  <div className="ml-auto max-w-[78%] rounded-xl rounded-br-[4px] bg-[var(--gs-user-bubble)] px-2.5 py-1 text-[10px] text-[var(--gs-user-bubble-text)]">
+                  <div className="ml-auto max-w-[78%] rounded-xl rounded-br-[4px] bg-[var(--gs-user-bubble)] px-2.5 py-1 text-[11px] text-[var(--gs-user-bubble-text)]">
                     帮我调整成扁平无框风格并切换主题。
                   </div>
 
-                  <div className="space-y-1 text-[10px] leading-snug">
+                  <div className="space-y-1 text-[11px] leading-snug">
                     <div className="text-[var(--gs-text-secondary)]">
                       已应用{" "}
                       <code
-                        className="rounded px-1 py-0.5 font-mono text-[9.5px]"
+                        className="rounded px-1 py-0.5 font-mono text-[11px]"
                         style={{
                           backgroundColor: "var(--gs-code-bg)",
                           color: "var(--gs-code-text)",
@@ -913,7 +913,7 @@ export function ThemePickerSection({
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <span
-                        className="rounded-full px-1.5 py-0.5 text-[9px] font-medium"
+                        className="rounded-full px-1.5 py-0.5 text-[11px] font-medium"
                         style={{
                           backgroundColor: "var(--gs-warning-soft)",
                           color: "var(--gs-warning)",
@@ -921,7 +921,7 @@ export function ThemePickerSection({
                       >
                         待确认 1
                       </span>
-                      <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[9px] text-[var(--gs-text-secondary)]">
+                      <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                         {previewTheme.family}
                       </span>
                     </div>
@@ -930,7 +930,7 @@ export function ThemePickerSection({
 
                 {/* Mini Composer */}
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-composer)] px-2.5 py-1.5">
-                  <span className="text-[10px] text-[var(--gs-text-muted)] truncate">
+                  <span className="text-[11px] text-[var(--gs-text-muted)] truncate">
                     输入需求或调用能力…
                   </span>
                   <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]">
@@ -941,7 +941,7 @@ export function ThemePickerSection({
 
               {/* Mini Right Companion Dock */}
               <div className="hidden md:flex w-[118px] shrink-0 flex-col gap-2 rounded-[7px] p-2 bg-[var(--gs-surface)] text-[var(--gs-text)]">
-                <div className="flex items-center gap-1 text-[9.5px]">
+                <div className="flex items-center gap-1 text-[11px]">
                   <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-medium text-[var(--gs-text)] truncate">
                     连接器
                   </span>
@@ -950,18 +950,18 @@ export function ThemePickerSection({
                   </span>
                 </div>
                 <div className="rounded-md bg-[var(--gs-surface-subtle)] p-1.5 space-y-1">
-                  <div className="text-[9.5px] font-medium text-[var(--gs-text)] truncate">
+                  <div className="text-[11px] font-medium text-[var(--gs-text)] truncate">
                     OpenCode ACP
                   </div>
-                  <div className="text-[9px] text-[var(--gs-text-muted)] truncate">
+                  <div className="text-[11px] text-[var(--gs-text-muted)] truncate">
                     已就绪
                   </div>
                 </div>
                 <div className="mt-auto flex items-center gap-1">
-                  <span className="flex-1 rounded-md bg-[var(--gs-accent)] py-1 text-center text-[9.5px] font-medium text-[var(--gs-accent-fg)]">
+                  <span className="flex-1 rounded-md bg-[var(--gs-accent)] py-1 text-center text-[11px] font-medium text-[var(--gs-accent-fg)]">
                     应用
                   </span>
-                  <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-1 text-[9.5px] text-[var(--gs-text-secondary)]">
+                  <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-1 text-[11px] text-[var(--gs-text-secondary)]">
                     重置
                   </span>
                 </div>

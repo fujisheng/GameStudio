@@ -350,6 +350,25 @@
   opacity: 0.9;
 }
 
+.gs-v2-ib-btn-soft-pri {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 14%, transparent);
+  color: var(--brand, var(--gs-accent-text, var(--gs-accent)));
+}
+
+.gs-v2-ib-btn-soft-pri:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 22%, transparent);
+}
+
+.gs-v2-ib-btn-ghost-plain {
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-v2-ib-btn-ghost-plain:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
 .gs-v2-ib-btn-ghost {
   background-color: var(--surface, var(--gs-surface));
   color: var(--muted-foreground, var(--gs-text-muted));

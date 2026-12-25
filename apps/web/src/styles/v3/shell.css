@@ -2,11 +2,17 @@
 
 :root {
   --gs-win-caption-h: 32px;
+  --gs-win-caption-w: 138px;
+  --gs-nonmac-electron-inset-r: 0px;
   --gs-v3-titlebar-h: 32px;
   --gs-v3-rail-w: 56px;
   --gs-v3-utility-rail-w: 40px;
   --gs-v3-statusbar-h: 26px;
   --gs-v3-sidebar-default-w: 246px;
+}
+
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
+  --gs-nonmac-electron-inset-r: var(--gs-win-caption-w);
 }
 
 .gs-v3-titlebar {
@@ -770,4 +776,34 @@
 .gs-v2-tool-pill:hover {
   background-color: var(--surface-hover, var(--gs-surface-hover));
   color: var(--foreground, var(--gs-text-strong));
+}
+
+/* UI v3 unified 48px RightDock header */
+.gs-v3-dock-header {
+  height: 48px;
+  min-height: 48px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+/* Active KPI filter ring on GlobalOverview */
+.gs-v2-kpi-card[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-accent-soft));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--brand, var(--gs-accent)),
+    var(--surface-shadow, none);
+}
+
+/* Windows/Linux non-macOS Electron frameless window control safe area (— □ ×) */
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v2-shell:not([data-dock-open="true"]) .gs-v2-page-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v2-shell:not([data-dock-open="true"]) .gs-v2-team-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v2-shell:not([data-dock-open="true"]) .gs-v2-inbox-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v2-shell:not([data-dock-open="true"]) .gs-v2-preview-toolbar,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) body:not([data-right-dock-open="true"]) .gs-v3-shell-utility-fallback {
+  padding-right: calc(16px + var(--gs-nonmac-electron-inset-r));
+}
+
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) [data-testid="right-dock-host"] .gs-v3-dock-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v2-shell[data-dock-open="true"] .gs-v3-dock-header {
+  padding-right: calc(8px + var(--gs-nonmac-electron-inset-r));
 }

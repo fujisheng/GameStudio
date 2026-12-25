@@ -31,8 +31,11 @@ import {
   type NeedsYouItem,
 } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { StudioIcon } from "../../icons";
+import { FilterTrigger } from "../../ui/FilterTrigger";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { StudioHelpTip } from "../../ui/StudioHelpTip";
+import { RightDockUtilityCluster } from "../../right-dock";
+import { InlineMenu } from "../pages/PageHeader";
 import { InboxCardsView } from "../pages/InboxCardsView";
 import "../../../styles/v3/inbox.css";
 
@@ -76,7 +79,6 @@ function openInboxContextInDock(
     case "work_item":
       openPane({
         kind: "work_item",
-        singletonKey: `work_item:${target.projectId}:${target.itemId}`,
         title: target.title,
         payload: { projectId: target.projectId, itemId: target.itemId },
       });
@@ -84,7 +86,6 @@ function openInboxContextInDock(
     case "task_report":
       openPane({
         kind: "task_report",
-        singletonKey: `report:${target.taskId}`,
         title: target.title,
         payload: { projectId: target.projectId, taskId: target.taskId },
       });
@@ -92,7 +93,6 @@ function openInboxContextInDock(
     case "worker_session":
       openPane({
         kind: "worker_session",
-        singletonKey: `worker:${target.jobId}`,
         title: target.title,
         payload: { projectId: target.projectId, jobId: target.jobId },
       });
@@ -100,7 +100,6 @@ function openInboxContextInDock(
     case "file_diff":
       openPane({
         kind: "file_diff",
-        singletonKey: `diff:${target.taskId}:${target.filePath}`,
         title: target.title,
         payload: {
           projectId: target.projectId,
@@ -112,7 +111,6 @@ function openInboxContextInDock(
     case "game_preview":
       openPane({
         kind: "game_preview",
-        singletonKey: "game_preview",
         title: target.title,
         payload: { projectId: target.projectId, mode: null },
       });
@@ -120,7 +118,6 @@ function openInboxContextInDock(
     case "org_thread":
       openPane({
         kind: "org_thread",
-        singletonKey: `thread:${target.threadId}`,
         title: target.title,
         payload: { projectId: target.projectId, threadId: target.threadId },
       });
@@ -128,7 +125,6 @@ function openInboxContextInDock(
     case "project_overview":
       openPane({
         kind: "project_overview",
-        singletonKey: `overview:${target.projectId}`,
         title: target.title,
         payload: { projectId: target.projectId },
       });
@@ -386,7 +382,6 @@ export function TurnBasedInboxView({
           if (projectId && rightDock) {
             rightDock.openRightDockPane({
               kind: "project_overview",
-              singletonKey: `overview:${projectId}`,
               payload: { projectId },
             });
           } else if (projectId && openProjectView) {
@@ -721,19 +716,52 @@ export function TurnBasedInboxView({
       <header
         data-testid="inbox-page-header"
         data-v3-title-row="true"
-        className="gs-v2-inbox-header"
+        className="gs-v2-inbox-header h-12"
       >
         <div className="gs-v2-inbox-header-left">
           <h1>收件箱</h1>
-          <span aria-hidden="true" className="gs-v2-inbox-header-sep">
-            ·
-          </span>
-          <span className="truncate">{scopeLabel}</span>
           {fromInboxAlias ? (
             <span className="gs-v2-ib-chip" data-testid="inbox-alias-note">
-              已合并至待我拍板
+              已合并
             </span>
           ) : null}
+          <InlineMenu
+            align="start"
+            testId="inbox-filter-menu"
+            trigger={(tp) => (
+              <FilterTrigger
+                {...tp}
+                label={`${scopeLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`}
+                active={scope !== "all" || sortMode !== "newest"}
+                testId="inbox-filter-trigger"
+              />
+            )}
+            items={[
+              {
+                id: "scope-all",
+                label: scope === "all" ? "✓ 全部项目" : "全部项目",
+                testId: "inbox-scope-all",
+                onSelect: () => setScope("all"),
+              },
+              {
+                id: "scope-current",
+                label: scope === "current_project" ? "✓ 仅当前项目" : "仅当前项目",
+                testId: "inbox-scope-current",
+                onSelect: () => setScope("current_project"),
+              },
+              {
+                id: "sort-newest",
+                label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
+                dividerBefore: true,
+                onSelect: () => setSortMode("newest"),
+              },
+              {
+                id: "sort-priority",
+                label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
+                onSelect: () => setSortMode("priority"),
+              },
+            ]}
+          />
           <StudioHelpTip
             testId="triage-help-tip"
             title={UI_HELP_COPY.triage.title}
@@ -741,58 +769,36 @@ export function TurnBasedInboxView({
           />
         </div>
 
-        <div className="gs-v2-inbox-header-right">
-          <div
-            role="tablist"
-            aria-label="收件箱范围"
-            data-testid="inbox-scope-switcher"
-            className="gs-v2-inbox-seg"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === "all"}
-              data-testid="inbox-scope-all"
-              data-active={scope === "all" ? "true" : "false"}
-              onClick={() => setScope("all")}
-              className="gs-v2-inbox-seg-btn"
-            >
-              全部项目
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === "current_project"}
-              data-testid="inbox-scope-current"
-              data-active={scope === "current_project" ? "true" : "false"}
-              onClick={() => setScope("current_project")}
-              className="gs-v2-inbox-seg-btn"
-            >
-              仅当前项目
-            </button>
-          </div>
-
-          <button
-            type="button"
-            data-testid="triage-sort-toggle"
-            aria-label={sortMode === "newest" ? "切换为按优先级排序" : "切换为按最新排序"}
-            title={sortMode === "newest" ? "当前：最新" : "当前：优先级"}
-            onClick={() => setSortMode((m) => (m === "newest" ? "priority" : "newest"))}
-            className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
-          >
-            <span>{sortMode === "newest" ? "最新" : "优先级"}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="inbox-refresh-btn"
-            aria-label="刷新收件箱"
-            title="刷新收件箱"
+        <div className="gs-v2-inbox-header-right gap-1">
+          <IconActionButton
+            icon="refresh"
+            label="刷新收件箱"
+            testId="inbox-refresh-btn"
+            loading={loading}
             onClick={handleRefresh}
-            className="gs-v2-ib-btn gs-v2-ib-btn-plain !px-1.5"
-          >
-            <StudioIcon name="refresh" size="xs" spin={loading} />
-          </button>
+          />
+          {personalInbox.directorDigests.length > 0 ? (
+            <InlineMenu
+              align="end"
+              trigger={(tp) => (
+                <IconActionButton
+                  {...tp}
+                  icon="more-horizontal"
+                  label="更多收件箱操作"
+                  testId="inbox-more-trigger"
+                />
+              )}
+              items={[
+                {
+                  id: "mark-read",
+                  label: "全部标为已读",
+                  icon: "check",
+                  onSelect: () => void handleMarkDigestsRead(),
+                },
+              ]}
+            />
+          ) : null}
+          <RightDockUtilityCluster showDivider />
         </div>
       </header>
 
@@ -949,7 +955,7 @@ export function TurnBasedInboxView({
                           className={`gs-v2-ib-btn ${
                             primaryOpt.tone === "danger"
                               ? "gs-v2-ib-btn-danger"
-                              : "gs-v2-ib-btn-pri"
+                              : "gs-v2-ib-btn-soft-pri"
                           }`}
                         >
                           {primaryOpt.label}
@@ -968,35 +974,60 @@ export function TurnBasedInboxView({
                             className={`gs-v2-ib-btn ${
                               secondaryOpt.tone === "danger"
                                 ? "gs-v2-ib-btn-danger"
-                                : "gs-v2-ib-btn-ghost"
+                                : "gs-v2-ib-btn-ghost-plain"
                             }`}
                           >
                             {secondaryOpt.label}
                           </button>
                         ) : null}
-                        {isWorkItem && !replyVisible ? (
-                          <button
-                            type="button"
-                            data-testid={`inbox-expand-reply-${item.id}`}
-                            onClick={() =>
-                              setExpandedReplyIds((prev) => ({
-                                ...prev,
-                                [item.id]: true,
-                              }))
-                            }
-                            className="gs-v2-ib-btn gs-v2-ib-btn-plain"
-                          >
-                            补充
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          data-testid={`inbox-snooze-${item.id}`}
+                        <IconActionButton
+                          icon="clock"
+                          label="稍后处理"
+                          testId={`inbox-snooze-${item.id}`}
                           onClick={() => handleSnooze(item)}
-                          className="gs-v2-ib-btn gs-v2-ib-btn-plain"
-                        >
-                          稍后
-                        </button>
+                        />
+                        {(isWorkItem && !replyVisible) || options.length > 2 ? (
+                          <InlineMenu
+                            align="end"
+                            trigger={(tp) => (
+                              <IconActionButton
+                                {...tp}
+                                icon="more-horizontal"
+                                label="更多动作"
+                                testId={`inbox-more-${item.id}`}
+                              />
+                            )}
+                            items={[
+                              ...options.slice(2).map((extra) => ({
+                                id: extra.value,
+                                label: extra.label,
+                                tone: extra.tone === "danger" ? ("danger" as const) : ("default" as const),
+                                onSelect: () => handleTriggerAction(item, extra.value, extra.label),
+                              })),
+                              ...(isWorkItem && !replyVisible
+                                ? [
+                                    {
+                                      id: "expand-reply",
+                                      label: "补充说明",
+                                      icon: "message" as const,
+                                      testId: `inbox-expand-reply-${item.id}`,
+                                      onSelect: () =>
+                                        setExpandedReplyIds((prev) => ({
+                                          ...prev,
+                                          [item.id]: true,
+                                        })),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                id: "open-context",
+                                label: "查看详情",
+                                icon: "external-link",
+                                onSelect: () => handleOpenContext(item.contextTarget),
+                              },
+                            ]}
+                          />
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -1098,29 +1129,25 @@ export function TurnBasedInboxView({
                         </div>
                       </div>
                     </button>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1">
                       {item.diffTarget ? (
-                        <button
-                          type="button"
-                          data-testid={`inbox-open-diff-${item.id}`}
+                        <IconActionButton
+                          icon="file-diff"
+                          label="查看 Diff"
+                          testId={`inbox-open-diff-${item.id}`}
                           onClick={() => handleOpenContext(item.diffTarget!)}
-                          className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
-                        >
-                          Diff
-                        </button>
+                        />
                       ) : null}
                       {item.previewTarget ? (
-                        <button
-                          type="button"
-                          data-testid={`inbox-open-preview-${item.id}`}
+                        <IconActionButton
+                          icon="gamepad"
+                          label="预览"
+                          testId={`inbox-open-preview-${item.id}`}
                           onClick={() => handleOpenContext(item.previewTarget!)}
-                          className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
-                        >
-                          预览
-                        </button>
+                        />
                       ) : null}
                       {item.timestamp > 0 ? (
-                        <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        <span className="ml-0.5 text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                           {formatRelativeClock(item.timestamp)}
                         </span>
                       ) : null}
@@ -1168,25 +1195,21 @@ export function TurnBasedInboxView({
                         </div>
                       </div>
                     </button>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1">
                       {item.isSnoozed ? (
-                        <button
-                          type="button"
-                          data-testid={`inbox-restore-${item.id}`}
+                        <IconActionButton
+                          icon="undo"
+                          label="恢复至待处理"
+                          testId={`inbox-restore-${item.id}`}
                           onClick={() => handleRestoreSnoozed(item.id)}
-                          className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
-                        >
-                          恢复
-                        </button>
+                        />
                       ) : (
-                        <button
-                          type="button"
-                          data-testid={`inbox-view-waiting-${item.id}`}
+                        <IconActionButton
+                          icon="eye"
+                          label="查看详情"
+                          testId={`inbox-view-waiting-${item.id}`}
                           onClick={() => handleOpenContext(item.contextTarget)}
-                          className="gs-v2-ib-btn gs-v2-ib-btn-ghost"
-                        >
-                          查看
-                        </button>
+                        />
                       )}
                     </div>
                   </div>

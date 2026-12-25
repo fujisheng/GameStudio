@@ -36,8 +36,12 @@ import { useStudio } from "../lib/store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
+import { FilterTrigger } from "./ui/FilterTrigger";
+import { IconActionButton } from "./ui/IconActionButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { RightDockUtilityCluster } from "./right-dock";
+import { InlineMenu } from "./v3/pages/PageHeader";
 import {
   MobileActionOverflowMenu,
   type MobileOverflowActionItem,
@@ -391,15 +395,6 @@ export function ProjectCapabilitiesView({
     return map;
   }, [scopedSkills, readinessBySkillId, doctorReport]);
 
-  const withToolsCount = useMemo(
-    () =>
-      scopedSkills.filter((sk) => {
-        const inv = inventoryBySkillId[sk.id];
-        return inv && inv.totalCount > 0;
-      }).length,
-    [scopedSkills, inventoryBySkillId],
-  );
-
   const scopeAndEngineSkills = useMemo(() => {
     return scopedSkills.filter((sk) => {
       if (scopeFilter !== "all" && sk.scope !== scopeFilter) {
@@ -673,6 +668,13 @@ export function ProjectCapabilitiesView({
         approvedCost,
       });
       setRunResult(res.result);
+      if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "capability_run",
+          title: `${resolveDisplaySkillTitle(activeSkill)} · ${activeCliAction.label}`,
+          payload: { result: res.result },
+        });
+      }
     } catch (err) {
       setRunError(err instanceof ApiError ? err.message : "运行能力工具失败");
     } finally {
@@ -881,7 +883,7 @@ export function ProjectCapabilitiesView({
         ? "gs-badge gs-badge-warning"
         : "gs-badge gs-badge-neutral";
     return (
-      <span className={`${cls} px-1.5 py-0.5 text-[10.5px]`}>
+      <span className={`${cls} px-1.5 py-0.5 text-[11px]`}>
         {SKILL_STATUS_LABEL[s]}
       </span>
     );
@@ -890,7 +892,7 @@ export function ProjectCapabilitiesView({
   const renderSourceBadge = (sk: Skill) => {
     if (sk.sourceKind === "builtin") {
       return (
-        <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+        <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
           <StudioIcon name="sparkles" size="xs" />
           <span>内置</span>
         </span>
@@ -898,14 +900,14 @@ export function ProjectCapabilitiesView({
     }
     if (sk.sourceKind === "local_sync") {
       return (
-        <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+        <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
           <StudioIcon name="folder-sync" size="xs" />
           <span>本地同步</span>
         </span>
       );
     }
     return (
-      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
         自定义
       </span>
     );
@@ -943,150 +945,270 @@ export function ProjectCapabilitiesView({
       data-view-mode={viewMode}
       className="gs-v2-cap-shell flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden"
     >
-      {/* 顶部页头：移动端阅读态自动隐藏以释放首屏，列表态保留单行搜索与横滑分类 */}
+      {/* 顶部 48px 极简单层页头（移动端阅读态自动隐藏以释放首屏） */}
       <div
-        className={`gs-wiki-header shrink-0 border-b px-3.5 py-2.5 lg:px-5 lg:py-3 space-y-2 lg:space-y-2.5 ${
+        className={`gs-wiki-header shrink-0 border-b ${
           effectiveCapabilitiesPane === "reader" ? "hidden lg:block" : ""
         }`}
       >
-        <div className="hidden lg:flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
-                {headerTitle}
-              </h1>
-              <StudioHelpTip
-                testId="capabilities-header-help"
-                title={headerTitle}
-                content={headerSubtitle}
-              />
-              <span className="gs-inspector-metric-pill">
-                <span>
-                  {isProjectMode && scopeFilter === "project"
-                    ? `${projectOnlyCount} 项专属`
-                    : `${scopedSkills.length} 项能力`}
-                </span>
-                {!isProjectMode && withToolsCount > 0 && (
-                  <>
-                    <span className="opacity-40">·</span>
-                    <span>{withToolsCount} 项配备工具</span>
-                  </>
-                )}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {!isEmptyProjectOnly && hostTools.length > 0 && (
-              <button
-                type="button"
-                data-testid="capabilities-doctor-pill"
-                aria-expanded={doctorPanelOpen}
-                title="查看本机 CLI 工具环境诊断详情"
-                onClick={() => setDoctorPanelOpen((v) => !v)}
-                className={`gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium tabular-nums transition ${
-                  doctorPanelOpen
-                    ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                    : ""
-                }`}
-              >
-                <StudioIcon name="cpu" size="xs" tone="muted" />
-                <span>环境 {readyHostCount}/{hostTools.length}</span>
-              </button>
-            )}
-            {isProjectMode && (
-              <button
-                type="button"
-                data-testid="jump-to-global-capabilities-btn"
-                onClick={() =>
-                  setActiveTab("capabilities", { navigationMode: "drill" })
-                }
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium"
-              >
-                <StudioIcon name="blocks" size="xs" tone="muted" />
-                <span>通用能力库 ({studioSharedCount})</span>
-                <StudioIcon name="arrow-up-right" size="xs" tone="muted" />
-              </button>
-            )}
-            {canManageCap && (
+        <div
+          data-testid="capabilities-page-header"
+          data-v3-title-row="true"
+          className="hidden lg:flex h-12 items-center justify-between gap-2 px-4"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              {headerTitle}
+            </h1>
+            <StudioHelpTip
+              testId="capabilities-header-help"
+              title={headerTitle}
+              content={headerSubtitle}
+            />
+            <span className="shrink-0 text-[12px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {isProjectMode && scopeFilter === "project"
+                ? `${projectOnlyCount}`
+                : `${scopedSkills.length}`}
+            </span>
+            {!isEmptyProjectOnly && (
               <>
-                {!effectiveProjectId && !isStudioMode && projects.length > 0 && (
-                  <StudioSelect
-                    ariaLabel="选择本地同步项目"
-                    size="sm"
-                    value={syncProjectId}
-                    onChange={(next) => setSyncProjectId(next)}
-                    options={projects.map((p) => ({
-                      value: p.id,
-                      label: p.name,
-                    }))}
+                <div className="gs-wiki-search-shell ml-1 relative flex h-7 w-48 items-center rounded-lg px-2">
+                  <StudioIcon name="search" size="xs" tone="muted" />
+                  <input
+                    type="text"
+                    data-testid="capabilities-search-input"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="搜索能力…"
+                    className="w-full bg-transparent px-1.5 text-[12px] text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
                   />
-                )}
-                {!isStudioMode && (
-                  <button
-                    type="button"
-                    data-testid="sync-local-skills-button"
-                    disabled={syncing || projects.length === 0}
-                    onClick={() => void handleSyncLocal()}
-                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium disabled:opacity-45"
-                  >
-                    <StudioIcon
-                      name={syncing ? "loader" : "folder-sync"}
-                      size="xs"
-                      spin={syncing}
-                    />
-                    <span>{syncing ? "扫描导入中…" : "同步本地"}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-testid="new-capability-button"
-                  onClick={openCreateEditor}
-                  className="gs-btn-primary inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
-                >
-                  <StudioIcon name="plus" size="xs" />
-                  <span>{isProjectMode ? "新建项目能力" : "新建能力包"}</span>
-                </button>
+                  {searchText && (
+                    <button
+                      type="button"
+                      aria-label="清空搜索"
+                      onClick={() => setSearchText("")}
+                      className="gs-text-muted hover:text-[var(--gs-text)] transition"
+                    >
+                      <StudioIcon name="close" size="xs" />
+                    </button>
+                  )}
+                </div>
+                <FilterTrigger
+                  label="筛选"
+                  activeCount={
+                    secondaryFilterCount +
+                    (categoryFilter !== "all" ? 1 : 0) +
+                    (!isStudioMode && scopeFilter !== (isProjectMode ? "project" : "all") ? 1 : 0)
+                  }
+                  open={filtersPopoverOpen}
+                  testId="capabilities-filter-trigger"
+                  onClear={hasActiveFilters ? handleResetFilters : undefined}
+                  onClick={() => setFiltersPopoverOpen((v) => !v)}
+                />
               </>
             )}
           </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {!isEmptyProjectOnly && hostTools.length > 0 && (
+              <IconActionButton
+                icon="cpu"
+                label={`环境体检 ${readyHostCount}/${hostTools.length}`}
+                testId="capabilities-doctor-pill"
+                active={doctorPanelOpen}
+                onClick={() => setDoctorPanelOpen((v) => !v)}
+              />
+            )}
+            <IconActionButton
+              icon="refresh"
+              label="刷新能力列表"
+              onClick={() => void refreshCatalog?.()}
+            />
+            <InlineMenu
+              align="end"
+              trigger={(tp) => (
+                <IconActionButton
+                  {...tp}
+                  icon="more-horizontal"
+                  label="更多能力库操作"
+                  testId="capabilities-header-more"
+                />
+              )}
+              items={[
+                ...(hostTools.length > 0
+                  ? [
+                      {
+                        id: "doctor",
+                        label: `环境体检 (${readyHostCount}/${hostTools.length})`,
+                        icon: "cpu" as const,
+                        onSelect: () => setDoctorPanelOpen((v) => !v),
+                      },
+                    ]
+                  : []),
+                ...(canManageCap && !isStudioMode
+                  ? [
+                      {
+                        id: "sync-local",
+                        label: syncing ? "扫描导入中…" : "同步本地能力",
+                        icon: "folder-sync" as const,
+                        disabled: syncing || projects.length === 0,
+                        testId: "sync-local-skills-button",
+                        onSelect: () => void handleSyncLocal(),
+                      },
+                    ]
+                  : []),
+                ...(isProjectMode
+                  ? [
+                      {
+                        id: "open-global-caps",
+                        label: `通用能力库 (${studioSharedCount})`,
+                        icon: "blocks" as const,
+                        testId: "jump-to-global-capabilities-btn",
+                        onSelect: () => setActiveTab("capabilities", { navigationMode: "drill" }),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+            {canManageCap && (
+              <button
+                type="button"
+                data-testid="new-capability-button"
+                onClick={openCreateEditor}
+                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建</span>
+              </button>
+            )}
+            <RightDockUtilityCluster showDivider />
+          </div>
         </div>
 
-        {/* 主工具栏：移动端搜索置顶 + 分类单行横滑；桌面维持原双簇分布 */}
+        {/* 移动端单行搜索与更多菜单 */}
         {!isEmptyProjectOnly && (
-          <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2">
-            <div className="flex flex-nowrap lg:flex-wrap items-center gap-2 min-w-0 order-2 lg:order-1">
-              <div className="gs-wiki-category-tray flex flex-nowrap overflow-x-auto gs-mobile-pill-rail w-full lg:w-auto lg:inline-flex lg:flex-wrap items-center gap-0.5 rounded-xl text-[11.5px]">
+          <div className="flex lg:hidden items-center gap-1.5 px-3.5 py-2">
+            <div className="gs-wiki-search-shell relative flex flex-1 items-center rounded-xl px-2.5">
+              <StudioIcon name="search" size="xs" tone="muted" />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="搜索能力名称、工具或标签…"
+                className="w-full bg-transparent px-2 py-1.5 text-base text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
+              />
+              {searchText && (
                 <button
                   type="button"
-                  data-testid="cap-category-filter-all"
-                  data-active={categoryFilter === "all" ? "true" : "false"}
-                  onClick={() => setCategoryFilter("all")}
-                  className="gs-wiki-category-tab inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 lg:py-1 font-medium"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchText("")}
+                  className="gs-text-muted hover:text-[var(--gs-text)] transition"
                 >
-                  <span>全部</span>
-                  <span className="gs-wiki-count-badge">
-                    {scopeAndEngineSkills.length}
-                  </span>
+                  <StudioIcon name="close" size="xs" />
                 </button>
-                {visibleCategories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    data-testid={`cap-category-filter-${cat}`}
-                    data-active={categoryFilter === cat ? "true" : "false"}
-                    onClick={() => setCategoryFilter(cat)}
-                    className="gs-wiki-category-tab inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 lg:py-1 font-medium"
-                  >
-                    <span>{CAPABILITY_CATEGORY_LABELS[cat]}</span>
-                    <span className="gs-wiki-count-badge">
-                      {categoryCounts[cat] ?? 0}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              )}
+            </div>
+            <FilterTrigger
+              label="筛选"
+              activeCount={secondaryFilterCount + (categoryFilter !== "all" ? 1 : 0)}
+              open={filtersPopoverOpen}
+              onClick={() => setFiltersPopoverOpen((v) => !v)}
+            />
+            <MobileActionOverflowMenu
+              testId="capabilities-mobile-list-more-actions"
+              ariaLabel="能力库操作"
+              items={((): MobileOverflowActionItem[] => {
+                const list: MobileOverflowActionItem[] = [];
+                if (hostTools.length > 0) {
+                  list.push({
+                    id: "doctor",
+                    label: `环境诊断 (${readyHostCount}/${hostTools.length})`,
+                    icon: "cpu",
+                    onClick: () => setDoctorPanelOpen((v) => !v),
+                  });
+                }
+                if (!isStudioMode) {
+                  list.push({
+                    id: "scope-toggle",
+                    label:
+                      scopeFilter === "all"
+                        ? "仅看项目专属能力"
+                        : "包含工作室通用能力",
+                    icon: "layers",
+                    onClick: () =>
+                      setScopeFilter((prev) =>
+                        prev === "all" ? "project" : "all",
+                      ),
+                  });
+                }
+                if (isProjectMode) {
+                  list.push({
+                    id: "global-caps",
+                    label: `通用能力库 (${studioSharedCount})`,
+                    icon: "blocks",
+                    onClick: () =>
+                      setActiveTab("capabilities", { navigationMode: "drill" }),
+                  });
+                }
+                if (canManageCap) {
+                  if (!isStudioMode) {
+                    list.push({
+                      id: "sync-local",
+                      label: syncing ? "扫描导入中…" : "同步本地能力",
+                      icon: "folder-sync",
+                      dividerBefore: list.length > 0,
+                      disabled: syncing || projects.length === 0,
+                      onClick: () => void handleSyncLocal(),
+                    });
+                  }
+                  list.push({
+                    id: "new-cap",
+                    label: isProjectMode ? "新建项目能力" : "新建能力包",
+                    icon: "plus",
+                    dividerBefore: isStudioMode && list.length > 0,
+                    onClick: openCreateEditor,
+                  });
+                }
+                return list;
+              })()}
+            />
+          </div>
+        )}
 
-              {!isStudioMode && (
+        {/* 按需展开的统一多维筛选面板（分类 / 归属 / 引擎 / 角色 / 工具形态） */}
+        {!isEmptyProjectOnly && filtersPopoverOpen && (
+          <div
+            data-testid="capabilities-secondary-filters"
+            className="gs-ring-hairline mx-3.5 mb-2.5 lg:mx-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-[var(--surface,var(--gs-surface-subtle))] px-3 py-2.5 text-[11px]"
+          >
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="gs-text-muted font-medium">分类</span>
+              <button
+                type="button"
+                data-testid="cap-category-filter-all"
+                data-active={categoryFilter === "all" ? "true" : "false"}
+                onClick={() => setCategoryFilter("all")}
+                className="gs-wiki-pill rounded-full px-2 py-0.5 font-medium"
+              >
+                全部 ({scopeAndEngineSkills.length})
+              </button>
+              {visibleCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  data-testid={`cap-category-filter-${cat}`}
+                  data-active={categoryFilter === cat ? "true" : "false"}
+                  onClick={() => setCategoryFilter(cat)}
+                  className="gs-wiki-pill rounded-full px-2 py-0.5 font-medium"
+                >
+                  {CAPABILITY_CATEGORY_LABELS[cat]} ({categoryCounts[cat] ?? 0})
+                </button>
+              ))}
+            </div>
+
+            {!isStudioMode && (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="gs-text-muted font-medium">范围</span>
                 <button
                   type="button"
                   data-testid={
@@ -1098,139 +1220,13 @@ export function ProjectCapabilitiesView({
                   onClick={() =>
                     setScopeFilter((prev) => (prev === "all" ? "project" : "all"))
                   }
-                  className="hidden lg:inline-flex gs-wiki-pill items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0"
+                  className="gs-wiki-pill rounded-full px-2 py-0.5 font-medium"
                 >
-                  <span>
-                    {scopeFilter === "all" ? "已含通用能力" : "包含通用能力"}
-                  </span>
+                  {scopeFilter === "all" ? "含通用能力" : "仅项目专属"}
                 </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0 w-full lg:w-auto order-1 lg:order-2">
-              <div className="gs-wiki-search-shell relative flex flex-1 lg:w-56 items-center rounded-xl px-2.5">
-                <StudioIcon name="search" size="xs" tone="muted" />
-                <input
-                  type="text"
-                  data-testid="capabilities-search-input"
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  placeholder="搜索能力名称、工具或标签…"
-                  className="w-full bg-transparent px-2 py-1.5 sm:py-1 text-base sm:text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
-                />
-                {searchText && (
-                  <button
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => setSearchText("")}
-                    className="gs-text-muted hover:text-[var(--gs-text)] transition"
-                  >
-                    <StudioIcon name="close" size="xs" />
-                  </button>
-                )}
               </div>
+            )}
 
-              <button
-                type="button"
-                data-testid="capabilities-filter-trigger"
-                aria-expanded={filtersPopoverOpen}
-                onClick={() => setFiltersPopoverOpen((v) => !v)}
-                className={`gs-btn-ghost inline-flex h-8 lg:h-7 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-medium shrink-0 transition ${
-                  filtersPopoverOpen || secondaryFilterCount > 0
-                    ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                    : ""
-                }`}
-              >
-                <StudioIcon name="sliders" size="xs" />
-                <span>筛选</span>
-                {secondaryFilterCount > 0 && (
-                  <span className="gs-badge gs-badge-neutral px-1 py-0 text-[9.5px] tabular-nums">
-                    {secondaryFilterCount}
-                  </span>
-                )}
-              </button>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  data-testid="cap-reset-filters-btn"
-                  onClick={handleResetFilters}
-                  className="gs-text-muted hover:text-[var(--gs-text)] inline-flex items-center gap-1 text-[11px] shrink-0 transition"
-                >
-                  <span>重置</span>
-                </button>
-              )}
-
-              <div className="lg:hidden shrink-0">
-                <MobileActionOverflowMenu
-                  testId="capabilities-mobile-list-more-actions"
-                  ariaLabel="能力库操作"
-                  items={((): MobileOverflowActionItem[] => {
-                    const list: MobileOverflowActionItem[] = [];
-                    if (hostTools.length > 0) {
-                      list.push({
-                        id: "doctor",
-                        label: `环境诊断 (${readyHostCount}/${hostTools.length})`,
-                        icon: "cpu",
-                        onClick: () => setDoctorPanelOpen((v) => !v),
-                      });
-                    }
-                    if (!isStudioMode) {
-                      list.push({
-                        id: "scope-toggle",
-                        label:
-                          scopeFilter === "all"
-                            ? "仅看项目专属能力"
-                            : "包含工作室通用能力",
-                        icon: "layers",
-                        onClick: () =>
-                          setScopeFilter((prev) =>
-                            prev === "all" ? "project" : "all",
-                          ),
-                      });
-                    }
-                    if (isProjectMode) {
-                      list.push({
-                        id: "global-caps",
-                        label: `通用能力库 (${studioSharedCount})`,
-                        icon: "blocks",
-                        onClick: () =>
-                          setActiveTab("capabilities", { navigationMode: "drill" }),
-                      });
-                    }
-                    if (canManageCap) {
-                      if (!isStudioMode) {
-                        list.push({
-                          id: "sync-local",
-                          label: syncing ? "扫描导入中…" : "同步本地能力",
-                          icon: "folder-sync",
-                          dividerBefore: list.length > 0,
-                          disabled: syncing || projects.length === 0,
-                          onClick: () => void handleSyncLocal(),
-                        });
-                      }
-                      list.push({
-                        id: "new-cap",
-                        label: isProjectMode ? "新建项目能力" : "新建能力包",
-                        icon: "plus",
-                        dividerBefore: isStudioMode && list.length > 0,
-                        onClick: openCreateEditor,
-                      });
-                    }
-                    return list;
-                  })()}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 按需展开的次级多维筛选抽屉（引擎 / 角色 / 工具形态） */}
-        {!isEmptyProjectOnly && filtersPopoverOpen && (
-          <div
-            data-testid="capabilities-secondary-filters"
-            className="gs-ring-hairline gs-squircle flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-[var(--surface,var(--gs-surface-subtle))] px-3 py-2.5 text-[11px]"
-          >
             <div className="inline-flex items-center gap-1.5">
               <span className="gs-text-muted font-medium">引擎</span>
               <div className="inline-flex flex-wrap items-center gap-1">
@@ -1320,7 +1316,7 @@ export function ProjectCapabilitiesView({
                       ? `${t.name} ${t.version ?? ""} (${t.resolvedPath ?? ""})`
                       : t.installHint
                   }
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-2 py-0.5 text-[10.5px] text-[var(--gs-text-secondary)]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                 >
                   {t.available && (
                     <StudioIcon name="check" size="xs" tone="muted" />
@@ -1339,7 +1335,7 @@ export function ProjectCapabilitiesView({
                 <button
                   type="button"
                   onClick={() => setDoctorExpanded((v) => !v)}
-                  className="gs-text-muted hover:text-[var(--gs-text)] px-1.5 py-0.5 text-[10.5px] transition"
+                  className="gs-text-muted hover:text-[var(--gs-text)] px-1.5 py-0.5 text-[11px] transition"
                 >
                   {doctorExpanded ? "收起" : `展开全部 (${hostTools.length})`}
                 </button>
@@ -1496,7 +1492,7 @@ export function ProjectCapabilitiesView({
                         >
                           {resolveDisplaySkillTitle(sk)}
                         </div>
-                        <div className="mt-0.5 flex w-full min-w-0 overflow-hidden items-center gap-1.5 text-[10.5px] gs-text-muted">
+                        <div className="mt-0.5 flex w-full min-w-0 overflow-hidden items-center gap-1.5 text-[11px] gs-text-muted">
                           <span className="shrink-0">{CAPABILITY_CATEGORY_LABELS[cat]}</span>
                           {sk.ownerRole && (
                             <>
@@ -1521,7 +1517,7 @@ export function ProjectCapabilitiesView({
                       </div>
 
                       {!isStudioMode && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] shrink-0">
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
                           {sk.scope === "studio"
                             ? "通用"
                             : isProjectOverride
@@ -1532,17 +1528,17 @@ export function ProjectCapabilitiesView({
                     </div>
 
                     {sk.description && (
-                      <p className="w-full min-w-0 text-[11.5px] text-[var(--gs-text-secondary)] line-clamp-2 break-words [overflow-wrap:anywhere] leading-relaxed">
+                      <p className="w-full min-w-0 text-[12px] text-[var(--gs-text-secondary)] line-clamp-2 break-words [overflow-wrap:anywhere] leading-relaxed">
                         {sk.description}
                       </p>
                     )}
 
                     {/* 底部低噪元信息行：工具真实性 + 引擎 + 状态 */}
-                    <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[10.5px]">
+                    <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px]">
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                         {inv && (
                           <span
-                            className={`${badgeClassForTone(inv.badgeTone)} gs-badge-clamp px-1.5 py-0 text-[10px]`}
+                            className={`${badgeClassForTone(inv.badgeTone)} gs-badge-clamp px-1.5 py-0 text-[11px]`}
                           >
                             <StudioIcon
                               name={
@@ -1648,7 +1644,7 @@ export function ProjectCapabilitiesView({
                     <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
                       <div className="flex flex-col gap-2 min-w-0 max-w-full flex-1">
                         <div className="order-2 lg:order-1 flex flex-wrap items-center gap-1.5">
-                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                             {
                               CAPABILITY_CATEGORY_LABELS[
                                 activeSkill.category ?? "general"
@@ -1656,18 +1652,18 @@ export function ProjectCapabilitiesView({
                             }
                           </span>
                           {activeSkill.ownerRole && (
-                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                               {OWNER_ROLE_LABEL_MAP[activeSkill.ownerRole] ??
                                 activeSkill.ownerRole}
                             </span>
                           )}
                           {activeSkill.engineRole && (
-                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                               {ENGINE_ROLE_LABEL_MAP[activeSkill.engineRole] ??
                                 activeSkill.engineRole}
                             </span>
                           )}
-                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                             {activeSkill.scope === "studio"
                               ? "工作室通用"
                               : "项目专属"}
@@ -1707,46 +1703,62 @@ export function ProjectCapabilitiesView({
                       </div>
 
                       {canManageCap && (
-                        <div className="hidden lg:flex flex-wrap items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            data-testid="toggle-skill-status-button"
-                            disabled={togglingStatusId === activeSkill.id}
-                            onClick={() => void handleToggleStatus(activeSkill)}
-                            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
-                          >
-                            <span>
-                              {(activeSkill.status ?? "active") === "active"
-                                ? "停用"
-                                : "启用"}
-                            </span>
-                          </button>
-                          {activeSkill.scope === "project" && (
-                            <button
-                              type="button"
-                              onClick={() => void handlePromote(activeSkill)}
-                              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                            >
-                              <StudioIcon name="arrow-up-right" size="xs" />
-                              <span>升格通用</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
+                        <div className="hidden lg:flex items-center gap-1 shrink-0">
+                          <IconActionButton
+                            icon="edit"
+                            label="编辑能力包"
                             onClick={() => openEditEditor(activeSkill)}
-                            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                          >
-                            <StudioIcon name="edit" size="xs" />
-                            <span>编辑</span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`删除能力包 ${activeSkill.name}`}
-                            onClick={() => void handleDelete(activeSkill)}
-                            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs gs-status-text-danger"
-                          >
-                            <StudioIcon name="trash" size="xs" />
-                          </button>
+                          />
+                          {activeCliAction ? (
+                            <IconActionButton
+                              icon="play"
+                              label="运行当前工具动作"
+                              loading={runningAction}
+                              onClick={() => void handleRunCapabilityAction()}
+                            />
+                          ) : null}
+                          <InlineMenu
+                            align="end"
+                            trigger={(tp) => (
+                              <IconActionButton
+                                {...tp}
+                                icon="more-horizontal"
+                                label="更多能力操作"
+                                testId="capability-detail-more"
+                              />
+                            )}
+                            items={[
+                              {
+                                id: "toggle-status",
+                                label:
+                                  (activeSkill.status ?? "active") === "active"
+                                    ? "停用能力"
+                                    : "启用能力",
+                                icon: "check-circle",
+                                disabled: togglingStatusId === activeSkill.id,
+                                testId: "toggle-skill-status-button",
+                                onSelect: () => void handleToggleStatus(activeSkill),
+                              },
+                              ...(activeSkill.scope === "project"
+                                ? [
+                                    {
+                                      id: "promote",
+                                      label: "升格为通用能力",
+                                      icon: "arrow-up-right" as const,
+                                      onSelect: () => void handlePromote(activeSkill),
+                                    },
+                                  ]
+                                : []),
+                              {
+                                id: "delete",
+                                label: `删除能力包 ${activeSkill.name}`,
+                                icon: "trash",
+                                tone: "danger" as const,
+                                dividerBefore: true,
+                                onSelect: () => void handleDelete(activeSkill),
+                              },
+                            ]}
+                          />
                         </div>
                       )}
                     </div>
@@ -1842,7 +1854,7 @@ export function ProjectCapabilitiesView({
                             <span>工具清单与真实可用性</span>
                           </h3>
                           <span
-                            className={`${badgeClassForTone(activeInventory.badgeTone)} px-2 py-0.5 text-[10.5px]`}
+                            className={`${badgeClassForTone(activeInventory.badgeTone)} px-2 py-0.5 text-[11px]`}
                           >
                             {activeInventory.modeLabel}
                           </span>
@@ -1862,7 +1874,7 @@ export function ProjectCapabilitiesView({
                             return (
                               <span
                                 data-testid="capability-readiness-panel"
-                                className={`${badgeCls} px-2 py-0.5 text-[10.5px]`}
+                                className={`${badgeCls} px-2 py-0.5 text-[11px]`}
                               >
                                 {badgeText}
                               </span>
@@ -1901,14 +1913,14 @@ export function ProjectCapabilitiesView({
                             >
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                  <span className="font-semibold text-[12.5px] text-[var(--gs-text)]">
+                                  <span className="font-semibold text-[12px] text-[var(--gs-text)]">
                                     {tool.name}
                                   </span>
-                                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                                     {tool.categoryLabel}
                                   </span>
                                   <span
-                                    className={`${badgeClassForTone(tool.statusTone)} px-1.5 py-0 text-[10px]`}
+                                    className={`${badgeClassForTone(tool.statusTone)} px-1.5 py-0 text-[11px]`}
                                   >
                                     {tool.statusLabel}
                                   </span>
@@ -1964,7 +1976,7 @@ export function ProjectCapabilitiesView({
 
                               {tool.command && (
                                 <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5">
-                                  <code className="font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-all">
+                                  <code className="font-mono text-[11px] text-[var(--gs-text-secondary)] break-all">
                                     {tool.command}
                                   </code>
                                   <button
@@ -1984,7 +1996,7 @@ export function ProjectCapabilitiesView({
                               )}
 
                               {tool.fallbackHint && (
-                                <div className="text-[11.5px] text-[var(--gs-text-secondary)] leading-relaxed flex flex-wrap items-center gap-1">
+                                <div className="text-[12px] text-[var(--gs-text-secondary)] leading-relaxed flex flex-wrap items-center gap-1">
                                   <span className="gs-text-muted font-medium">
                                     平滑降级：
                                   </span>
@@ -2016,7 +2028,7 @@ export function ProjectCapabilitiesView({
                               <span>交互运行台 · 实时试跑与产物预览</span>
                             </div>
                             {activeSkill.cuiSpec?.slashCommand && (
-                              <span className="gs-badge gs-badge-neutral font-mono px-2 py-0.5 text-[10.5px]">
+                              <span className="gs-badge gs-badge-neutral font-mono px-2 py-0.5 text-[11px]">
                                 CUI {activeSkill.cuiSpec.slashCommand}
                               </span>
                             )}
@@ -2049,7 +2061,7 @@ export function ProjectCapabilitiesView({
                               {activeCliAction.requiresApproval ===
                                 "cost_estimate" && (
                                 <span className="inline-flex items-center gap-1">
-                                  <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
+                                  <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]">
                                     Tier 3 · 需消费估价审批
                                   </span>
                                   <StudioHelpTip
@@ -2329,10 +2341,10 @@ export function ProjectCapabilitiesView({
                                 className="flex w-full items-center justify-between gap-3 px-1.5 py-2.5 text-left transition hover:bg-[var(--gs-surface-hover)]/45 rounded-lg"
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] truncate">
+                                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)] truncate">
                                     {refDoc.title}
                                   </div>
-                                  <div className="min-w-0 truncate font-mono text-[10.5px] gs-text-muted mt-0.5">
+                                  <div className="min-w-0 truncate font-mono text-[11px] gs-text-muted mt-0.5">
                                     {refDoc.path} · {refDoc.charCount} 字
                                   </div>
                                 </div>
@@ -2350,7 +2362,7 @@ export function ProjectCapabilitiesView({
                                 <div className="border-t border-[var(--gs-hairline)] px-2 py-3 gs-selectable">
                                   <MarkdownContent
                                     content={refDoc.contentMd}
-                                    className="gs-wiki-prose text-[12.5px]"
+                                    className="gs-wiki-prose text-[12px]"
                                     context={{
                                       surface: "capability",
                                       projectId: effectiveProjectId,

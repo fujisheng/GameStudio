@@ -11,6 +11,8 @@ import {
 import { ApiError, api } from "../lib/api";
 import { PERMISSION_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { IconActionButton } from "./ui/IconActionButton";
+import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 
 const ALL_PERMISSIONS = Object.keys(PERMISSION_LABELS) as UserPermission[];
 
@@ -200,28 +202,23 @@ export function UsersRbacView() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-[var(--gs-text)] flex items-center gap-2">
-            <StudioIcon name="users" size="lg" className="text-[var(--gs-accent)]" />
-            <span>账号与权限中心</span>
-          </h1>
-          <p className="text-xs gs-text-muted">
-            自由新增团队/伙伴账号，精细限制其可见项目与功能权限范围（前后端全链路隔离）
-          </p>
-        </div>
-
-        <button
-          type="button"
-          data-testid="new-user-button"
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-3.5 py-2 text-xs font-semibold "
-        >
-          <StudioIcon name="plus" size="md" />
-          <span>新建账号</span>
-        </button>
-      </div>
+    <div data-testid="users-rbac-view" className="gs-v3-page-shell">
+      <PageHeader
+        title="用户与权限"
+        subtitle="管理协作账号、可见项目范围与功能权限"
+        actions={
+          <button
+            type="button"
+            data-testid="new-user-button"
+            onClick={openCreateModal}
+            className="inline-flex h-7 items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
+          >
+            <StudioIcon name="plus" size="xs" />
+            <span>新建账号</span>
+          </button>
+        }
+      />
+      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-6">
 
       {banner && (
         <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
@@ -266,12 +263,12 @@ export function UsersRbacView() {
                       @{u.username}
                     </span>
                     {isSelf && (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                         当前登录
                       </span>
                     )}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span className="gs-badge gs-badge-neutral px-2 py-0.5 font-medium">
                       {u.role === "admin"
                         ? "超级管理员"
@@ -298,56 +295,61 @@ export function UsersRbacView() {
                 {(u.permissions ?? []).map((p) => (
                   <span
                     key={p}
-                    className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                    className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                   >
                     {PERMISSION_LABELS[p]?.label ?? p}
                   </span>
                 ))}
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--gs-border)] pt-2.5 text-[11px]">
-                <button
-                  type="button"
+              <div className="flex items-center justify-end gap-1 border-t border-[var(--gs-hairline)] pt-2">
+                <IconActionButton
+                  icon="shield"
+                  label="配置权限"
                   onClick={() => openEditModal(u)}
-                  className="rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[var(--gs-text)] hover:border-[var(--gs-accent)] hover:text-[var(--gs-accent)]"
-                >
-                  配置权限
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetTarget(u);
-                    setResetPasswordVal("");
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-                >
-                  <StudioIcon name="key" size="xs" />
-                  <span>重置密码</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleActive(u)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
-                >
-                  {u.isActive ? (
-                    <>
-                      <StudioIcon name="user-x" size="xs" tone="warning" />
-                      <span>停用</span>
-                    </>
-                  ) : (
-                    <>
-                      <StudioIcon name="user-check" size="xs" tone="success" />
-                      <span>启用</span>
-                    </>
+                />
+                <InlineMenu
+                  align="end"
+                  trigger={(tp) => (
+                    <IconActionButton
+                      {...tp}
+                      icon="more-horizontal"
+                      label={`管理账号 ${u.username}`}
+                      testId={`user-more-${u.username}`}
+                    />
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteUser(u)}
-                  className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-2 py-1"
-                >
-                  <StudioIcon name="trash" size="xs" />
-                </button>
+                  items={[
+                    {
+                      id: "edit-perms",
+                      label: "配置权限",
+                      icon: "shield",
+                      onSelect: () => openEditModal(u),
+                    },
+                    {
+                      id: "reset-pwd",
+                      label: "重置密码",
+                      icon: "key",
+                      onSelect: () => {
+                        setResetTarget(u);
+                        setResetPasswordVal("");
+                      },
+                    },
+                    {
+                      id: "toggle-active",
+                      label: u.isActive ? "停用账号" : "启用账号",
+                      icon: u.isActive ? "user-x" : "user-check",
+                      onSelect: () => void handleToggleActive(u),
+                    },
+                    {
+                      id: "delete-user",
+                      label: "删除账号",
+                      icon: "trash",
+                      tone: "danger" as const,
+                      dividerBefore: true,
+                      onSelect: () => void handleDeleteUser(u),
+                    },
+                  ]}
+                />
               </div>
             </div>
           );
@@ -443,7 +445,7 @@ export function UsersRbacView() {
                         <div className="font-semibold text-[11px] text-[var(--gs-text)]">
                           {preset.label}
                         </div>
-                        <div className="mt-0.5 text-[10px] gs-text-muted line-clamp-2">
+                        <div className="mt-0.5 text-[11px] gs-text-muted line-clamp-2">
                           {preset.description}
                         </div>
                       </button>
@@ -481,7 +483,7 @@ export function UsersRbacView() {
                           <div className="font-medium text-[var(--gs-text)]">
                             {PERMISSION_LABELS[perm].label}
                           </div>
-                          <div className="text-[10px] gs-text-muted">
+                          <div className="text-[11px] gs-text-muted">
                             {PERMISSION_LABELS[perm].desc}
                           </div>
                         </div>
@@ -539,7 +541,7 @@ export function UsersRbacView() {
                                 className="gs-checkbox"
                               />
                               <span>{p.name}</span>
-                              <span className="font-mono text-[10px] gs-text-muted">
+                              <span className="font-mono text-[11px] gs-text-muted">
                                 {p.slug}
                               </span>
                             </label>
@@ -549,7 +551,7 @@ export function UsersRbacView() {
                                 onClick={() =>
                                   setExpandedOverridePid(expanded ? null : p.id)
                                 }
-                                className="text-[10px] text-[var(--gs-accent)] hover:underline"
+                                className="text-[11px] text-[var(--gs-accent)] hover:underline"
                               >
                                 {customPerms
                                   ? `已自定义 (${customPerms.length}项)`
@@ -574,7 +576,7 @@ export function UsersRbacView() {
                                       onClick={() =>
                                         toggleProjectOverridePerm(p.id, perm)
                                       }
-                                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] border ${
+                                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] border ${
                                         active
                                           ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
                                           : "border-[var(--gs-border)] gs-text-muted"
@@ -595,7 +597,7 @@ export function UsersRbacView() {
                                       [p.id]: null,
                                     }))
                                   }
-                                  className="text-[10px] gs-text-muted hover:text-[var(--gs-text)]"
+                                  className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                                 >
                                   清除覆盖，恢复使用账号默认权限
                                 </button>
@@ -677,6 +679,7 @@ export function UsersRbacView() {
           </form>
         </div>
       )}
+      </div>
     </div>
   );
 }

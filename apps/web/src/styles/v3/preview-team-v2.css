@@ -617,3 +617,9 @@ button.gs-v2-inset-row:hover {
   background-color: var(--surface-selected, var(--gs-accent-soft));
   box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
 }
+
+.gs-v2-preview-dock-strip {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+}

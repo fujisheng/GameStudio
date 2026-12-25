@@ -26,6 +26,9 @@ export interface TaskReportFileDiffPanelProps {
   filePath: string;
   files: ReadonlyArray<TaskReportDiffFileSummary>;
   refreshNonce?: number;
+  compactDock?: boolean;
+  wrapLinesOverride?: boolean;
+  onWrapLinesChange?: (next: boolean) => void;
   onSelectFile: (file: TaskReportDiffFileSummary) => void;
   onBackToReport: () => void;
 }
@@ -36,6 +39,9 @@ export function TaskReportFileDiffPanel({
   filePath,
   files,
   refreshNonce = 0,
+  compactDock = false,
+  wrapLinesOverride,
+  onWrapLinesChange,
   onSelectFile,
   onBackToReport,
 }: TaskReportFileDiffPanelProps) {
@@ -46,10 +52,16 @@ export function TaskReportFileDiffPanel({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [wrapLines, setWrapLines] = useState(() => {
+  const [wrapLinesState, setWrapLinesState] = useState(() => {
     if (typeof window === "undefined") return false;
     return window.innerWidth < 768;
   });
+  const wrapLines = wrapLinesOverride ?? wrapLinesState;
+  const setWrapLines = (updater: boolean | ((v: boolean) => boolean)) => {
+    const next = typeof updater === "function" ? updater(wrapLines) : updater;
+    setWrapLinesState(next);
+    onWrapLinesChange?.(next);
+  };
   const [copiedPath, setCopiedPath] = useState(false);
   const [imgNewError, setImgNewError] = useState(false);
   const [imgOldError, setImgOldError] = useState(false);
@@ -275,18 +287,20 @@ export function TaskReportFileDiffPanel({
       data-testid="task-report-file-diff-panel"
       className="gs-diff-shell gs-v2-diff-shell gs-ring-hairline gs-squircle flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden"
     >
-      {/* 顶部工具与文件切换条（固定在右侧栏顶部） */}
-      <div className="gs-diff-toolbar gs-v2-diff-toolbar shrink-0 px-3 py-2.5 space-y-2 min-w-0">
+      {/* 顶部工具与文件切换条 */}
+      <div className="gs-diff-toolbar gs-v2-diff-toolbar shrink-0 px-3 py-2 space-y-1.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <button
-            type="button"
-            data-testid="drawer-diff-back-to-report"
-            onClick={onBackToReport}
-            className="gs-btn-ghost inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="arrow-left" size="xs" />
-            <span>返回报告</span>
-          </button>
+          {!compactDock ? (
+            <button
+              type="button"
+              data-testid="drawer-diff-back-to-report"
+              onClick={onBackToReport}
+              className="gs-btn-ghost inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="arrow-left" size="xs" />
+              <span>返回报告</span>
+            </button>
+          ) : null}
 
           <div className="min-w-0 flex-1">
             <StudioSelect
@@ -305,8 +319,15 @@ export function TaskReportFileDiffPanel({
             />
           </div>
 
+          {(displayAdditions > 0 || displayDeletions > 0) && compactDock && (
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+              <span className="gs-diff-stat-add font-semibold">+{displayAdditions}</span>
+              <span className="gs-diff-stat-del font-semibold">-{displayDeletions}</span>
+            </span>
+          )}
+
           {files.length > 1 && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="diff-prev-file"
@@ -316,11 +337,11 @@ export function TaskReportFileDiffPanel({
                 onClick={() => {
                   if (canPrev) onSelectFile(files[currentFileIndex - 1]!);
                 }}
-                className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border disabled:opacity-40"
+                className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md disabled:opacity-40"
               >
                 <StudioIcon name="chevron-left" size="xs" />
               </button>
-              <span className="font-mono text-[10.5px] gs-text-muted tabular-nums px-0.5">
+              <span className="font-mono text-[11px] gs-text-muted tabular-nums px-0.5">
                 {currentFileIndex >= 0 ? currentFileIndex + 1 : 1}/{files.length}
               </span>
               <button
@@ -332,7 +353,7 @@ export function TaskReportFileDiffPanel({
                 onClick={() => {
                   if (canNext) onSelectFile(files[currentFileIndex + 1]!);
                 }}
-                className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border disabled:opacity-40"
+                className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md disabled:opacity-40"
               >
                 <StudioIcon name="chevron-right" size="xs" />
               </button>
@@ -340,11 +361,12 @@ export function TaskReportFileDiffPanel({
           )}
         </div>
 
-        {/* 文件路径、状态徽章、变更统计与换行开关 */}
+        {/* 文件路径、状态徽章与变更统计 */}
+        {!compactDock && (
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span
-              className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 text-[10px] font-semibold`}
+              className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 text-[11px] font-semibold`}
             >
               {statusMeta.label}
             </span>
@@ -372,7 +394,7 @@ export function TaskReportFileDiffPanel({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10.5px]">
+          <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
             {(displayAdditions > 0 || displayDeletions > 0) && (
               <span className="inline-flex items-center gap-1">
                 <span className="gs-diff-stat-add font-semibold">
@@ -384,7 +406,7 @@ export function TaskReportFileDiffPanel({
               </span>
             )}
             {shortRefLabel && (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                 {shortRefLabel}
               </span>
             )}
@@ -394,10 +416,10 @@ export function TaskReportFileDiffPanel({
                 data-testid="diff-toggle-wrap"
                 aria-pressed={wrapLines}
                 onClick={() => setWrapLines((v) => !v)}
-                className={`rounded-md border px-1.5 py-0.5 font-sans text-[10px] font-medium transition ${
+                className={`rounded-md px-1.5 py-0.5 font-sans text-[11px] font-medium transition ${
                   wrapLines
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
-                    : "border-[var(--gs-border)] bg-[var(--gs-surface)] gs-text-muted hover:text-[var(--gs-text)]"
+                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                    : "gs-text-muted hover:text-[var(--gs-text)]"
                 }`}
               >
                 换行
@@ -405,6 +427,7 @@ export function TaskReportFileDiffPanel({
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* 主体 Diff 内容与边界状态容器 */}
@@ -480,7 +503,7 @@ export function TaskReportFileDiffPanel({
                   type="button"
                   data-testid="diff-force-load-btn"
                   onClick={handleForceLoadLarge}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold"
+                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold"
                 >
                   <StudioIcon name="file-code" size="xs" />
                   <span>
@@ -506,7 +529,7 @@ export function TaskReportFileDiffPanel({
                   {diffData.isImage ? "图片资产变更" : "二进制文件变更"}
                 </span>
               </div>
-              <p className="text-[11.5px] gs-text-secondary leading-relaxed">
+              <p className="text-[12px] gs-text-secondary leading-relaxed">
                 {diffData.message ??
                   (diffData.isImage
                     ? "不支持逐行文本对比，可下方查看图片预览。"
@@ -538,7 +561,7 @@ export function TaskReportFileDiffPanel({
                 <div className="grid gap-3">
                   {diffData.oldImagePreviewUrl && (
                     <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5">
-                      <div className="text-[10.5px] font-medium gs-text-muted">
+                      <div className="text-[11px] font-medium gs-text-muted">
                         变更前版本
                       </div>
                       {!imgOldError ? (
@@ -560,7 +583,7 @@ export function TaskReportFileDiffPanel({
 
                   {diffData.imagePreviewUrl && (
                     <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5">
-                      <div className="text-[10.5px] font-medium gs-text-muted">
+                      <div className="text-[11px] font-medium gs-text-muted">
                         {diffData.oldImagePreviewUrl ? "变更后版本" : "新增图片预览"}
                       </div>
                       {!imgNewError ? (

@@ -14,6 +14,8 @@ import type {
 import { formatBytes } from "../../lib/format";
 import { resolveMediaUrl } from "../../lib/runtime";
 import { StudioIcon } from "../icons";
+import { IconActionButton } from "../ui/IconActionButton";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 type ViewerBackdrop = "checker" | "dark" | "light";
 
@@ -30,6 +32,7 @@ function resolveImageSrc(raw: string): string {
 }
 
 export function ImageViewerPane({
+  tab,
   payload,
   updateTab,
 }: RightDockPaneRenderContext<ImageViewerPanePayload>) {
@@ -148,171 +151,94 @@ export function ImageViewerPane({
     });
   };
 
+  const cycleBackdrop = () => {
+    setBackdrop((prev) =>
+      prev === "checker" ? "dark" : prev === "dark" ? "light" : "checker",
+    );
+  };
+
+  useRegisterRightDockShell(tab.id, {
+    openInMain: resolvedSrc
+      ? {
+          label: "新窗口打开原图",
+          onClick: () => window.open(resolvedSrc, "_blank", "noopener,noreferrer"),
+        }
+      : null,
+    onRefresh: () => {
+      setStatus("loading");
+      setReloadNonce((n) => n + 1);
+    },
+    refreshing: status === "loading",
+    overflowItems: [
+      ...(payload.onSendToChat
+        ? [
+            {
+              id: "send-to-chat",
+              label: "发送到当前对话",
+              icon: "send" as const,
+              onSelect: () =>
+                payload.onSendToChat?.({
+                  src: resolvedSrc,
+                  title: displayName,
+                  sourcePath: displaySourcePath || payload.sourcePath,
+                }),
+            },
+          ]
+        : []),
+      {
+        id: "download",
+        label: "下载原图",
+        icon: "download",
+        onSelect: () => {
+          const a = document.createElement("a");
+          a.href = resolvedSrc;
+          a.download = extractResourceFileName(payload.sourcePath || resolvedSrc);
+          a.click();
+        },
+      },
+      {
+        id: "copy-link",
+        label: "复制图片链接",
+        icon: "copy",
+        onSelect: () => {
+          void navigator.clipboard?.writeText(resolvedSrc);
+        },
+      },
+      {
+        id: "bg-checker",
+        label: "棋盘底色",
+        icon: "layout-grid",
+        dividerBefore: true,
+        onSelect: () => setBackdrop("checker"),
+      },
+      {
+        id: "bg-dark",
+        label: "深色底色",
+        icon: "moon",
+        onSelect: () => setBackdrop("dark"),
+      },
+      {
+        id: "bg-light",
+        label: "浅色底色",
+        icon: "sun",
+        onSelect: () => setBackdrop("light"),
+      },
+    ],
+  });
+
   const bgClass =
     backdrop === "dark"
       ? "gs-keep-dark bg-[var(--gs-terminal-bg)]"
       : backdrop === "light"
-        ? "bg-[var(--gs-surface)]"
+        ? "bg-[var(--surface,var(--gs-surface))]"
         : "gs-wiki-checkerboard";
 
   return (
     <div
       data-testid="right-dock-image-viewer"
-      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {/* Metadata & toolbar */}
-      <div className="shrink-0 border-b border-[var(--gs-hairline)] px-3 py-2 space-y-2">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex-1">
-            <div
-              title={displayName}
-              className="truncate text-xs font-semibold text-[var(--gs-text)]"
-            >
-              {displayName}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] gs-text-muted font-mono">
-              <span className="gs-badge gs-badge-neutral px-1 py-0 text-[9.5px]">
-                {formatLabel}
-              </span>
-              {naturalSize && (
-                <span>
-                  {naturalSize.width}×{naturalSize.height}
-                </span>
-              )}
-              {typeof payload.sizeBytes === "number" && payload.sizeBytes > 0 && (
-                <span>{formatBytes(payload.sizeBytes)}</span>
-              )}
-              {gallery.length > 1 && activeGalleryIdx >= 0 && (
-                <span>
-                  {activeGalleryIdx + 1} / {gallery.length}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {payload.onSendToChat && (
-              <button
-                type="button"
-                data-testid="image-viewer-send-to-chat"
-                title="发送到当前对话"
-                aria-label="发送到当前对话"
-                onClick={() =>
-                  payload.onSendToChat?.({
-                    src: resolvedSrc,
-                    title: displayName,
-                    sourcePath: displaySourcePath || payload.sourcePath,
-                  })
-                }
-                className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 text-[11px] font-medium"
-              >
-                <StudioIcon name="send" size="xs" />
-                <span>发送到对话</span>
-              </button>
-            )}
-            <a
-              href={resolvedSrc}
-              download={extractResourceFileName(payload.sourcePath || resolvedSrc)}
-              title="下载图片"
-              aria-label="下载图片"
-              className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--gs-border)] gs-text-muted hover:text-[var(--gs-text)]"
-            >
-              <StudioIcon name="download" size="xs" />
-            </a>
-            <a
-              href={resolvedSrc}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="在新窗口打开原图"
-              aria-label="在新窗口打开原图"
-              className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--gs-border)] gs-text-muted hover:text-[var(--gs-text)]"
-            >
-              <StudioIcon name="external-link" size="xs" />
-            </a>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="inline-flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="image-viewer-zoom-out"
-              aria-label="缩小"
-              onClick={() => handleStepZoom("out")}
-              className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border"
-            >
-              <StudioIcon name="zoom-out" size="xs" />
-            </button>
-            <span
-              data-testid="image-viewer-zoom-level"
-              className="min-w-[40px] text-center font-mono text-[10.5px] tabular-nums gs-text-muted"
-            >
-              {zoomPct}%
-            </span>
-            <button
-              type="button"
-              data-testid="image-viewer-zoom-in"
-              aria-label="放大"
-              onClick={() => handleStepZoom("in")}
-              className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border"
-            >
-              <StudioIcon name="zoom-in" size="xs" />
-            </button>
-            <button
-              type="button"
-              data-testid="image-viewer-fit"
-              onClick={() => setZoomMode("fit")}
-              className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium transition ${
-                zoomMode === "fit"
-                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                  : "border-[var(--gs-border)] gs-text-muted hover:text-[var(--gs-text)]"
-              }`}
-            >
-              适配
-            </button>
-            <button
-              type="button"
-              data-testid="image-viewer-actual"
-              onClick={() => {
-                setZoomMode("actual");
-                setScale(1);
-              }}
-              className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium font-mono transition ${
-                zoomMode === "actual"
-                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                  : "border-[var(--gs-border)] gs-text-muted hover:text-[var(--gs-text)]"
-              }`}
-            >
-              1:1
-            </button>
-          </div>
-
-          <div className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-0.5 text-[10px]">
-            {(
-              [
-                ["checker", "棋盘"],
-                ["dark", "深底"],
-                ["light", "浅底"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setBackdrop(key)}
-                className={`rounded-md px-1.5 py-0.5 transition ${
-                  backdrop === key
-                    ? "bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
-                    : "gs-text-muted hover:text-[var(--gs-text)]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Stage */}
+      {/* Full-height image canvas stage (zero 2-row top toolbar!) */}
       <div
         ref={stageRef}
         data-testid="image-viewer-stage"
@@ -377,7 +303,7 @@ export function ImageViewerPane({
               图片加载失败：{displayName}
             </div>
             {displaySourcePath && (
-              <div className="font-mono text-[10.5px] gs-text-muted break-all">
+              <div className="font-mono text-[11px] gs-text-muted break-all">
                 {displaySourcePath}
               </div>
             )}
@@ -436,12 +362,88 @@ export function ImageViewerPane({
             }`}
           />
         )}
+        {/* Floating centered bottom zoom bar (zero backdrop-filter!) */}
+        <div
+          data-testid="image-viewer-floating-bar"
+          onClick={(e) => e.stopPropagation()}
+          className="gs-ring-hairline absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-1.5 py-1 text-[11px] text-[var(--foreground,var(--gs-text))]"
+          style={{ boxShadow: "var(--gs-shadow-floating)" }}
+        >
+          <IconActionButton
+            icon="zoom-out"
+            label="缩小"
+            size="sm"
+            testId="image-viewer-zoom-out"
+            onClick={() => handleStepZoom("out")}
+          />
+          <span
+            data-testid="image-viewer-zoom-level"
+            className="min-w-[40px] text-center font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            {zoomPct}%
+          </span>
+          <IconActionButton
+            icon="zoom-in"
+            label="放大"
+            size="sm"
+            testId="image-viewer-zoom-in"
+            onClick={() => handleStepZoom("in")}
+          />
+          <button
+            type="button"
+            data-testid="image-viewer-fit"
+            onClick={() => setZoomMode("fit")}
+            className={`h-6 rounded-[6px] px-1.5 text-[11px] font-medium transition ${
+              zoomMode === "fit"
+                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            }`}
+          >
+            适配
+          </button>
+          <button
+            type="button"
+            data-testid="image-viewer-actual"
+            onClick={() => {
+              setZoomMode("actual");
+              setScale(1);
+            }}
+            className={`h-6 rounded-[6px] px-1.5 font-mono text-[11px] font-medium transition ${
+              zoomMode === "actual"
+                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            }`}
+          >
+            1:1
+          </button>
+          <IconActionButton
+            icon={backdrop === "dark" ? "moon" : backdrop === "light" ? "sun" : "layout-grid"}
+            label={`底色：${backdrop === "checker" ? "棋盘" : backdrop === "dark" ? "深底" : "浅底"}（点击切换）`}
+            size="sm"
+            onClick={cycleBackdrop}
+          />
+          {payload.onSendToChat && (
+            <IconActionButton
+              icon="send"
+              label="发送到当前对话"
+              size="sm"
+              testId="image-viewer-send-to-chat"
+              onClick={() =>
+                payload.onSendToChat?.({
+                  src: resolvedSrc,
+                  title: displayName,
+                  sourcePath: displaySourcePath || payload.sourcePath,
+                })
+              }
+            />
+          )}
+        </div>
       </div>
 
       {/* Mobile bottom action bar */}
       <div
         data-testid="image-viewer-mobile-actions"
-        className="flex sm:hidden shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-3 py-2 pb-[calc(env(safe-area-inset-bottom,0px)+8px)]"
+        className="flex sm:hidden shrink-0 items-center justify-between gap-2 border-t border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3 py-2 pb-[calc(env(safe-area-inset-bottom,0px)+8px)]"
       >
         <button
           type="button"
@@ -453,7 +455,7 @@ export function ImageViewerPane({
               setZoomMode("fit");
             }
           }}
-          className="gs-btn-ghost flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 text-[11.5px] font-medium"
+          className="gs-btn-ghost flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 text-[12px] font-medium"
         >
           <StudioIcon name="zoom-in" size="xs" />
           <span>{zoomMode === "fit" ? "缩放 1:1" : "适配屏幕"}</span>
@@ -468,7 +470,7 @@ export function ImageViewerPane({
                 sourcePath: displaySourcePath || payload.sourcePath,
               })
             }
-            className="gs-btn-primary flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 text-[11.5px] font-medium"
+            className="gs-btn-primary flex-1 inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 text-[12px] font-medium"
           >
             <StudioIcon name="send" size="xs" />
             <span>发到会话</span>
@@ -477,7 +479,7 @@ export function ImageViewerPane({
         <a
           href={resolvedSrc}
           download={extractResourceFileName(payload.sourcePath || resolvedSrc)}
-          className="gs-btn-ghost inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-[var(--gs-border)] px-3 text-[11.5px] font-medium"
+          className="gs-btn-ghost inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-3 text-[12px] font-medium"
         >
           <StudioIcon name="download" size="xs" />
           <span>下载</span>
@@ -488,7 +490,7 @@ export function ImageViewerPane({
       {gallery.length > 1 && (
         <div
           data-testid="image-viewer-thumbs"
-          className="shrink-0 flex items-center gap-1.5 overflow-x-auto gs-scroll-pane border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-2"
+          className="shrink-0 flex items-center gap-1.5 overflow-x-auto gs-scroll-pane border-t border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface-subtle))] px-3 py-2"
         >
           {gallery.map((item, idx) => {
             const isSelected = idx === activeGalleryIdx;
@@ -500,10 +502,10 @@ export function ImageViewerPane({
                 aria-current={isSelected ? "true" : undefined}
                 title={item.title || item.alt || `图片 ${idx + 1}`}
                 onClick={() => handleSelectGalleryItem(idx)}
-                className={`h-10 w-10 shrink-0 overflow-hidden rounded-md border transition ${
+                className={`h-10 w-10 shrink-0 overflow-hidden rounded-md transition ${
                   isSelected
-                    ? "border-[var(--gs-border-strong)] ring-1 ring-[var(--gs-accent)]"
-                    : "border-[var(--gs-border)] opacity-75 hover:opacity-100"
+                    ? "ring-2 ring-[var(--brand,var(--gs-accent))]"
+                    : "gs-ring-hairline opacity-75 hover:opacity-100"
                 }`}
               >
                 <img
@@ -517,40 +519,44 @@ export function ImageViewerPane({
         </div>
       )}
 
-      {(displaySourcePath || gallery.length > 1) && (
-        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[10.5px] gs-text-muted">
+      {(displaySourcePath || gallery.length > 1 || naturalSize || payload.sizeBytes) && (
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface-subtle))] px-3 py-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <span
             title={displaySourcePath || displayName}
             className="min-w-0 flex-1 truncate font-mono"
           >
             {displaySourcePath || displayName}
+            {formatLabel ? ` · ${formatLabel}` : ""}
+            {naturalSize ? ` · ${naturalSize.width}×${naturalSize.height}` : ""}
+            {typeof payload.sizeBytes === "number" && payload.sizeBytes > 0
+              ? ` · ${formatBytes(payload.sizeBytes)}`
+              : ""}
           </span>
           {gallery.length > 1 && activeGalleryIdx >= 0 && (
-            <div className="inline-flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                data-testid="image-viewer-prev"
-                aria-label="上一张"
+            <div className="inline-flex shrink-0 items-center gap-0.5">
+              <IconActionButton
+                icon="chevron-left"
+                label="上一张"
+                size="sm"
+                testId="image-viewer-prev"
                 onClick={() =>
                   handleSelectGalleryItem(
                     (activeGalleryIdx - 1 + gallery.length) % gallery.length,
                   )
                 }
-                className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border"
-              >
-                <StudioIcon name="chevron-left" size="xs" />
-              </button>
-              <button
-                type="button"
-                data-testid="image-viewer-next"
-                aria-label="下一张"
+              />
+              <span className="px-1 font-mono tabular-nums text-[11px]">
+                {activeGalleryIdx + 1}/{gallery.length}
+              </span>
+              <IconActionButton
+                icon="chevron-right"
+                label="下一张"
+                size="sm"
+                testId="image-viewer-next"
                 onClick={() =>
                   handleSelectGalleryItem((activeGalleryIdx + 1) % gallery.length)
                 }
-                className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border"
-              >
-                <StudioIcon name="chevron-right" size="xs" />
-              </button>
+              />
             </div>
           )}
         </div>

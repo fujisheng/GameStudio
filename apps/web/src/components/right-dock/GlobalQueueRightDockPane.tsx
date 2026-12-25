@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type StudioGlobalBoardResponse } from "../../lib/api";
 import {
   getWorkerStatusLabel,
@@ -12,14 +12,19 @@ import { useStudio } from "../../lib/store";
 import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { StudioIcon } from "../icons";
+import { FilterTrigger } from "../ui/FilterTrigger";
+import { InlineMenu } from "../v3/pages/PageHeader";
+import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function GlobalQueueRightDockPane({
+  tab,
   openPane,
 }: RightDockPaneRenderContext<GlobalQueuePanePayload>) {
   const { globalBoardVersion } = useStudio();
   const [board, setBoard] = useState<StudioGlobalBoardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projectFilter, setProjectFilter] = useState<string>("all");
   const { scrollRef } = useScrollFeather<HTMLDivElement>();
 
   const loadQueue = useCallback(async () => {
@@ -40,34 +45,86 @@ export function GlobalQueueRightDockPane({
     void loadQueue();
   }, [loadQueue, globalBoardVersion]);
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: {
+      label: "在全局调度看板打开",
+      onClick: () => dispatchRightDockOpenMain({ target: "global_board" }),
+    },
+    onRefresh: () => void loadQueue(),
+    refreshing: loading,
+  });
+
+  const projectOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of board?.tasks ?? []) {
+      if (t.projectId) map.set(t.projectId, t.projectName || t.projectId);
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [board?.tasks]);
+
+  const filteredTasks = useMemo(
+    () =>
+      (board?.tasks ?? []).filter(
+        (t) => projectFilter === "all" || t.projectId === projectFilter,
+      ),
+    [board?.tasks, projectFilter],
+  );
+  const filteredReports = useMemo(
+    () =>
+      (board?.recentReports ?? []).filter(
+        (r) => projectFilter === "all" || r.projectId === projectFilter,
+      ),
+    [board?.recentReports, projectFilter],
+  );
+
+  const capacityText =
+    board?.capacity &&
+    typeof board.capacity.max === "number" &&
+    board.capacity.max > 0
+      ? `${board.capacity.used ?? 0}/${board.capacity.max}`
+      : null;
+
   return (
     <div
       ref={scrollRef}
       data-testid="drawer-global-queue-panel"
-      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 space-y-3 bg-[var(--gs-surface)]"
+      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 space-y-3 bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <StudioIcon name="layers" size="sm" tone="muted" />
-          <span className="text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] truncate">
-            全工作室执行队列
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] pb-1.5">
+        <div className="flex items-center gap-2 min-w-0 text-[12px] text-[var(--gs-text-muted)]">
+          <span className="tabular-nums font-medium text-[var(--gs-text)]">
+            {capacityText ? `算力 ${capacityText}` : `排队 ${(board?.tasks ?? []).length}`}
           </span>
-          {board?.capacity &&
-            typeof board.capacity.max === "number" &&
-            board.capacity.max > 0 && (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums shrink-0">
-                {board.capacity.used ?? 0}/{board.capacity.max}
-              </span>
-            )}
         </div>
-        <button
-          type="button"
-          aria-label="刷新全局执行队列"
-          onClick={() => void loadQueue()}
-          className="gs-icon-btn rounded-md p-1 gs-text-muted hover:text-[var(--gs-text)]"
-        >
-          <StudioIcon name="refresh" size="xs" spin={loading} />
-        </button>
+        {projectOptions.length > 1 ? (
+          <InlineMenu
+            align="end"
+            trigger={(tp) => (
+              <FilterTrigger
+                {...tp}
+                label={
+                  projectFilter === "all"
+                    ? "全部项目"
+                    : (projectOptions.find((o) => o.id === projectFilter)?.name ?? "筛选项目")
+                }
+                active={projectFilter !== "all"}
+                testId="global-queue-project-filter"
+              />
+            )}
+            items={[
+              {
+                id: "all",
+                label: "全部项目",
+                onSelect: () => setProjectFilter("all"),
+              },
+              ...projectOptions.map((opt) => ({
+                id: opt.id,
+                label: opt.name,
+                onSelect: () => setProjectFilter(opt.id),
+              })),
+            ]}
+          />
+        ) : null}
       </div>
 
       {error && (
@@ -77,12 +134,11 @@ export function GlobalQueueRightDockPane({
       )}
 
       {loading && !board ? (
-        <div className="gs-card rounded-xl border p-4 text-xs gs-text-muted text-center">
+        <div className="gs-card rounded-xl p-4 text-xs gs-text-muted text-center">
           正在加载全工作室执行队列…
         </div>
-      ) : (board?.tasks ?? []).length === 0 &&
-        (board?.recentReports ?? []).length === 0 ? (
-        <div className="gs-card rounded-xl border p-5 text-center space-y-1.5">
+      ) : filteredTasks.length === 0 && filteredReports.length === 0 ? (
+        <div className="gs-card rounded-xl p-5 text-center space-y-1.5">
           <div className="text-xs font-medium text-[var(--gs-text)]">
             全工作室当前暂无运行或待处理工单
           </div>
@@ -92,19 +148,19 @@ export function GlobalQueueRightDockPane({
         </div>
       ) : (
         <>
-          {(board?.tasks ?? []).length > 0 && (
+          {filteredTasks.length > 0 && (
             <div className="space-y-2">
               <div className="gs-section-label px-0.5">
-                跨项目工单 ({(board?.tasks ?? []).length})
+                跨项目工单 ({filteredTasks.length})
               </div>
-              {(board?.tasks ?? []).map((task) => {
+              {filteredTasks.map((task) => {
                 const tone = getWorkerStatusTone(task.status);
-                const openReport = () =>
+                const openWorker = () =>
                   openPane({
-                    kind: "task_report",
-                    singletonKey: `report:${task.id}`,
+                    kind: "worker_session",
+                    fromRightDock: true,
                     title: task.title,
-                    payload: { projectId: task.projectId, taskId: task.id },
+                    payload: { projectId: task.projectId, jobId: task.id },
                   });
                 return (
                   <div
@@ -112,49 +168,58 @@ export function GlobalQueueRightDockPane({
                     role="button"
                     tabIndex={0}
                     data-testid={`drawer-global-task-${task.id}`}
-                    title="点击查看任务状态与报告"
-                    onClick={openReport}
+                    title="点击查看实时会话"
+                    onClick={openWorker}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        openReport();
+                        openWorker();
                       }
                     }}
-                    className="gs-list-item w-full min-w-0 cursor-pointer overflow-hidden rounded-xl border border-[var(--gs-border)] p-3 text-left space-y-1.5 hover:border-[var(--gs-border-strong)] transition"
+                    className="gs-list-item w-full min-w-0 cursor-pointer overflow-hidden rounded-xl gs-ring-hairline p-3 text-left space-y-1.5 transition hover:bg-[var(--gs-surface-hover)]"
                   >
                     <div className="flex items-center justify-between gap-2 min-w-0">
-                      <span
-                        title={task.projectName}
-                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-medium truncate max-w-[140px]"
+                      <button
+                        type="button"
+                        title={`查看项目「${task.projectName}」概览`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPane({
+                            kind: "project_overview",
+                            fromRightDock: true,
+                            payload: { projectId: task.projectId },
+                          });
+                        }}
+                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-medium truncate max-w-[140px] hover:text-[var(--gs-text)]"
                       >
                         {task.projectName}
-                      </span>
+                      </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
-                          className={`${getStatusBadgeClass(tone)} shrink-0 px-1.5 py-0 text-[10px]`}
+                          className={`${getStatusBadgeClass(tone)} shrink-0 px-1.5 py-0 text-[11px]`}
                         >
                           {getWorkerStatusLabel(task.status)}
                         </span>
                         <button
                           type="button"
                           data-testid={`drawer-global-task-chat-${task.id}`}
-                          aria-label={`查看 ${task.title} 对话详情`}
-                          title="在右侧栏打开子 Worker 实时会话"
+                          aria-label={`查看 ${task.title} 任务报告`}
+                          title="在右侧栏打开任务报告"
                           onClick={(e) => {
                             e.stopPropagation();
                             openPane({
-                              kind: "worker_session",
-                              singletonKey: `worker:${task.id}`,
+                              kind: "task_report",
+                              fromRightDock: true,
                               title: task.title,
                               payload: {
                                 projectId: task.projectId,
-                                jobId: task.id,
+                                taskId: task.id,
                               },
                             });
                           }}
-                          className="gs-btn-ghost inline-flex h-5 w-5 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                          className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition hover:text-[var(--gs-text)]"
                         >
-                          <StudioIcon name="message" size="xs" />
+                          <StudioIcon name="file-text" size="xs" />
                         </button>
                       </div>
                     </div>
@@ -178,30 +243,30 @@ export function GlobalQueueRightDockPane({
             </div>
           )}
 
-          {(board?.recentReports ?? []).length > 0 && (
+          {filteredReports.length > 0 && (
             <div className="space-y-2 pt-1">
               <div className="gs-section-label px-0.5">
-                最新任务报告 ({(board?.recentReports ?? []).length})
+                最新任务报告 ({filteredReports.length})
               </div>
-              {(board?.recentReports ?? []).slice(0, 6).map((r) => (
+              {filteredReports.slice(0, 6).map((r) => (
                 <button
                   key={`${r.projectId}:${r.taskId}`}
                   type="button"
                   onClick={() =>
                     openPane({
                       kind: "task_report",
-                      singletonKey: `report:${r.taskId}`,
+                      fromRightDock: true,
                       title: r.title,
                       payload: { projectId: r.projectId, taskId: r.taskId },
                     })
                   }
-                  className="gs-list-item w-full min-w-0 overflow-hidden rounded-xl border border-[var(--gs-border)] p-3 text-left space-y-1 hover:border-[var(--gs-border-strong)] transition"
+                  className="gs-list-item w-full min-w-0 overflow-hidden rounded-xl gs-ring-hairline p-3 text-left space-y-1 transition hover:bg-[var(--gs-surface-hover)]"
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-medium truncate max-w-[140px]">
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-medium truncate max-w-[140px]">
                       {r.projectName}
                     </span>
-                    <span className="text-[10px] gs-text-muted font-medium tabular-nums shrink-0">
+                    <span className="text-[11px] gs-text-muted font-medium tabular-nums shrink-0">
                       完整度 {r.completenessScore}/{r.completenessTotal}
                     </span>
                   </div>

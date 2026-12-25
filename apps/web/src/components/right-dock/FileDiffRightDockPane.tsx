@@ -8,8 +8,10 @@ import type {
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { TaskReportFileDiffPanel } from "../TaskReportFileDiffPanel";
 import { useProjectTaskData, useResolvedDockProject } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function FileDiffRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
@@ -23,6 +25,11 @@ export function FileDiffRightDockPane({
     useState<TaskReportDiffFilesResponse | null>(null);
   const [structuredReport, setStructuredReport] =
     useState<TaskReportRecord | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [wrapLines, setWrapLines] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.innerWidth < 768;
+  });
   const reqSeqRef = useRef(0);
 
   const loadManifest = useCallback(async () => {
@@ -73,6 +80,49 @@ export function FileDiffRightDockPane({
     [diffManifest, structuredReport, taskId],
   );
 
+  const handleBackToReport = useCallback(() => {
+    openPane({
+      kind: "task_report",
+      fromRightDock: true,
+      payload: { projectId, taskId },
+    });
+    closeTab();
+  }, [closeTab, openPane, projectId, taskId]);
+
+  useRegisterRightDockShell(tab.id, {
+    openInMain: {
+      label: "在主区打开任务报告",
+      onClick: handleBackToReport,
+    },
+    onRefresh: () => {
+      void loadManifest();
+      setRefreshNonce((n) => n + 1);
+    },
+    overflowItems: [
+      {
+        id: "toggle-wrap",
+        label: wrapLines ? "关闭自动换行" : "开启自动换行",
+        icon: "file-text",
+        onSelect: () => setWrapLines((v) => !v),
+      },
+      {
+        id: "copy-path",
+        label: "复制文件路径",
+        icon: "copy",
+        onSelect: () => {
+          void navigator.clipboard?.writeText(filePath);
+        },
+      },
+      {
+        id: "back-to-report",
+        label: "返回任务报告",
+        icon: "arrow-left",
+        testId: "drawer-diff-back-to-report",
+        onSelect: handleBackToReport,
+      },
+    ],
+  });
+
   if (!projectId) {
     return (
       <div className="p-6 text-center text-xs gs-text-muted">
@@ -91,20 +141,17 @@ export function FileDiffRightDockPane({
         taskId={taskId}
         filePath={filePath}
         files={files}
+        refreshNonce={refreshNonce}
+        compactDock
+        wrapLinesOverride={wrapLines}
+        onWrapLinesChange={setWrapLines}
         onSelectFile={(file) =>
           updateTab({
             title: splitDiffFilePath(file.path).name || file.path,
             payloadPatch: { filePath: file.path },
           })
         }
-        onBackToReport={() => {
-          openPane({
-            kind: "task_report",
-            singletonKey: `report:${taskId}`,
-            payload: { projectId, taskId },
-          });
-          closeTab();
-        }}
+        onBackToReport={handleBackToReport}
       />
     </div>
   );

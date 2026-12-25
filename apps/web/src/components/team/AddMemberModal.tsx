@@ -516,17 +516,17 @@ export function AddMemberModal({
                             <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
                               {tpl.name}
                             </span>
-                            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
                               {isBot ? "机器人" : "人类"}
                             </span>
-                            <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
+                            <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">
                               {formatTemplateSourceLabel(tpl.source)}
                             </span>
                           </div>
                           <div className="line-clamp-2 text-[11px] leading-relaxed text-[var(--gs-text-secondary)]">
                             {tpl.description || tpl.defaultTitle || formatBehaviorProfileLabel(tpl.behaviorProfile)}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--gs-text-muted)]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
                             <span>{formatTemplateCategoryLabel(tpl.category)}</span>
                             <span>·</span>
                             <span>{formatReadScopeLabel(tpl.readScope?.tier, true)}</span>
@@ -621,7 +621,7 @@ export function AddMemberModal({
                           active={active}
                           alt={preset.name}
                         />
-                        <span className="text-[10px] font-medium text-[var(--gs-text-secondary)]">
+                        <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
                           {preset.name}
                         </span>
                       </button>
@@ -851,7 +851,7 @@ export function AddMemberModal({
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
               <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-4">
                 <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">昵称</span>
+                  <span className="text-[11px] text-[var(--gs-text-muted)]">昵称</span>
                   <input
                     type="text"
                     data-testid="add-member-tpl-name-input"
@@ -861,7 +861,7 @@ export function AddMemberModal({
                   />
                 </label>
                 <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">项目头衔</span>
+                  <span className="text-[11px] text-[var(--gs-text-muted)]">项目头衔</span>
                   <input
                     type="text"
                     data-testid="add-member-tpl-title-input"
@@ -872,7 +872,7 @@ export function AddMemberModal({
                   />
                 </label>
                 <div className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">初始头像</span>
+                  <span className="text-[11px] text-[var(--gs-text-muted)]">初始头像</span>
                   <button
                     type="button"
                     data-testid="add-member-tpl-avatar-btn"
@@ -889,7 +889,7 @@ export function AddMemberModal({
                   </button>
                 </div>
                 <div className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">汇报给</span>
+                  <span className="text-[11px] text-[var(--gs-text-muted)]">汇报给</span>
                   <StudioSelect
                     value={tplReportsTo}
                     onChange={setTplReportsTo}
@@ -909,7 +909,7 @@ export function AddMemberModal({
                 {busy ? "添加中…" : "添加到项目"}
               </button>
             </div>
-            <div className="mt-2 text-[10px] text-[var(--gs-text-subtle)]">
+            <div className="mt-2 text-[11px] text-[var(--gs-text-subtle)]">
               提示：添加后将出现在左侧「成员」列表中，不自动加入任何群聊
             </div>
           </div>

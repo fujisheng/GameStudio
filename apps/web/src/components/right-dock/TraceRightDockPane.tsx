@@ -10,8 +10,10 @@ import {
   useProjectTaskData,
   useResolvedDockProject,
 } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function TraceRightDockPane({
+  tab,
   payload,
   openPane,
 }: RightDockPaneRenderContext<TracePanePayload>) {
@@ -59,10 +61,34 @@ export function TraceRightDockPane({
     void loadTrace();
   }, [loadTrace, version]);
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: null,
+    onRefresh: () => void loadTrace(),
+    refreshing: loading,
+    overflowItems: [
+      {
+        id: "scope-latest",
+        label: scope === "latest" ? "✓ 仅最新批次" : "仅最新批次",
+        onSelect: () => {
+          setSelectedBatchId(payload.capsuleMessageId ?? null);
+          setScope("latest");
+        },
+      },
+      {
+        id: "scope-all",
+        label: scope === "all" ? "✓ 全部历史轨迹" : "全部历史轨迹",
+        onSelect: () => {
+          setSelectedBatchId(null);
+          setScope("all");
+        },
+      },
+    ],
+  });
+
   return (
     <div
       data-testid="right-dock-trace-pane"
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 bg-[var(--gs-surface)]"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <ExecutionTraceNetworkView
         trace={traceData}
@@ -80,7 +106,7 @@ export function TraceRightDockPane({
           const matched = sortedJobs.find((j) => j.id === jobId);
           openPane({
             kind: "task_report",
-            singletonKey: `report:${jobId}`,
+            fromRightDock: true,
             payload: {
               projectId,
               taskId: jobId,
@@ -91,7 +117,7 @@ export function TraceRightDockPane({
         onOpenJobLogs={(jobId) => {
           openPane({
             kind: "worker_session",
-            singletonKey: `worker:${jobId}`,
+            fromRightDock: true,
             payload: { projectId, jobId },
           });
         }}

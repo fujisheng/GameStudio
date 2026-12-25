@@ -7,12 +7,14 @@ import {
 } from "../../lib/plugins";
 import { useStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 /**
  * Generic right-dock renderer for utility panes contributed by tool plugins.
  * Checks `installed && enabled` dynamically with zero hardcoded plugin IDs.
  */
 export function PluginUtilityRightDockPane({
+  tabId,
   pluginId,
   active = true,
   payload,
@@ -20,6 +22,7 @@ export function PluginUtilityRightDockPane({
   closeTab,
   toggleWide,
 }: {
+  tabId?: string;
   pluginId: string;
   active?: boolean;
   payload: Record<string, unknown>;
@@ -42,13 +45,35 @@ export function PluginUtilityRightDockPane({
       ? payload.url.trim()
       : null;
 
+  useRegisterRightDockShell(tabId, {
+    openInMain: targetUrl
+      ? {
+          label: "在外部浏览器打开",
+          onClick: () => {
+            window.open(targetUrl, "_blank", "noopener,noreferrer");
+          },
+        }
+      : {
+          label: "前往插件与扩展设置",
+          onClick: () => openSettings("plugins", "plugin-store"),
+        },
+    overflowItems: [
+      {
+        id: "plugin-store",
+        label: "插件与扩展设置",
+        icon: "blocks",
+        onSelect: () => openSettings("plugins", "plugin-store"),
+      },
+    ],
+  });
+
   if (!activeEntry || !activeEntry.plugin.rightDockPanel) {
     const rec = studioPlugins.find((p) => p.manifest.id === pluginId);
     const displayName = rec?.manifest.name ?? pluginId;
     return (
       <div
         data-testid="right-dock-plugin-disabled"
-        className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
+        className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-6 space-y-3.5">
           <span className="gs-empty-medallion mx-auto h-11 w-11">
@@ -97,7 +122,7 @@ export function PluginUtilityRightDockPane({
   return (
     <div
       data-testid={activeEntry.plugin.rightDockPanel.drawerTestId}
-      className="flex flex-1 min-h-0 flex-col overflow-hidden"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <PluginErrorBoundary
         pluginId={activeEntry.plugin.id}
