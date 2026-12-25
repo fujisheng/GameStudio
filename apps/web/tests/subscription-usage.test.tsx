@@ -407,7 +407,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     );
     const emptyBox = screen.getByTestId("quota-popover-empty");
     expect(emptyBox).toBeInTheDocument();
-    await user.click(within(emptyBox).getByRole("button", { name: /前往设置/ }));
+    await user.click(within(emptyBox).getByRole("button", { name: /前往额度与订阅/ }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 

@@ -4,7 +4,7 @@ import {
   normalizeSettingsSection,
 } from "../../../lib/settings-catalog";
 import { useOptionalStudio } from "../../../lib/store";
-import { formatModKey } from "../../../lib/platform-shortcuts";
+import { formatBackShortcut, formatModKey } from "../../../lib/platform-shortcuts";
 import { StudioIcon } from "../../icons";
 
 export interface V1SettingsSidebarProps {
@@ -37,6 +37,7 @@ export function V1SettingsSidebar({
     clearSettingsAnchorId,
     canGoBackNavigation,
     goBackNavigation,
+    navigationBackTarget,
     setActiveTab,
   } = studio;
 
@@ -73,7 +74,11 @@ export function V1SettingsSidebar({
           type="button"
           data-testid="settings-back-to-workspace"
           aria-label="返回工作区"
-          title="返回工作区"
+          title={
+            navigationBackTarget
+              ? `返回 ${navigationBackTarget.label} (${formatBackShortcut()})`
+              : `返回工作区 (${formatBackShortcut()})`
+          }
           onClick={handleBack}
           className="gs-v2-rail-btn"
         >
@@ -121,6 +126,11 @@ export function V1SettingsSidebar({
         <button
           type="button"
           data-testid="settings-back-to-workspace"
+          title={
+            navigationBackTarget
+              ? `返回 ${navigationBackTarget.label} (${formatBackShortcut()})`
+              : `返回工作区 (${formatBackShortcut()})`
+          }
           onClick={handleBack}
           className="gs-v2-sb-back-btn flex min-w-0 flex-1 items-center gap-1.5 rounded-[7px] px-2 text-left text-[13px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--sidebar-accent)] hover:text-[var(--foreground)]"
         >

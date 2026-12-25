@@ -551,7 +551,8 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await user.click(screen.getByTestId("nav-settings"));
     await screen.findByTestId("studio-settings-view");
 
-    const backBtn = screen.getByTestId("topbar-back-button");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    const backBtn = screen.getByTestId("settings-back-to-workspace");
     expect(backBtn).toBeInTheDocument();
     await user.click(backBtn);
     await waitFor(() => {

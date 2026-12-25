@@ -121,7 +121,7 @@ export function MatrixCellPopover({
       role="dialog"
       aria-label={`设置 ${modelLabel} 的 ${columnLabel} 难度`}
       data-testid="matrix-cell-popover"
-      className="gs-matrix-cell-popover"
+      className="gs-matrix-cell-popover gs-squircle"
       style={{ top: coords.top, left: coords.left }}
       onKeyDown={(ev) => {
         const idx = optionRefs.current.findIndex((el) => el === document.activeElement);
@@ -178,7 +178,7 @@ export function MatrixCellPopover({
               }}
             >
               <span className="leading-none">{opt.shortLabel}</span>
-              <span className="text-[9.5px] font-normal opacity-80 leading-tight mt-0.5">
+              <span className="text-[11px] font-normal opacity-80 leading-tight mt-0.5">
                 {opt.label}
               </span>
             </button>

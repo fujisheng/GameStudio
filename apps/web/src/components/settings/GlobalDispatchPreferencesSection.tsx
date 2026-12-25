@@ -81,7 +81,7 @@ export function GlobalDispatchPreferencesSection({
     <section
       id="settings-global-dispatch-prefs-section"
       data-testid="settings-global-dispatch-prefs-card"
-      className="gs-matrix-prefs-card"
+      className="gs-matrix-prefs-card gs-squircle"
       data-highlighted={highlighted ? "true" : "false"}
     >
       <button

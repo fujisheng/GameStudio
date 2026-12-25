@@ -1879,16 +1879,16 @@ export function StudioSettingsView({
             <div key={section} className="gs-view-enter space-y-6">
               <header
                 data-testid="settings-section-header"
-                className="pb-2 lg:pb-3 space-y-1"
+                className="pb-2 lg:pb-4 lg:gs-hairline-b space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="hidden lg:block text-[11px] font-medium gs-text-muted">
+                    <div className="hidden lg:block text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                       {activeGroupMeta.label}
                     </div>
                     <h1
                       data-testid="settings-section-title"
-                      className="hidden lg:block text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]"
+                      className="hidden lg:block gs-type-title font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                     >
                       {activeSectionMeta.label}
                     </h1>
@@ -1926,7 +1926,7 @@ export function StudioSettingsView({
                     )}
                   </div>
                 </div>
-                <p className="text-xs gs-text-muted">
+                <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {activeSectionMeta.description}
                 </p>
               </header>

@@ -311,7 +311,7 @@ export function ModelPickerModal({
                       {formatProviderShortLabel(provider.id, providers)}
                     </span>
                     {provider.version && (
-                      <span className="font-mono text-[10.5px] text-[var(--gs-text-subtle)]">
+                      <span className="font-mono text-[11px] text-[var(--gs-text-subtle)]">
                         v{provider.version}
                       </span>
                     )}
@@ -360,7 +360,7 @@ export function ModelPickerModal({
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[12.5px] font-medium text-[var(--gs-text-strong)] truncate">
+                            <span className="text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] truncate">
                               {m.displayName || m.modelId}
                             </span>
                             {m.isNew && (
@@ -378,14 +378,14 @@ export function ModelPickerModal({
                             )}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
-                            <span className="font-mono text-[10.5px] truncate max-w-[260px]">
+                            <span className="font-mono text-[11px] truncate max-w-[260px]">
                               {m.modelId}
                             </span>
                             {ctxLabel && <span>· {ctxLabel}</span>}
                             <span>· {formatCellPreview(m.defaultCells)}</span>
                           </div>
                           {usages.length > 0 && (
-                            <div className="mt-1 text-[10.5px] text-[var(--gs-warning)]">
+                            <div className="mt-1 text-[11px] text-[var(--warning,var(--gs-warning))]">
                               正被「{usages.join("、")}」引用，取消后将自动回退
                             </div>
                           )}

@@ -1315,7 +1315,7 @@ export function AppShell() {
     );
   })();
 
-  const desktopBackButton = navigationBackTarget ? (
+  const desktopBackButton = navigationBackTarget && activeTab !== "settings" ? (
     <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
       <button
         type="button"

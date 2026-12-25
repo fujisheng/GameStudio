@@ -42,6 +42,8 @@ import {
   getProjectInitial,
 } from "./ProjectSwitcherPopover";
 import { V1SettingsSidebar } from "./V1SettingsSidebar";
+import { DeleteProjectConfirmDialog } from "../projects/DeleteProjectConfirmDialog";
+import { openProjectScopedSettings } from "../settings/SettingsProjectAutomationsSection";
 
 const LazyCreateGroupModal = lazy(() =>
   import("../comm/CreateGroupModal").then((mod) => ({
@@ -173,6 +175,8 @@ export function V1Sidebar({
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [sections, setSections] = useState<SidebarSectionPrefs>(() =>
     readSectionPrefs(),
   );
@@ -180,6 +184,7 @@ export function V1Sidebar({
   const [threads, setThreads] = useState<OrgThreadV3[]>([]);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const localAccountRef = useRef<HTMLDivElement | null>(null);
   const accountContainerRef = accountMenuRef ?? localAccountRef;
   const accountMenuPresence = useAnimatedPresence(accountMenuOpen);
@@ -240,6 +245,26 @@ export function V1Sidebar({
       }
     });
   }, [loadProjectSidebarData, sidebarProjectId]);
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (projectMenuRef.current && !projectMenuRef.current.contains(ev.target as Node)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setProjectMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [projectMenuOpen]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -466,6 +491,12 @@ export function V1Sidebar({
     } else {
       setActiveTab("global_board", { navigationMode: "peer" });
     }
+  };
+
+  const handleOpenProjectSettings = (projectId: string) => {
+    setProjectMenuOpen(false);
+    setSwitcherOpen(false);
+    openProjectScopedSettings(projectId, openSettings);
   };
 
   const handleOpenPreview = () => {
@@ -1139,6 +1170,84 @@ export function V1Sidebar({
                       />
                       <span>工作区</span>
                     </button>
+                    <div ref={projectMenuRef} className="relative shrink-0">
+                      <button
+                        type="button"
+                        data-testid="project-sidebar-menu-trigger"
+                        aria-label="项目操作菜单"
+                        aria-haspopup="menu"
+                        aria-expanded={projectMenuOpen}
+                        title={`项目「${sidebarProject.name}」操作`}
+                        onClick={() => setProjectMenuOpen((prev) => !prev)}
+                        className="gs-v2-sb-icon-btn h-5 w-5"
+                      >
+                        <StudioIcon name="more-horizontal" size="xs" />
+                      </button>
+                      {projectMenuOpen ? (
+                        <div
+                          data-testid="project-sidebar-menu-popover"
+                          role="menu"
+                          aria-label="项目操作"
+                          className="gs-v2-proj-menu-pop gs-squircle"
+                        >
+                          {v3 ? (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              data-testid="project-sidebar-pin-action"
+                              onClick={() => {
+                                setProjectMenuOpen(false);
+                                v3.togglePinnedProject(sidebarProject.id);
+                              }}
+                              className="gs-v2-switcher-action"
+                            >
+                              <StudioIcon
+                                name="pin"
+                                size="xs"
+                                className="shrink-0 text-[var(--muted-foreground)]"
+                              />
+                              <span>
+                                {v3.pinnedProjectIds.includes(sidebarProject.id)
+                                  ? "取消置顶"
+                                  : "置顶项目"}
+                              </span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="sidebar-project-settings"
+                            onClick={() => handleOpenProjectSettings(sidebarProject.id)}
+                            className="gs-v2-switcher-action"
+                          >
+                            <StudioIcon
+                              name="settings"
+                              size="xs"
+                              className="shrink-0 text-[var(--muted-foreground)]"
+                            />
+                            <span>项目设置</span>
+                          </button>
+                          {can("project_manage") || can("governance_manage") ? (
+                            <>
+                              <div className="gs-v2-switcher-sep" aria-hidden="true" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                data-testid="project-sidebar-delete-action"
+                                onClick={() => {
+                                  setProjectMenuOpen(false);
+                                  setDeleteDialogOpen(true);
+                                }}
+                                className="flex h-[30px] w-full items-center gap-2 rounded-[7px] px-2 text-left text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+                              >
+                                <StudioIcon name="trash" size="xs" />
+                                <span>删除项目…</span>
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                   {sections.workspace ? (
                     <div className="flex flex-col gap-0.5">
@@ -1500,6 +1609,7 @@ export function V1Sidebar({
           runningCountById={runningCountById}
           onSelectProject={handleSelectProject}
           onOpenAllProjects={handleOpenAllProjects}
+          onOpenProjectSettings={handleOpenProjectSettings}
           onCreateProject={() => openCreateProjectModal("idea")}
           onClose={() => setSwitcherOpen(false)}
           anchorRef={switcherTriggerRef}
@@ -1539,6 +1649,12 @@ export function V1Sidebar({
           />
         </Suspense>
       ) : null}
+
+      <DeleteProjectConfirmDialog
+        open={deleteDialogOpen}
+        project={sidebarProject}
+        onCancel={() => setDeleteDialogOpen(false)}
+      />
     </aside>
   );
 }

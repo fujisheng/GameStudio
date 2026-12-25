@@ -5,6 +5,10 @@ import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import {
+  getProjectBadgeToneClass,
+  getProjectInitial,
+} from "../shell/ProjectSwitcherPopover";
 
 const ENGINE_LABELS: Record<string, string> = {
   unity: "Unity",
@@ -74,26 +78,46 @@ export function ProjectPulseCard({
   const engineLabel = ENGINE_LABELS[pulse.engineType] ?? pulse.engineType;
   const snippetTime = formatRelativeTime(directorSnippet?.at);
 
+  const projectName = pulse.name || pulse.projectName || pulse.slug || "未命名项目";
+  const projectInitial = getProjectInitial({ name: projectName, slug: pulse.slug || projectId });
+  const badgeToneClass = getProjectBadgeToneClass(projectId);
+
   return (
     <Card
       padding="md"
+      interactive
       testId={`project-pulse-card-${projectId}`}
-      className="flex flex-col gap-3 transition-colors hover:border-[var(--gs-border-strong)]"
+      onClick={() => onEnterBoard(projectId)}
+      className="gs-v2-proj-card gs-squircle flex flex-col gap-3"
     >
       {/* Header */}
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <StatusDot
-            tone={healthMeta.tone}
-            size={8}
-            pulse={healthMeta.pulse && pulse.runningCount > 0}
-            label={healthMeta.label}
-          />
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`gs-v2-proj-badge gs-v2-proj-badge-lg ${badgeToneClass}`}
+          >
+            {projectInitial}
+          </span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
-              {pulse.name || pulse.projectName}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
+            <button
+              type="button"
+              data-testid={`project-pulse-open-${projectId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEnterBoard(projectId);
+              }}
+              className="block max-w-full truncate text-left text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--brand,var(--gs-accent-text))]"
+            >
+              {projectName}
+            </button>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <StatusDot
+                tone={healthMeta.tone}
+                size={6}
+                pulse={healthMeta.pulse && pulse.runningCount > 0}
+                label={healthMeta.label}
+              />
               <span className="whitespace-nowrap">{engineLabel}</span>
               {pulse.runningCount > 0 ? (
                 <>
@@ -119,11 +143,11 @@ export function ProjectPulseCard({
 
       {/* Milestone progress */}
       <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2 text-[11.5px]">
-          <span className="min-w-0 truncate text-[var(--gs-text-secondary,var(--gs-text))]">
+        <div className="flex items-center justify-between gap-2 text-[12px]">
+          <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-secondary))]">
             {milestone ? milestone.title : pulse.activeGoal || "当前进度"}
           </span>
-          <span className="shrink-0 tabular-nums font-medium text-[var(--gs-text-muted)]">
+          <span className="shrink-0 tabular-nums font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
             {progressPct}%
           </span>
         </div>
@@ -131,24 +155,24 @@ export function ProjectPulseCard({
           value={progressPct}
           tone={progressTone}
           size="md"
-          label={`${pulse.name || pulse.projectName} 进度`}
+          label={`${projectName} 进度`}
         />
       </div>
 
       {/* Key item (expanded clearly in attention view or compact summary) */}
       {keyItem ? (
         <div
-          className={`flex items-start gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 ${
+          className={`flex items-start gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 ${
             expandedAttention ? "py-2.5" : "py-1.5"
           }`}
         >
           <Badge tone={PRIORITY_BADGE_TONE[keyItem.priority] ?? "neutral"} size="sm">
             {keyItem.priority.toUpperCase()}
           </Badge>
-          <span className="shrink-0 font-mono text-[11px] text-[var(--gs-text-muted)]">
+          <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             {keyItem.key}
           </span>
-          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--gs-text-strong)]">
+          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--foreground,var(--gs-text-strong))]">
             {keyItem.title}
           </span>
         </div>
@@ -156,16 +180,16 @@ export function ProjectPulseCard({
 
       {/* Director snippet */}
       {directorSnippet?.text ? (
-        <p className="line-clamp-2 text-[12px] leading-5 text-[var(--gs-text-muted)]">
+        <p className="line-clamp-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
           {directorSnippet.text}
           {snippetTime ? (
-            <span className="ml-1.5 text-[11px] text-[var(--gs-text-subtle)]">
+            <span className="ml-1.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               {snippetTime}
             </span>
           ) : null}
         </p>
       ) : (
-        <p className="text-[12px] leading-5 text-[var(--gs-text-subtle)]">
+        <p className="text-[12px] leading-5 text-[var(--faint-foreground,var(--gs-text-subtle))]">
           暂无最新汇报
         </p>
       )}
@@ -193,15 +217,15 @@ export function ProjectPulseCard({
                   />
                 ))}
               </div>
-              <span className="text-[11px] text-[var(--gs-text-muted)] tabular-nums">
+              <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                 {runningMembers.length > 4 ? `+${runningMembers.length - 4}` : null}
               </span>
             </>
           ) : (
-            <span className="text-[11px] text-[var(--gs-text-subtle)]">无运行中成员</span>
+            <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">无运行中成员</span>
           )}
           {card.todaySpendUsd !== null && card.todaySpendUsd !== undefined ? (
-            <span className="ml-1 text-[11px] tabular-nums text-[var(--gs-text-subtle)]">
+            <span className="ml-1 text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
               今日 ${card.todaySpendUsd.toFixed(2)}
             </span>
           ) : null}
@@ -210,14 +234,20 @@ export function ProjectPulseCard({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => onEnterComm(projectId)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEnterComm(projectId);
+            }}
           >
             进入沟通
           </Button>
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => onEnterBoard(projectId)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEnterBoard(projectId);
+            }}
           >
             进入看板
           </Button>
