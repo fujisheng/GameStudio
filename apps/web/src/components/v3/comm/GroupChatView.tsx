@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { isBotMemberKind, type OrgMessage, type ProjectOrgMember } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  isBotMemberKind,
+  type OrgMessage,
+  type ProjectOrgMember,
+} from "@gamestudio/protocol";
+import { api, dispatchAttachmentUrl } from "../../../lib/api";
 import {
   applyMentionToText,
   archiveThread,
@@ -15,22 +20,41 @@ import {
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
 import {
+  COMPOSER_MAX_LINK_ATTACHMENTS,
+  composeMessageTextWithLinks,
+  type PendingLinkAttachment,
+} from "../../../lib/composer-controls";
+import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
 } from "../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import {
+  DISPATCH_IMAGE_ACCEPT,
+  useComposerImages,
+} from "../../../lib/use-composer-images";
 import { MemberAvatar } from "../../MemberAvatar";
+import { MarkdownContent } from "../../MarkdownContent";
+import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
+import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
+import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
+import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
+import {
+  UNIFIED_USER_BUBBLE_CLASS,
+  UnifiedMessageStream,
+} from "../../chat/UnifiedMessageStream";
+import { ComposerPendingLinksBar } from "../../composer/ComposerPendingLinksBar";
 import { StudioIcon } from "../../icons";
-import { Badge } from "../../ui/Badge";
-import { Button, IconButton } from "../../ui/Button";
+import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
+import { Button } from "../../ui/Button";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
-import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { Menu, useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
-import { StudioSelect } from "../../ui/StudioSelect";
 import { OrgMessageCard } from "./OrgMessageCard";
 
 export interface GroupChatViewProps {
@@ -39,23 +63,49 @@ export interface GroupChatViewProps {
   members: ReadonlyArray<ProjectOrgMember>;
   onThreadUpdated?: (thread: OrgThreadV3) => void;
   onThreadArchived?: (threadId: string) => void;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
-function renderFormattedBody(text: string): ReactNode {
-  const parts = text.split(/(@(?:所有人|all|role:[a-zA-Z0-9_-]+|template:[a-zA-Z0-9_-]+|[a-zA-Z0-9_\u4e00-\u9fff][a-zA-Z0-9_.\-\u4e00-\u9fff]*))/gi);
-  return parts.map((part, idx) =>
-    part.startsWith("@") ? (
-      <span key={idx} className="gs-comm-mention">
-        {part}
-      </span>
-    ) : (
-      <span key={idx}>{part}</span>
-    ),
-  );
+const MSG_TYPE_OPTIONS: ReadonlyArray<{
+  value: "chat" | "question" | "status" | "handoff";
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: "chat", label: "对话", shortLabel: "对话" },
+  { value: "question", label: "提问", shortLabel: "提问" },
+  { value: "status", label: "进度（不唤醒 Bot）", shortLabel: "进度" },
+  { value: "handoff", label: "移交", shortLabel: "移交" },
+];
+
+const MENTION_TOKEN_RE =
+  /@(?:role:[a-zA-Z0-9_-]+|template:[a-zA-Z0-9_-]+|[a-zA-Z0-9_\u4e00-\u9fff][a-zA-Z0-9_.\-\u4e00-\u9fff]*)/gi;
+
+function extractMentionedMembers(
+  text: string,
+  members: ReadonlyArray<ProjectOrgMember>,
+): ProjectOrgMember[] {
+  const matches = text.match(MENTION_TOKEN_RE);
+  if (!matches || matches.length === 0) return [];
+  const seen = new Set<string>();
+  const resolved: ProjectOrgMember[] = [];
+  for (const raw of matches) {
+    const needle = raw.slice(1).toLowerCase();
+    const hit = members.find(
+      (m) =>
+        (m.slug && m.slug.toLowerCase() === needle) ||
+        m.displayName.toLowerCase() === needle,
+    );
+    if (hit && !seen.has(hit.memberId)) {
+      seen.add(hit.memberId);
+      resolved.push(hit);
+    }
+  }
+  return resolved;
 }
 
 /**
- * UI v3 活跃群聊视图（对齐 core-comm-group-chat-active.svg）。
+ * UI v3 活跃群聊视图（统一 UnifiedChatHeader / UnifiedMessageStream / UnifiedChatComposer）。
  */
 export function GroupChatView({
   projectId,
@@ -63,6 +113,8 @@ export function GroupChatView({
   members,
   onThreadUpdated,
   onThreadArchived,
+  onBack,
+  backLabel,
 }: GroupChatViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
@@ -73,14 +125,15 @@ export function GroupChatView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => readCommDraft(projectId, draftScope));
+  const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [msgType, setMsgType] = useState<"chat" | "question" | "status" | "handoff">("chat");
+  const [msgTypeMenuOpen, setMsgTypeMenuOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMentionIdx, setActiveMentionIdx] = useState(0);
 
-  // Settings / Edit / Archive dialogs
   const [editOpen, setEditOpen] = useState(false);
   const [editTitle, setEditTitle] = useState(thread.title);
   const [editDesc, setEditDesc] = useState(thread.description ?? "");
@@ -88,8 +141,34 @@ export function GroupChatView({
   const [editError, setEditError] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
 
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const msgTypeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const {
+    pendingAttachments,
+    readyAttachments,
+    hasUploadingAttachments,
+    attachmentError,
+    setAttachmentError,
+    isDraggingImages,
+    imageInputRef,
+    enqueueImageFiles,
+    handleRemovePendingAttachment,
+    handleRetryPendingAttachment,
+    clearPendingAttachments,
+    handleComposerPaste,
+    handleComposerDragOver,
+    handleComposerDragLeave,
+    handleComposerDrop,
+  } = useComposerImages(projectId, {
+    scopeKey: `${projectId}:group:${thread.id}`,
+    maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  });
+
   useEffect(() => {
     setDraft(readCommDraft(projectId, draftScope));
+    setPendingLinks([]);
     setSendError(null);
   }, [projectId, draftScope]);
 
@@ -145,12 +224,21 @@ export function GroupChatView({
 
   const mentionOnly = thread.settings?.mentionOnly !== false;
 
-  const participantNames = useMemo(() => {
-    const names = (thread.participants ?? [])
-      .map((id) => memberMap.get(id)?.displayName)
-      .filter((n): n is string => Boolean(n));
-    return names;
-  }, [memberMap, thread.participants]);
+  const openMemberProfile = useCallback(
+    (memberId: string | null | undefined, displayName?: string | null) => {
+      if (!memberId) return;
+      rightDock?.openRightDockPane({
+        kind: "member_profile",
+        title: displayName ? `${displayName} · 档案与设置` : "成员资料",
+        payload: {
+          projectId,
+          memberId,
+          initialTab: "profile",
+        },
+      });
+    },
+    [projectId, rightDock],
+  );
 
   const { rootMessages, repliesByRootId } = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -192,18 +280,30 @@ export function GroupChatView({
     });
   };
 
+  const canSubmit =
+    !hasUploadingAttachments &&
+    Boolean(draft.trim() || pendingLinks.length > 0 || readyAttachments.length > 0);
+
   const handleSend = async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+    if (!canSubmit || sending) return;
+    const textWithLinks = composeMessageTextWithLinks(draft, pendingLinks);
+    const imageLines = readyAttachments
+      .filter((att) => Boolean(att.id))
+      .map((att) => `![${att.name}](${dispatchAttachmentUrl(projectId, att.id)})`);
+    const bodyMd = [textWithLinks, ...imageLines].filter(Boolean).join("\n\n");
+    if (!bodyMd.trim()) return;
+
     setSending(true);
     setSendError(null);
     try {
       await api.postOrgThreadMessage(projectId, thread.id, {
         msgType,
         subject: "",
-        bodyMd: text,
+        bodyMd,
       });
       updateDraft("");
+      setPendingLinks([]);
+      clearPendingAttachments();
       notifyCommThreadsChanged(projectId);
       await loadMessages();
     } catch (err) {
@@ -281,96 +381,99 @@ export function GroupChatView({
     testId: "group-settings-menu",
   });
 
-  const subtitleParts = [
-    `${thread.participants?.length ?? 0} 名成员${
-      participantNames.length > 0 ? `（${participantNames.slice(0, 4).join("、")}）` : ""
-    }`,
-    mentionOnly ? "仅 @提及 时触发 Bot 回复" : "自动响应",
-  ];
+  const msgTypeItems: MenuItem[] = MSG_TYPE_OPTIONS.map((opt) => ({
+    id: opt.value,
+    label: opt.label,
+    checked: msgType === opt.value,
+    testId: `group-msg-type-${opt.value}`,
+    onSelect: () => {
+      setMsgType(opt.value);
+      setMsgTypeMenuOpen(false);
+    },
+  }));
+
+  const currentMsgTypeMeta =
+    MSG_TYPE_OPTIONS.find((opt) => opt.value === msgType) ?? MSG_TYPE_OPTIONS[0]!;
+
+  const currentMemberId = studio?.currentMemberId ?? null;
+  const currentUserId = studio?.user?.id ?? null;
+
+  const subtitle = `${thread.participants?.length ?? 0} 成员 · ${
+    mentionOnly ? "仅 @ 触发" : "自动响应"
+  }`;
 
   return (
     <div
       data-testid="group-chat-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {/* Clean header */}
-      <div
-        data-testid="group-chat-header"
-        data-v3-title-row="true"
-        className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] px-4 sm:px-5"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
+      <UnifiedChatHeader
+        testId="group-chat-header"
+        onBack={onBack}
+        backLabel={backLabel ?? "返回群聊"}
+        leading={
           <span
             aria-hidden="true"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[15px] font-semibold text-[var(--gs-accent-text,var(--gs-accent))]"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             #
           </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
-              {thread.title}
-            </h2>
-            <p className="truncate text-[10.5px] leading-4 text-[var(--gs-text-muted)]">
-              {subtitleParts.join(" · ")}
-            </p>
-          </div>
-        </div>
+        }
+        title={thread.title}
+        subtitle={subtitle}
+        actions={
+          <>
+            <IconActionButton
+              icon="search"
+              size="md"
+              label="搜索群消息"
+              active={searchOpen}
+              testId="group-search-toggle"
+              onClick={() => setSearchOpen((v) => !v)}
+            />
+            <IconActionButton
+              icon="layers"
+              size="md"
+              label="线程与任务"
+              testId="group-open-thread-dock-btn"
+              onClick={() => openThreadDock(null)}
+            />
+            <IconActionButton
+              icon="more-horizontal"
+              size="md"
+              label="群聊设置"
+              testId="group-settings-trigger"
+              {...settingsMenu.moreButtonProps}
+            />
+          </>
+        }
+        belowHeader={
+          searchOpen ? (
+            <div className="gs-hairline-b flex shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-2">
+              <StudioIcon name="search" size="xs" tone="muted" />
+              <input
+                type="text"
+                data-testid="group-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索消息内容或发言人…"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-subtle))]"
+              />
+              {searchQuery ? (
+                <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
+                  清除
+                </Button>
+              ) : null}
+            </div>
+          ) : null
+        }
+      />
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <IconButton
-            icon="search"
-            label="搜索群消息"
-            size="sm"
-            variant="secondary"
-            testId="group-search-toggle"
-            onClick={() => setSearchOpen((v) => !v)}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            testId="group-open-thread-dock-btn"
-            onClick={() => openThreadDock(null)}
-          >
-            线程与任务
-          </Button>
-          <IconButton
-            icon="more-horizontal"
-            label="群聊设置"
-            size="sm"
-            variant="ghost"
-            testId="group-settings-trigger"
-            {...settingsMenu.moreButtonProps}
-          />
-        </div>
-      </div>
-
-      {searchOpen ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-4 py-2">
-          <StudioIcon name="search" size="xs" tone="muted" />
-          <input
-            type="text"
-            data-testid="group-search-input"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索消息内容或发言人…"
-            className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)]"
-          />
-          {searchQuery ? (
-            <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
-              清除
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Message stream */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+      <UnifiedMessageStream variant="canvas">
         {loading && messages.length === 0 ? (
-          <div className="mx-auto max-w-[760px]">
-            <SkeletonGroup label="正在加载群聊消息">
-              <SkeletonText lines={5} />
-            </SkeletonGroup>
-          </div>
+          <SkeletonGroup label="正在加载群聊消息">
+            <SkeletonText lines={5} />
+          </SkeletonGroup>
         ) : error && messages.length === 0 ? (
           <ErrorState
             size="sm"
@@ -390,249 +493,398 @@ export function GroupChatView({
             }
           />
         ) : (
-          <div className="mx-auto max-w-[760px] space-y-5">
-            {rootMessages.map((msg) => {
-              const author = resolveMemberDisplay(msg.authorMemberId, memberMap, {
-                preferredName: msg.authorDisplayName,
-                kind: msg.authorKind,
-                fallbackLabel: "系统",
-                currentMemberId: studio?.currentMemberId ?? null,
-              });
-              const isBot = isBotMemberKind(author.kind);
-              const replies = repliesByRootId[msg.id] ?? [];
-              const lastReply = replies[replies.length - 1] ?? null;
-              const botTurnId =
-                typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
-                  ? String((msg.payload as Record<string, unknown>).botTurnId)
-                  : null;
+          rootMessages.map((msg) => {
+            const author = resolveMemberDisplay(msg.authorMemberId, memberMap, {
+              preferredName: msg.authorDisplayName,
+              kind: msg.authorKind,
+              fallbackLabel: "系统",
+              currentMemberId,
+            });
+            const isSelf =
+              Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
+              Boolean(currentUserId && msg.authorUserId === currentUserId);
+            const isBot = isBotMemberKind(author.kind);
+            const replies = repliesByRootId[msg.id] ?? [];
+            const lastReply = replies[replies.length - 1] ?? null;
+            const mentionedMembers = extractMentionedMembers(msg.bodyMd, members);
+            const botTurnId =
+              typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
+                ? String((msg.payload as Record<string, unknown>).botTurnId)
+                : null;
 
+            if (isSelf) {
               return (
                 <div
                   key={msg.id}
                   data-testid={`group-msg-${msg.id}`}
-                  className="group flex items-start gap-2.5"
+                  className="group flex flex-col items-end gap-1"
+                >
+                  <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
+                    <ChatAutolinkText text={msg.bodyMd} />
+                    <OrgMessageCard
+                      projectId={projectId}
+                      message={msg}
+                      onActionDone={() => void loadMessages()}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    <span>{formatCommTime(msg.createdAt)}</span>
+                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      <IconActionButton
+                        icon="message"
+                        size="sm"
+                        label="回复线程"
+                        tooltip="回复线程"
+                        testId={`group-msg-reply-btn-${msg.id}`}
+                        onClick={() => openThreadDock(msg.id)}
+                      />
+                    </div>
+                  </div>
+                  {replies.length > 0 ? (
+                    <button
+                      type="button"
+                      data-testid={`group-msg-replies-${msg.id}`}
+                      onClick={() => openThreadDock(msg.id)}
+                      className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <span className="tabular-nums">{replies.length} 条线程回复</span>
+                      {lastReply ? (
+                        <span className="text-[var(--muted-foreground)]">
+                          {formatCommTime(lastReply.createdAt)}
+                        </span>
+                      ) : null}
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  ) : null}
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={msg.id}
+                data-testid={`group-msg-${msg.id}`}
+                className="group flex items-start gap-2.5"
+              >
+                <button
+                  type="button"
+                  aria-label={`查看 ${author.displayName} 资料`}
+                  data-testid={`group-msg-avatar-${msg.id}`}
+                  disabled={!msg.authorMemberId}
+                  onClick={() => openMemberProfile(msg.authorMemberId, author.displayName)}
+                  className="mt-0.5 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] disabled:cursor-default"
                 >
                   <MemberAvatar
                     kind={author.kind}
                     avatarId={author.avatarId}
                     avatarUrl={author.avatarUrl}
                     displayName={author.displayName}
-                    size="md"
+                    size="sm"
                     status={isBot ? "idle" : null}
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="font-semibold text-[var(--gs-text-strong)]">
-                        {author.displayName}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-[15px]">
+                    <button
+                      type="button"
+                      disabled={!msg.authorMemberId}
+                      onClick={() => openMemberProfile(msg.authorMemberId, author.displayName)}
+                      className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:underline disabled:no-underline"
+                    >
+                      {author.displayName}
+                    </button>
+                    {isBot ? (
+                      <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] text-[var(--muted-foreground)]">
+                        Bot
                       </span>
-                      {isBot ? (
-                        <Badge tone="neutral" size="sm">
-                          Bot
-                        </Badge>
+                    ) : null}
+                    {msg.hopCount > 0 ? (
+                      <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 font-mono text-[11px] text-[var(--muted-foreground)]">
+                        hop {msg.hopCount}
+                      </span>
+                    ) : null}
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                      {formatCommTime(msg.createdAt)}
+                    </span>
+                    <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {botTurnId ? (
+                        <IconActionButton
+                          icon="history"
+                          size="sm"
+                          label="回放回合"
+                          tooltip="回放回合"
+                          testId={`msg-replay-turn-${msg.id}`}
+                          onClick={() =>
+                            rightDock?.openRightDockPane({
+                              kind: "bot_turn_replay",
+                              payload: { projectId, turnId: botTurnId },
+                            })
+                          }
+                        />
                       ) : null}
-                      {msg.hopCount > 0 ? (
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1 font-mono text-[9.5px] text-[var(--gs-text-subtle)]">
-                          hop {msg.hopCount}
+                      <IconActionButton
+                        icon="message"
+                        size="sm"
+                        label="回复线程"
+                        tooltip="回复线程"
+                        testId={`group-msg-reply-btn-${msg.id}`}
+                        onClick={() => openThreadDock(msg.id)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                    <MarkdownContent
+                      content={msg.bodyMd}
+                      context={{ surface: "chat", projectId }}
+                    />
+                  </div>
+
+                  {mentionedMembers.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {mentionedMembers.map((m) => (
+                        <button
+                          key={m.memberId}
+                          type="button"
+                          data-testid={`group-mention-link-${m.memberId}`}
+                          onClick={() => openMemberProfile(m.memberId, m.displayName)}
+                          className="gs-comm-mention text-[12px] leading-[16px] hover:underline"
+                        >
+                          @{m.displayName}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <OrgMessageCard
+                    projectId={projectId}
+                    message={msg}
+                    onActionDone={() => void loadMessages()}
+                  />
+
+                  {replies.length > 0 ? (
+                    <button
+                      type="button"
+                      data-testid={`group-msg-replies-${msg.id}`}
+                      onClick={() => openThreadDock(msg.id)}
+                      className="mt-1.5 inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <span className="tabular-nums">{replies.length} 条线程回复</span>
+                      {lastReply ? (
+                        <span className="text-[var(--muted-foreground)]">
+                          {formatCommTime(lastReply.createdAt)}
                         </span>
                       ) : null}
-                      <span className="text-[9.5px] text-[var(--gs-text-subtle)] tabular-nums">
-                        {formatCommTime(msg.createdAt)}
-                      </span>
-                      <div className="ml-auto flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        {botTurnId ? (
-                          <button
-                            type="button"
-                            data-testid={`msg-replay-turn-${msg.id}`}
-                            onClick={() =>
-                              rightDock?.openRightDockPane({
-                                kind: "bot_turn_replay",
-                                payload: { projectId, turnId: botTurnId },
-                              })
-                            }
-                            className="rounded-[5px] border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
-                          >
-                            回放回合
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          data-testid={`group-msg-reply-btn-${msg.id}`}
-                          onClick={() => openThreadDock(msg.id)}
-                          className="rounded-[5px] border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
-                        >
-                          回复
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-5 text-[var(--gs-text-secondary)]">
-                      {renderFormattedBody(msg.bodyMd)}
-                    </div>
-
-                    <OrgMessageCard
-                      projectId={projectId}
-                      message={msg}
-                      onActionDone={() => void loadMessages()}
-                    />
-
-                    {replies.length > 0 ? (
-                      <button
-                        type="button"
-                        data-testid={`group-msg-replies-${msg.id}`}
-                        onClick={() => openThreadDock(msg.id)}
-                        className="mt-2 inline-flex items-center gap-2 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] px-2.5 py-1 text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] transition-colors hover:bg-[var(--gs-surface-hover)]"
-                      >
-                        <span className="tabular-nums">{replies.length} 条线程回复</span>
-                        {lastReply ? (
-                          <span className="text-[var(--gs-text-muted)]">
-                            {formatCommTime(lastReply.createdAt)}
-                          </span>
-                        ) : null}
-                        <span aria-hidden="true">›</span>
-                      </button>
-                    ) : null}
-                  </div>
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  ) : null}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })
         )}
-      </div>
+      </UnifiedMessageStream>
 
-      {/* Composer */}
-      <div className="shrink-0 px-4 pb-3.5 pt-2 sm:px-5">
-        <div className="relative mx-auto max-w-[760px]">
-          {mentionSuggestions.length > 0 ? (
-            <div
-              data-testid="org-mention-autocomplete"
-              role="listbox"
-              aria-label="@ 提及建议"
-              className="absolute bottom-full left-0 right-0 z-20 mb-1.5 max-h-48 overflow-y-auto rounded-[10px] border border-[var(--gs-border-strong)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-1"
-            >
-              {mentionSuggestions.map((s, idx) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeMentionIdx}
-                  data-testid={`mention-opt-${s.key}`}
-                  onClick={() => updateDraft(applyMentionToText(draft, s.insert))}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[11px] ${
-                    idx === activeMentionIdx
-                      ? "bg-[var(--gs-sidebar-active,var(--gs-surface-hover))]"
-                      : "hover:bg-[var(--gs-surface-hover)]"
-                  }`}
-                >
-                  <span className="font-mono font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
-                    {s.label}
-                  </span>
-                  <span className="truncate text-[10px] text-[var(--gs-text-muted)]">
-                    {s.meta}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {sendError ? (
+      <UnifiedChatComposer
+        variant="canvas"
+        testIdPrefix="group-chat"
+        textareaTestId="group-chat-input"
+        sendButtonTestId="group-chat-send-btn"
+        textareaRef={textareaRef}
+        value={draft}
+        onChange={updateDraft}
+        placeholder={`发消息到 #${thread.title}，@ 成员触发 AI 回复…`}
+        tone={isDraggingImages ? "drag-active" : "default"}
+        action={{
+          sending,
+          canSubmit,
+          sendShortcut: studio?.sendShortcut ?? "enter",
+        }}
+        onSend={() => void handleSend()}
+        onPaste={handleComposerPaste}
+        onDragOver={handleComposerDragOver}
+        onDragLeave={handleComposerDragLeave}
+        onDrop={handleComposerDrop}
+        onKeyDown={(e) => {
+          if (mentionSuggestions.length > 0 && mentionMatch !== null) {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveMentionIdx((i) => (i + 1) % mentionSuggestions.length);
+              return;
+            }
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveMentionIdx(
+                (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
+              );
+              return;
+            }
+            if (e.key === "Tab") {
+              e.preventDefault();
+              const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
+              if (picked) updateDraft(applyMentionToText(draft, picked.insert));
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey && !draft.endsWith(" ")) {
+              e.preventDefault();
+              const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
+              if (picked) updateDraft(applyMentionToText(draft, picked.insert));
+              return;
+            }
+          }
+        }}
+        inputNode={
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept={DISPATCH_IMAGE_ACCEPT}
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              enqueueImageFiles(files);
+            }}
+          />
+        }
+        slots={{
+          aboveShell: sendError ? (
             <div
               role="alert"
               data-testid="group-chat-send-error"
-              className="mb-1.5 rounded-[7px] border border-[var(--gs-danger)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--gs-danger)]"
+              className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
             >
               {sendError}
             </div>
-          ) : null}
-
-          <div className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-2.5">
-            <textarea
-              rows={2}
-              data-testid="group-chat-input"
-              value={draft}
-              onChange={(e) => updateDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (mentionSuggestions.length > 0 && mentionMatch !== null) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setActiveMentionIdx((i) => (i + 1) % mentionSuggestions.length);
-                    return;
+          ) : null,
+          attachments: {
+            enabled: true,
+            allowLinks: true,
+            imageCount: pendingAttachments.length,
+            maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+            linkCount: pendingLinks.length,
+            maxLinks: COMPOSER_MAX_LINK_ATTACHMENTS,
+            onPickFiles: () => imageInputRef.current?.click(),
+            onAddLink: (link) =>
+              setPendingLinks((prev) =>
+                [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+              ),
+            pendingNode: (
+              <>
+                <ComposerAttachmentBar
+                  projectId={projectId}
+                  images={pendingAttachments}
+                  error={attachmentError}
+                  onDismissError={() => setAttachmentError(null)}
+                  onRemoveImage={handleRemovePendingAttachment}
+                  onRetryImage={handleRetryPendingAttachment}
+                  testIdPrefix="group-chat"
+                />
+                <ComposerPendingLinksBar
+                  testId="group-chat-pending-links"
+                  links={pendingLinks}
+                  onOpenLink={
+                    rightDock?.openExternalLink
+                      ? (url) => rightDock.openExternalLink?.(url, "composer")
+                      : undefined
                   }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setActiveMentionIdx(
-                      (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
-                    );
-                    return;
+                  onRemove={(id) =>
+                    setPendingLinks((prev) => prev.filter((item) => item.id !== id))
                   }
-                  if (e.key === "Tab") {
-                    e.preventDefault();
-                    const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
-                    if (picked) updateDraft(applyMentionToText(draft, picked.insert));
-                    return;
-                  }
-                  if (e.key === "Enter" && !e.shiftKey && !draft.endsWith(" ")) {
-                    e.preventDefault();
-                    const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
-                    if (picked) updateDraft(applyMentionToText(draft, picked.insert));
-                    return;
-                  }
-                }
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={`发消息到 #${thread.title}，@ 成员触发 AI 回复…`}
-              className="w-full resize-none bg-transparent text-[12px] leading-5 text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)]"
-            />
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2">
-              <div className="flex items-center gap-2">
-                <div className="w-[106px] shrink-0">
-                  <StudioSelect
-                    ariaLabel="消息类型"
-                    size="sm"
-                    value={msgType}
-                    onChange={(v) => setMsgType(v as typeof msgType)}
-                    options={[
-                      { value: "chat", label: "对话" },
-                      { value: "question", label: "提问" },
-                      { value: "status", label: "进度(不唤醒)" },
-                      { value: "handoff", label: "移交" },
-                    ]}
-                  />
-                </div>
+                />
+              </>
+            ),
+          },
+          mention: {
+            label: "提及成员",
+            triggerTestId: "group-quick-mention-btn",
+            buttonRef: mentionBtnRef,
+            active: mentionSuggestions.length > 0 && mentionMatch !== null,
+            onTrigger: () => {
+              updateDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`);
+              textareaRef.current?.focus();
+            },
+            popoverNode: (
+              <ComposerPopoverAnchor
+                open={mentionSuggestions.length > 0 && mentionMatch !== null}
+                anchorRef={textareaRef}
+                onClose={() => undefined}
+                align="stretch"
+                role="listbox"
+                ariaLabel="@ 提及建议"
+                testId="org-mention-autocomplete"
+                maxHeight={196}
+              >
+                {mentionSuggestions.map((s, idx) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeMentionIdx}
+                    data-testid={`mention-opt-${s.key}`}
+                    onClick={() => {
+                      updateDraft(applyMentionToText(draft, s.insert));
+                      textareaRef.current?.focus();
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] ${
+                      idx === activeMentionIdx
+                        ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                        : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    }`}
+                  >
+                    <span className="font-mono font-medium text-[var(--brand,var(--gs-accent-text))]">
+                      {s.label}
+                    </span>
+                    <span className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {s.meta}
+                    </span>
+                  </button>
+                ))}
+              </ComposerPopoverAnchor>
+            ),
+          },
+          modeControl: (
+            <>
+              {msgType === "chat" ? (
+                <IconActionButton
+                  ref={msgTypeBtnRef}
+                  icon="message"
+                  size="md"
+                  label="消息类型：对话"
+                  tooltip="消息类型"
+                  tooltipPlacement="top"
+                  active={msgTypeMenuOpen}
+                  testId="group-msg-type-trigger"
+                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
+                />
+              ) : (
                 <button
+                  ref={msgTypeBtnRef}
                   type="button"
-                  data-testid="group-quick-mention-btn"
-                  onClick={() => updateDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`)}
-                  className="text-[10.5px] font-medium text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                  data-testid="group-msg-type-trigger"
+                  aria-label={`消息类型：${currentMsgTypeMeta.label}`}
+                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-[var(--surface-selected)] px-2 text-[12px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)]"
                 >
-                  @ 成员
+                  <span>{currentMsgTypeMeta.shortLabel}</span>
+                  <StudioIcon name="chevron-down" size="xs" />
                 </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="hidden text-[9.5px] text-[var(--gs-text-subtle)] sm:inline">
-                  按 Enter 发送
-                </span>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  testId="group-chat-send-btn"
-                  disabled={!draft.trim() || sending}
-                  loading={sending}
-                  onClick={() => void handleSend()}
-                >
-                  发送
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+              )}
+              <Menu
+                open={msgTypeMenuOpen}
+                items={msgTypeItems}
+                anchorRef={msgTypeBtnRef}
+                ariaLabel="选择消息类型"
+                testId="group-msg-type-menu"
+                onClose={() => setMsgTypeMenuOpen(false)}
+              />
+            </>
+          ),
+        }}
+      />
 
       {settingsMenu.menu}
 
-      {/* Edit group dialog */}
       <Dialog
         open={editOpen}
         onClose={() => {
@@ -654,33 +906,32 @@ export function GroupChatView({
       >
         <div className="space-y-3 text-xs">
           <label className="block space-y-1">
-            <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">群聊名称</span>
+            <span className="text-[12px] font-medium text-[var(--foreground)]">群聊名称</span>
             <input
               type="text"
               value={editTitle}
               maxLength={125}
               onChange={(e) => setEditTitle(e.target.value)}
-              className="h-8 w-full rounded-[6px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2.5 text-[12px] text-[var(--gs-text)] outline-none focus:border-[var(--gs-accent)]"
+              className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">群说明</span>
+            <span className="text-[12px] font-medium text-[var(--foreground)]">群说明</span>
             <input
               type="text"
               value={editDesc}
               onChange={(e) => setEditDesc(e.target.value)}
-              className="h-8 w-full rounded-[6px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2.5 text-[12px] text-[var(--gs-text)] outline-none focus:border-[var(--gs-accent)]"
+              className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
             />
           </label>
           {editError ? (
-            <div role="alert" className="text-[11px] text-[var(--gs-danger)]">
+            <div role="alert" className="text-[11px] text-[var(--destructive)]">
               {editError}
             </div>
           ) : null}
         </div>
       </Dialog>
 
-      {/* Archive confirm dialog */}
       <ConfirmDialog
         open={archiveOpen}
         title={`归档群聊「${thread.title}」？`}

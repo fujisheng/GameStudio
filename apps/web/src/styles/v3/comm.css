@@ -96,8 +96,8 @@
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 9999px;
-  border: var(--gs-ring-w, 1px) solid var(--warning-border, color-mix(in oklab, var(--warning, var(--gs-warning)) 28%, transparent));
+  border: 0;
+  border-radius: 6px;
   background-color: var(--warning-soft, var(--gs-warning-soft));
   color: var(--warning, var(--gs-warning));
   font-size: 11px;
@@ -208,4 +208,193 @@
   height: 6px;
   border-radius: 9999px;
   background-color: var(--status-in-progress, var(--gs-warning));
+}
+
+
+/* Unified UI v3 · Track 2 unified chat header, composer, and message stream primitives */
+.gs-unified-chat-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 48px;
+  padding: 0 16px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+@media (max-width: 1023px) {
+  .gs-unified-chat-header {
+    height: 44px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+}
+
+@media (min-width: 1024px) {
+  [data-testid="workspace-outlet"]:has([data-testid="worker-live-session-canvas"])
+    > header[data-testid="workspace-outlet-header"] {
+    height: 48px;
+  }
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"] {
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  background-color: var(--surface, var(--gs-composer));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--input-border, var(--gs-border-subtle)),
+    var(--surface-shadow, none);
+  transition:
+    box-shadow var(--gs-dur-fast, 120ms) var(--gs-ease-standard, ease),
+    background-color var(--gs-dur-base, 180ms) var(--gs-ease-standard, ease);
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"]:hover:not(:focus-within) {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 16%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"]:focus-within {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--brand, var(--gs-ring)) 55%, transparent),
+    0 0 0 3px var(--brand-soft, var(--gs-accent-soft));
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"][data-tone="explore"],
+.gs-unified-composer[data-chat-composer-shell="true"][data-composer-mode="explore"] {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--info, var(--gs-info)) 45%, transparent),
+    0 0 0 2px color-mix(in oklab, var(--info, var(--gs-info)) 12%, transparent);
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"][data-tone="explore"]:hover:not(:focus-within),
+.gs-unified-composer[data-chat-composer-shell="true"][data-composer-mode="explore"]:hover:not(:focus-within) {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--info, var(--gs-info)) 58%, transparent),
+    0 0 0 2px color-mix(in oklab, var(--info, var(--gs-info)) 14%, transparent);
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"][data-tone="explore"]:focus-within,
+.gs-unified-composer[data-chat-composer-shell="true"][data-composer-mode="explore"]:focus-within {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--info, var(--gs-info)) 68%, transparent),
+    0 0 0 3px var(--info-soft, var(--gs-info-soft));
+}
+
+.gs-unified-composer[data-chat-composer-shell="true"][data-tone="drag-active"] {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--brand, var(--gs-accent)),
+    0 0 0 3px var(--brand-soft, var(--gs-accent-soft));
+}
+
+.gs-unified-composer-textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font-family: var(--gs-font-chat, inherit);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--foreground, var(--gs-text));
+}
+
+.gs-unified-composer-textarea::placeholder {
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-unified-composer[data-chat-composer-variant="canvas"] .gs-unified-composer-textarea {
+  min-height: 36px;
+}
+
+.gs-unified-composer[data-chat-composer-variant="drawer"] .gs-unified-composer-textarea {
+  min-height: 32px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.gs-unified-composer[data-chat-composer-variant="compact"] .gs-unified-composer-textarea {
+  min-height: 28px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+@media (max-width: 639px) {
+  .gs-unified-composer-textarea,
+  .gs-unified-composer[data-chat-composer-variant="drawer"] .gs-unified-composer-textarea,
+  .gs-unified-composer[data-chat-composer-variant="compact"] .gs-unified-composer-textarea {
+    font-size: 16px;
+    line-height: 22px;
+  }
+}
+
+.gs-unified-user-bubble {
+  background-color: var(--muted-fill, var(--gs-user-bubble));
+  color: var(--foreground, var(--gs-user-bubble-text));
+  border: 0;
+  border-radius: 14px;
+  border-bottom-right-radius: 4px;
+}
+
+.gs-unified-send-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  cursor: pointer;
+  transition: opacity 120ms ease, transform 100ms ease;
+}
+
+.gs-unified-send-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.gs-unified-stop-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background-color: var(--surface-selected, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text));
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-unified-stop-btn:hover:not(:disabled) {
+  background-color: var(--destructive-soft, var(--gs-danger-soft));
+  color: var(--destructive, var(--gs-danger));
+}
+
+.gs-unified-popover-surface {
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border-strong)),
+    var(--menu-shadow, var(--gs-shadow-floating));
 }

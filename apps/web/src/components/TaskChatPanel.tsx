@@ -7,12 +7,12 @@ import {
   useState,
 } from "react";
 import { StudioIcon } from "./icons";
-import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
+import { IconActionButton } from "./ui/IconActionButton";
 import type { ConversationKind, Message, TaskStatus } from "@gamestudio/protocol";
 import { api } from "../lib/api";
 import { isNearScrollBottom } from "../lib/chat-pagination";
-import { CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS } from "../lib/chat-surface";
 import { TASK_STATUS_LABELS, formatTimeShort } from "../lib/format";
 import { useStudio, type TranscriptDeltaEntry } from "../lib/store";
 import { useScrollFeather } from "../lib/use-scroll-feather";
@@ -92,6 +92,7 @@ export function TaskChatPanel({
     clearTranscriptDeltas,
     refreshChats,
     refreshInbox,
+    sendShortcut,
   } = useStudio();
 
   const [trackedTaskId, setTrackedTaskId] = useState(taskId);
@@ -108,6 +109,7 @@ export function TaskChatPanel({
     Record<string, boolean>
   >({});
   const [composerText, setComposerText] = useState("");
+  const [sendMode, setSendMode] = useState<"queue" | "interrupt">("queue");
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -621,7 +623,7 @@ export function TaskChatPanel({
               {taskTitle ?? `任务 ${taskId}`}
             </h3>
             {taskStatus && (
-              <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0.5 text-[10px]">
+              <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0.5 text-[11px]">
                 {TASK_STATUS_LABELS[taskStatus]}
               </span>
             )}
@@ -632,15 +634,15 @@ export function TaskChatPanel({
           </p>
         </div>
 
-        <button
-          type="button"
+        <IconActionButton
+          icon="stop"
+          size="md"
+          tone="danger"
+          label="强制停止/取消任务"
+          tooltip="强制停止/取消任务"
           disabled={cancelling || isTerminalTask}
           onClick={() => void handleCancelTask()}
-          className="gs-callout gs-callout-danger inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium hover:opacity-90 disabled:opacity-40"
-        >
-          <StudioIcon name="stop-alert" size="sm" />
-          <span>强制停止/取消任务</span>
-        </button>
+        />
       </div>
 
       <div
@@ -744,7 +746,7 @@ export function TaskChatPanel({
                       {getToolHeaderLabel(eventKind, toolName)}
                     </span>
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] gs-text-muted shrink-0">
+                  <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted shrink-0">
                     <span>{expanded ? "收起" : "展开"}</span>
                     {expanded ? (
                       <StudioIcon name="chevron-down" size="sm" />
@@ -759,7 +761,7 @@ export function TaskChatPanel({
                       {msg.bodyMd}
                     </pre>
                     {Object.keys(msg.payload).length > 0 && (
-                      <pre className="whitespace-pre-wrap font-mono text-[10px] gs-text-muted break-all">
+                      <pre className="whitespace-pre-wrap font-mono text-[11px] gs-text-muted break-all">
                         {JSON.stringify(msg.payload, null, 2)}
                       </pre>
                     )}
@@ -783,13 +785,13 @@ export function TaskChatPanel({
               className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[88%] rounded-[16px] px-3.5 py-2 space-y-1.5 ${
+                className={`max-w-[88%] rounded-[14px] px-3.5 py-2 space-y-1.5 ${
                   isHuman
-                    ? "gs-user-bubble rounded-br-[4px]"
+                    ? "gs-unified-user-bubble gs-user-bubble rounded-br-[4px]"
                     : "gs-surface-subtle border text-[var(--gs-text)]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-3 text-[10px] gs-text-muted">
+                <div className="flex items-center justify-between gap-3 text-[11px] gs-text-muted">
                   <span>
                     {isHuman ? "制作人" : "Agent"} · {msg.msgType}
                   </span>
@@ -869,7 +871,7 @@ export function TaskChatPanel({
                     key={block.key}
                     className="gs-editorial-card gs-editorial-card-info rounded-2xl px-3.5 py-2 pl-4 text-[var(--gs-text)] whitespace-pre-wrap"
                   >
-                    <div className="mb-1 flex items-center gap-1.5 text-[10px] gs-status-text-success font-medium">
+                    <div className="mb-1 flex items-center gap-1.5 text-[11px] gs-status-text-success font-medium">
                       <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
                       <span>实时输出</span>
                     </div>
@@ -907,7 +909,7 @@ export function TaskChatPanel({
                           )}
                         </span>
                       </span>
-                      <span className="text-[10px] gs-text-muted shrink-0">
+                      <span className="text-[11px] gs-text-muted shrink-0">
                         {expanded ? "收起" : "展开"}
                       </span>
                     </button>
@@ -923,7 +925,7 @@ export function TaskChatPanel({
               return (
                 <div
                   key={block.key}
-                  className="text-center text-[10px] gs-text-muted py-1"
+                  className="text-center text-[11px] gs-text-muted py-1"
                 >
                   — 回合结束 ({formatTimeShort(block.ts)}) —
                 </div>
@@ -944,49 +946,61 @@ export function TaskChatPanel({
       </div>
 
       {threadKind === "task_session" ? (
-        <ChatComposerShell
+        <UnifiedChatComposer
           variant="drawer"
+          testIdPrefix="task-chat"
           shellTestId="task-chat-composer-shell"
-          aboveShell={
-            feedbackBanner ? (
+          ariaLabel="发送指令给 Agent"
+          sendAriaLabel={sendMode === "interrupt" ? "立即中断转向" : "排队发送"}
+          value={composerText}
+          onChange={setComposerText}
+          placeholder="输入指导意见、纠偏命令或追问内容…"
+          action={{
+            sending,
+            disabled: sending,
+            isGenerating: Boolean(activeRunId && !isTerminalTask),
+            canSendWhileGenerating: true,
+            canSubmit: Boolean(composerText.trim()),
+            sendShortcut: sendShortcut ?? "enter",
+          }}
+          onSend={() => void handleSendChat(sendMode)}
+          onStop={!isTerminalTask ? () => void handleCancelTask() : undefined}
+          slots={{
+            aboveShell: feedbackBanner ? (
               <div
                 role="status"
                 className="mb-2 gs-callout gs-callout-info rounded-lg px-2.5 py-1 text-[11px]"
               >
                 {feedbackBanner}
               </div>
-            ) : undefined
-          }
-        >
-          <textarea
-            rows={2}
-            aria-label="发送指令给 Agent"
-            value={composerText}
-            onChange={(e) => setComposerText(e.target.value)}
-            placeholder="输入指导意见、纠偏命令或追问内容…"
-            className="gs-chat-input gs-chat-prose-compact w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
-          />
-          <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5 pt-1">
-            <button
-              type="button"
-              disabled={sending || !composerText.trim()}
-              onClick={() => void handleSendChat("interrupt")}
-              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-40 transition"
-            >
-              <StudioIcon name="zap" size="xs" />
-              <span>立即中断转向</span>
-            </button>
-            <button
-              type="button"
-              disabled={sending || !composerText.trim()}
-              onClick={() => void handleSendChat("queue")}
-              className={CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS}
-            >
-              <StudioIcon name="send" size="xs" weight="fill" />
-              <span>排队发送</span>
-            </button>
-          </div>
-        </ChatComposerShell>
+            ) : undefined,
+            modeControl: (
+              <IconActionButton
+                icon="zap"
+                size="md"
+                label="立即中断转向"
+                tooltip={
+                  composerText.trim()
+                    ? "立即中断转向发送"
+                    : sendMode === "interrupt"
+                      ? "当前为中断模式，点击切回排队"
+                      : "切换为中断转向模式"
+                }
+                tooltipPlacement="top"
+                active={sendMode === "interrupt"}
+                tone={sendMode === "interrupt" ? "accent" : "default"}
+                disabled={sending}
+                onClick={() => {
+                  if (composerText.trim() && sendMode === "queue") {
+                    void handleSendChat("interrupt");
+                  } else {
+                    setSendMode((prev) => (prev === "queue" ? "interrupt" : "queue"));
+                  }
+                }}
+              />
+            ),
+          }}
+        />
       ) : (
         <div className="shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 space-y-2">
           {feedbackBanner && (

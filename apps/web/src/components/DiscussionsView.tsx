@@ -29,8 +29,15 @@ import { useStudio } from "../lib/store";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
+import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
+import { UnifiedChatHeader } from "./chat/UnifiedChatHeader";
+import { UNIFIED_USER_BUBBLE_CLASS } from "./chat/UnifiedMessageStream";
+import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
+import { Menu, type MenuItem } from "./ui/Menu";
 import { StudioSelect } from "./ui/StudioSelect";
-import { PageHeader } from "./v3/pages";
 
 export function DiscussionsView() {
   const {
@@ -52,6 +59,7 @@ export function DiscussionsView() {
     setSelectedProjectId,
     setActiveTab,
     openTaskInspector,
+    sendShortcut,
   } = useStudio();
 
   const [detail, setDetail] = useState<{
@@ -94,7 +102,11 @@ export function DiscussionsView() {
     index: number;
   } | null>(null);
 
+  const [capPopoverOpen, setCapPopoverOpen] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const capBtnRef = useRef<HTMLButtonElement | null>(null);
+  const agentBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const filteredDiscussions = useMemo(
     () =>
@@ -273,12 +285,12 @@ export function DiscussionsView() {
     }
   };
 
-  const handleSendMessage = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitDiscussionMessage = async () => {
     if (
       !activeDiscussion ||
       (!composerText.trim() && pendingAttachments.length === 0) ||
-      sending
+      sending ||
+      Boolean(activeDiscussion.activeRunId)
     ) {
       return;
     }
@@ -397,20 +409,20 @@ export function DiscussionsView() {
       data-testid="discussions-view"
       className="gs-v3-page-shell gs-discussions-container"
     >
-      <PageHeader
+      <UnifiedChatHeader
+        testId="discussions-page-header"
         title="方案讨论室"
-        subtitle="无需先建任务表单，直接挂好能力包与 AI 讨论方案、审阅源码/截图并一键启动工作流"
         actions={
           can("discuss") ? (
-            <button
-              type="button"
-              data-testid="new-discussion-button"
+            <Button
+              variant="primary"
+              size="sm"
+              leadingIcon="plus"
+              testId="new-discussion-button"
               onClick={handleOpenCreate}
-              className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-3 py-1.5 text-xs font-semibold"
             >
-              <StudioIcon name="plus" size="sm" />
-              <span>发起方案讨论</span>
-            </button>
+              新建讨论
+            </Button>
           ) : undefined
         }
       />
@@ -458,7 +470,7 @@ export function DiscussionsView() {
                       : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:border-[var(--gs-border)]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[10px] min-w-0">
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] min-w-0">
                     <span title={projName} className="min-w-0 truncate rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[var(--gs-text-secondary)]">
                       {projName}
                     </span>
@@ -482,7 +494,7 @@ export function DiscussionsView() {
                   <div className="text-xs font-semibold text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
                     {disc.title}
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[10px] gs-text-muted min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted min-w-0">
                     <span className="truncate">{disc.capabilityIds.length} 个能力包</span>
                     <span className="shrink-0 tabular-nums">{formatTimeShort(disc.updatedAt)}</span>
                   </div>
@@ -495,82 +507,68 @@ export function DiscussionsView() {
           <div className="min-w-0 flex flex-col rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden min-h-[540px] max-h-[calc(100vh-11rem)]">
             {activeDiscussion && (
               <>
-                <div className="border-b border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-bold text-[var(--gs-text)] truncate">
-                        {activeDiscussion.title}
-                      </h2>
-                      <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[10px] gs-text-muted">
-                        <span className="inline-flex items-center gap-1">
-                          <StudioIcon name="eye" size="xs" tone="success" />
-                          {DISCUSSION_MODE_LABELS[activeDiscussion.mode]}
+                <div className="gs-hairline-b flex items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <h2 className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                      {activeDiscussion.title}
+                    </h2>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="inline-flex items-center gap-1">
+                        <StudioIcon
+                          name={activeDiscussion.mode === "editable" ? "edit" : "eye"}
+                          size="xs"
+                          tone="success"
+                        />
+                        {DISCUSSION_MODE_LABELS[activeDiscussion.mode]}
+                      </span>
+                      {activeDiscussion.externalSessionId && (
+                        <span className="font-mono">
+                          会话: {activeDiscussion.externalSessionId.slice(0, 10)}
                         </span>
-                        {activeDiscussion.externalSessionId && (
-                          <span className="font-mono gs-text-muted">
-                            会话: {activeDiscussion.externalSessionId.slice(0, 10)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <StudioSelect
-                        ariaLabel="讨论读写模式"
-                        size="sm"
-                        value={activeDiscussion.mode}
-                        disabled={!canDiscuss}
-                        onChange={(next) =>
-                          void handleModeChange(next as DiscussionMode)
-                        }
-                        options={[
-                          {
-                            value: "readonly_plan",
-                            label: "只读方案模式 (推荐)",
-                          },
-                          { value: "editable", label: "允许直接改文件" },
-                        ]}
-                      />
-                      <StudioSelect
-                        ariaLabel="讨论使用 CLI"
-                        size="sm"
-                        value={activeDiscussion.preferredAgentId ?? ""}
-                        disabled={!canDiscuss}
-                        onChange={(next) => void handleAgentChange(next)}
-                        options={[
-                          { value: "", label: "自动匹配 CLI" },
-                          ...availableAgents.map((a) => ({ value: a, label: a })),
-                        ]}
-                      />
+                      )}
+                      <span>{activeDiscussion.capabilityIds.length} 个能力包</span>
                     </div>
                   </div>
 
-                  {/* 能力包组合实时切换胶囊 */}
-                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                    <span className="inline-flex items-center gap-1 text-[10px] gs-text-muted mr-1">
-                      <StudioIcon name="blocks" size="xs" className="text-[var(--gs-accent)]" />
-                      挂载能力包:
-                    </span>
-                    {skills.map((sk) => {
-                      const active = activeDiscussion.capabilityIds.includes(
-                        sk.id,
-                      );
-                      return (
-                        <button
-                          key={sk.id}
-                          type="button"
-                          disabled={!canDiscuss}
-                          onClick={() => void handleToggleCapability(sk.id)}
-                          className={`rounded-full px-2 py-0.5 text-[10px] border transition ${
-                            active
-                              ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)] font-medium"
-                              : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] gs-text-muted hover:border-[var(--gs-border)]"
-                          }`}
-                        >
-                          {sk.name}
-                        </button>
-                      );
-                    })}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      ref={agentBtnRef}
+                      type="button"
+                      disabled={!canDiscuss}
+                      onClick={() => setAgentMenuOpen((v) => !v)}
+                      className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-45"
+                    >
+                      <StudioIcon name="cpu" size="xs" />
+                      <span>{activeDiscussion.preferredAgentId || "自动 CLI"}</span>
+                      <StudioIcon name="chevron-down" size="xs" />
+                    </button>
+                    <Menu
+                      open={agentMenuOpen}
+                      anchorRef={agentBtnRef}
+                      align="end"
+                      ariaLabel="选择讨论 CLI"
+                      items={[
+                        {
+                          id: "__auto__",
+                          label: "自动匹配 CLI",
+                          checked: !activeDiscussion.preferredAgentId,
+                          onSelect: () => {
+                            setAgentMenuOpen(false);
+                            void handleAgentChange("");
+                          },
+                        },
+                        ...availableAgents.map((a) => ({
+                          id: a,
+                          label: a,
+                          checked: activeDiscussion.preferredAgentId === a,
+                          onSelect: () => {
+                            setAgentMenuOpen(false);
+                            void handleAgentChange(a);
+                          },
+                        })) as MenuItem[],
+                      ]}
+                      onClose={() => setAgentMenuOpen(false)}
+                    />
                   </div>
                 </div>
 
@@ -581,8 +579,8 @@ export function DiscussionsView() {
                   )}
 
                   {activeDiscussion.topicMd && (
-                    <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 text-xs">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider gs-text-muted mb-1">
+                    <div className="gs-ring-hairline rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 text-xs">
+                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
                         初始讨论主题 / 背景
                       </div>
                       <MarkdownContent
@@ -602,67 +600,76 @@ export function DiscussionsView() {
                     return (
                       <div
                         key={msg.id}
-                        className={`rounded-xl border p-3.5 ${
+                        className={
                           isHuman
-                            ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] ml-6"
+                            ? "flex flex-col items-end gap-1"
                             : isSystem
-                              ? "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)]"
-                              : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] mr-3"
-                        }`}
+                              ? "rounded-[10px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-3.5 py-2.5"
+                              : "space-y-1.5"
+                        }
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px] mb-1.5">
-                          <span className="font-semibold text-[var(--gs-text)]">
-                            {msg.senderLabel}
-                          </span>
-                          <span className="text-[10px] gs-text-muted tabular-nums">
+                        <div className={isHuman ? `${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]` : "min-w-0"}>
+                          {!isHuman && (
+                            <div className="mb-1 flex items-center gap-2 text-[11px]">
+                              <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
+                                {msg.senderLabel}
+                              </span>
+                              <span className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
+                                {formatTimeShort(msg.createdAt)}
+                              </span>
+                            </div>
+                          )}
+
+                          {msg.toolEvents && msg.toolEvents.length > 0 && (
+                            <div className="gs-ring-hairline mb-2 rounded-[8px] bg-[var(--surface,var(--gs-surface))]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedTools((prev) => ({
+                                    ...prev,
+                                    [msg.id]: !toolsExpanded,
+                                  }))
+                                }
+                                className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  {toolsExpanded ? (
+                                    <StudioIcon name="chevron-down" size="xs" />
+                                  ) : (
+                                    <StudioIcon name="chevron-right" size="xs" />
+                                  )}
+                                  <StudioIcon name="wrench" size="xs" />
+                                  <span>
+                                    查看工程调研过程（{msg.toolEvents.length} 步）
+                                  </span>
+                                </span>
+                              </button>
+                              {toolsExpanded && (
+                                <div className="gs-hairline-t max-h-48 space-y-1 overflow-y-auto px-2.5 py-2 font-mono text-[11px] text-[var(--muted-foreground)]">
+                                  {msg.toolEvents.map((ev, idx) => (
+                                    <div key={idx}>
+                                      [{ev.eventKind}] {ev.toolName ?? ""}{" "}
+                                      {ev.text ?? ""}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <MarkdownContent
+                            content={msg.bodyMd}
+                            context={{
+                              surface: "chat",
+                              projectId: activeDiscussion.projectId,
+                            }}
+                          />
+                        </div>
+                        {isHuman && (
+                          <span className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
                             {formatTimeShort(msg.createdAt)}
                           </span>
-                        </div>
-
-                        {msg.toolEvents && msg.toolEvents.length > 0 && (
-                          <div className="mb-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedTools((prev) => ({
-                                  ...prev,
-                                  [msg.id]: !toolsExpanded,
-                                }))
-                              }
-                              className="flex w-full items-center justify-between px-2.5 py-1.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                            >
-                              <span className="inline-flex items-center gap-1.5">
-                                {toolsExpanded ? (
-                                  <StudioIcon name="chevron-down" size="xs" />
-                                ) : (
-                                  <StudioIcon name="chevron-right" size="xs" />
-                                )}
-                                <StudioIcon name="wrench" size="xs" className="text-[var(--gs-accent)]" />
-                                <span>
-                                  查看工程调研过程（{msg.toolEvents.length} 步）
-                                </span>
-                              </span>
-                            </button>
-                            {toolsExpanded && (
-                              <div className="border-t border-[var(--gs-border)] px-2.5 py-2 space-y-1 text-[10px] font-mono gs-text-muted max-h-48 overflow-y-auto">
-                                {msg.toolEvents.map((ev, idx) => (
-                                  <div key={idx}>
-                                    [{ev.eventKind}] {ev.toolName ?? ""}{" "}
-                                    {ev.text ?? ""}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
                         )}
-
-                        <MarkdownContent
-                          content={msg.bodyMd}
-                          context={{
-                            surface: "chat",
-                            projectId: activeDiscussion.projectId,
-                          }}
-                        />
 
                         {msg.attachmentIds.length > 0 && (() => {
                           const resolvedAtts = msg.attachmentIds
@@ -732,27 +739,20 @@ export function DiscussionsView() {
                     );
                   })}
 
-                  {/* 流式实时输出气泡 */}
+                  {/* 流式实时输出气泡（停止钮已统一收口至 UnifiedChatComposer） */}
                   {(activeDiscussion.activeRunId || liveDeltas.length > 0) && (
                     <div
                       data-testid="discussion-live-stream"
-                      className="rounded-xl border border-[var(--gs-accent)] bg-[var(--gs-surface-subtle)] p-3.5 mr-3 space-y-2"
+                      className="space-y-2 py-1"
                     >
-                      <div className="flex items-center justify-between text-[11px] text-[var(--gs-accent)]">
-                        <span className="font-semibold">
-                          AI 正在结合能力包调研与起草方案...
+                      <div className="flex items-center gap-2 text-[12px] text-[var(--muted-foreground)]">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand)] gs-dot-breathe" />
+                        <span className="font-medium text-[var(--foreground)]">
+                          AI 正在结合能力包调研与起草方案…
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCancelGeneration()}
-                          className="gs-btn-danger inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px]"
-                        >
-                          <StudioIcon name="stop-alert" size="xs" />
-                          停止生成
-                        </button>
                       </div>
                       {streamingTools.length > 0 && (
-                        <div className="text-[10px] font-mono gs-text-muted">
+                        <div className="font-mono text-[11px] text-[var(--muted-foreground)]">
                           最近动作：
                           {streamingTools[streamingTools.length - 1]?.toolName ||
                             streamingTools[streamingTools.length - 1]?.eventKind}
@@ -771,44 +771,35 @@ export function DiscussionsView() {
                   )}
                 </div>
 
-                {/* 底部输入与传图栏 */}
-                <form
-                  onSubmit={handleSendMessage}
-                  className="border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-2"
-                >
-                  {pendingAttachments.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {pendingAttachments.map((att) => (
-                        <span
-                          key={att.id}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]"
-                        >
-                          <StudioIcon name="paperclip" size="xs" className="text-[var(--gs-accent)]" />
-                          <span>{att.name}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingAttachments((prev) =>
-                                prev.filter((x) => x.id !== att.id),
-                              )
-                            }
-                            className="gs-text-muted hover:gs-status-text-danger"
-                          >
-                            <StudioIcon name="close" size="xs" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {feedback && (
-                    <div className="text-[11px] gs-status-text-success">{feedback}</div>
-                  )}
-                  {errorMsg && (
-                    <div className="text-[11px] gs-status-text-danger">{errorMsg}</div>
-                  )}
-
-                  <div className="flex items-end gap-2">
+                <UnifiedChatComposer
+                  variant="canvas"
+                  testIdPrefix="discussion"
+                  value={composerText}
+                  onChange={setComposerText}
+                  placeholder={
+                    activeDiscussion.activeRunId
+                      ? "等待当前回复输出完成…"
+                      : "输入讨论问题，支持粘贴截图或挂载能力包…"
+                  }
+                  action={{
+                    sending,
+                    disabled: !canDiscuss || uploading,
+                    isGenerating: Boolean(activeDiscussion.activeRunId),
+                    canSendWhileGenerating: false,
+                    canSubmit:
+                      canDiscuss &&
+                      !activeDiscussion.activeRunId &&
+                      Boolean(composerText.trim() || pendingAttachments.length > 0),
+                    sendShortcut: sendShortcut ?? "enter",
+                  }}
+                  onSend={() => void submitDiscussionMessage()}
+                  onStop={
+                    activeDiscussion.activeRunId
+                      ? () => void handleCancelGeneration()
+                      : undefined
+                  }
+                  onPaste={handlePaste}
+                  inputNode={
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -820,45 +811,122 @@ export function DiscussionsView() {
                         void uploadFiles(files);
                       }}
                     />
-                    <button
-                      type="button"
-                      disabled={!canDiscuss || uploading}
-                      onClick={() => fileInputRef.current?.click()}
-                      title="上传截图 / 设计稿 / 文档"
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 text-[var(--gs-text-secondary)] hover:border-[var(--gs-accent)] hover:text-[var(--gs-accent)] disabled:opacity-40"
-                    >
-                      <StudioIcon name="file-up" size="md" />
-                    </button>
-
-                    <textarea
-                      rows={2}
-                      disabled={!canDiscuss || Boolean(activeDiscussion.activeRunId)}
-                      value={composerText}
-                      onChange={(e) => setComposerText(e.target.value)}
-                      onPaste={handlePaste}
-                      placeholder={
-                        activeDiscussion.activeRunId
-                          ? "等待当前回复输出完成..."
-                          : "输入讨论问题，支持 Ctrl/Cmd+V 直接粘贴截图..."
-                      }
-                      className="flex-1 resize-none rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-2 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none disabled:opacity-50"
-                    />
-
-                    <button
-                      type="submit"
-                      disabled={
-                        !canDiscuss ||
-                        sending ||
-                        Boolean(activeDiscussion.activeRunId) ||
-                        (!composerText.trim() && pendingAttachments.length === 0)
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2.5 text-xs font-semibold disabled:opacity-40"
-                    >
-                      <StudioIcon name="send" size="sm" />
-                      <span>发送</span>
-                    </button>
-                  </div>
-                </form>
+                  }
+                  slots={{
+                    aboveShell:
+                      feedback || errorMsg ? (
+                        <div className="mb-1.5 space-y-1">
+                          {feedback && (
+                            <div className="text-[11px] gs-status-text-success">{feedback}</div>
+                          )}
+                          {errorMsg && (
+                            <div className="text-[11px] gs-status-text-danger">{errorMsg}</div>
+                          )}
+                        </div>
+                      ) : null,
+                    attachments: {
+                      enabled: true,
+                      accept: "image+file",
+                      allowLinks: false,
+                      imageCount: pendingAttachments.length,
+                      maxImages: 12,
+                      onPickFiles: () => fileInputRef.current?.click(),
+                      pendingNode: (
+                        <ComposerAttachmentBar
+                          files={pendingAttachments.map((att) => ({
+                            id: att.id,
+                            name: att.name,
+                            isImage: att.isImage,
+                            previewUrl: att.isImage
+                              ? discussionAttachmentUrl(activeDiscussion.id, att.id)
+                              : undefined,
+                            sizeBytes: att.sizeBytes,
+                            status: "ready" as const,
+                          }))}
+                          onRemoveFile={(id) =>
+                            setPendingAttachments((prev) =>
+                              prev.filter((x) => x.id !== id),
+                            )
+                          }
+                          testIdPrefix="discussion"
+                        />
+                      ),
+                    },
+                    commands: {
+                      label: "挂载能力包",
+                      open: capPopoverOpen,
+                      buttonRef: capBtnRef,
+                      onToggle: () => setCapPopoverOpen((v) => !v),
+                      popoverNode: (
+                        <ComposerPopoverAnchor
+                          open={capPopoverOpen}
+                          anchorRef={capBtnRef}
+                          onClose={() => setCapPopoverOpen(false)}
+                          width={260}
+                          maxHeight={240}
+                          role="dialog"
+                          ariaLabel="挂载能力包"
+                          testId="discussion-capabilities-popover"
+                        >
+                          <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                            挂载能力包（{activeDiscussion.capabilityIds.length}）
+                          </div>
+                          {skills.length === 0 ? (
+                            <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
+                              暂无可用能力包
+                            </div>
+                          ) : (
+                            skills.map((sk) => {
+                              const active = activeDiscussion.capabilityIds.includes(sk.id);
+                              return (
+                                <button
+                                  key={sk.id}
+                                  type="button"
+                                  disabled={!canDiscuss}
+                                  onClick={() => void handleToggleCapability(sk.id)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover)]"
+                                >
+                                  <span className="truncate font-medium text-[var(--foreground)]">
+                                    {sk.name}
+                                  </span>
+                                  {active ? (
+                                    <StudioIcon name="check" size="xs" className="shrink-0 text-[var(--brand)]" />
+                                  ) : null}
+                                </button>
+                              );
+                            })
+                          )}
+                        </ComposerPopoverAnchor>
+                      ),
+                    },
+                    modeControl: (
+                      <IconActionButton
+                        icon={activeDiscussion.mode === "editable" ? "edit" : "eye"}
+                        size="md"
+                        active={activeDiscussion.mode === "editable"}
+                        disabled={!canDiscuss}
+                        label={
+                          activeDiscussion.mode === "editable"
+                            ? "当前允许直接改文件，点击切回只读方案模式"
+                            : "当前只读方案模式，点击允许直接改文件"
+                        }
+                        tooltip={
+                          activeDiscussion.mode === "editable"
+                            ? "可编辑模式"
+                            : "只读方案模式"
+                        }
+                        tooltipPlacement="top"
+                        onClick={() =>
+                          void handleModeChange(
+                            activeDiscussion.mode === "editable"
+                              ? "readonly_plan"
+                              : "editable",
+                          )
+                        }
+                      />
+                    ),
+                  }}
+                />
               </>
             )}
           </div>
@@ -1009,7 +1077,7 @@ export function DiscussionsView() {
                         className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-accent)]"
                       >
                         <span className="truncate">{att.name}</span>
-                        <span className="text-[10px] gs-text-muted shrink-0 ml-2">
+                        <span className="text-[11px] gs-text-muted shrink-0 ml-2">
                           {formatBytes(att.sizeBytes)}
                         </span>
                       </a>
