@@ -171,13 +171,16 @@ export function useDrawerQuoteToChat(projectId: string | null) {
     (quote: ChatQuote) => {
       if (isInGlobalView) {
         stageQuoteToGlobalChat?.(quote, {
-          navigateToChat: activeTab !== "global_chat",
+          navigateToChat: false,
         });
         return;
       }
       if (!projectId) return;
       stageQuoteToProjectChat?.(projectId, quote, {
-        navigateToChat: !(activeTab === "chat" && projectViewMode === "chat"),
+        navigateToChat: !(
+          activeTab === "chat" &&
+          (projectViewMode === "comm" || projectViewMode === "chat")
+        ),
       });
     },
     [
@@ -427,7 +430,7 @@ export function ManualHandoffForm({
         <button
           type="button"
           onClick={onClose}
-          className="gs-text-muted hover:text-[var(--gs-text)] text-[10.5px]"
+          className="gs-text-muted hover:text-[var(--gs-text)] text-[11px]"
         >
           取消
         </button>
@@ -502,6 +505,7 @@ export interface FocusedTaskHeaderBannerProps {
   onOpenTraceTab?: (taskId: string) => void;
   onOpenPreview?: () => void;
   onActionError: (msg: string | null) => void;
+  onRegisterOverflowItems?: (items: import("../../lib/right-dock").RightDockOverflowMenuItem[]) => void;
 }
 
 export function FocusedTaskHeaderBanner({
@@ -513,7 +517,6 @@ export function FocusedTaskHeaderBanner({
   ticket,
   mergeItem,
   schedulingTickets,
-  liveActivity,
   report,
   compact = false,
   onRefresh,
@@ -523,6 +526,7 @@ export function FocusedTaskHeaderBanner({
   onOpenTraceTab,
   onOpenPreview,
   onActionError,
+  onRegisterOverflowItems,
 }: FocusedTaskHeaderBannerProps) {
   const { bumpProjectDispatchVersion } = useStudio();
   const [busyAction, setBusyAction] = useState(false);
@@ -584,92 +588,239 @@ export function FocusedTaskHeaderBanner({
     }
   };
 
+  useEffect(() => {
+    if (!onRegisterOverflowItems) return;
+    const items: import("../../lib/right-dock").RightDockOverflowMenuItem[] = [];
+    if (onOpenReportTab) {
+      items.push({
+        id: "open-report",
+        label: "查看任务报告",
+        icon: "file-text",
+        onSelect: () => onOpenReportTab(taskId),
+      });
+    }
+    if (onOpenWorkerTab) {
+      items.push({
+        id: "open-worker",
+        label: "查看 Worker 会话",
+        icon: "message",
+        onSelect: () => onOpenWorkerTab(taskId),
+      });
+    }
+    if (onOpenTraceTab) {
+      items.push({
+        id: "open-trace",
+        label: "查看协作轨迹",
+        icon: "network",
+        onSelect: () => onOpenTraceTab(taskId),
+      });
+    }
+    if (onOpenPreview && job?.previewUrl) {
+      items.push({
+        id: "open-preview",
+        label: "试玩预览",
+        icon: "play",
+        onSelect: () => onOpenPreview(),
+      });
+    }
+    if (showGlobalProjectActions && onEnterProject) {
+      items.push({
+        id: "enter-project",
+        label: "进入所属项目",
+        icon: "arrow-up-right",
+        onSelect: () => onEnterProject(),
+      });
+    }
+    if (focusedRecovery && projectId) {
+      items.push({
+        id: "retry-now",
+        label: "立即重试",
+        icon: "refresh",
+        dividerBefore: items.length > 0,
+        disabled: busyAction,
+        onSelect: () =>
+          void runAction(
+            () => api.retrySchedulingTicket(projectId, taskId).then(() => undefined),
+            "立即重试工单失败",
+          ),
+      });
+    }
+    if (job && (job.status === "failed" || job.status === "stopped") && projectId) {
+      items.push(
+        {
+          id: "retry-incremental",
+          label: "增量续跑",
+          icon: "play",
+          disabled: busyAction,
+          onSelect: () =>
+            void runAction(
+              () => api.retryDispatchWorker(projectId, job.id, "incremental").then(() => undefined),
+              "增量续跑失败",
+            ),
+        },
+        {
+          id: "retry-escalate",
+          label: "升至高阶档重试",
+          icon: "sparkles",
+          disabled: busyAction,
+          onSelect: () =>
+            void runAction(
+              () => api.retryDispatchWorker(projectId, job.id, "escalate_t3").then(() => undefined),
+              "升档重试失败",
+            ),
+        },
+        {
+          id: "retry-rollback",
+          label: "回滚重跑",
+          icon: "retry",
+          disabled: busyAction,
+          onSelect: () =>
+            void runAction(
+              () => api.retryDispatchWorker(projectId, job.id, "rollback_fresh").then(() => undefined),
+              "回滚重跑失败",
+            ),
+        },
+      );
+    }
+    if (canManualHandoff) {
+      items.push({
+        id: "toggle-handoff",
+        label: "切换 CLI",
+        icon: "git-branch",
+        disabled: busyAction,
+        testId: "drawer-manual-handoff-toggle",
+        onSelect: () => setHandoffOpen((v) => !v),
+      });
+    }
+    if (
+      job &&
+      projectId &&
+      (job.status === "running" || job.status === "starting" || job.status === "needs_input")
+    ) {
+      items.push({
+        id: "stop-worker",
+        label: "停止任务",
+        icon: "stop",
+        tone: "danger",
+        dividerBefore: true,
+        disabled: busyAction,
+        onSelect: () =>
+          void runAction(
+            () => api.stopDispatchWorker(projectId, job.id).then(() => undefined),
+            "停止任务失败",
+          ),
+      });
+    }
+    if (focusedNeedsMergeAction && projectId) {
+      items.push({
+        id: "discard-merge",
+        label: "废弃分支",
+        icon: "trash",
+        tone: "danger",
+        dividerBefore: true,
+        disabled: busyAction,
+        testId: `drawer-merge-discard-${taskId}`,
+        onSelect: () =>
+          void runAction(
+            () => api.discardTicketMerge(projectId, taskId).then(() => undefined),
+            "废弃分支失败",
+          ),
+      });
+    }
+    onRegisterOverflowItems(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    busyAction,
+    canManualHandoff,
+    focusedNeedsMergeAction,
+    focusedRecovery,
+    job?.id,
+    job?.previewUrl,
+    job?.status,
+    onRegisterOverflowItems,
+    projectId,
+    showGlobalProjectActions,
+    taskId,
+  ]);
+
   return (
     <div
       data-testid="drawer-focused-task-header"
-      className={`gs-inspector-task-banner shrink-0 ${
-        compact
-          ? "px-3 py-2 lg:px-3.5 space-y-1.5"
-          : "px-3 py-2.5 lg:px-4 lg:py-3 space-y-2"
-      }`}
+      className="gs-inspector-task-banner shrink-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2 space-y-1.5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          {projectName && (
-            <span
-              data-testid="drawer-focused-project-badge"
-              title={projectName}
-              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-semibold min-w-0 shrink max-w-[120px] truncate"
-            >
-              {projectName}
-            </span>
-          )}
+      {/* Slim 32px metadata strip */}
+      <div className="flex min-h-[28px] items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           <span
-            className={`${getStatusBadgeClass(headerBadgeTone)} px-2 py-0.5 text-[10.5px] font-semibold`}
+            className={`${getStatusBadgeClass(headerBadgeTone)} shrink-0 inline-flex items-center gap-1 px-1.5 py-0 text-[11px] font-medium`}
           >
             <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
             <span>{headerBadgeLabel}</span>
           </span>
+          <span
+            title={focusedTitle}
+            className="min-w-0 truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            {focusedTitle}
+          </span>
           {focusedAttemptNo > 1 && (
-            <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
-              自愈第 {focusedAttemptNo} 轮
+            <span className="shrink-0 rounded-full bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0 text-[11px] text-[var(--warning,var(--gs-warning))]">
+              #{focusedAttemptNo}
             </span>
           )}
-          {(() => {
-            const bannerLiveActivity = liveActivity ?? ticket?.liveActivity ?? null;
-            if (
-              !bannerLiveActivity ||
-              (focusedStatus !== "running" && focusedStatus !== "starting")
-            ) {
-              return null;
-            }
-            return (
-              <span
-                data-testid={`job-live-phase-${taskId}`}
-                className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] truncate max-w-[200px]"
-              >
-                {formatLivePhaseLabel(bannerLiveActivity)}
-                {bannerLiveActivity.toolCallCount > 0
-                  ? ` · ${bannerLiveActivity.toolCallCount} 次`
-                  : ""}
-              </span>
-            );
-          })()}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {showGlobalProjectActions && onEnterProject && (
-            <button
-              type="button"
-              data-testid="drawer-enter-focused-project"
-              onClick={onEnterProject}
-              className="gs-btn-ghost inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
-            >
-              <span>进项目</span>
-              <StudioIcon name="arrow-up-right" size="xs" />
-            </button>
-          )}
+
+        <div className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           {(focusedDurationLabel || focusedClockLabel) && (
-            <span className="text-[11px] font-mono gs-text-muted tabular-nums shrink-0">
+            <span className="font-mono tabular-nums mr-0.5">
               {focusedDurationLabel || focusedClockLabel}
             </span>
+          )}
+          {onOpenReportTab && (
+            <button
+              type="button"
+              data-testid={`task-header-open-report-${taskId}`}
+              onClick={() => onOpenReportTab(taskId)}
+              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            >
+              报告
+            </button>
+          )}
+          {onOpenWorkerTab && (
+            <button
+              type="button"
+              data-testid={`task-header-open-worker-${taskId}`}
+              onClick={() => onOpenWorkerTab(taskId)}
+              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            >
+              会话
+            </button>
+          )}
+          {onOpenTraceTab && (
+            <button
+              type="button"
+              data-testid={`task-header-open-trace-${taskId}`}
+              onClick={() => onOpenTraceTab(taskId)}
+              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            >
+              轨迹
+            </button>
           )}
         </div>
       </div>
 
-      <h3
-        className={`min-w-0 max-w-full font-semibold leading-snug tracking-[-0.015em] text-[var(--gs-text)] ${
-          compact
-            ? "text-[13px] truncate"
-            : "text-[14px] line-clamp-2 break-words [overflow-wrap:anywhere]"
-        }`}
-      >
-        {focusedTitle}
-      </h3>
-
-      {!compact && (
-        <div className="hidden sm:flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] gs-text-muted">
+      {!compact && (focusedAgentId || focusedBranchName || mergeItem || projectName) && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          {projectName && (
+            <span
+              data-testid="drawer-focused-project-badge"
+              className="truncate max-w-[120px] font-medium"
+            >
+              {projectName}
+            </span>
+          )}
           {focusedAgentId && (
-            <span className="font-mono text-[var(--gs-text-secondary)] truncate max-w-full">
+            <span className="font-mono truncate max-w-full">
               {focusedAgentId} · {focusedModelLabel}
               {focusedModelTier ? ` · ${focusedModelTier.toUpperCase()}` : ""}
             </span>
@@ -678,7 +829,7 @@ export function FocusedTaskHeaderBanner({
             <span
               data-testid={`job-branch-${taskId}`}
               title={ticket?.worktreePath ?? focusedBranchName}
-              className="inline-flex min-w-0 max-w-[220px] overflow-hidden items-center gap-1 font-mono"
+              className="inline-flex min-w-0 max-w-[200px] overflow-hidden items-center gap-1 font-mono"
             >
               <StudioIcon name="git-branch" size="xs" className="shrink-0" />
               <span className="truncate">{focusedBranchName}</span>
@@ -688,7 +839,7 @@ export function FocusedTaskHeaderBanner({
             <span className="inline-flex items-center gap-1">
               <span
                 data-testid={`job-merge-badge-${taskId}`}
-                className={`gs-badge px-1.5 py-0 text-[10px] font-mono ${
+                className={`gs-badge px-1.5 py-0 text-[11px] font-mono ${
                   mergeItem.status === "needs_human"
                     ? "gs-badge-warning"
                     : "gs-badge-neutral"
@@ -764,10 +915,10 @@ export function FocusedTaskHeaderBanner({
           return (
             <div
               data-testid={`drawer-ticket-dependencies-${ticket.id}`}
-              className={`rounded-lg border px-2.5 py-2 text-[11px] space-y-1.5 ${
+              className={`rounded-lg gs-ring-hairline px-2.5 py-1.5 text-[11px] space-y-1.5 ${
                 abnormalCount > 0
-                  ? "gs-callout gs-callout-warning border-[var(--gs-warning-border)]"
-                  : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]"
+                  ? "gs-callout gs-callout-warning"
+                  : "bg-[var(--muted-fill,var(--gs-surface-subtle))]"
               }`}
             >
               <div className="flex items-center justify-between gap-2 min-w-0">
@@ -778,7 +929,7 @@ export function FocusedTaskHeaderBanner({
                       prev === ticket.id ? "" : ticket.id,
                     )
                   }
-                  className="flex items-center gap-1.5 min-w-0 text-left font-medium text-[var(--gs-text)]"
+                  className="flex items-center gap-1.5 min-w-0 text-left font-medium text-[var(--foreground,var(--gs-text))]"
                 >
                   <StudioIcon name="clock" size="xs" tone="muted" />
                   <span className="truncate">
@@ -788,12 +939,12 @@ export function FocusedTaskHeaderBanner({
                       : ""}
                   </span>
                   {barrierLabel && (
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] shrink-0">
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] shrink-0">
                       {barrierLabel}
                     </span>
                   )}
                   {abnormalCount > 0 && (
-                    <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[9.5px] shrink-0">
+                    <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px] shrink-0">
                       {abnormalCount} 项异常
                     </span>
                   )}
@@ -815,9 +966,9 @@ export function FocusedTaskHeaderBanner({
                         "跳过前置放行失败",
                       )
                     }
-                    className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10px] font-medium disabled:opacity-50"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--brand-soft,var(--gs-accent-soft))] disabled:opacity-50"
                   >
-                    跳过前置立即执行
+                    跳过前置
                   </button>
                 )}
               </div>
@@ -827,14 +978,14 @@ export function FocusedTaskHeaderBanner({
                   {depItems.map((dep) => (
                     <div
                       key={dep.ticketId}
-                      className="flex items-center justify-between gap-2 min-w-0 rounded-md px-1.5 py-1 bg-[var(--gs-surface)] border border-[var(--gs-hairline)]"
+                      className="flex items-center justify-between gap-2 min-w-0 rounded-md px-1.5 py-1 bg-[var(--surface,var(--gs-surface))]"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenReportTab?.(dep.ticketId)}
                         className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:underline"
                       >
-                        <span className="truncate text-[var(--gs-text)]">
+                        <span className="truncate text-[var(--foreground,var(--gs-text))]">
                           {dep.title}
                         </span>
                       </button>
@@ -855,7 +1006,7 @@ export function FocusedTaskHeaderBanner({
                               "移除前置依赖失败",
                             )
                           }
-                          className="gs-icon-btn rounded p-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-danger)] shrink-0 disabled:opacity-40"
+                          className="gs-icon-btn rounded p-0.5 text-[11px] gs-text-muted hover:text-[var(--destructive,var(--gs-danger))] shrink-0 disabled:opacity-40"
                         >
                           ×
                         </button>
@@ -873,9 +1024,9 @@ export function FocusedTaskHeaderBanner({
                         placeholder="选择要追加的前置工单…"
                         options={addCandidates.map((cand) => ({
                           value: cand.id,
-                          label: `${cand.title} (${cand.id})`,
+                          label: cand.title,
                         }))}
-                        className="min-w-0 flex-1 text-[10.5px]"
+                        className="min-w-0 flex-1 text-[11px]"
                       />
                       <button
                         type="button"
@@ -889,7 +1040,7 @@ export function FocusedTaskHeaderBanner({
                             setSelectedAddDepId("");
                           }, "追加前置依赖失败")
                         }
-                        className="gs-btn-ghost h-7 shrink-0 rounded-md border border-[var(--gs-border-strong)] px-2 text-[10.5px] font-medium disabled:opacity-40"
+                        className="gs-btn-ghost h-7 shrink-0 rounded-md px-2 text-[11px] font-medium disabled:opacity-40"
                       >
                         追加
                       </button>
@@ -901,208 +1052,24 @@ export function FocusedTaskHeaderBanner({
           );
         })()}
 
-      {/* Direct peer-pane action pills (replaces the old fixed 报告|协作|执行 bar) */}
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {onOpenReportTab && (
+      {focusedNeedsMergeAction && projectId && (
+        <div className="flex items-center justify-end gap-1.5 pt-0.5">
           <button
             type="button"
-            data-testid={`task-header-open-report-${taskId}`}
-            onClick={() => onOpenReportTab(taskId)}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="file-text" size="xs" />
-            <span>任务报告</span>
-          </button>
-        )}
-        {onOpenWorkerTab && (
-          <button
-            type="button"
-            data-testid={`task-header-open-worker-${taskId}`}
-            onClick={() => onOpenWorkerTab(taskId)}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="message" size="xs" />
-            <span>Worker 会话</span>
-          </button>
-        )}
-        {onOpenTraceTab && (
-          <button
-            type="button"
-            data-testid={`task-header-open-trace-${taskId}`}
-            onClick={() => onOpenTraceTab(taskId)}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="network" size="xs" />
-            <span>协作轨迹</span>
-          </button>
-        )}
-        {focusedNeedsMergeAction && (
-          <>
-            <button
-              type="button"
-              data-testid={`drawer-merge-approve-${taskId}`}
-              disabled={busyAction}
-              onClick={() =>
-                void runAction(
-                  () =>
-                    api
-                      .approveTicketMerge(projectId!, taskId)
-                      .then(() => undefined),
-                  "确认合入失败",
-                )
-              }
-              className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
-            >
-              确认合入主干
-            </button>
-            <button
-              type="button"
-              data-testid={`drawer-merge-discard-${taskId}`}
-              disabled={busyAction}
-              onClick={() =>
-                void runAction(
-                  () =>
-                    api
-                      .discardTicketMerge(projectId!, taskId)
-                      .then(() => undefined),
-                  "废弃分支失败",
-                )
-              }
-              className="gs-btn-danger inline-flex items-center rounded-lg px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-            >
-              废弃分支
-            </button>
-          </>
-        )}
-        {(Boolean(focusedRecovery) ||
-          focusedStatus === "failed" ||
-          focusedStatus === "stopped") && (
-          <div
-            data-testid="drawer-recovery-actions"
-            className="flex flex-wrap items-center gap-1"
-          >
-            {focusedRecovery && (
-              <button
-                type="button"
-                data-testid={`drawer-retry-now-${taskId}`}
-                disabled={busyAction}
-                onClick={() =>
-                  void runAction(
-                    () =>
-                      api
-                        .retrySchedulingTicket(projectId!, taskId)
-                        .then(() => undefined),
-                    "立即重试工单失败",
-                  )
-                }
-                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
-              >
-                <StudioIcon name="refresh" size="xs" />
-                <span>立即重试</span>
-              </button>
-            )}
-            {job && (job.status === "failed" || job.status === "stopped") && (
-              <>
-                <button
-                  type="button"
-                  data-testid={`drawer-retry-incremental-${job.id}`}
-                  disabled={busyAction}
-                  onClick={() =>
-                    void runAction(
-                      () =>
-                        api
-                          .retryDispatchWorker(projectId!, job.id, "incremental")
-                          .then(() => undefined),
-                      "增量续跑失败",
-                    )
-                  }
-                  className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
-                >
-                  增量续跑
-                </button>
-                <button
-                  type="button"
-                  data-testid={`drawer-retry-escalate-${job.id}`}
-                  disabled={busyAction}
-                  onClick={() =>
-                    void runAction(
-                      () =>
-                        api
-                          .retryDispatchWorker(projectId!, job.id, "escalate_t3")
-                          .then(() => undefined),
-                      "升档重试失败",
-                    )
-                  }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-                >
-                  升至高阶档重试
-                </button>
-                <button
-                  type="button"
-                  data-testid={`drawer-retry-rollback-${job.id}`}
-                  disabled={busyAction}
-                  onClick={() =>
-                    void runAction(
-                      () =>
-                        api
-                          .retryDispatchWorker(projectId!, job.id, "rollback_fresh")
-                          .then(() => undefined),
-                      "回滚重跑失败",
-                    )
-                  }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-                >
-                  回滚重跑
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {job &&
-          (job.status === "running" ||
-            job.status === "starting" ||
-            job.status === "needs_input") && (
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() =>
-                void runAction(
-                  () =>
-                    api
-                      .stopDispatchWorker(projectId!, job.id)
-                      .then(() => undefined),
-                  "停止任务失败",
-                )
-              }
-              className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-            >
-              <StudioIcon name="stop" size="xs" />
-              <span>停止任务</span>
-            </button>
-          )}
-        {canManualHandoff && (
-          <button
-            type="button"
-            data-testid="drawer-manual-handoff-toggle"
+            data-testid={`drawer-merge-approve-${taskId}`}
             disabled={busyAction}
-            onClick={() => setHandoffOpen((v) => !v)}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
+            onClick={() =>
+              void runAction(
+                () => api.approveTicketMerge(projectId, taskId).then(() => undefined),
+                "确认合入失败",
+              )
+            }
+            className="gs-btn-primary inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-50"
           >
-            <StudioIcon name="git-branch" size="xs" />
-            <span>切换 CLI</span>
+            确认合入主干
           </button>
-        )}
-        {onOpenPreview && job?.previewUrl && (
-          <button
-            type="button"
-            onClick={onOpenPreview}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="gamepad" size="xs" />
-            <span>试玩预览</span>
-          </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {handoffOpen && projectId && (
         <ManualHandoffForm

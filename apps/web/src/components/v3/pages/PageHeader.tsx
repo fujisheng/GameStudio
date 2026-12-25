@@ -1,53 +1,139 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { Menu, type MenuItem } from "../../ui/Menu";
+import { RightDockUtilityCluster } from "../../right-dock";
 import "../../../styles/v3/pages.css";
+
+export interface InlineMenuTriggerProps {
+  ref: RefObject<HTMLButtonElement | null>;
+  onClick: (ev: ReactMouseEvent<HTMLButtonElement>) => void;
+  "aria-haspopup": "menu";
+  "aria-expanded": boolean;
+  open: boolean;
+}
+
+export interface InlineMenuProps {
+  trigger: (props: InlineMenuTriggerProps) => ReactNode;
+  items: ReadonlyArray<MenuItem>;
+  align?: "start" | "end";
+  ariaLabel?: string;
+  testId?: string;
+  minWidth?: number;
+}
+
+/**
+ * Self-contained menu wrapper bridging controlled <Menu> without violating Rules of Hooks in lists.
+ */
+export function InlineMenu({
+  trigger,
+  items,
+  align = "end",
+  ariaLabel = "操作菜单",
+  testId,
+  minWidth,
+}: InlineMenuProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  return (
+    <>
+      {trigger({
+        ref: triggerRef,
+        open,
+        onClick: (ev) => {
+          ev.stopPropagation();
+          setOpen((v) => !v);
+        },
+        "aria-haspopup": "menu",
+        "aria-expanded": open,
+      })}
+      <Menu
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={triggerRef}
+        ignoreOutsideRefs={[triggerRef]}
+        align={align}
+        ariaLabel={ariaLabel}
+        testId={testId}
+        minWidth={minWidth}
+        items={items}
+      />
+    </>
+  );
+}
 
 export interface PageHeaderProps {
   title: ReactNode;
   subtitle?: ReactNode;
+  breadcrumbParent?: ReactNode;
+  backLabel?: string;
+  onBack?: () => void;
   badge?: ReactNode;
   actions?: ReactNode;
   tabs?: ReactNode;
+  showRightDockTools?: boolean;
   testId?: string;
   className?: string;
 }
 
 /**
- * UI v3 Quiet 二级页 / 工作室级页面通用页头。
- * 通过直接 import styles/v3/pages.css 确保不修改 main.tsx / index.css。
+ * UI v3 统一 48px 单层页头（支持返回/面包屑/分段标签/右侧 L1 动作 + 可选工具簇）。
  */
 export function PageHeader({
   title,
   subtitle,
+  breadcrumbParent,
+  backLabel,
+  onBack,
   badge,
   actions,
   tabs,
+  showRightDockTools = true,
   testId,
   className = "",
 }: PageHeaderProps) {
   return (
     <header
       data-testid={testId}
-      className={`gs-v3-page-header shrink-0 ${className.includes("hidden") ? "flex-col" : "flex flex-col"} ${className}`.trim()}
+      className={`gs-v3-page-header gs-v2-page-header shrink-0 ${className.includes("hidden") ? "" : "flex flex-col"} ${className}`.trim()}
     >
-      <div className="gs-v3-page-header-row" data-v3-title-row="true">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h1 className="truncate text-[16px] font-semibold leading-6 tracking-[-0.01em] text-[var(--gs-text-strong)]">
-              {title}
-            </h1>
-            {badge}
-          </div>
-          {subtitle ? (
-            <p className="mt-0.5 truncate text-[12px] leading-4 text-[var(--gs-text-muted)]">
-              {subtitle}
-            </p>
+      <div className="gs-v3-page-header-row flex h-12 w-full items-center justify-between gap-2" data-v3-title-row="true">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          {onBack ? (
+            <IconActionButton
+              icon="arrow-left"
+              label={backLabel ?? "返回"}
+              onClick={onBack}
+            />
           ) : null}
+          {breadcrumbParent ? (
+            <>
+              <span className="hidden sm:inline truncate max-w-[140px] text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {breadcrumbParent}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                /
+              </span>
+            </>
+          ) : null}
+          <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+            {title}
+          </h1>
+          {badge}
+          {subtitle ? (
+            <span className="hidden xl:inline truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {subtitle}
+            </span>
+          ) : null}
+          {tabs ? <div className="ml-2 flex min-w-0 items-center">{tabs}</div> : null}
         </div>
-        {actions ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        {actions || showRightDockTools ? (
+          <div className="flex shrink-0 items-center gap-1">
+            {actions}
+            {showRightDockTools ? <RightDockUtilityCluster showDivider={Boolean(actions)} /> : null}
+          </div>
         ) : null}
       </div>
-      {tabs ? <div className="min-w-0">{tabs}</div> : null}
     </header>
   );
 }

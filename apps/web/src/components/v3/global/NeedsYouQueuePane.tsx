@@ -7,8 +7,13 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
-import { StatusDot } from "../../ui/StatusDot";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { InlineMenu } from "../pages/PageHeader";
 import { useToast } from "../../ui/Toast";
+import {
+  dispatchRightDockOpenMain,
+  useRegisterRightDockShell,
+} from "../../right-dock/RightDockShellBridge";
 
 const SOURCE_LABELS: Record<NeedsYouItem["source"], string> = {
   work_item: "工作项",
@@ -24,15 +29,70 @@ const SOURCE_LABELS: Record<NeedsYouItem["source"], string> = {
  * UI v3 右栏「待我拍板」跨项目队列面板（needs_you_queue）。
  * 数据来自 WorkspaceV3Context.needsYouItems（归并去重按 createdAt 降序），支持原地选择答复。
  */
-export function NeedsYouQueuePane(
-  _props: Partial<RightDockPaneRenderContext<NeedsYouQueuePanePayload>>,
-) {
+export function NeedsYouQueuePane({
+  tab,
+  openPane,
+}: Partial<RightDockPaneRenderContext<NeedsYouQueuePanePayload>>) {
   const v3 = useOptionalWorkspaceV3();
   const toast = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [freeTextById, setFreeTextById] = useState<Record<string, string>>({});
 
   const items = v3?.needsYouItems ?? [];
+
+  useRegisterRightDockShell(tab?.id, {
+    openInMain: {
+      label: "在收件箱打开全部待办",
+      onClick: () => dispatchRightDockOpenMain({ target: "triage" }),
+    },
+    onRefresh: v3
+      ? () => void Promise.allSettled([v3.refreshOverview(), v3.refreshOrgInbox()])
+      : null,
+    refreshing: Boolean(v3?.overviewLoading),
+  });
+
+  const handleOpenItemDetail = (item: NeedsYouItem) => {
+    if (!openPane) return;
+    if (item.source === "work_item" && item.rawEntityId && item.projectId) {
+      openPane({
+        kind: "work_item",
+        fromRightDock: true,
+        title: item.title,
+        payload: { projectId: item.projectId, itemId: item.rawEntityId },
+      });
+      return;
+    }
+    if (
+      (item.source === "dispatch_decision" || item.source === "gate" || item.source === "blocker") &&
+      item.rawEntityId
+    ) {
+      openPane({
+        kind: "task_report",
+        fromRightDock: true,
+        title: item.title,
+        payload: { projectId: item.projectId, taskId: item.rawEntityId },
+      });
+      return;
+    }
+    if (item.source === "org_message" && item.rawEntityId && item.projectId) {
+      openPane({
+        kind: "org_thread",
+        fromRightDock: true,
+        title: item.title,
+        payload: {
+          projectId: item.projectId,
+          threadId: item.threadId ?? item.rawEntityId,
+          rootMessageId: item.rawEntityId,
+        },
+      });
+      return;
+    }
+    openPane({
+      kind: "project_overview",
+      fromRightDock: true,
+      payload: { projectId: item.projectId },
+    });
+  };
 
   const handleRespond = async (item: NeedsYouItem, choice: string) => {
     setBusyId(item.id);
@@ -58,35 +118,8 @@ export function NeedsYouQueuePane(
   return (
     <div
       data-testid="needs-you-queue-pane"
-      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--gs-bg)]"
+      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <StatusDot tone={items.length > 0 ? "warning" : "neutral"} size={7} />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
-            待我拍板
-          </span>
-          {items.length > 0 ? (
-            <Badge tone="warning" size="sm">
-              {items.length}
-            </Badge>
-          ) : null}
-        </div>
-        {v3 ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="refresh"
-            loading={v3.overviewLoading}
-            onClick={() => {
-              void Promise.allSettled([v3.refreshOverview(), v3.refreshOrgInbox()]);
-            }}
-          >
-            刷新
-          </Button>
-        ) : null}
-      </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {items.length === 0 ? (
           <EmptyState
@@ -99,6 +132,10 @@ export function NeedsYouQueuePane(
           <div className="flex flex-col gap-2.5">
             {items.map((item) => {
               const isBusy = busyId === item.id;
+              const primaryOpt = item.options.find((o) => o.tone === "primary") ?? item.options[0] ?? null;
+              const secondaryOpts = primaryOpt
+                ? item.options.filter((o) => o.value !== primaryOpt.value)
+                : [];
               return (
                 <Card
                   key={item.id}
@@ -106,7 +143,12 @@ export function NeedsYouQueuePane(
                   testId={`needs-you-item-${item.id}`}
                   className="flex flex-col gap-2"
                 >
-                  <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    data-testid={`needs-you-open-${item.id}`}
+                    onClick={() => handleOpenItemDetail(item)}
+                    className="flex w-full items-start gap-2 rounded-md text-left transition hover:opacity-85"
+                  >
                     <PresetAvatar
                       presetId={item.avatarPresetId ?? "b01"}
                       kind="bot"
@@ -125,14 +167,14 @@ export function NeedsYouQueuePane(
                           {SOURCE_LABELS[item.source]}
                         </Badge>
                       </div>
-                      <div className="mt-0.5 text-[12.5px] font-semibold leading-5 text-[var(--gs-text-strong)]">
+                      <div className="mt-0.5 text-[13px] font-semibold leading-5 text-[var(--gs-text-strong)] hover:underline">
                         {item.title}
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   {item.summary ? (
-                    <p className="text-[11.5px] leading-5 text-[var(--gs-text-muted)]">
+                    <p className="text-[12px] leading-5 text-[var(--gs-text-muted)]">
                       {item.summary}
                     </p>
                   ) : null}
@@ -148,33 +190,24 @@ export function NeedsYouQueuePane(
                         }))
                       }
                       placeholder="可选补充说明…"
-                      className="h-7 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 text-[11.5px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-subtle)] outline-none focus:border-[var(--gs-accent)]"
+                      className="h-7 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-subtle)] outline-none focus:border-[var(--gs-accent)]"
                     />
                   ) : null}
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {item.options.length > 0 ? (
-                      item.options.map((opt) => (
-                        <Button
-                          key={opt.value}
-                          variant={
-                            opt.tone === "primary"
-                              ? "primary"
-                              : opt.tone === "danger"
-                                ? "danger"
-                                : "secondary"
-                          }
-                          size="sm"
-                          disabled={isBusy}
-                          loading={isBusy}
-                          onClick={() => void handleRespond(item, opt.value)}
-                        >
-                          {opt.label}
-                        </Button>
-                      ))
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    {primaryOpt ? (
+                      <Button
+                        variant={primaryOpt.tone === "danger" ? "danger" : "secondary"}
+                        size="sm"
+                        disabled={isBusy}
+                        loading={isBusy}
+                        onClick={() => void handleRespond(item, primaryOpt.value)}
+                      >
+                        {primaryOpt.label}
+                      </Button>
                     ) : (
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
                         disabled={isBusy}
                         onClick={() => void handleRespond(item, "")}
@@ -182,6 +215,34 @@ export function NeedsYouQueuePane(
                         提交
                       </Button>
                     )}
+                    {secondaryOpts.length > 0 ? (
+                      <InlineMenu
+                        align="start"
+                        trigger={(tp) => (
+                          <IconActionButton
+                            {...tp}
+                            icon="more-horizontal"
+                            label="更多拍板选项"
+                            testId={`needs-you-more-${item.id}`}
+                          />
+                        )}
+                        items={[
+                          ...secondaryOpts.map((opt) => ({
+                            id: opt.value,
+                            label: opt.label,
+                            tone: opt.tone === "danger" ? ("danger" as const) : ("default" as const),
+                            disabled: isBusy,
+                            onSelect: () => void handleRespond(item, opt.value),
+                          })),
+                          {
+                            id: "open-detail",
+                            label: "查看完整详情",
+                            icon: "external-link",
+                            onSelect: () => handleOpenItemDetail(item),
+                          },
+                        ]}
+                      />
+                    ) : null}
                   </div>
                 </Card>
               );

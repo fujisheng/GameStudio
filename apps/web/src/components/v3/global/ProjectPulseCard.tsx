@@ -1,8 +1,11 @@
 import type { StudioOverviewProjectCard } from "@gamestudio/protocol";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
+import { useOptionalStudio } from "../../../lib/store";
 import { PresetAvatar } from "../avatar/PresetAvatar";
 import { Badge } from "../../ui/Badge";
-import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { InlineMenu } from "../pages/PageHeader";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 import {
@@ -59,6 +62,8 @@ export function ProjectPulseCard({
   onEnterBoard,
   onEnterComm,
 }: ProjectPulseCardProps) {
+  const rightDock = useOptionalRightDockActions();
+  const studio = useOptionalStudio();
   const { pulse, milestone, keyItem, directorSnippet, runningMembers, needsYouCount, health } =
     card;
   const effectiveNeedsYouCount = needsYouCountOverride ?? needsYouCount;
@@ -130,9 +135,23 @@ export function ProjectPulseCard({
         </div>
         <div className="shrink-0">
           {effectiveNeedsYouCount > 0 ? (
-            <Badge tone="warning" size="md" testId={`project-pulse-needs-${projectId}`}>
-              <span className="whitespace-nowrap">待拍板 {effectiveNeedsYouCount}</span>
-            </Badge>
+            <button
+              type="button"
+              data-testid={`project-pulse-needs-${projectId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+                  kind: "needs_you_queue",
+                  title: "待我拍板",
+                  payload: { projectId },
+                });
+              }}
+              className="rounded-md transition hover:opacity-85"
+            >
+              <Badge tone="warning" size="md">
+                <span className="whitespace-nowrap">待拍板 {effectiveNeedsYouCount}</span>
+              </Badge>
+            </button>
           ) : (
             <Badge tone="neutral" size="sm">
               <span className="whitespace-nowrap">{healthMeta.label}</span>
@@ -159,10 +178,19 @@ export function ProjectPulseCard({
         />
       </div>
 
-      {/* Key item (expanded clearly in attention view or compact summary) */}
+      {/* Key item (clickable -> work_item in right dock) */}
       {keyItem ? (
-        <div
-          className={`flex items-start gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 ${
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+              kind: "work_item",
+              title: keyItem.title,
+              payload: { projectId, itemId: keyItem.id },
+            });
+          }}
+          className={`flex w-full items-start gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-left transition hover:bg-[var(--surface-hover)] ${
             expandedAttention ? "py-2.5" : "py-1.5"
           }`}
         >
@@ -175,7 +203,7 @@ export function ProjectPulseCard({
           <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--foreground,var(--gs-text-strong))]">
             {keyItem.title}
           </span>
-        </div>
+        </button>
       ) : null}
 
       {/* Director snippet */}
@@ -230,27 +258,65 @@ export function ProjectPulseCard({
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEnterComm(projectId);
-            }}
-          >
-            进入沟通
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEnterBoard(projectId);
-            }}
-          >
-            进入看板
-          </Button>
+        <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+          <IconActionButton
+            icon="message"
+            label="进入沟通"
+            testId={`project-pulse-comm-${projectId}`}
+            onClick={() => onEnterComm(projectId)}
+          />
+          <InlineMenu
+            align="end"
+            trigger={(tp) => (
+              <IconActionButton
+                {...tp}
+                icon="more-horizontal"
+                label="更多项目操作"
+                testId={`project-pulse-more-${projectId}`}
+              />
+            )}
+            items={[
+              {
+                id: "board",
+                label: "进入看板",
+                icon: "kanban",
+                onSelect: () => onEnterBoard(projectId),
+              },
+              {
+                id: "comm",
+                label: "进入沟通",
+                icon: "message",
+                onSelect: () => onEnterComm(projectId),
+              },
+              {
+                id: "overview",
+                label: "右栏打开项目概览",
+                icon: "grid-overview",
+                onSelect: () =>
+                  (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+                    kind: "project_overview",
+                    payload: { projectId },
+                  }),
+              },
+              {
+                id: "preview",
+                label: "右栏打开游戏预览",
+                icon: "gamepad",
+                onSelect: () =>
+                  (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+                    kind: "game_preview",
+                    payload: { projectId, mode: null },
+                  }),
+              },
+              {
+                id: "team",
+                label: "团队设置",
+                icon: "users",
+                onSelect: () =>
+                  studio?.openProjectView?.(projectId, "team", { navigationMode: "drill" }),
+              },
+            ]}
+          />
         </div>
       </div>
     </Card>

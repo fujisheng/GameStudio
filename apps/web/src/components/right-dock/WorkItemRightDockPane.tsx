@@ -17,14 +17,19 @@ import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "../board/WorkItemCard";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
+import { MarkdownContent } from "../MarkdownContent";
 import { StatusDot } from "../ui/StatusDot";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export interface WorkItemDetailBodyProps {
   projectId: string;
   itemId: string;
+  tabId?: string;
   layout?: "dock" | "page";
   onOpenTicket?: (jobId: string) => void;
   onOpenWorkItem?: (itemId: string) => void;
+  onOpenMember?: (memberId: string) => void;
+  onOpenKnowledgeDoc?: (path: string) => void;
   onTitleChange?: (title: string) => void;
   onClosed?: () => void;
 }
@@ -52,6 +57,7 @@ function fromDateInput(val: string): number | null {
 }
 
 export function WorkItemRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
@@ -61,17 +67,34 @@ export function WorkItemRightDockPane({
     <WorkItemDetailBody
       projectId={payload.projectId}
       itemId={payload.itemId}
+      tabId={tab.id}
       layout="dock"
       onOpenTicket={(jobId) =>
         openPane({
           kind: "worker_session",
           payload: { projectId: payload.projectId, jobId },
+          fromRightDock: true,
         })
       }
       onOpenWorkItem={(nextItemId) =>
         openPane({
           kind: "work_item",
           payload: { projectId: payload.projectId, itemId: nextItemId },
+          fromRightDock: true,
+        })
+      }
+      onOpenMember={(memberId) =>
+        openPane({
+          kind: "member_profile",
+          payload: { projectId: payload.projectId, memberId, initialTab: "profile" },
+          fromRightDock: true,
+        })
+      }
+      onOpenKnowledgeDoc={(docPath) =>
+        openPane({
+          kind: "knowledge_doc",
+          payload: { projectId: payload.projectId, path: docPath },
+          fromRightDock: true,
         })
       }
       onTitleChange={(title) => updateTab({ title })}
@@ -83,9 +106,12 @@ export function WorkItemRightDockPane({
 export function WorkItemDetailBody({
   projectId,
   itemId,
+  tabId,
   layout = "dock",
   onOpenTicket,
   onOpenWorkItem,
+  onOpenMember,
+  onOpenKnowledgeDoc,
   onTitleChange,
   onClosed,
 }: WorkItemDetailBodyProps) {
@@ -99,6 +125,7 @@ export function WorkItemDetailBody({
   const studio = useOptionalStudio();
   const [detail, setDetail] = useState<WorkItemDetail | null>(null);
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
+  const [itemIndexById, setItemIndexById] = useState<Record<string, { number?: number; title: string }>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [checklistInput, setChecklistInput] = useState("");
@@ -113,12 +140,23 @@ export function WorkItemDetailBody({
     setLoading(true);
     setError(null);
     try {
-      const [dRes, mRes] = await Promise.all([
-        api.getWorkItemDetail(payload.projectId, payload.itemId),
+      const getDetailFn = api.getWorkItemDetail.bind(api);
+      const [dRes, mRes, listRes] = await Promise.all([
+        getDetailFn ? getDetailFn(payload.projectId, payload.itemId) : Promise.reject(new Error("缺少工单接口")),
         api.listProjectOrgMembers(payload.projectId).catch(() => ({ members: [] as ProjectOrgMember[] })),
+        typeof api.listWorkItems === "function"
+          ? api.listWorkItems(payload.projectId).catch(() => ({ items: [] }))
+          : Promise.resolve({ items: [] }),
       ]);
       setDetail(dRes);
       setMembers(mRes.members);
+      const idxMap: Record<string, { number?: number; title: string }> = {};
+      for (const wi of listRes.items ?? []) {
+        if (wi && typeof wi.id === "string" && typeof wi.title === "string") {
+          idxMap[wi.id] = { number: wi.number, title: wi.title };
+        }
+      }
+      setItemIndexById(idxMap);
       onTitleChangeRef.current?.(`#${dRes.item.number} ${dRes.item.title}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载任务详情失败");
@@ -135,8 +173,59 @@ export function WorkItemDetailBody({
     studio?.bumpWorkItemsVersion(payload.projectId);
   };
 
+  useRegisterRightDockShell(layout === "dock" ? tabId : undefined, {
+    openInMain: {
+      label: "在任务看板高亮",
+      onClick: () => {
+        studio?.openProjectView(payload.projectId, "board", { navigationMode: "drill" });
+        onClosed?.();
+      },
+    },
+    onRefresh: () => void load(),
+    refreshing: loading,
+    overflowItems: detail
+      ? [
+          {
+            id: "claim",
+            label:
+              detail.item.assigneeMemberId &&
+              detail.item.assigneeMemberId === studio?.currentMemberId
+                ? "取消认领"
+                : detail.item.assigneeMemberId
+                  ? "转给我"
+                  : "认领任务",
+            icon: "user",
+            disabled: busy,
+            onSelect: () => {
+              const cid = studio?.currentMemberId;
+              if (!cid) return;
+              void api
+                .assignWorkItem(
+                  payload.projectId,
+                  detail.item.id,
+                  detail.item.version,
+                  detail.item.assigneeMemberId === cid ? null : cid,
+                )
+                .then(() => {
+                  studio?.bumpWorkItemsVersion(payload.projectId);
+                  return load();
+                });
+            },
+          },
+          {
+            id: "copy-key",
+            label: "复制任务编号",
+            icon: "copy",
+            onSelect: () => {
+              void navigator.clipboard?.writeText(formatWorkItemKey(detail.item));
+            },
+          },
+        ]
+      : [],
+  });
+
   if (loading && !detail) {
-    return <div className="p-4 text-xs text-[var(--gs-text-muted)]">加载任务中…</div>;
+    return <div className="p-4 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">加载任务中…</div>;
   }
   if (!detail) {
     return (
@@ -461,26 +550,43 @@ export function WorkItemDetailBody({
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[var(--gs-text-muted)]">负责:</span>
-          <MemberMicroBadge
-            member={ownerSummary}
-            memberId={item.ownerMemberId}
-            isCurrentUser={Boolean(
-              studio?.currentMemberId && item.ownerMemberId === studio.currentMemberId,
-            )}
-          />
+          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">负责:</span>
+          {item.ownerMemberId && onOpenMember ? (
+            <button
+              type="button"
+              data-testid="work-item-member-owner"
+              onClick={() => onOpenMember(item.ownerMemberId!)}
+              className="rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <MemberMicroBadge
+                member={ownerSummary}
+                memberId={item.ownerMemberId}
+                isCurrentUser={Boolean(
+                  studio?.currentMemberId && item.ownerMemberId === studio.currentMemberId,
+                )}
+              />
+            </button>
+          ) : (
+            <MemberMicroBadge
+              member={ownerSummary}
+              memberId={item.ownerMemberId}
+              isCurrentUser={Boolean(
+                studio?.currentMemberId && item.ownerMemberId === studio.currentMemberId,
+              )}
+            />
+          )}
         </div>
         <button
           type="button"
           disabled={busy}
           onClick={() => void handleClaimToggle()}
-          className="rounded-md border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--brand-soft,var(--gs-accent-soft))]"
         >
           {item.assigneeMemberId && item.assigneeMemberId === studio?.currentMemberId
             ? "取消认领"
             : item.assigneeMemberId
               ? "转给我"
-              : "认领任务"}
+              : "认领"}
         </button>
       </div>
 
@@ -488,54 +594,101 @@ export function WorkItemDetailBody({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
           {(item.requester || item.requesterMemberId) && (
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--gs-text-muted)]">提出:</span>
-              <MemberMicroBadge
-                member={item.requester}
-                memberId={item.requesterMemberId}
-                isCurrentUser={Boolean(
-                  studio?.currentMemberId && item.requesterMemberId === studio.currentMemberId,
-                )}
-              />
+              <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">提出:</span>
+              {item.requesterMemberId && onOpenMember ? (
+                <button
+                  type="button"
+                  data-testid="work-item-member-requester"
+                  onClick={() => onOpenMember(item.requesterMemberId!)}
+                  className="rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <MemberMicroBadge
+                    member={item.requester}
+                    memberId={item.requesterMemberId}
+                    isCurrentUser={Boolean(
+                      studio?.currentMemberId && item.requesterMemberId === studio.currentMemberId,
+                    )}
+                  />
+                </button>
+              ) : (
+                <MemberMicroBadge
+                  member={item.requester}
+                  memberId={item.requesterMemberId}
+                  isCurrentUser={Boolean(
+                    studio?.currentMemberId && item.requesterMemberId === studio.currentMemberId,
+                  )}
+                />
+              )}
             </div>
           )}
           {(item.reviewer || item.reviewerMemberId) && (
             <div className="flex items-center gap-1.5">
-              <span className="text-[var(--gs-text-muted)]">评审:</span>
-              <MemberMicroBadge
-                member={item.reviewer}
-                memberId={item.reviewerMemberId}
-                isCurrentUser={Boolean(
-                  studio?.currentMemberId && item.reviewerMemberId === studio.currentMemberId,
-                )}
-              />
+              <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">评审:</span>
+              {item.reviewerMemberId && onOpenMember ? (
+                <button
+                  type="button"
+                  data-testid="work-item-member-reviewer"
+                  onClick={() => onOpenMember(item.reviewerMemberId!)}
+                  className="rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <MemberMicroBadge
+                    member={item.reviewer}
+                    memberId={item.reviewerMemberId}
+                    isCurrentUser={Boolean(
+                      studio?.currentMemberId && item.reviewerMemberId === studio.currentMemberId,
+                    )}
+                  />
+                </button>
+              ) : (
+                <MemberMicroBadge
+                  member={item.reviewer}
+                  memberId={item.reviewerMemberId}
+                  isCurrentUser={Boolean(
+                    studio?.currentMemberId && item.reviewerMemberId === studio.currentMemberId,
+                  )}
+                />
+              )}
             </div>
           )}
           {watcherBadges.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[var(--gs-text-muted)]">关注:</span>
-              {watcherBadges.map(({ id, hydrated, resolved }) => (
-                <MemberMicroBadge
-                  key={id}
-                  member={
-                    hydrated ??
-                    (resolved.isUnknown
-                      ? null
-                      : {
-                          id: resolved.id,
-                          kind: resolved.kind as OrgMemberSummary["kind"],
-                          displayName: resolved.displayName,
-                          slug: null,
-                          userId: null,
-                          avatar: {
-                            ...(resolved.avatarId ? { avatarId: resolved.avatarId } : {}),
-                            ...(resolved.avatarUrl ? { avatarUrl: resolved.avatarUrl } : {}),
-                          },
-                        })
-                  }
-                  memberId={id}
-                  isCurrentUser={resolved.isCurrentUser}
-                />
-              ))}
+              <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">关注:</span>
+              {watcherBadges.map(({ id, hydrated, resolved }) => {
+                const badge = (
+                  <MemberMicroBadge
+                    member={
+                      hydrated ??
+                      (resolved.isUnknown
+                        ? null
+                        : {
+                            id: resolved.id,
+                            kind: resolved.kind as OrgMemberSummary["kind"],
+                            displayName: resolved.displayName,
+                            slug: null,
+                            userId: null,
+                            avatar: {
+                              ...(resolved.avatarId ? { avatarId: resolved.avatarId } : {}),
+                              ...(resolved.avatarUrl ? { avatarUrl: resolved.avatarUrl } : {}),
+                            },
+                          })
+                    }
+                    memberId={id}
+                    isCurrentUser={resolved.isCurrentUser}
+                  />
+                );
+                return onOpenMember ? (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onOpenMember(id)}
+                    className="rounded-md px-1 py-0.5 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  >
+                    {badge}
+                  </button>
+                ) : (
+                  <span key={id}>{badge}</span>
+                );
+              })}
             </div>
           )}
         </div>
@@ -587,8 +740,15 @@ export function WorkItemDetailBody({
 
       {/* Description & doneMeans */}
       {item.descriptionMd && (
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 whitespace-pre-wrap text-[var(--gs-text-secondary)]">
-          {item.descriptionMd}
+        <div className="rounded-[10px] bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline p-2.5 text-[12px] text-[var(--foreground,var(--gs-text-secondary))]">
+          <MarkdownContent
+            content={item.descriptionMd}
+            context={{
+              surface: "generic",
+              projectId: payload.projectId,
+              onOpenKnowledgeDoc,
+            }}
+          />
         </div>
       )}
       {item.doneMeans && (
@@ -631,48 +791,60 @@ export function WorkItemDetailBody({
                 }
                 className="flex w-full items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-subtle)]"
               >
-                <span className="truncate text-[var(--gs-text)]">{t.title}</span>
-                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{t.status}</span>
+                <span className="truncate text-[var(--foreground,var(--gs-text))]">{t.title}</span>
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{t.status}</span>
               </button>
             ))}
           </div>
         )}
       </section>
 
-      {/* Dependencies */}
+      {/* Dependencies (resolved WI-# + titles, never bare UUIDs) */}
       <section
         data-testid="work-item-dependencies-section"
-        className="space-y-2 border-t border-[var(--gs-border)] pt-3"
+        className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-3"
       >
-        <h4 className="font-medium text-[var(--gs-text-strong)]">
+        <h4 className="font-medium text-[var(--foreground,var(--gs-text-strong))]">
           前后置依赖 ({detail.dependencies.length + detail.dependents.length})
         </h4>
         {detail.dependencies.length === 0 && detail.dependents.length === 0 ? (
-          <div className="text-[11px] text-[var(--gs-text-muted)]">暂无前后置依赖关系。</div>
+          <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无前后置依赖关系。</div>
         ) : (
           <div className="space-y-1">
-            {detail.dependencies.map((dep) => (
-              <button
-                key={`up-${dep.dependsOnItemId}`}
-                type="button"
-                onClick={() => onOpenWorkItem?.(dep.dependsOnItemId)}
-                className="flex w-full items-center justify-between rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--gs-border-strong)]"
-              >
-                <span className="truncate text-[var(--gs-text)]">前置 · {dep.dependsOnItemId}</span>
-                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{dep.depType}</span>
-              </button>
-            ))}
-            {detail.dependents.map((dep) => (
-              <button
-                key={`down-${dep.itemId}`}
-                type="button"
-                onClick={() => onOpenWorkItem?.(dep.itemId)}
-                className="flex w-full items-center justify-between rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--gs-border-strong)]"
-              >
-                <span className="truncate text-[var(--gs-text)]">阻塞 · {dep.itemId}</span>
-                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{dep.depType}</span>
-              </button>
-            ))}
+            {detail.dependencies.map((dep) => {
+              const info = itemIndexById[dep.dependsOnItemId];
+              const label = info
+                ? `${info.number ? `${formatWorkItemKey({ number: info.number })} ` : ""}${info.title}`
+                : "关联前置工单";
+              return (
+                <button
+                  key={`up-${dep.dependsOnItemId}`}
+                  type="button"
+                  onClick={() => onOpenWorkItem?.(dep.dependsOnItemId)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <span className="truncate text-[var(--foreground,var(--gs-text))]">前置 · {label}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{dep.depType}</span>
+                </button>
+              );
+            })}
+            {detail.dependents.map((dep) => {
+              const info = itemIndexById[dep.itemId];
+              const label = info
+                ? `${info.number ? `${formatWorkItemKey({ number: info.number })} ` : ""}${info.title}`
+                : "关联后续工单";
+              return (
+                <button
+                  key={`down-${dep.itemId}`}
+                  type="button"
+                  onClick={() => onOpenWorkItem?.(dep.itemId)}
+                  className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <span className="truncate text-[var(--foreground,var(--gs-text))]">阻塞 · {label}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{dep.depType}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
@@ -781,7 +953,7 @@ export function WorkItemDetailBody({
               key={ev.id}
               className="rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
             >
-              <div className="flex items-center justify-between text-[10px] text-[var(--gs-text-muted)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 <span>
                   {resolveMemberDisplay(ev.actorMemberId, memberMap, {
                     preferredName: ev.actorDisplayName,

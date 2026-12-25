@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
+import { FilterTrigger } from "./ui/FilterTrigger";
+import { IconActionButton } from "./ui/IconActionButton";
+import { QuietTabs } from "./ui/QuietTabs";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import { StudioSelect } from "./ui/StudioSelect";
+import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 import {
   api,
   type StudioGlobalBoardResponse,
@@ -260,204 +263,124 @@ export function StudioGlobalBoardView() {
   return (
     <div
       data-testid="studio-global-board-view"
-      className="mx-auto max-w-6xl min-w-0 space-y-5"
+      className="gs-v3-page-shell"
     >
-      {/* 顶部标题与克制动作栏（零数字墙、零值隐藏） */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="hidden lg:block text-base font-semibold tracking-tight text-[var(--gs-text-strong)]">
-              项目总览
-            </h1>
-            <span className="hidden lg:inline-flex">
-              <StudioHelpTip
-                testId="global-board-overview-help"
-                title="跨项目总览"
-                content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情，或下钻进入单项目。"
-              />
-            </span>
-            {board &&
-              (board.capacity.used > 0 || board.capacity.queued > 0) && (
-                <span
-                  data-testid="global-board-capacity-chip"
-                  className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium tabular-nums"
-                >
-                  算力 {board.capacity.used}/{board.capacity.max}
-                  {board.capacity.queued > 0
-                    ? ` · ${board.capacity.queued} 排队`
-                    : ""}
-                </span>
-              )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="global-board-open-chat"
-            onClick={() =>
-              setActiveTab("global_chat", { navigationMode: "drill" })
-            }
-            className="gs-btn-primary inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition"
-          >
-            <StudioIcon name="sparkles" size="xs" />
-            <span>通用调度</span>
-          </button>
-          <button
-            type="button"
-            data-testid="global-board-refresh-btn"
-            aria-label="刷新项目总览"
-            onClick={() => void loadBoard(true)}
-            disabled={refreshing}
-            className="gs-btn-ghost gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg border transition disabled:opacity-50"
-          >
-            <StudioIcon name="refresh" size="sm" spin={refreshing} />
-          </button>
-        </div>
-      </div>
-
-      {/* 模式切换与过滤工具条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div
-          className="gs-segmented grid grid-cols-3 md:inline-flex items-center gap-1 rounded-xl p-1 w-full md:w-auto"
-          role="tablist"
-          aria-label="全局看板视图切换"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "by_project"}
-            data-testid="global-board-mode-by_project"
-            onClick={() => setMode("by_project")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
-              mode === "by_project"
-                ? "gs-segmented-item-active text-[var(--gs-text)]"
-                : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
-            }`}
-          >
-            <StudioIcon name="layers" size="xs" />
-            <span>按项目</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "kanban"}
-            data-testid="global-board-mode-kanban"
-            onClick={() => setMode("kanban")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
-              mode === "kanban"
-                ? "gs-segmented-item-active text-[var(--gs-text)]"
-                : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
-            }`}
-          >
-            <StudioIcon name="kanban" size="xs" />
-            <span className="truncate">跨项目看板</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "reports"}
-            data-testid="global-board-mode-reports"
-            onClick={() => setMode("reports")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
-              mode === "reports"
-                ? "gs-segmented-item-active text-[var(--gs-text)]"
-                : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
-            }`}
-          >
-            <StudioIcon name="file-text" size="xs" />
-            <span>任务报告</span>
-            {reports.length > 0 && (
-              <span className="text-[10.5px] opacity-75 tabular-nums">
-                {reports.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-          <StudioSelect
-            ariaLabel="按项目筛选"
-            testId="global-board-project-filter"
-            size="sm"
-            value={projectFilter}
-            onChange={setProjectFilter}
-            options={[
-              { value: "all", label: `全部项目 (${projects.length})` },
-              ...projects.map((p) => ({
-                value: p.id,
-                label: `项目：${p.name}`,
-              })),
+      <PageHeader
+        title="全局调度看板"
+        badge={
+          board && (board.capacity.used > 0 || board.capacity.queued > 0) ? (
+            <button
+              type="button"
+              data-testid="global-board-capacity-chip"
+              onClick={() =>
+                rightDockActions?.openRightDockPane({
+                  kind: "global_queue",
+                  payload: {},
+                })
+              }
+              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium tabular-nums hover:opacity-85"
+            >
+              算力 {board.capacity.used}/{board.capacity.max}
+              {board.capacity.queued > 0 ? ` · ${board.capacity.queued} 排队` : ""}
+            </button>
+          ) : (
+            <StudioHelpTip
+              testId="global-board-overview-help"
+              title="跨项目调度看板"
+              content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情。"
+            />
+          )
+        }
+        tabs={
+          <QuietTabs<BoardViewMode>
+            variant="underline"
+            height="header"
+            ariaLabel="全局看板视图切换"
+            value={mode}
+            onChange={setMode}
+            items={[
+              { value: "by_project", label: "按项目", testId: "global-board-mode-by_project" },
+              { value: "kanban", label: "看板", testId: "global-board-mode-kanban" },
+              { value: "reports", label: "报告", count: reports.length || undefined, testId: "global-board-mode-reports" },
             ]}
           />
-
-          <div className="hidden md:block">
-            <StudioSelect
-              ariaLabel="按状态筛选"
-              testId="global-board-status-filter"
-              size="sm"
-              value={statusFilter}
-              onChange={(next) => setStatusFilter(next as BoardStatusFilter)}
-              options={[
-                { value: "all", label: "全部状态" },
-                { value: "active", label: "进行中" },
-                { value: "attention", label: "待处理 / 异常" },
-                { value: "done", label: "已完成" },
+        }
+        actions={
+          <div className="flex items-center gap-1">
+            <InlineMenu
+              align="end"
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label="筛选"
+                  activeCount={
+                    (projectFilter !== "all" ? 1 : 0) +
+                    (statusFilter !== "all" ? 1 : 0) +
+                    (memberFilter !== "all" ? 1 : 0) +
+                    (selectedMemberId !== "all" ? 1 : 0)
+                  }
+                  testId="global-board-filter-trigger"
+                />
+              )}
+              items={[
+                { id: "status-all", label: statusFilter === "all" ? "✓ 全部状态" : "全部状态", onSelect: () => setStatusFilter("all") },
+                { id: "status-active", label: statusFilter === "active" ? "✓ 进行中" : "进行中", onSelect: () => setStatusFilter("active") },
+                { id: "status-attention", label: statusFilter === "attention" ? "✓ 待处理 / 异常" : "待处理 / 异常", onSelect: () => setStatusFilter("attention") },
+                { id: "status-done", label: statusFilter === "done" ? "✓ 已完成" : "已完成", onSelect: () => setStatusFilter("done") },
+                { id: "member-all", label: memberFilter === "all" ? "✓ 全部成员" : "全部成员", dividerBefore: true, onSelect: () => setMemberFilter("all") },
+                { id: "member-mine", label: memberFilter === "mine" ? "✓ 与我相关" : "与我相关", onSelect: () => setMemberFilter("mine") },
+                { id: "member-bot", label: memberFilter === "bot" ? "✓ 机器人成员" : "机器人成员", onSelect: () => setMemberFilter("bot") },
+                { id: "member-human", label: memberFilter === "human" ? "✓ 人类成员" : "人类成员", onSelect: () => setMemberFilter("human") },
+                ...studioMemberOptions.slice(1).map((opt) => ({
+                  id: `sm-${opt.value}`,
+                  label: selectedMemberId === opt.value ? `✓ ${opt.label}` : opt.label,
+                  onSelect: () => setSelectedMemberId(selectedMemberId === opt.value ? "all" : opt.value),
+                })),
+                ...projects.map((p, idx) => ({
+                  id: `proj-${p.id}`,
+                  label: projectFilter === p.id ? `✓ 项目：${p.name}` : `项目：${p.name}`,
+                  dividerBefore: idx === 0,
+                  onSelect: () => setProjectFilter(projectFilter === p.id ? "all" : p.id),
+                })),
               ]}
             />
-          </div>
-
-          <div className="hidden md:block">
-            <StudioSelect
-              ariaLabel="按成员筛选"
-              testId="global-board-member-filter"
-              size="sm"
-              value={memberFilter}
-              onChange={(next) =>
-                setMemberFilter(
-                  next as "all" | "mine" | "unclaimed" | "human" | "bot",
-                )
-              }
-              options={[
-                { value: "all", label: "全部成员" },
-                { value: "mine", label: "与我相关" },
-                { value: "unclaimed", label: "未认领" },
-                { value: "human", label: "人类成员" },
-                { value: "bot", label: "Bot 成员" },
-              ]}
+            <IconActionButton
+              icon="refresh"
+              label="刷新调度看板"
+              testId="global-board-refresh-btn"
+              loading={refreshing}
+              onClick={() => void loadBoard(true)}
             />
+            <button
+              type="button"
+              data-testid="global-board-open-chat"
+              onClick={() => setActiveTab("global_chat", { navigationMode: "drill" })}
+              className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+            >
+              <StudioIcon name="sparkles" size="xs" />
+              <span>全局调度</span>
+            </button>
           </div>
+        }
+      />
 
-          {studioMembers.length > 0 && (
-            <div className="hidden md:block">
-              <StudioSelect
-                ariaLabel="按指定成员筛选"
-                testId="global-board-studio-member-select"
-                size="sm"
-                value={selectedMemberId}
-                onChange={setSelectedMemberId}
-                options={studioMemberOptions}
-                preserveUnknownValue={false}
-              />
-            </div>
-          )}
-
-          <div className="relative flex-1 min-w-0 sm:flex-none">
+      <div className="gs-v3-page-scroll mx-auto w-full max-w-6xl min-w-0 space-y-4 p-4 sm:p-6">
+        <div className="flex items-center justify-end">
+          <div className="relative w-full sm:w-56">
             <StudioIcon
               name="search"
               size="xs"
               tone="muted"
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
             />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索项目、工单或报告…"
-                data-testid="global-board-search-input"
-                className="gs-input h-9 sm:h-8 w-full sm:w-56 rounded-lg pl-7 pr-2.5 text-base sm:text-xs"
-              />
-            </div>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索项目、工单或报告…"
+              data-testid="global-board-search-input"
+              className="gs-input h-8 w-full rounded-lg pl-7 pr-2.5 text-[12px]"
+            />
           </div>
         </div>
 
@@ -515,8 +438,8 @@ export function StudioGlobalBoardView() {
           </div>
           <p className="text-xs gs-text-muted">
             {projects.length === 0
-              ? "点击左侧「我的项目」旁的「+」新建或导入项目工作区。"
-              : "可前往「通用调度」派发跨项目任务，或调整筛选条件。"}
+              ? "点击顶部「新建项目」或切换项目菜单开始研发。"
+              : "可前往「全局调度」派发跨项目任务，或调整筛选条件。"}
           </p>
         </div>
       ) : null}
@@ -550,7 +473,7 @@ export function StudioGlobalBoardView() {
                           <h2 className="text-[14px] font-semibold tracking-tight text-[var(--gs-text)] truncate">
                             {pulse.projectName}
                           </h2>
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] uppercase shrink-0">
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] uppercase shrink-0">
                             {pulse.engineType}
                           </span>
                         </div>
@@ -561,7 +484,7 @@ export function StudioGlobalBoardView() {
                         </p>
                       </div>
                       <span
-                        className={`${pulseSignal.badgeClass} px-2 py-0.5 text-[10.5px] font-medium shrink-0`}
+                        className={`${pulseSignal.badgeClass} px-2 py-0.5 text-[11px] font-medium shrink-0`}
                       >
                         {pulseSignal.label}
                       </span>
@@ -633,7 +556,7 @@ export function StudioGlobalBoardView() {
                                       {task.title}
                                     </span>
                                     {task.originScope === "studio_global" && (
-                                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] shrink-0">
+                                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] shrink-0">
                                         通用调度
                                       </span>
                                     )}
@@ -648,12 +571,12 @@ export function StudioGlobalBoardView() {
                                     <span>·</span>
                                     <span className="shrink-0">{statusLabel}</span>
                                     {(task.assigneeDisplayName || task.ownerDisplayName) && (
-                                      <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0 text-[10px]">
+                                      <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0 text-[11px]">
                                         {task.assigneeDisplayName || task.ownerDisplayName}
                                       </span>
                                     )}
                                     {task.dueAt && (
-                                      <span className="shrink-0 tabular-nums text-[10px]">
+                                      <span className="shrink-0 tabular-nums text-[11px]">
                                         截止 {new Date(task.dueAt).getMonth() + 1}/
                                         {new Date(task.dueAt).getDate()}
                                       </span>
@@ -723,7 +646,7 @@ export function StudioGlobalBoardView() {
                       type="button"
                       data-testid={`global-project-dispatch-${pulse.projectId}`}
                       onClick={() => openGlobalChatWithProjects([pulse.projectId])}
-                      className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium transition"
+                      className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[12px] font-medium transition"
                     >
                       <span>@ 调度</span>
                     </button>
@@ -736,7 +659,7 @@ export function StudioGlobalBoardView() {
                           navigationMode: "drill",
                         });
                       }}
-                      className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium text-[var(--gs-text)] transition"
+                      className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[12px] font-medium text-[var(--gs-text)] transition"
                     >
                       <span>进入项目</span>
                       <StudioIcon name="arrow-up-right" size="xs" />
@@ -781,7 +704,7 @@ export function StudioGlobalBoardView() {
                   className="gs-mobile-filter-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs tabular-nums active:scale-95"
                 >
                   <span>{pill.label}</span>
-                  <span className="text-[10.5px] opacity-80">{pill.count}</span>
+                  <span className="text-[11px] opacity-80">{pill.count}</span>
                 </button>
               );
             })}
@@ -818,7 +741,7 @@ export function StudioGlobalBoardView() {
                     {lane.label}
                   </span>
                   {laneTasks.length > 0 && (
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10.5px] tabular-nums">
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] tabular-nums">
                       {laneTasks.length}
                     </span>
                   )}
@@ -860,13 +783,13 @@ export function StudioGlobalBoardView() {
                           <div className="flex items-center justify-between gap-1.5 min-w-0">
                             <span
                               title={task.projectName}
-                              className="gs-badge gs-badge-neutral gs-badge-clamp px-2 py-0.5 text-[10.5px] font-medium truncate max-w-[140px]"
+                              className="gs-badge gs-badge-neutral gs-badge-clamp px-2 py-0.5 text-[11px] font-medium truncate max-w-[140px]"
                             >
                               {task.projectName}
                             </span>
                             <span
                               title={task.roleLabel}
-                              className="text-[10.5px] gs-text-muted min-w-0 max-w-[100px] truncate shrink-0"
+                              className="text-[11px] gs-text-muted min-w-0 max-w-[100px] truncate shrink-0"
                             >
                               {task.roleLabel}
                             </span>
@@ -876,7 +799,7 @@ export function StudioGlobalBoardView() {
                               signal={taskSignal}
                               showQuietIcon
                             />
-                            <span className="min-w-0 flex-1 text-[12.5px] font-semibold text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                            <span className="min-w-0 flex-1 text-[12px] font-semibold text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
                               {task.title}
                             </span>
                           </div>
@@ -889,7 +812,7 @@ export function StudioGlobalBoardView() {
                                 task.resultSummary}
                             </p>
                           )}
-                          <div className="flex items-center justify-between gap-2 text-[10.5px] gs-text-muted pt-0.5 min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted pt-0.5 min-w-0">
                             <span className="min-w-0 truncate">{task.effectiveModelLabel || task.agentId}</span>
                             <div className="flex items-center gap-1.5 shrink-0">
                               {task.hasReport && (
@@ -952,23 +875,23 @@ export function StudioGlobalBoardView() {
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span
                       title={report.projectName}
-                      className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[10.5px] font-semibold truncate"
+                      className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-semibold truncate"
                     >
                       {report.projectName}
                     </span>
                     {report.reportType && (
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px]">
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[11px]">
                         {getTaskReportTypeSpec(report.reportType).shortLabel}
                       </span>
                     )}
                     <span className="text-[11px] gs-text-muted max-w-[140px] truncate">
                       {report.roleLabel}
                     </span>
-                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] tabular-nums">
+                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[11px] tabular-nums">
                       完整度 {report.completenessScore}/{report.completenessTotal}
                     </span>
                   </div>
-                  <div className="min-w-0 max-w-full text-[13.5px] font-semibold text-[var(--gs-text)] group-hover:underline break-words [overflow-wrap:anywhere]">
+                  <div className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text)] group-hover:underline break-words [overflow-wrap:anywhere]">
                     {report.title}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]">
@@ -1000,6 +923,7 @@ export function StudioGlobalBoardView() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   isBotMemberKind,
   type ProjectOrgMember,
@@ -6,7 +6,6 @@ import {
   type TemplateFieldDiff,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { lazyWithRetry } from "../../lib/lazy-with-retry";
 import {
   formatOrgRoleLabel,
   formatReadScopeLabel,
@@ -16,8 +15,12 @@ import { useOptionalStudio } from "../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { IconActionButton } from "../ui/IconActionButton";
+import { QuietTabs } from "../ui/QuietTabs";
 import { StudioSelect } from "../ui/StudioSelect";
+import { RightDockUtilityCluster } from "../right-dock";
 import { ProjectTurnsCostTrendPanel } from "../v3/pages";
+import { InlineMenu } from "../v3/pages/PageHeader";
 import { AddMemberModal } from "./AddMemberModal";
 import { DirectorDigestCard } from "./DirectorDigestCard";
 import { OrgAutomationsPanel } from "./OrgAutomationsPanel";
@@ -26,12 +29,6 @@ import { OrgExternalChannelsPanel } from "./OrgExternalChannelsPanel";
 import { OrgGraphPanel } from "./OrgGraphPanel";
 import { OrgMemberProposalsCard } from "./OrgMemberProposalsCard";
 import "../../styles/v3/preview-team-v2.css";
-
-const LazyProjectCapabilitiesView = lazyWithRetry(() =>
-  import("../ProjectCapabilitiesView").then((m) => ({
-    default: m.ProjectCapabilitiesView,
-  })),
-);
 
 interface ProjectTeamPanelProps {
   projectId: string;
@@ -45,8 +42,6 @@ type TeamSectionTab =
   | "automations"
   | "channels";
 
-type TeamPanelTab = TeamSectionTab | "skills";
-
 export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
   const studio = useOptionalStudio();
@@ -57,18 +52,20 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const projectName = projects.find((p) => p.id === projectId)?.name;
 
   const requestedSection = v3?.getProjectTeamSection?.(projectId) ?? "members";
-  const [section, setSectionState] = useState<TeamPanelTab>(requestedSection);
+  const normalizeTab = (val: string): TeamSectionTab =>
+    val === "org_graph" || val === "proposals" || val === "costs" || val === "automations" || val === "channels"
+      ? val
+      : "members";
+  const [section, setSectionState] = useState<TeamSectionTab>(() => normalizeTab(requestedSection));
 
   useEffect(() => {
-    setSectionState(requestedSection);
+    setSectionState(normalizeTab(requestedSection));
   }, [requestedSection, projectId]);
 
   const setSection = useCallback(
-    (next: TeamPanelTab) => {
+    (next: TeamSectionTab) => {
       setSectionState(next);
-      if (next !== "skills") {
-        v3?.setProjectTeamSection?.(projectId, next);
-      }
+      v3?.setProjectTeamSection?.(projectId, next);
     },
     [projectId, v3],
   );
@@ -218,119 +215,120 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       <header
         data-testid="team-page-header"
         data-v3-title-row="true"
-        className="gs-v2-team-header shrink-0"
+        className="gs-v2-team-header h-12 shrink-0 flex items-center justify-between gap-2 px-4"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          {projectName ? (
-            <>
-              <span className="truncate text-[13px] font-normal leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {projectName}
-              </span>
-              <span
-                aria-hidden="true"
-                className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
-              >
-                /
-              </span>
-            </>
-          ) : null}
-          <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
-            团队 · 模板与排班
-          </h1>
+        <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
+          <div className="flex shrink-0 items-center gap-1.5 min-w-0">
+            {projectName ? (
+              <>
+                <span className="hidden xl:inline truncate max-w-[140px] text-[13px] font-normal leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {projectName}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="hidden xl:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                >
+                  /
+                </span>
+              </>
+            ) : null}
+            <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+              团队
+            </h1>
+          </div>
+
+          <QuietTabs<TeamSectionTab>
+            variant="underline"
+            height="header"
+            ariaLabel="团队分区"
+            testId="team-subtabs-bar"
+            value={section}
+            onChange={setSection}
+            items={[
+              { value: "members", label: "成员", count: members.length || undefined, testId: "team-tab-members" },
+              { value: "org_graph", label: "架构", testId: "team-tab-org-graph" },
+              { value: "proposals", label: "提议", count: pendingProposalsCount > 0 ? pendingProposalsCount : undefined, badgeDot: pendingProposalsCount > 0, testId: "team-tab-proposals" },
+              { value: "costs", label: "成本", testId: "team-tab-costs" },
+              { value: "automations", label: "自动化", testId: "team-tab-automations" },
+              { value: "channels", label: "渠道", testId: "team-tab-channels" },
+            ]}
+          />
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="team-goto-comm-btn"
+
+        <div className="flex shrink-0 items-center gap-1">
+          <IconActionButton
+            icon="message"
+            label="进入沟通模式"
+            testId="team-goto-comm-btn"
             onClick={handleGotoComm}
-            className="gs-v2-btn-ghost"
-          >
-            <StudioIcon name="message" size="xs" />
-            <span>前往沟通模式</span>
-          </button>
-          <button
-            type="button"
-            data-testid="team-toggle-org-mode-btn"
-            onClick={() =>
-              void api
-                .updateProjectOrgSettings(projectId, {
-                  orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
-                })
-                .then(() => {
-                  bumpOrgMembersVersion?.(projectId);
-                  return load();
-                })
-            }
-            className="gs-v2-btn-ghost"
-          >
-            {orgSettings.orgMode === "team" ? "切回单人模式" : "标记为团队模式"}
-          </button>
+          />
+          <InlineMenu
+            align="end"
+            trigger={(tp) => (
+              <IconActionButton
+                {...tp}
+                icon="more-horizontal"
+                label="更多团队操作"
+                testId="team-overflow-menu-trigger"
+              />
+            )}
+            items={[
+              {
+                id: "toggle-org-mode",
+                label: orgSettings.orgMode === "team" ? "切回单人模式" : "标记为团队模式",
+                icon: "users",
+                testId: "team-toggle-org-mode-btn",
+                onSelect: () =>
+                  void api
+                    .updateProjectOrgSettings(projectId, {
+                      orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
+                    })
+                    .then(() => {
+                      bumpOrgMembersVersion?.(projectId);
+                      return load();
+                    }),
+              },
+              {
+                id: "open-project-skills",
+                label: "项目能力库",
+                icon: "sparkles",
+                onSelect: () => studio?.openProjectView?.(projectId, "skills", { navigationMode: "peer" }),
+              },
+              {
+                id: "toggle-digest",
+                label: showDigest ? "隐藏总控日报" : "查看总控日报",
+                icon: "file-text",
+                onSelect: () => {
+                  setSection("members");
+                  setShowDigest((v) => !v);
+                },
+              },
+              {
+                id: "member-templates",
+                label: "角色模板库",
+                icon: "blocks",
+                onSelect: () => studio?.setActiveTab("member_templates", { navigationMode: "drill" }),
+              },
+            ]}
+          />
           <button
             type="button"
             data-testid="team-open-add-member-btn"
             onClick={() => setAddModalOpen(true)}
-            className="gs-v2-btn-pri"
+            className="gs-v2-btn-pri h-7 px-2.5 text-[12px]"
           >
             <StudioIcon name="plus" size="xs" />
-            <span>添加成员</span>
+            <span>添加</span>
           </button>
+          <RightDockUtilityCluster showDivider />
         </div>
       </header>
 
-      <div
-        data-testid="team-subtabs-bar"
-        className="gs-v2-team-subbar shrink-0"
-      >
-        <div className="gs-v2-team-tabs" role="tablist" aria-label="成员与权限分区">
-          {(
-            [
-              ["members", "成员列表"],
-              ["org_graph", "组织架构"],
-              ["proposals", `提议审批${pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ""}`],
-              ["costs", "回合与成本"],
-              ["automations", "自动化"],
-              ["channels", "渠道与桥接"],
-              ["skills", "项目能力"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={section === id}
-              data-testid={`team-tab-${id.replace("_", "-")}`}
-              data-active={section === id ? "true" : undefined}
-              onClick={() => setSection(id)}
-              className="gs-v2-team-tab"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-          共 {members.length} 位成员 · {botCount} 位机器人 · {humanCount} 位人类 · {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步"}
-        </span>
-      </div>
-
-      {section === "skills" ? (
-        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                加载项目能力…
-              </div>
-            }
-          >
-            <LazyProjectCapabilitiesView
-              projectId={projectId}
-              projectName={projectName}
-              viewMode="project"
-            />
-          </Suspense>
-        </div>
-      ) : (
       <div className="gs-v3-page-scroll">
         <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-5 space-y-4 sm:space-y-5">
+          <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+            共 {members.length} 位成员 · {botCount} 位机器人 · {humanCount} 位人类 · {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步"}
+          </div>
 
       {error && (
         <div className="gs-v2-surface-card gs-ring-hairline rounded-lg px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))] bg-[var(--destructive-soft,var(--gs-danger-soft))]">
@@ -364,6 +362,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                   <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
+                      data-testid={`member-open-profile-${m.memberId}`}
                       onClick={() =>
                         rightDockActions?.openRightDockPane({
                           kind: "member_profile",
@@ -421,23 +420,6 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                       进行中任务 {m.activeWorkItemsCount ?? 0} · 关联工单 {m.activeTicketsCount ?? 0}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid={`member-open-profile-${m.memberId}`}
-                        onClick={() =>
-                          rightDockActions?.openRightDockPane({
-                            kind: "member_profile",
-                            payload: {
-                              projectId,
-                              memberId: m.memberId,
-                              initialTab: "profile",
-                            },
-                          })
-                        }
-                        className="gs-v2-btn-ghost h-7 px-2.5 text-[11px]"
-                      >
-                        档案与设置
-                      </button>
                       {(isBot || (m.orgRole !== "owner" && canManageOrg)) && (
                         <div className="relative" data-member-menu-root>
                           <button
@@ -523,28 +505,8 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             </button>
           </div>
 
-          {/* Reporting tree & limits */}
-          <OrgGraphPanel
-            projectId={projectId}
-            canManageOrg={canManageOrg}
-            onChanged={() => {
-              bumpOrgMembersVersion?.(projectId);
-              void load();
-            }}
-          />
-
-          {/* Director Daily Digest */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowDigest((v) => !v)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
-            >
-              <StudioIcon name={showDigest ? "chevron-down" : "chevron-right"} size="xs" />
-              <span>总控日报</span>
-            </button>
-            {showDigest && <DirectorDigestCard projectId={projectId} />}
-          </div>
+          {/* Director Daily Digest (toggled via header overflow menu) */}
+          {showDigest && <DirectorDigestCard projectId={projectId} />}
         </div>
       )}
 
@@ -586,7 +548,6 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
         </div>
       </div>
-      )}
 
       <AddMemberModal
         open={addModalOpen}

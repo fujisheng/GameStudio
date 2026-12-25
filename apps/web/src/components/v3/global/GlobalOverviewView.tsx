@@ -1,4 +1,5 @@
 import { Suspense, lazy, useMemo } from "react";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { GlobalOverviewFilter } from "../../../lib/v3/workspace-state";
@@ -6,11 +7,14 @@ import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
-import { SegmentedControl } from "../../ui/SegmentedControl";
+import { FilterTrigger } from "../../ui/FilterTrigger";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { InlineMenu } from "../pages/PageHeader";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { StudioIcon, type StudioIconName } from "../../icons";
+import { RightDockUtilityCluster } from "../../right-dock";
 import { ProjectPulseCard } from "./ProjectPulseCard";
 
 const LazyNeedsYouQueuePane = lazy(() =>
@@ -36,6 +40,7 @@ const FILTER_OPTIONS: ReadonlyArray<{
 export function GlobalOverviewView() {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const rightDock = useOptionalRightDockActions();
   const isCompact = useIsCompactViewport();
 
   const filter: GlobalOverviewFilter = v3?.globalFilter ?? "all";
@@ -69,14 +74,6 @@ export function GlobalOverviewView() {
     }
   };
 
-  const handleOpenNeedsYou = () => {
-    studio?.openRightDockPane?.({
-      kind: "needs_you_queue",
-      title: "待我拍板",
-      payload: {},
-    });
-  };
-
   if (isWorkspaceEmpty) {
     return (
       <div
@@ -108,6 +105,7 @@ export function GlobalOverviewView() {
               <StudioIcon name="plus" size="xs" />
               <span>新建项目</span>
             </button>
+            <RightDockUtilityCluster showDivider />
           </div>
         </header>
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8">
@@ -152,7 +150,7 @@ export function GlobalOverviewView() {
       icon: "message",
       testId: "global-tool-global-chat",
       visible: true,
-      onClick: () => studio?.setActiveTab("global_chat", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("global_chat", { navigationMode: "drill" }),
     },
     {
       id: "discussions",
@@ -160,7 +158,7 @@ export function GlobalOverviewView() {
       icon: "chat-outline",
       testId: "global-tool-discussions",
       visible: true,
-      onClick: () => studio?.setActiveTab("discussions", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("discussions", { navigationMode: "drill" }),
     },
     {
       id: "workflows",
@@ -168,7 +166,7 @@ export function GlobalOverviewView() {
       icon: "git-branch",
       testId: "global-tool-workflows",
       visible: true,
-      onClick: () => studio?.setActiveTab("workflows", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("workflows", { navigationMode: "drill" }),
     },
     {
       id: "studio",
@@ -176,7 +174,7 @@ export function GlobalOverviewView() {
       icon: "sparkles",
       testId: "global-tool-studio",
       visible: true,
-      onClick: () => studio?.setActiveTab("studio", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("studio", { navigationMode: "drill" }),
     },
     {
       id: "member_templates",
@@ -184,7 +182,7 @@ export function GlobalOverviewView() {
       icon: "blocks",
       testId: "global-tool-templates",
       visible: studio?.orgFeatureFlags?.org_member_templates_v1 !== false,
-      onClick: () => studio?.setActiveTab("member_templates", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("member_templates", { navigationMode: "drill" }),
     },
     {
       id: "users",
@@ -192,7 +190,7 @@ export function GlobalOverviewView() {
       icon: "shield",
       testId: "global-tool-users",
       visible: Boolean(studio?.can?.("user_manage")),
-      onClick: () => studio?.setActiveTab("users", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("users", { navigationMode: "drill" }),
     },
     {
       id: "nodes",
@@ -200,9 +198,12 @@ export function GlobalOverviewView() {
       icon: "server",
       testId: "global-tool-nodes",
       visible: true,
-      onClick: () => studio?.setActiveTab("nodes", { navigationMode: "peer" }),
+      onClick: () => studio?.setActiveTab("nodes", { navigationMode: "drill" }),
     },
   ];
+
+  const activeFilterLabel =
+    FILTER_OPTIONS.find((o) => o.value === filter)?.label ?? "全部";
 
   return (
     <div
@@ -212,29 +213,72 @@ export function GlobalOverviewView() {
       {/* Desktop 48px PageHeader aligned with Multica layout */}
       <header
         data-testid="global-page-header"
-        className="gs-v2-page-header hidden lg:flex"
+        data-v3-title-row="true"
+        className="gs-v2-page-header hidden lg:flex h-12"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             全部项目
           </h1>
-          <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            ·
-          </span>
-          <span className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            跨项目进度、风险与待拍板汇总
-          </span>
+          <InlineMenu
+            align="start"
+            testId="global-filter-menu"
+            trigger={(tp) => (
+              <FilterTrigger
+                {...tp}
+                label={filter === "all" ? "筛选" : activeFilterLabel}
+                active={filter !== "all"}
+                testId="global-filter-trigger"
+              />
+            )}
+            items={FILTER_OPTIONS.map((opt) => ({
+              id: opt.value,
+              label: opt.label,
+              testId: `global-filter-option-${opt.value}`,
+              onSelect: () => v3?.setGlobalFilter(opt.value),
+            }))}
+          />
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            disabled={loading}
+        <div className="flex shrink-0 items-center gap-1">
+          <InlineMenu
+            align="end"
+            testId="global-studio-tools-menu"
+            trigger={(tp) => (
+              <FilterTrigger
+                {...tp}
+                icon="layout-grid"
+                label="工作室工具"
+                testId="global-studio-tools-trigger"
+              />
+            )}
+            items={studioTools
+              .filter((t) => t.visible)
+              .map((tool) => ({
+                id: tool.id,
+                label: tool.label,
+                icon: tool.icon,
+                testId: tool.testId,
+                onSelect: tool.onClick,
+              }))}
+          />
+          <IconActionButton
+            icon="zap"
+            label="全局执行队列"
+            testId="global-open-queue-btn"
+            onClick={() =>
+              (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+                kind: "global_queue",
+                title: "执行队列",
+                payload: {},
+              })
+            }
+          />
+          <IconActionButton
+            icon="refresh"
+            label="刷新全局总览"
+            loading={loading}
             onClick={() => void v3?.refreshOverview(filter)}
-            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-50"
-          >
-            <StudioIcon name="refresh" size="xs" spin={loading} />
-            <span>刷新</span>
-          </button>
+          />
           <button
             type="button"
             data-testid="workspace-header-new-project"
@@ -244,65 +288,71 @@ export function GlobalOverviewView() {
             <StudioIcon name="plus" size="xs" />
             <span>新建项目</span>
           </button>
+          <RightDockUtilityCluster showDivider />
         </div>
       </header>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3 lg:px-6 lg:py-5">
         <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
-          {/* Filter bar + mobile actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 lg:gap-3">
-            <div className="w-full max-w-[320px] min-w-0">
-              <SegmentedControl<GlobalOverviewFilter>
-                options={FILTER_OPTIONS.map((o) => ({
-                  value: o.value,
-                  label: o.label,
-                  testId: o.testId,
-                  indicator:
-                    o.value === "needs_you" && (v3?.needsYouCount ?? 0) > 0
-                      ? "warning"
-                      : undefined,
-                }))}
-                value={filter}
-                onChange={(next) => {
-                  v3?.setGlobalFilter(next);
-                  if (next === "needs_you" && !isCompact) {
-                    handleOpenNeedsYou();
-                  }
-                }}
-                ariaLabel="项目筛选"
-                size="md"
-                testId="global-overview-filter"
-              />
-            </div>
-            <div className="flex items-center gap-2 lg:hidden">
-              <Button
-                variant="ghost"
-                size="md"
-                leadingIcon="refresh"
-                loading={loading}
-                onClick={() => void v3?.refreshOverview(filter)}
-              >
-                刷新
-              </Button>
-            </div>
+          {/* Mobile filter & refresh actions */}
+          <div className="flex items-center justify-between gap-2 lg:hidden">
+            <InlineMenu
+              align="start"
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label={activeFilterLabel}
+                  active={filter !== "all"}
+                  testId="global-filter-trigger-mobile"
+                />
+              )}
+              items={FILTER_OPTIONS.map((opt) => ({
+                id: opt.value,
+                label: opt.label,
+                onSelect: () => v3?.setGlobalFilter(opt.value),
+              }))}
+            />
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="refresh"
+              loading={loading}
+              onClick={() => void v3?.refreshOverview(filter)}
+            >
+              刷新
+            </Button>
           </div>
 
-          {/* 4 Neutral KPI cards (real data only) */}
+          {/* 4 Clickable Neutral KPI cards (real data only) */}
           {totals ? (
             <div
               data-testid="global-overview-kpis"
               data-kpi-count={String(kpiCount)}
               className="gs-v3-global-kpi-grid"
             >
-              <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+              <button
+                type="button"
+                data-testid="global-filter-tab-all"
+                data-active={filter === "all" ? "true" : "false"}
+                aria-pressed={filter === "all"}
+                onClick={() => v3?.setGlobalFilter("all")}
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+              >
                 <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   全部项目
                 </span>
                 <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {totals.totalProjects}
                 </span>
-              </div>
-              <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+              </button>
+              <button
+                type="button"
+                data-testid="global-filter-tab-running"
+                data-active={filter === "running" ? "true" : "false"}
+                aria-pressed={filter === "running"}
+                onClick={() => v3?.setGlobalFilter("running")}
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+              >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot tone="success" size={6} />
                   运行中 Agent
@@ -310,8 +360,15 @@ export function GlobalOverviewView() {
                 <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {totals.runningAgents}
                 </span>
-              </div>
-              <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+              </button>
+              <button
+                type="button"
+                data-testid="global-filter-tab-needs_you"
+                data-active={filter === "needs_you" ? "true" : "false"}
+                aria-pressed={filter === "needs_you"}
+                onClick={() => v3?.setGlobalFilter("needs_you")}
+                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+              >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot
                     tone={(v3?.needsYouCount ?? totals.needsYou) > 0 ? "warning" : "neutral"}
@@ -322,27 +379,48 @@ export function GlobalOverviewView() {
                 <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {v3?.needsYouCount ?? totals.needsYou}
                 </span>
-              </div>
+              </button>
               {hasTodaySpend ? (
-                <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+                <button
+                  type="button"
+                  data-testid="global-filter-tab-attention"
+                  data-active={filter === "attention" ? "true" : "false"}
+                  aria-pressed={filter === "attention"}
+                  onClick={() => v3?.setGlobalFilter("attention")}
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     今日花费
                   </span>
                   <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                     ${totals.todaySpendUsd!.toFixed(2)}
                   </span>
-                </div>
+                </button>
               ) : hasBudgetRemaining ? (
-                <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+                <button
+                  type="button"
+                  data-testid="global-filter-tab-attention"
+                  data-active={filter === "attention" ? "true" : "false"}
+                  aria-pressed={filter === "attention"}
+                  onClick={() => v3?.setGlobalFilter("attention")}
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     预算剩余
                   </span>
                   <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                     {totals.budgetRemainingPct}%
                   </span>
-                </div>
+                </button>
               ) : (
-                <div className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1">
+                <button
+                  type="button"
+                  data-testid="global-filter-tab-attention"
+                  data-active={filter === "attention" ? "true" : "false"}
+                  aria-pressed={filter === "attention"}
+                  onClick={() => v3?.setGlobalFilter("attention")}
+                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col gap-1 text-left transition cursor-pointer"
+                >
                   <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <StatusDot tone={totals.attentionProjects > 0 ? "warning" : "neutral"} size={6} />
                     需关注项目
@@ -350,7 +428,7 @@ export function GlobalOverviewView() {
                   <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                     {totals.attentionProjects}
                   </span>
-                </div>
+                </button>
               )}
             </div>
           ) : null}
@@ -436,30 +514,6 @@ export function GlobalOverviewView() {
             </>
           )}
 
-          {/* Compact Studio Tools Bar */}
-          <div
-            data-testid="global-studio-tools-bar"
-            aria-label="工作室工具入口"
-            className="gs-v2-tools-bar gs-squircle"
-          >
-            <span className="mr-1 text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              工作室工具：
-            </span>
-            {studioTools
-              .filter((t) => t.visible)
-              .map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  data-testid={tool.testId}
-                  onClick={tool.onClick}
-                  className="gs-v2-tool-pill"
-                >
-                  <StudioIcon name={tool.icon} size="xs" />
-                  <span>{tool.label}</span>
-                </button>
-              ))}
-          </div>
         </div>
       </div>
     </div>

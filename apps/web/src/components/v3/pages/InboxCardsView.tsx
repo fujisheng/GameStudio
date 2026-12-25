@@ -6,6 +6,7 @@ import {
   formatTimeShort,
   priorityBadgeClass,
 } from "../../../lib/format";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useStudio } from "../../../lib/store";
 import { ArtifactPreview } from "../../ArtifactPreview";
 import { Badge } from "../../ui/Badge";
@@ -36,6 +37,7 @@ export function InboxCardsView({
     openTaskChat,
     openTaskInspector,
   } = useStudio();
+  const rightDock = useOptionalRightDockActions();
 
   const effectiveProjectFilter = projectIdOverride ?? selectedProjectId;
 
@@ -240,7 +242,7 @@ export function InboxCardsView({
                 key={blocker.id}
                 data-testid={`blocker-card-${blocker.id}`}
                 padding="md"
-                className="space-y-3 border-l-2 border-l-[var(--gs-danger)]"
+                className="space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
@@ -253,20 +255,29 @@ export function InboxCardsView({
                         {blocker.projectName}
                       </Badge>
                       <span
-                        className={`px-1.5 py-0.5 text-[10.5px] font-medium ${priorityBadgeClass(
+                        className={`px-1.5 py-0.5 text-[11px] font-medium ${priorityBadgeClass(
                           blocker.taskPriority,
                         )}`}
                       >
                         {blocker.taskPriority.toUpperCase()}
                       </span>
                     </div>
-                    <h3 className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                       {blocker.title}
                     </h3>
                     <button
                       type="button"
-                      onClick={() => openTaskInspector(blocker.taskId)}
-                      className="text-left text-[11.5px] text-[var(--gs-accent)] hover:underline"
+                      onClick={() => {
+                        if (rightDock) {
+                          rightDock.openRightDockPane({
+                            kind: "worker_session",
+                            payload: { projectId: blocker.projectId, jobId: blocker.taskId },
+                          });
+                        } else {
+                          openTaskInspector(blocker.taskId);
+                        }
+                      }}
+                      className="text-left text-[12px] text-[var(--gs-accent)] hover:underline"
                     >
                       任务：{blocker.taskTitle}
                     </button>
@@ -321,9 +332,18 @@ export function InboxCardsView({
                       variant="ghost"
                       size="sm"
                       leadingIcon="message"
-                      onClick={() => openTaskChat(blocker.taskId)}
+                      onClick={() => {
+                        if (rightDock) {
+                          rightDock.openRightDockPane({
+                            kind: "worker_session",
+                            payload: { projectId: blocker.projectId, jobId: blocker.taskId },
+                          });
+                        } else {
+                          openTaskChat(blocker.taskId);
+                        }
+                      }}
                     >
-                      进对话细聊
+                      查看会话
                     </Button>
                     <Button
                       variant="primary"
@@ -348,7 +368,7 @@ export function InboxCardsView({
                 key={gate.id}
                 data-testid={`gate-card-${gate.id}`}
                 padding="md"
-                className="space-y-3 border-l-2 border-l-[var(--gs-warning)]"
+                className="space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
@@ -366,13 +386,13 @@ export function InboxCardsView({
                           : "满意后继续下一步"}
                       </Badge>
                     </div>
-                    <h3 className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                       {gate.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => openTaskInspector(gate.taskId)}
-                      className="text-left text-[11.5px] text-[var(--gs-accent)] hover:underline"
+                      className="text-left text-[12px] text-[var(--gs-accent)] hover:underline"
                     >
                       任务：{gate.taskTitle}
                     </button>

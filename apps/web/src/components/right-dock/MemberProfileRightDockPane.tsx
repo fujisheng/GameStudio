@@ -34,7 +34,6 @@ import {
 } from "../../lib/model-pool-ui";
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
-import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMemoryPanel } from "../team/MemberMemoryPanel";
 const LazyAvatarPickerModal = lazy(() =>
@@ -44,7 +43,9 @@ const LazyAvatarPickerModal = lazy(() =>
 );
 import { Button } from "../ui/Button";
 import { ErrorState } from "../ui/ErrorState";
+import { QuietTabs } from "../ui/QuietTabs";
 import { SkeletonGroup, SkeletonText } from "../ui/Skeleton";
+import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
 
 type ProfileTab = "profile" | "config" | "memory" | "turns" | "revisions";
 
@@ -79,6 +80,7 @@ const EFFORT_OPTIONS = [
 const PERMISSION_KEYS = Object.keys(ORG_PERMISSION_LABELS) as Array<keyof OrgProjectPermissionsMap>;
 
 export function MemberProfileRightDockPane({
+  tab: dockTab,
   payload,
   openPane,
   updateTab,
@@ -517,10 +519,71 @@ export function MemberProfileRightDockPane({
     typeof member?.avatar?.customUrl === "string" && member.avatar.customUrl.trim(),
   );
 
+  useRegisterRightDockShell(dockTab.id, {
+    openInMain: {
+      label: "进入项目沟通",
+      onClick: () =>
+        dispatchRightDockOpenMain({
+          target: "comm_member",
+          projectId,
+          memberId,
+        }),
+    },
+    onRefresh: () => void loadAll(),
+    refreshing: loading,
+    overflowItems: [
+      {
+        id: "change-avatar",
+        label: "更换头像",
+        icon: "image",
+        testId: "profile-change-avatar-btn",
+        onSelect: () => setShowAvatarPicker(true),
+      },
+      ...(isBot && canManageOrg && profile
+        ? [
+            {
+              id: "toggle-pause",
+              label: profile.isPaused ? "恢复运行" : "暂停运行",
+              icon: profile.isPaused ? ("play" as const) : ("pause" as const),
+              disabled: saving,
+              testId: "profile-pause-toggle-btn",
+              onSelect: () => void handleTogglePause(),
+            },
+          ]
+        : []),
+      ...(isBot
+        ? [
+            {
+              id: "save-template",
+              label: "另存为角色模板",
+              icon: "copy" as const,
+              testId: "profile-save-as-template-btn",
+              onSelect: () => void handleSaveAsTemplate(),
+            },
+          ]
+        : []),
+      ...(projectMember && projectMember.orgRole !== "owner" && canManageOrg
+        ? [
+            {
+              id: "remove-member",
+              label: "从项目移除",
+              icon: "trash" as const,
+              tone: "danger" as const,
+              testId: "profile-remove-member-btn",
+              onSelect: () => {
+                setRemoveConfirmOpen(true);
+                setReplacementDirectorId(replacementCandidates[0]?.memberId ?? "");
+              },
+            },
+          ]
+        : []),
+    ],
+  });
+
   if (loading && !member) {
     return (
       <div
-        className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] p-4"
+        className="flex h-full min-h-0 flex-col bg-[var(--page-canvas,var(--gs-surface))] p-4"
         data-testid="member-profile-right-dock-pane"
       >
         <SkeletonGroup label="正在加载成员资料">
@@ -533,7 +596,7 @@ export function MemberProfileRightDockPane({
   if (error && !member) {
     return (
       <div
-        className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] p-4"
+        className="flex h-full min-h-0 flex-col bg-[var(--page-canvas,var(--gs-surface))] p-4"
         data-testid="member-profile-right-dock-pane"
       >
         <ErrorState
@@ -548,12 +611,12 @@ export function MemberProfileRightDockPane({
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-[var(--gs-sidebar)] text-xs"
+      className="flex h-full min-h-0 flex-col bg-[var(--page-canvas,var(--gs-surface))] text-xs"
       data-testid="member-profile-right-dock-pane"
     >
       {/* Person-like Profile Header */}
-      <div className="border-b border-[var(--gs-border)] px-3.5 py-3 space-y-3">
-        <div className="flex items-start gap-3 min-w-0">
+      <div className="border-b border-[var(--gs-hairline)] px-3.5 pt-3 pb-0 space-y-2.5">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="relative shrink-0">
             <button
               type="button"
@@ -568,12 +631,12 @@ export function MemberProfileRightDockPane({
                 avatarId={selectedAvatarId}
                 avatarTone={selectedAvatarTone}
                 displayName={member?.displayName ?? "成员"}
-                size="xl"
+                size="lg"
                 status={isBot ? (profile?.isPaused ? "paused" : "idle") : null}
               />
             </button>
           </div>
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <span
                 data-testid="profile-header-display-name"
@@ -582,12 +645,12 @@ export function MemberProfileRightDockPane({
                 {member?.displayName ?? "加载中…"}
               </span>
               {isDirector && (
-                <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+                <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
                   总控
                 </span>
               )}
               {profile?.isPaused && (
-                <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[10px]">
+                <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[11px]">
                   已暂停
                 </span>
               )}
@@ -598,53 +661,25 @@ export function MemberProfileRightDockPane({
                 ? ` · ${formatReadScopeLabel(profile.readScope.tier, true)} · v${profile.profileVersion}`
                 : ""}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                testId="profile-change-avatar-btn"
-                onClick={() => setShowAvatarPicker(true)}
-                className="text-[var(--gs-accent-text,var(--gs-accent))]"
-              >
-                更换头像
-              </Button>
-              {isBot && canManageOrg && profile && (
+            {projectMember?.reportsToMemberId && (() => {
+              const mgr = allMembers.find((m) => m.memberId === projectMember.reportsToMemberId);
+              if (!mgr) return null;
+              return (
                 <button
                   type="button"
-                  data-testid="profile-pause-toggle-btn"
-                  disabled={saving}
-                  onClick={() => void handleTogglePause()}
-                  className="gs-btn-ghost inline-flex min-h-[26px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 text-[10.5px]"
+                  onClick={() =>
+                    openPane({
+                      kind: "member_profile",
+                      fromRightDock: true,
+                      payload: { projectId, memberId: mgr.memberId },
+                    })
+                  }
+                  className="text-[11px] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)] hover:underline"
                 >
-                  <StudioIcon name={profile.isPaused ? "play" : "pause"} size="xs" />
-                  <span>{profile.isPaused ? "恢复" : "暂停"}</span>
+                  汇报给：{mgr.displayName}
                 </button>
-              )}
-              {isBot && (
-                <button
-                  type="button"
-                  data-testid="profile-save-as-template-btn"
-                  onClick={() => void handleSaveAsTemplate()}
-                  className="gs-btn-ghost inline-flex min-h-[26px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 text-[10.5px]"
-                >
-                  <StudioIcon name="copy" size="xs" />
-                  <span>另存模板</span>
-                </button>
-              )}
-              {projectMember && projectMember.orgRole !== "owner" && canManageOrg && (
-                <button
-                  type="button"
-                  data-testid="profile-remove-member-btn"
-                  onClick={() => {
-                    setRemoveConfirmOpen(true);
-                    setReplacementDirectorId(replacementCandidates[0]?.memberId ?? "");
-                  }}
-                  className="min-h-[26px] rounded-md px-2 text-[10.5px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
-                >
-                  移除
-                </button>
-              )}
-            </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -670,32 +705,23 @@ export function MemberProfileRightDockPane({
           </Suspense>
         )}
 
-        {/* Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-          {(
-            [
-              ["profile", "人设与章程"],
-              ["config", "模型与权限"],
-              ["memory", "交互偏好"],
-              ["turns", "回合与成本"],
-              ["revisions", "版本与审计"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`profile-tab-${id}`}
-              onClick={() => setTab(id)}
-              className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] transition ${
-                tab === id
-                  ? "bg-[var(--gs-surface-active)] font-medium text-[var(--gs-text-strong)]"
-                  : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {/* Quiet underline Tabs */}
+        <QuietTabs
+          variant="underline"
+          height="compact"
+          ariaLabel="成员档案分栏"
+          testId="profile-tabs"
+          value={tab}
+          onChange={setTab}
+          className="overflow-x-auto"
+          items={[
+            { value: "profile", label: "人设", testId: "profile-tab-profile" },
+            { value: "config", label: "模型与权限", testId: "profile-tab-config" },
+            { value: "memory", label: "偏好", testId: "profile-tab-memory" },
+            { value: "turns", label: "回合", testId: "profile-tab-turns" },
+            { value: "revisions", label: "版本", testId: "profile-tab-revisions" },
+          ]}
+        />
       </div>
 
       {/* Body */}
@@ -885,13 +911,14 @@ export function MemberProfileRightDockPane({
                       onClick={() =>
                         openPane({
                           kind: "work_item",
+                          fromRightDock: true,
                           payload: { projectId, itemId: wi.id },
                         })
                       }
                       className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--gs-surface-hover)]"
                     >
                       <span className="truncate font-medium text-[var(--gs-text)]">{wi.title}</span>
-                      <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">{wi.status}</span>
+                      <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">{wi.status}</span>
                     </button>
                   ))}
                 </div>
@@ -905,7 +932,7 @@ export function MemberProfileRightDockPane({
             {profile && (
               <>
                 <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
                     模型与调度偏好
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -930,7 +957,7 @@ export function MemberProfileRightDockPane({
                           : "";
                       return (
                         <div className="space-y-1.5 sm:col-span-2">
-                          <span className="text-[10.5px] text-[var(--gs-text-muted)]">
+                          <span className="text-[11px] text-[var(--gs-text-muted)]">
                             专属模型（仅展示已选模型，留空随全局自动调度）
                           </span>
                           {isStale && (
@@ -975,7 +1002,7 @@ export function MemberProfileRightDockPane({
                       );
                     })()}
                     <div className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">推理强度</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">推理强度</span>
                       <StudioSelect
                         value={modelEffortDraft}
                         onChange={setModelEffortDraft}
@@ -985,7 +1012,7 @@ export function MemberProfileRightDockPane({
                       />
                     </div>
                     <div className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">派单能力类型</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">派单能力类型</span>
                       <StudioSelect
                         value={taskTypeDraft}
                         onChange={setTaskTypeDraft}
@@ -998,12 +1025,12 @@ export function MemberProfileRightDockPane({
                 </div>
 
                 <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
                     协作风格、权限范围与预算护栏
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">协作风格</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">协作风格</span>
                       <StudioSelect
                         value={behaviorDraft}
                         onChange={setBehaviorDraft}
@@ -1013,7 +1040,7 @@ export function MemberProfileRightDockPane({
                       />
                     </div>
                     <div className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">自治程度</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">自治程度</span>
                       <StudioSelect
                         value={autonomyDraft}
                         onChange={setAutonomyDraft}
@@ -1023,7 +1050,7 @@ export function MemberProfileRightDockPane({
                       />
                     </div>
                     <div className="space-y-1 sm:col-span-2">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">资料阅读范围</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">资料阅读范围</span>
                       <StudioSelect
                         value={readScopeDraft}
                         onChange={(v) => setReadScopeDraft(v as "R0" | "R1" | "R2")}
@@ -1033,7 +1060,7 @@ export function MemberProfileRightDockPane({
                       />
                     </div>
                     <label className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">每日回合上限</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日回合上限</span>
                       <input
                         type="number"
                         min={1}
@@ -1045,7 +1072,7 @@ export function MemberProfileRightDockPane({
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">每日预算上限 ($)</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日预算上限 ($)</span>
                       <input
                         type="number"
                         min={0.01}
@@ -1058,7 +1085,7 @@ export function MemberProfileRightDockPane({
                       />
                     </label>
                     <label className="space-y-1 sm:col-span-2">
-                      <span className="text-[10.5px] text-[var(--gs-text-muted)]">每日 Token 上限</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日 Token 上限</span>
                       <input
                         type="number"
                         min={100}
@@ -1077,7 +1104,7 @@ export function MemberProfileRightDockPane({
 
             {projectMember && (
               <div className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                <div className="text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+                <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
                   项目权限
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1146,6 +1173,7 @@ export function MemberProfileRightDockPane({
                   onClick={() =>
                     openPane({
                       kind: "bot_turn_replay",
+                      fromRightDock: true,
                       payload: { projectId, turnId: t.id, memberId },
                     })
                   }
@@ -1157,7 +1185,7 @@ export function MemberProfileRightDockPane({
                       {formatTurnOutcomeLabel(t.outcome)}
                       {t.heldReason ? `（${t.heldReason}）` : ""}
                     </span>
-                    <span className="font-mono text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                    <span className="font-mono text-[11px] text-[var(--gs-text-muted)] tabular-nums">
                       {t.totalTokens} tok · ${t.estimatedCostUsd.toFixed(4)} · {t.durationMs}ms
                     </span>
                   </div>
@@ -1195,7 +1223,7 @@ export function MemberProfileRightDockPane({
                             data-testid={`charter-rollback-v${rev.version}`}
                             disabled={saving}
                             onClick={() => void handleRollback(rev.version)}
-                            className="gs-btn-ghost rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10px]"
+                            className="gs-btn-ghost rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px]"
                           >
                             回滚此版
                           </button>
@@ -1218,7 +1246,7 @@ export function MemberProfileRightDockPane({
                 audit.slice(0, 40).map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-[10px]"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px]"
                   >
                     <span className="font-medium text-[var(--gs-text)]">
                       {formatMemoryAuditActionLabel(entry.action)}

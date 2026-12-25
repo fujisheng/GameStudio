@@ -16,6 +16,8 @@ import { useStudio } from "../../lib/store";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { ArtifactPreview } from "../ArtifactPreview";
 import { TaskChatPanel } from "../TaskChatPanel";
+import { QuietTabs } from "../ui/QuietTabs";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 const GATE_STATUS_LABELS: Readonly<Record<string, string>> = {
   pending: "待处理",
@@ -33,9 +35,11 @@ const BLOCKER_STATUS_LABELS: Readonly<Record<string, string>> = {
 type DagSubSection = "artifacts" | "chat" | "gates";
 
 export function DagTaskRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
+  closeTab,
 }: RightDockPaneRenderContext<DagTaskPanePayload>) {
   const {
     taskVersionById,
@@ -43,6 +47,7 @@ export function DagTaskRightDockPane({
     members,
     refreshInbox,
     refreshChats,
+    openProjectView,
   } = useStudio();
   const taskId = payload.taskId;
   const taskVersion = taskVersionById[taskId] ?? 0;
@@ -119,56 +124,80 @@ export function DagTaskRightDockPane({
     }
   };
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: {
+      label: "在依赖视图定位",
+      onClick: () => {
+        if (payload.projectId) {
+          openProjectView(payload.projectId, "board", { navigationMode: "drill" });
+        }
+        closeTab();
+      },
+    },
+    onRefresh: () => void loadDetail(),
+    refreshing: loading,
+  });
+
   return (
     <div
       data-testid="right-dock-dag-task-pane"
-      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <div className="shrink-0 border-b border-[var(--gs-hairline)] p-3.5 space-y-1">
+      <div className="shrink-0 border-b border-[var(--border,var(--gs-hairline))] px-3.5 py-2 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {task && (
             <span className={`px-1.5 py-0.5 ${taskStatusBadgeClass(task.status)}`}>
               {TASK_STATUS_LABELS[task.status]}
             </span>
           )}
-          <span className="gs-text-muted">
-            {assignee ? assignee.displayName : "未指派"}
-          </span>
+          {assignee ? (
+            <button
+              type="button"
+              onClick={() =>
+                openPane({
+                  kind: "member_profile",
+                  payload: {
+                    projectId: payload.projectId ?? "",
+                    memberId: assignee.id,
+                    initialTab: "profile",
+                  },
+                  fromRightDock: true,
+                })
+              }
+              className="text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))] hover:underline"
+            >
+              {assignee.displayName}
+            </button>
+          ) : (
+            <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">未指派</span>
+          )}
+          {task && (
+            <span className="ml-auto tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {task.progressPct}%
+            </span>
+          )}
         </div>
         <h3
           title={task?.title ?? undefined}
-          className="text-sm font-semibold tracking-[-0.01em] text-[var(--gs-text)] truncate"
+          className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--foreground,var(--gs-text))] truncate"
         >
           {task?.title ?? `加载任务 ${taskId}...`}
         </h3>
-        {task && (
-          <div className="text-[11px] gs-text-muted break-words">
-            进度 {task.progressPct}% · {task.statusSummary || "等待状态更新"}
-          </div>
-        )}
       </div>
 
-      <div className="shrink-0 grid grid-cols-3 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/55 text-xs">
-        {(
-          [
-            ["artifacts", "产物预览"],
-            ["chat", "实时会话"],
-            ["gates", "闸门与卡点"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setSection(key)}
-            className={`py-2 font-medium transition border-b-2 ${
-              section === key
-                ? "border-[var(--gs-accent)] text-[var(--gs-text)] font-semibold bg-[var(--gs-surface)]"
-                : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="shrink-0 border-b border-[var(--border,var(--gs-hairline))] px-3">
+        <QuietTabs<DagSubSection>
+          ariaLabel="DAG 节点分区"
+          variant="underline"
+          height="subbar"
+          value={section}
+          onChange={setSection}
+          items={[
+            { value: "artifacts", label: "产物" },
+            { value: "chat", label: "会话" },
+            { value: "gates", label: "闸门" },
+          ]}
+        />
       </div>
 
       <div
@@ -220,8 +249,8 @@ export function DagTaskRightDockPane({
                       onClick={() =>
                         openPane({
                           kind: "dag_task",
-                          singletonKey: `dag:${sub.id}`,
-                          payload: { taskId: sub.id },
+                          payload: { projectId: payload.projectId ?? null, taskId: sub.id },
+                          fromRightDock: true,
                         })
                       }
                       className="gs-card gs-card-interactive flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-[var(--gs-text)]"
@@ -339,16 +368,27 @@ export function DagTaskRightDockPane({
                 <p className="gs-text-muted">尚未触发过运行</p>
               ) : (
                 detail.runs.map((r) => (
-                  <div key={r.id} className="gs-doc-entry py-0.5 space-y-1 text-[11px]">
-                    <div className="flex items-center justify-between gap-2 min-w-0">
-                      <span className="min-w-0 truncate font-medium text-[var(--gs-text)]">
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() =>
+                      openPane({
+                        kind: "worker_session",
+                        payload: { projectId: payload.projectId ?? null, jobId: r.id },
+                        fromRightDock: true,
+                      })
+                    }
+                    className="gs-doc-entry flex w-full flex-col rounded-md px-2 py-1.5 text-left space-y-1 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  >
+                    <div className="flex w-full items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">
                         #{r.attemptNo} · {r.agentId} ({r.runKind})
                       </span>
-                      <span className="font-medium shrink-0 gs-text-muted">
+                      <span className="font-medium shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {RUN_STATUS_LABELS[r.status]}
                       </span>
                     </div>
-                    <div className="gs-text-muted flex items-center justify-between gap-2 min-w-0">
+                    <div className="text-[var(--muted-foreground,var(--gs-text-muted))] flex w-full items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 flex-1 truncate font-mono">
                         {r.branchName ?? "共享工作区"}
                       </span>
@@ -356,7 +396,7 @@ export function DagTaskRightDockPane({
                         {formatTimeShort(r.startedAt)}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>

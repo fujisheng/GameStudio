@@ -53,6 +53,8 @@ import { usePreviewFullscreen } from "../lib/preview-fullscreen";
 import { useOptionalRightDockActions } from "../lib/right-dock";
 import { useOptionalStudio } from "../lib/store";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { IconActionButton } from "./ui/IconActionButton";
+import { RightDockUtilityCluster } from "./right-dock";
 import "../styles/v3/preview-team-v2.css";
 
 export interface ProjectPreviewViewProps {
@@ -844,7 +846,7 @@ export function ProjectPreviewView({
                     showSafeArea: !prev.showSafeArea,
                   }));
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <StudioIcon name="sliders" size="xs" tone="muted" />
@@ -861,7 +863,7 @@ export function ProjectPreviewView({
               role="menuitem"
               data-testid="preview-reload-button"
               onClick={handleReload}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
             >
               <StudioIcon name="refresh" size="xs" spin={loading} tone="muted" />
               <span className="truncate">重新加载</span>
@@ -875,7 +877,7 @@ export function ProjectPreviewView({
                 role="menuitem"
                 data-testid="preview-open-new-tab"
                 onClick={() => setOverflowMenuOpen(false)}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
               >
                 <StudioIcon name="external-link" size="xs" tone="muted" />
                 <span className="truncate">新窗口打开</span>
@@ -898,7 +900,7 @@ export function ProjectPreviewView({
                     setOverflowMenuOpen(false);
                   }}
                   title={action.title}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
                 >
                   <StudioIcon name={action.icon} size="xs" tone="muted" />
                   <span className="truncate">{action.label}</span>
@@ -915,7 +917,7 @@ export function ProjectPreviewView({
                   setOverflowMenuOpen(false);
                   onOpenReport(latestJob.id);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
               >
                 <StudioIcon name="file-text" size="xs" tone="muted" />
                 <span className="truncate">最新报告</span>
@@ -933,10 +935,13 @@ export function ProjectPreviewView({
       data-preview-variant={variant}
       className="gs-v2-preview-root flex flex-1 min-h-0 min-w-0 flex-col w-full h-full overflow-hidden"
     >
-      {/* 极简单行预览工具栏：并排 40px / 全宽 48px，保留模式、分辨率、横竖、布局切换、全屏与更多菜单 */}
+      {/* 极简单行预览工具栏：主区 48px 页头 / 右栏 32px 紧凑条 */}
       <div
         data-testid="preview-toolbar"
-        className="gs-preview-toolbar gs-v2-preview-toolbar gs-hairline-b shrink-0 flex items-center justify-between gap-1.5 min-w-0 max-w-full"
+        data-v3-title-row={variant === "page" ? "true" : undefined}
+        className={`gs-preview-toolbar gs-v2-preview-toolbar gs-hairline-b shrink-0 flex items-center justify-between gap-1.5 min-w-0 max-w-full ${
+          variant === "page" ? "h-12 px-4" : "gs-v2-preview-dock-strip h-8 px-2.5"
+        }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink">
           <div ref={setModeSlotEl} className="flex items-center gap-1 min-w-0 empty:hidden" />
@@ -1012,86 +1017,65 @@ export function ProjectPreviewView({
                 <StudioIcon name="chevron-down" size="xs" className="shrink-0" />
               </button>
 
-              <button
-                type="button"
-                data-testid="preview-viewport-flip"
+              <IconActionButton
+                icon="arrow-up-down"
+                label="切换横竖屏"
+                testId="preview-viewport-flip"
                 disabled={viewport.profileId === "responsive"}
-                title={
+                tooltip={
                   viewport.profileId === "responsive"
                     ? "选择固定设备或自定义分辨率后可切换横竖屏"
                     : "切换横竖屏"
                 }
-                aria-label="切换横竖屏"
                 onClick={() => {
                   setViewportTouched(true);
                   setViewport((prev) => flipPreviewViewportOrientation(prev));
                 }}
-                className="gs-v2-preview-icon-btn"
-              >
-                <StudioIcon name="arrow-up-down" size="xs" />
-              </button>
+              />
             </>
           )}
 
           <div ref={setQuickSlotEl} className="flex items-center gap-1 shrink-0 empty:hidden" />
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
-            <button
-              type="button"
-              data-testid="preview-layout-mode-toggle"
-              data-layout-target={variant === "dock" ? "page" : "dock"}
-              aria-label={
+            <IconActionButton
+              icon={variant === "dock" ? "panel-right-close" : "panel-right-open"}
+              label={
                 variant === "dock" ? "切换至主区全宽预览" : "切回右栏并排预览"
               }
-              title={variant === "dock" ? "主区全宽预览" : "右栏并排预览"}
+              testId="preview-layout-mode-toggle"
+              data-layout-target={variant === "dock" ? "page" : "dock"}
+              tooltip={variant === "dock" ? "主区全宽预览" : "右栏并排预览"}
               onClick={handleSwitchLayoutMode}
-              className="hidden lg:inline-flex gs-v2-preview-ctrl-btn"
-            >
-              <StudioIcon
-                name={variant === "dock" ? "panel-right-close" : "panel-right-open"}
-                size="xs"
-              />
-              {variant === "page" || !isCompactToolbar ? (
-                <span>{variant === "dock" ? "主区全宽" : "右栏并排"}</span>
-              ) : null}
-            </button>
+              className="hidden lg:inline-flex"
+            />
           )}
 
           {activePluginMatch && canPreview && (
-            <button
-              type="button"
-              data-testid="preview-fullscreen-toggle"
-              aria-label={isFullscreen ? "退出全屏" : "全屏预览"}
-              aria-pressed={isFullscreen}
-              title={isFullscreen ? "退出全屏 (Esc)" : "全屏预览"}
+            <IconActionButton
+              icon={isFullscreen ? "minimize" : "maximize"}
+              label={isFullscreen ? "退出全屏" : "全屏预览"}
+              testId="preview-fullscreen-toggle"
+              active={isFullscreen}
+              tooltip={isFullscreen ? "退出全屏 (Esc)" : "全屏预览"}
               onClick={() => void toggleFullscreen()}
-              className="gs-v2-preview-icon-btn px-1.5 sm:px-2"
-            >
-              <StudioIcon
-                name={isFullscreen ? "minimize" : "maximize"}
-                size="xs"
-              />
-              {!isCompactToolbar && <span>{isFullscreen ? "退出" : "全屏"}</span>}
-            </button>
+            />
           )}
 
-          <button
+          <IconActionButton
             ref={overflowTriggerRef}
-            type="button"
-            data-testid="preview-overflow-menu-trigger"
-            aria-label="更多预览选项"
+            icon="more-horizontal"
+            label="更多预览选项"
+            testId="preview-overflow-menu-trigger"
             aria-haspopup="menu"
             aria-expanded={overflowMenuOpen}
-            data-active={overflowMenuOpen ? "true" : undefined}
-            title="更多"
+            active={overflowMenuOpen}
             onClick={() => {
               setDeviceMenuOpen(false);
               setOverflowMenuOpen((prev) => !prev);
             }}
-            className="gs-v2-preview-icon-btn"
-          >
-            <StudioIcon name="more-horizontal" size="xs" />
-          </button>
+          />
+          {variant === "page" ? <RightDockUtilityCluster showDivider /> : null}
         </div>
       </div>
 
@@ -1313,7 +1297,28 @@ export function ProjectPreviewView({
                   key={shot.id}
                   item={shot}
                   variant="strip"
-                  onOpen={() => setLightboxIdx(idx)}
+                  onOpen={() => {
+                    if (
+                      typeof window !== "undefined" &&
+                      window.innerWidth >= 1024 &&
+                      openSideDock
+                    ) {
+                      openSideDock({
+                        kind: "image_viewer",
+                        title: shot.title,
+                        payload: {
+                          src: shot.src,
+                          alt: shot.alt,
+                          title: shot.title,
+                          sourcePath: shot.sourcePath,
+                          sourceLabel: shot.sourceLabel,
+                          gallery: galleryItems,
+                        },
+                      });
+                      return;
+                    }
+                    setLightboxIdx(idx);
+                  }}
                 />
               ))}
             </div>

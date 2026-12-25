@@ -18,8 +18,10 @@ import {
   useProjectTaskData,
   useResolvedDockProject,
 } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function CreativePlanRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
@@ -120,11 +122,27 @@ export function CreativePlanRightDockPane({
     }
   }, [plan?.title, updateTab]);
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain:
+      projectId && plan
+        ? {
+            label: "全屏查看创意方案",
+            onClick: () =>
+              openCreativeReport?.(plan.id, projectId, {
+                mode: "fullpage",
+                navigationMode: "drill",
+              }),
+          }
+        : null,
+    onRefresh: () => void loadPlan(),
+    refreshing: loading,
+  });
+
   return (
     <div
       ref={scrollRef}
       data-testid="right-dock-creative-plan-pane"
-      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 bg-[var(--gs-surface)]"
+      className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 bg-[var(--page-canvas,var(--gs-surface))]"
     >
       {error && (
         <div className="gs-callout gs-callout-danger mb-3 rounded-xl px-3 py-2 text-xs">
@@ -159,7 +177,7 @@ export function CreativePlanRightDockPane({
           onOpenTicket={(tid) =>
             openPane({
               kind: "task_report",
-              singletonKey: `report:${tid}`,
+              fromRightDock: true,
               payload: { projectId, taskId: tid },
             })
           }
@@ -168,14 +186,14 @@ export function CreativePlanRightDockPane({
             if (latestTaskId) {
               openPane({
                 kind: "task_report",
-                singletonKey: `report:${latestTaskId}`,
+                fromRightDock: true,
                 payload: { projectId, taskId: latestTaskId },
               });
               return;
             }
             openPane({
               kind: "project_overview",
-              singletonKey: projectId ? `overview:${projectId}` : "overview:current",
+              fromRightDock: true,
               payload: { projectId },
             });
           }}
@@ -226,6 +244,7 @@ export function CreativePlanRightDockPane({
               if (isExplorePlanConverted(res.plan)) {
                 openPane({
                   kind: "project_overview",
+                  fromRightDock: true,
                   payload: { projectId },
                 });
               }
