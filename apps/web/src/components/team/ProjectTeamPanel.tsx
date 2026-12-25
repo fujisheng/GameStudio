@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   isBotMemberKind,
   type ProjectOrgMember,
@@ -6,6 +6,7 @@ import {
   type TemplateFieldDiff,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { lazyWithRetry } from "../../lib/lazy-with-retry";
 import {
   formatOrgRoleLabel,
   formatReadScopeLabel,
@@ -15,9 +16,8 @@ import { useOptionalStudio } from "../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
-import { Button } from "../ui/Button";
 import { StudioSelect } from "../ui/StudioSelect";
-import { PageHeader, ProjectTurnsCostTrendPanel } from "../v3/pages";
+import { ProjectTurnsCostTrendPanel } from "../v3/pages";
 import { AddMemberModal } from "./AddMemberModal";
 import { DirectorDigestCard } from "./DirectorDigestCard";
 import { OrgAutomationsPanel } from "./OrgAutomationsPanel";
@@ -25,6 +25,13 @@ import { OrgCostAndGuardrailsPanel } from "./OrgCostAndGuardrailsPanel";
 import { OrgExternalChannelsPanel } from "./OrgExternalChannelsPanel";
 import { OrgGraphPanel } from "./OrgGraphPanel";
 import { OrgMemberProposalsCard } from "./OrgMemberProposalsCard";
+import "../../styles/v3/preview-team-v2.css";
+
+const LazyProjectCapabilitiesView = lazyWithRetry(() =>
+  import("../ProjectCapabilitiesView").then((m) => ({
+    default: m.ProjectCapabilitiesView,
+  })),
+);
 
 interface ProjectTeamPanelProps {
   projectId: string;
@@ -38,6 +45,8 @@ type TeamSectionTab =
   | "automations"
   | "channels";
 
+type TeamPanelTab = TeamSectionTab | "skills";
+
 export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const rightDockActions = useOptionalRightDockActions();
   const studio = useOptionalStudio();
@@ -48,16 +57,18 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
   const projectName = projects.find((p) => p.id === projectId)?.name;
 
   const requestedSection = v3?.getProjectTeamSection?.(projectId) ?? "members";
-  const [section, setSectionState] = useState<TeamSectionTab>(requestedSection);
+  const [section, setSectionState] = useState<TeamPanelTab>(requestedSection);
 
   useEffect(() => {
     setSectionState(requestedSection);
   }, [requestedSection, projectId]);
 
   const setSection = useCallback(
-    (next: TeamSectionTab) => {
+    (next: TeamPanelTab) => {
       setSectionState(next);
-      v3?.setProjectTeamSection?.(projectId, next);
+      if (next !== "skills") {
+        v3?.setProjectTeamSection?.(projectId, next);
+      }
     },
     [projectId, v3],
   );
@@ -182,90 +193,133 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
   return (
     <div
-      className="gs-v3-page-shell"
+      className="gs-v3-page-shell gs-v2-team-shell"
       data-testid="project-team-panel"
     >
-      <PageHeader
-        title="成员与权限"
-        subtitle={`共 ${members.length} 位成员（${botCount} 位机器人 · ${humanCount} 位人类）· ${orgSettings.orgMode === "team" ? "多成员协作" : "单人起步（随时可扩充）"}`}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              leadingIcon="message"
-              data-testid="team-goto-comm-btn"
-              onClick={handleGotoComm}
-            >
-              前往沟通模式
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              leadingIcon="plus"
-              data-testid="team-open-add-member-btn"
-              onClick={() => setAddModalOpen(true)}
-            >
-              添加成员
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="team-toggle-org-mode-btn"
-              onClick={() =>
-                void api
-                  .updateProjectOrgSettings(projectId, {
-                    orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
-                  })
-                  .then(() => {
-                    bumpOrgMembersVersion?.(projectId);
-                    return load();
-                  })
-              }
-            >
-              {orgSettings.orgMode === "team" ? "切回单人模式" : "标记为团队模式"}
-            </Button>
-          </div>
-        }
-        tabs={
-          <div className="gs-v3-page-tabs" role="tablist" aria-label="成员与权限分区">
-            {(
-              [
-                ["members", "成员列表"],
-                ["org_graph", "组织架构"],
-                ["proposals", `提议审批${pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ""}`],
-                ["costs", "回合与成本"],
-                ["automations", "自动化"],
-                ["channels", "渠道与桥接"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={section === id}
-                data-testid={`team-tab-${id.replace("_", "-")}`}
-                data-active={section === id ? "true" : undefined}
-                onClick={() => setSection(id)}
-                className="gs-v3-page-tab"
+      <header
+        data-testid="team-page-header"
+        data-v3-title-row="true"
+        className="gs-v2-team-header shrink-0"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {projectName ? (
+            <>
+              <span className="truncate text-[13px] font-normal leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {projectName}
+              </span>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
               >
-                {label}
-              </button>
-            ))}
-          </div>
-        }
-      />
+                /
+              </span>
+            </>
+          ) : null}
+          <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+            团队 · 模板与排班
+          </h1>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="team-goto-comm-btn"
+            onClick={handleGotoComm}
+            className="gs-v2-btn-ghost"
+          >
+            <StudioIcon name="message" size="xs" />
+            <span>前往沟通模式</span>
+          </button>
+          <button
+            type="button"
+            data-testid="team-toggle-org-mode-btn"
+            onClick={() =>
+              void api
+                .updateProjectOrgSettings(projectId, {
+                  orgMode: orgSettings.orgMode === "team" ? "solo" : "team",
+                })
+                .then(() => {
+                  bumpOrgMembersVersion?.(projectId);
+                  return load();
+                })
+            }
+            className="gs-v2-btn-ghost"
+          >
+            {orgSettings.orgMode === "team" ? "切回单人模式" : "标记为团队模式"}
+          </button>
+          <button
+            type="button"
+            data-testid="team-open-add-member-btn"
+            onClick={() => setAddModalOpen(true)}
+            className="gs-v2-btn-pri"
+          >
+            <StudioIcon name="plus" size="xs" />
+            <span>添加成员</span>
+          </button>
+        </div>
+      </header>
 
+      <div
+        data-testid="team-subtabs-bar"
+        className="gs-v2-team-subbar shrink-0"
+      >
+        <div className="gs-v2-team-tabs" role="tablist" aria-label="成员与权限分区">
+          {(
+            [
+              ["members", "成员列表"],
+              ["org_graph", "组织架构"],
+              ["proposals", `提议审批${pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ""}`],
+              ["costs", "回合与成本"],
+              ["automations", "自动化"],
+              ["channels", "渠道与桥接"],
+              ["skills", "项目能力"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={section === id}
+              data-testid={`team-tab-${id.replace("_", "-")}`}
+              data-active={section === id ? "true" : undefined}
+              onClick={() => setSection(id)}
+              className="gs-v2-team-tab"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+          共 {members.length} 位成员 · {botCount} 位机器人 · {humanCount} 位人类 · {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步"}
+        </span>
+      </div>
+
+      {section === "skills" ? (
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                加载项目能力…
+              </div>
+            }
+          >
+            <LazyProjectCapabilitiesView
+              projectId={projectId}
+              projectName={projectName}
+              viewMode="project"
+            />
+          </Suspense>
+        </div>
+      ) : (
       <div className="gs-v3-page-scroll">
-        <div className="mx-auto w-full max-w-5xl p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-5 space-y-4 sm:space-y-5">
 
       {error && (
-        <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
+        <div className="gs-v2-surface-card gs-ring-hairline rounded-lg px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))] bg-[var(--destructive-soft,var(--gs-danger-soft))]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-xs text-[var(--gs-text-secondary)]">
+        <div className="gs-v2-inset-row gs-ring-hairline px-3 py-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
           {notice}
         </div>
       )}
@@ -286,7 +340,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 <div
                   key={m.memberId}
                   data-testid={`team-member-card-${m.memberId}`}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4"
+                  className="gs-v2-surface-card gs-ring-hairline gs-squircle flex flex-col justify-between gap-3 p-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <button
@@ -312,21 +366,21 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                       />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)] group-hover:underline">
+                          <span className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))] group-hover:underline">
                             {m.displayName}
                           </span>
                           {m.orgRole === "director" && (
-                            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-accent)]">
+                            <span className="gs-v2-chip gs-v2-chip-brand shrink-0">
                               总控
                             </span>
                           )}
                           {m.orgRole === "owner" && (
-                            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                            <span className="gs-v2-chip shrink-0">
                               拥有者
                             </span>
                           )}
                         </div>
-                        <div className="text-[11.5px] text-[var(--gs-text-muted)]">
+                        <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {m.title || formatOrgRoleLabel(m.orgRole)} · {isBot ? "机器人" : "人类"}
                           {readTier && isBot ? ` · ${formatReadScopeLabel(readTier, true)}` : ""}
                         </div>
@@ -336,18 +390,18 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                       <button
                         type="button"
                         onClick={() => void handleOpenDiff(m.memberId)}
-                        className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] px-2 py-1 text-[10px] font-medium text-[var(--gs-warning)]"
+                        className="gs-v2-chip gs-v2-chip-warn shrink-0 cursor-pointer hover:opacity-90"
                       >
                         可同步 v{m.latestTemplateVersion}
                       </button>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-hairline)] pt-2.5 text-[11px] text-[var(--gs-text-muted)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-t pt-2.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <span className="tabular-nums">
                       进行中任务 {m.activeWorkItemsCount ?? 0} · 关联工单 {m.activeTicketsCount ?? 0}
                     </span>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         data-testid={`member-open-profile-${m.memberId}`}
@@ -361,7 +415,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                             },
                           })
                         }
-                        className="gs-btn-ghost min-h-[30px] rounded-md border border-[var(--gs-border)] px-2.5 text-[11px] font-medium text-[var(--gs-text)]"
+                        className="gs-v2-btn-ghost h-7 px-2.5 text-[11px]"
                       >
                         档案与设置
                       </button>
@@ -369,7 +423,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                         <button
                           type="button"
                           onClick={() => void handleSaveAsTemplate(m)}
-                          className="min-h-[30px] rounded-md px-2 text-[11px] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                          className="gs-v2-preview-icon-btn h-7 px-2 text-[11px]"
                         >
                           另存模板
                         </button>
@@ -389,7 +443,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                               )?.memberId ?? "",
                             );
                           }}
-                          className="min-h-[30px] rounded-md px-2 text-[11px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                          className="gs-v2-btn-danger h-7 px-2 text-[11px]"
                         >
                           移除
                         </button>
@@ -405,13 +459,13 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               type="button"
               data-testid="team-card-add-member"
               onClick={() => setAddModalOpen(true)}
-              className="flex min-h-[112px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] p-4 text-center text-xs text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+              className="gs-v2-dashed-card gs-squircle flex min-h-[112px] flex-col items-center justify-center gap-1.5 p-4 text-center text-[12px]"
             >
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]">
+              <span className="gs-v2-surface-card gs-ring-hairline inline-flex h-9 w-9 items-center justify-center rounded-xl">
                 <StudioIcon name="plus" size="md" />
               </span>
-              <span className="font-medium">添加一位新的机器人或人类协作者</span>
-              <span className="text-[11px] text-[var(--gs-text-muted)]">
+              <span className="font-medium text-[var(--foreground,var(--gs-text))]">添加一位新的机器人或人类协作者</span>
+              <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 从模板快速加入，或自由定制头像与人设
               </span>
             </button>
@@ -432,7 +486,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             <button
               type="button"
               onClick={() => setShowDigest((v) => !v)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+              className="inline-flex min-h-[34px] items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name={showDigest ? "chevron-down" : "chevron-right"} size="xs" />
               <span>总控日报</span>
@@ -478,6 +532,10 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
       {section === "channels" && <OrgExternalChannelsPanel projectId={projectId} />}
 
+        </div>
+      </div>
+      )}
+
       <AddMemberModal
         open={addModalOpen}
         projectId={projectId}
@@ -503,18 +561,18 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               if (!removing) setRemoveTarget(null);
             }}
           />
-          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3 text-xs sm:max-w-md sm:rounded-2xl">
-            <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+          <div className="gs-v2-modal-card gs-ring-hairline-menu gs-squircle relative z-10 w-full rounded-t-2xl p-5 space-y-3 text-[12px] sm:max-w-md sm:rounded-2xl">
+            <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
               确认移除「{removeTarget.displayName}」？
             </h3>
             {removingLastDirector ? (
               replacementCandidates.length === 0 ? (
-                <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                <p className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   这是当前项目最后一位总控机器人，且没有其他机器人可以继任。请先添加另一位机器人后再更换总控。
                 </p>
               ) : (
                 <div className="space-y-2">
-                  <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                  <p className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                     「{removeTarget.displayName}」是最后一位总控机器人。请先指定一位继任总控，原下属汇报线将自动迁移给继任者。
                   </p>
                   <StudioSelect
@@ -529,7 +587,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 </div>
               )
             ) : (
-              <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+              <p className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 移除后该成员将不再参与本项目协作与派单，其历史记录仍会保留。
               </p>
             )}
@@ -538,7 +596,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 type="button"
                 disabled={removing}
                 onClick={() => setRemoveTarget(null)}
-                className="gs-btn-ghost min-h-[38px] rounded-lg border border-[var(--gs-border)] px-3.5 text-xs font-medium sm:min-h-[32px]"
+                className="gs-v2-btn-ghost min-h-[38px] px-3.5 sm:min-h-[30px]"
               >
                 取消
               </button>
@@ -548,7 +606,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                   data-testid="remove-member-confirm-btn"
                   disabled={removing || (removingLastDirector && !replacementDirectorId)}
                   onClick={() => void handleConfirmRemove()}
-                  className="gs-btn-danger min-h-[38px] rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
+                  className="gs-v2-btn-danger min-h-[38px] px-3.5 font-semibold sm:min-h-[30px]"
                 >
                   {removing ? "移除中…" : "确认移除"}
                 </button>
@@ -564,18 +622,18 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
             onClick={() => setDiffModal(null)}
           />
-          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3 text-xs sm:max-w-md sm:rounded-2xl">
-            <h3 className="text-sm font-semibold text-[var(--gs-text-strong)]">模板更新差异（选择性同步）</h3>
+          <div className="gs-v2-modal-card gs-ring-hairline-menu gs-squircle relative z-10 w-full rounded-t-2xl p-5 space-y-3 text-[12px] sm:max-w-md sm:rounded-2xl">
+            <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">模板更新差异（选择性同步）</h3>
             {diffModal.diffs.length === 0 ? (
-              <div className="text-[var(--gs-text-muted)]">当前无字段差异。</div>
+              <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">当前无字段差异。</div>
             ) : (
               <div className="max-h-60 overflow-y-auto space-y-1.5">
                 {diffModal.diffs.map((d) => (
                   <div
                     key={d.field}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-2"
+                    className="gs-v2-inset-row gs-ring-hairline flex items-center justify-between gap-2 px-2.5 py-2"
                   >
-                    <span className="truncate font-mono text-[var(--gs-text)]">{d.field}</span>
+                    <span className="truncate font-mono text-[var(--foreground,var(--gs-text))]">{d.field}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -587,7 +645,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                             return load();
                           })
                       }
-                      className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border-strong)] px-2 py-1 text-[11px]"
+                      className="gs-v2-btn-ghost shrink-0 h-7 px-2 text-[11px]"
                     >
                       同步此项
                     </button>
@@ -599,7 +657,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               <button
                 type="button"
                 onClick={() => setDiffModal(null)}
-                className="gs-btn-ghost min-h-[34px] rounded-lg border border-[var(--gs-border)] px-3 py-1"
+                className="gs-v2-btn-ghost min-h-[32px] px-3"
               >
                 关闭
               </button>
@@ -607,8 +665,6 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
           </div>
         </div>
       )}
-        </div>
-      </div>
     </div>
   );
 }

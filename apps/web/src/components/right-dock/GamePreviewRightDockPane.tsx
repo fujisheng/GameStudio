@@ -9,6 +9,7 @@ import type {
 import { useStudio, type StudioTab } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { useProjectTaskData } from "./execution-pane-shared";
+import "../../styles/v3/preview-team-v2.css";
 
 const LazyProjectPreviewView = lazyWithRetry(() =>
   import("../ProjectPreviewView").then((m) => ({ default: m.ProjectPreviewView })),
@@ -153,20 +154,20 @@ export function GamePreviewRightDockPane({
     return (
       <div
         data-testid="right-dock-game-preview-pane"
-        className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
+        className="gs-v2-preview-empty-wrap flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
       >
         <div
           data-testid="game-preview-select-project-empty"
-          className="flex max-w-xs flex-col items-center gap-3 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-5"
+          className="gs-v2-preview-card gs-ring-hairline gs-squircle flex max-w-xs flex-col items-center gap-3 p-5"
         >
           <span className="gs-empty-medallion h-10 w-10">
             <StudioIcon name="gamepad" size="md" tone="muted" />
           </span>
           <div className="space-y-1">
-            <h3 className="text-[13px] font-semibold text-[var(--gs-text)]">
+            <h3 className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text))]">
               请选择项目进行预览
             </h3>
-            <p className="text-[11.5px] leading-relaxed gs-text-muted">
+            <p className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
               当前处于全局视图或未选中项目，切换左侧项目后此处将自动同步。
             </p>
           </div>
@@ -184,7 +185,7 @@ export function GamePreviewRightDockPane({
                       payloadPatch: { projectId: p.id, mode: null },
                     });
                   }}
-                  className="gs-btn-ghost inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--gs-text)] transition hover:bg-[var(--gs-accent-soft)]"
+                  className="gs-v2-btn-ghost max-w-full px-2.5 text-[12px]"
                 >
                   <StudioIcon name="gamepad" size="xs" tone="muted" />
                   <span className="truncate">{p.name}</span>
@@ -200,11 +201,11 @@ export function GamePreviewRightDockPane({
   return (
     <div
       data-testid="right-dock-game-preview-pane"
-      className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
+      className="gs-v2-preview-root flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
       <Suspense
         fallback={
-          <div className="flex flex-1 min-h-0 items-center justify-center gap-2 text-xs gs-text-muted">
+          <div className="flex flex-1 min-h-0 items-center justify-center gap-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             <StudioIcon name="loader" size="sm" spin />
             <span>加载预览…</span>
           </div>
@@ -229,6 +230,10 @@ export function GamePreviewRightDockPane({
             });
           }}
           onBackToChat={() => closeTab()}
+          onSwitchToFullWidth={() => {
+            openProjectView(displayedProject.id, "preview", { navigationMode: "peer" });
+            closeTab();
+          }}
           studioPlugins={studioPlugins}
           onOpenPluginStore={() => openSettings("plugins", "plugin-store")}
           onLiveActiveChange={handleLiveActiveChange}

@@ -16,6 +16,7 @@ import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import "../../styles/v3/pages.css";
+import "../../styles/v3/preview-team-v2.css";
 
 interface OrgGraphPanelProps {
   projectId: string;
@@ -26,19 +27,19 @@ interface OrgGraphPanelProps {
 const BOT_STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   human: {
     label: "人类",
-    cls: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)] border-[var(--gs-border)]",
+    cls: "gs-v2-chip",
   },
   idle: {
     label: "待命",
-    cls: "bg-[var(--gs-success-soft)] text-[var(--gs-success)] border-[var(--gs-success)]",
+    cls: "gs-v2-chip gs-v2-chip-ok",
   },
   running: {
     label: "回合中",
-    cls: "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)] border-[var(--gs-accent)]",
+    cls: "gs-v2-chip gs-v2-chip-brand",
   },
   paused: {
     label: "已暂停",
-    cls: "bg-[var(--gs-warning-soft)] text-[var(--gs-warning)] border-[var(--gs-warning)]",
+    cls: "gs-v2-chip gs-v2-chip-warn",
   },
 };
 
@@ -186,7 +187,7 @@ export function OrgGraphPanel({
         <div
           data-testid={`org-graph-node-${node.memberId}`}
           style={{ marginLeft: `${Math.min(level, 3) * 12}px` }}
-          className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2"
+          className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3 space-y-2"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -207,24 +208,24 @@ export function OrgGraphPanel({
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
+                  <span className="truncate text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text))]">
                     {node.displayName}
                   </span>
-                  <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${status.cls}`}>
+                  <span className={`shrink-0 ${status.cls}`}>
                     {status.label}
                   </span>
                   {node.readScopeTier && (
-                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="gs-v2-chip shrink-0">
                       {formatReadScopeLabel(node.readScopeTier, true)}
                     </span>
                   )}
                   {node.autonomy && (
-                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <span className="gs-v2-chip shrink-0">
                       {formatAutonomyLabel(node.autonomy)}
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-[var(--gs-text-muted)]">
+                <div className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {node.title || formatOrgRoleLabel(node.orgRole)} · 层级 L{node.depth}
                   {node.pausedReason ? ` · ${node.pausedReason}` : ""}
                 </div>
@@ -238,7 +239,7 @@ export function OrgGraphPanel({
                   data-testid={`org-graph-pause-${node.memberId}`}
                   disabled={busyId === node.memberId}
                   onClick={() => void handleTogglePause(node)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-50"
+                  className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                 >
                   <StudioIcon name={node.botStatus === "paused" ? "play" : "pause"} size="xs" />
                   <span>{node.botStatus === "paused" ? "恢复" : "暂停"}</span>
@@ -256,14 +257,14 @@ export function OrgGraphPanel({
                     },
                   })
                 }
-                className="rounded-md border border-[var(--gs-border)] px-2 py-1 text-[10px] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
               >
                 档案/回合
               </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--gs-text-muted)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
               <span>任务 {node.activeWorkItemsCount} · 工单 {node.activeTicketsCount}</span>
               {isBot && (
@@ -311,18 +312,18 @@ export function OrgGraphPanel({
   return (
     <div
       data-testid="org-graph-panel"
-      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-4 space-y-3 text-xs"
+      className="gs-v2-muted-section gs-ring-hairline gs-squircle p-4 space-y-3 text-[12px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
             <StudioIcon name="git-branch" size="sm" />
             <span>汇报关系与组织上限</span>
           </div>
           <div
             role="group"
             aria-label="组织图缩放控制"
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5 text-[10.5px]"
+            className="gs-v2-view-seg-compact gs-ring-hairline text-[11px]"
           >
             <button
               type="button"
@@ -331,7 +332,7 @@ export function OrgGraphPanel({
               onClick={() =>
                 setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))
               }
-              className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
+              className="gs-v2-preview-icon-btn h-6 w-6 min-w-6 p-0"
             >
               <StudioIcon name="zoom-out" size="xs" />
             </button>
@@ -340,7 +341,7 @@ export function OrgGraphPanel({
               data-testid="org-graph-zoom-reset"
               aria-label="重置组织图缩放"
               onClick={() => setZoom(1)}
-              className="min-w-[40px] rounded px-1 font-mono text-[10px] tabular-nums text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)]"
+              className="min-w-[40px] rounded px-1 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -351,22 +352,22 @@ export function OrgGraphPanel({
               onClick={() =>
                 setZoom((z) => Math.min(1.75, Math.round((z + 0.15) * 100) / 100))
               }
-              className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
+              className="gs-v2-preview-icon-btn h-6 w-6 min-w-6 p-0"
             >
               <StudioIcon name="zoom-in" size="xs" />
             </button>
           </div>
         </div>
         {graph && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-            <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="gs-v2-chip tabular-nums">
               层级 {graph.limits.currentDepth}/
               {graph.limits.maxOrgDepth != null && Number.isFinite(graph.limits.maxOrgDepth)
                 ? graph.limits.maxOrgDepth
                 : "不限"}
             </span>
             {canManageOrg && (
-              <div className="w-[92px] shrink-0">
+              <div className="w-[96px] shrink-0">
                 <StudioSelect
                   ariaLabel="项目最大组织深度"
                   testId="org-graph-max-depth-select"
@@ -382,17 +383,15 @@ export function OrgGraphPanel({
                 />
               </div>
             )}
-            <span className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[var(--gs-text-secondary)] tabular-nums">
+            <span className="gs-v2-chip tabular-nums">
               Bot {graph.limits.currentBots}/
               {graph.limits.maxBots != null && Number.isFinite(graph.limits.maxBots)
                 ? graph.limits.maxBots
                 : "不限"}
             </span>
             <span
-              className={`rounded border px-2 py-0.5 font-medium ${
-                graph.multiBotEnabled
-                  ? "border-[var(--gs-success)] bg-[var(--gs-success-soft)] text-[var(--gs-success)]"
-                  : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
+              className={`gs-v2-chip ${
+                graph.multiBotEnabled ? "gs-v2-chip-ok" : ""
               }`}
             >
               {graph.multiBotEnabled ? "多 Bot 已启用" : "单 Bot 模式"}
@@ -404,16 +403,16 @@ export function OrgGraphPanel({
       {error && (
         <div
           data-testid="org-graph-error"
-          className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--gs-danger)]"
+          className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-2.5 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]"
         >
           {error}
         </div>
       )}
 
       {!graph ? (
-        <div className="py-4 text-center text-[11px] text-[var(--gs-text-muted)]">加载组织图中…</div>
+        <div className="py-4 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">加载组织图中…</div>
       ) : graph.nodes.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[var(--gs-border)] py-4 text-center text-[11px] text-[var(--gs-text-muted)]">
+        <div className="gs-v2-dashed-card py-4 text-center text-[12px]">
           暂无组织成员
         </div>
       ) : (
