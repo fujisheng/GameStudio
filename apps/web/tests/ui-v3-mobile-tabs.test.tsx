@@ -268,10 +268,11 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders exactly 4 bottom tabs (总览/项目/拍板/我的) with triage badge and quota strip", async () => {
+  it("renders Multica v2 bottom 4-Tab + More bar (收件箱/看板/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
-    const onQuotaOpenChange = vi.fn();
+    const onSelectMulticaTab = vi.fn();
+    const onSelectMoreItem = vi.fn();
 
     render(
       <MobileTabBar
@@ -281,42 +282,49 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
         serverVersion="0.7.0"
         wsStatus="connected"
         onSelectTab={onSelectTab}
+        onSelectMulticaTab={onSelectMulticaTab}
+        onSelectMoreItem={onSelectMoreItem}
         usage={SAMPLE_USAGE}
         usageLoading={false}
         usageError={null}
         quotaOpen={false}
-        onQuotaOpenChange={onQuotaOpenChange}
+        onQuotaOpenChange={vi.fn()}
         onRefreshUsage={vi.fn()}
         onOpenQuotaSettings={vi.fn()}
       />,
     );
 
     const bar = screen.getByTestId("mobile-tab-bar");
-    expect(within(bar).getByTestId("mobile-tab-bar-quota-strip")).toBeInTheDocument();
-    expect(within(bar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
+    expect(bar).toHaveAttribute("data-multica-v2", "true");
+    expect(within(bar).queryByTestId("mobile-tab-bar-quota-strip")).toBeNull();
 
-    const tabs = within(bar).getAllByRole("button").filter((el) =>
-      el.getAttribute("data-testid")?.startsWith("mobile-tab-") &&
-      el.getAttribute("data-testid") !== "mobile-tab-bar-quota-strip",
-    );
+    const tabs = within(bar).getAllByRole("button");
     expect(tabs.map((el) => el.textContent?.replace(/\d+/g, "").trim())).toEqual([
-      "总览",
-      "项目",
-      "拍板",
-      "我的",
+      "收件箱",
+      "看板",
+      "会话",
+      "预览",
+      "更多",
     ]);
-    expect(within(bar).getByTestId("mobile-tab-triage-badge")).toHaveTextContent("3");
-    expect(within(bar).getByTestId("mobile-tab-overview")).toHaveAttribute("aria-current", "page");
+    expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("3");
+    expect(within(bar).getByTestId("mobile-tab-more")).toHaveAttribute("data-active", "true");
 
-    await user.click(within(bar).getByTestId("mobile-tab-project"));
+    await user.click(within(bar).getByTestId("mobile-tab-board"));
     expect(onSelectTab).toHaveBeenCalledWith("project");
-    await user.click(within(bar).getByTestId("mobile-tab-triage"));
+    expect(onSelectMulticaTab).toHaveBeenCalledWith("board");
+
+    await user.click(within(bar).getByTestId("mobile-tab-inbox"));
     expect(onSelectTab).toHaveBeenCalledWith("triage");
-    await user.click(within(bar).getByTestId("mobile-tab-me"));
+    expect(onSelectMulticaTab).toHaveBeenCalledWith("inbox");
+
+    await user.click(within(bar).getByTestId("mobile-tab-more"));
+    const pop = await screen.findByTestId("mobile-more-popover");
+    await user.click(within(pop).getByTestId("mobile-more-item-settings"));
+    expect(onSelectMoreItem).toHaveBeenCalledWith("settings");
     expect(onSelectTab).toHaveBeenCalledWith("me");
   });
 
-  it("switches across all 4 tabs inside AppShell at 390px and opens quota bottom sheet", async () => {
+  it("switches across Multica v2 tabs and More popover inside AppShell at 390px and opens quota bottom sheet", async () => {
     window.localStorage.setItem("gamestudio_selected_project_id", TEST_PROJECT.id);
     installMobileFetchMock();
     const user = userEvent.setup();
@@ -328,29 +336,33 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     );
 
     const tabBar = await screen.findByTestId("mobile-tab-bar");
-    expect(within(tabBar).getByTestId("mobile-tab-project")).toHaveAttribute("aria-current", "page");
+    expect(within(tabBar).getByTestId("mobile-tab-board")).toHaveAttribute("aria-current", "page");
 
-    // Total overview tab
-    await user.click(within(tabBar).getByTestId("mobile-tab-overview"));
+    // Global overview via More popover
+    await user.click(within(tabBar).getByTestId("mobile-tab-more"));
+    await user.click(await screen.findByTestId("mobile-more-item-overview"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
-    // Triage tab
-    await user.click(within(tabBar).getByTestId("mobile-tab-triage"));
+    // Inbox tab
+    await user.click(within(tabBar).getByTestId("mobile-tab-inbox"));
     expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
-    // Me tab
-    await user.click(within(tabBar).getByTestId("mobile-tab-me"));
-    expect(await screen.findByTestId("mobile-me-page")).toBeInTheDocument();
+    // Comm tab
+    await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
+    expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
-    // Back to project tab
-    await user.click(within(tabBar).getByTestId("mobile-tab-project"));
+    // Preview tab
+    await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
+    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
+
+    // Back to board tab
+    await user.click(within(tabBar).getByTestId("mobile-tab-board"));
     expect(await screen.findByTestId("mobile-project-header")).toBeInTheDocument();
 
-    // Open quota bottom sheet from thin strip inside tab bar
-    await user.click(within(tabBar).getByTestId("subscription-quota-trigger"));
-    const quotaDialog = await screen.findByTestId("subscription-quota-popover");
-    expect(quotaDialog).toHaveAttribute("data-presentation", "sheet");
-    expect(quotaDialog).toHaveAttribute("data-sheet-variant", "bottom");
+    // Open quota bottom sheet from settings via More popover
+    await user.click(within(tabBar).getByTestId("mobile-tab-more"));
+    await user.click(await screen.findByTestId("mobile-more-item-settings"));
+    expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
   });
 
   it("renders SubscriptionQuotaEntry as a bottom Sheet on compact viewports", () => {

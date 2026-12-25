@@ -1,6 +1,8 @@
 import { Suspense, lazy, useState } from "react";
+import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { StudioIcon } from "../../icons";
+import "../../../styles/mobile-v2.css";
 
 const LazyWorkItemDetailBody = lazy(() =>
   import("../../right-dock/WorkItemRightDockPane").then((m) => ({
@@ -29,13 +31,16 @@ export function MobileWorkItemPage({
   onOpenWorkItem,
 }: MobileWorkItemPageProps) {
   const [title, setTitle] = useState(initialTitle ?? "任务详情");
+  useBackOverlay(true, onClose, "mobile-work-item-sheet");
 
   return (
     <div
       data-testid="mobile-work-item-page"
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--gs-bg)] pt-safe pb-safe-flush"
+      data-presentation="sheet"
+      data-sheet-variant="fullscreen"
+      className="gs-mob-fullscreen-sheet flex h-full min-h-0 w-full flex-col overflow-hidden pt-safe pb-safe-flush"
     >
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-bg)] px-2.5">
+      <header className="gs-mob-sheet-head">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <button
             type="button"
@@ -45,11 +50,11 @@ export function MobileWorkItemPage({
               void triggerHapticFeedback("light");
               onClose();
             }}
-            className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+            className="gs-mob-icon-btn"
           >
-            <StudioIcon name="arrow-left" size="md" />
+            <StudioIcon name="arrow-left" size="sm" />
           </button>
-          <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
+          <span className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
             {title}
           </span>
         </div>
@@ -62,7 +67,7 @@ export function MobileWorkItemPage({
             void triggerHapticFeedback("light");
             onClose();
           }}
-          className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
+          className="gs-mob-icon-btn"
         >
           <StudioIcon name="close" size="sm" />
         </button>
@@ -71,7 +76,7 @@ export function MobileWorkItemPage({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
         <Suspense
           fallback={
-            <div className="p-4 text-xs text-[var(--gs-text-muted)]">正在加载任务详情…</div>
+            <div className="p-4 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">正在加载任务详情…</div>
           }
         >
           <LazyWorkItemDetailBody

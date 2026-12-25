@@ -112,7 +112,7 @@ export function MobileStudioPagesList({
   return (
     <div
       data-testid="mobile-studio-pages-list"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--gs-bg)] px-4 py-3"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3"
     >
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -122,16 +122,16 @@ export function MobileStudioPagesList({
               data-testid="mobile-studio-pages-back"
               aria-label="返回我的"
               onClick={onBack}
-              className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)]"
+              className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
             >
               <StudioIcon name="chevron-left" size="sm" />
             </button>
           ) : null}
           <div className="min-w-0">
-            <h1 className="truncate text-[16px] font-semibold text-[var(--gs-text-strong)]">
+            <h1 className="truncate text-[16px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               工作室页面
             </h1>
-            <p className="truncate text-[11px] text-[var(--gs-text-muted)]">
+            <p className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               跨项目协作、自动化与运行治理入口
             </p>
           </div>
@@ -159,10 +159,10 @@ export function MobileStudioPagesList({
                       <StudioIcon name={entry.icon} size="sm" />
                     </span>
                     <div className="min-w-0">
-                      <div className="truncate text-[13.5px] font-medium text-[var(--gs-text-strong)]">
+                      <div className="truncate text-[14px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                         {entry.label}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
+                      <div className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {entry.description}
                       </div>
                     </div>

@@ -504,11 +504,11 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
 
-      // Switch to mobile Triage tab via left drawer -> global home -> 拍板 tab to observe pending decision card directly
-      await user.click(screen.getByTestId("mobile-drawer-trigger"));
-      await user.click(await screen.findByTestId("drawer-global-home"));
+      // Switch to mobile Inbox tab via Bottom-Sheet -> All Projects -> 收件箱 tab to observe pending decision card directly
+      await user.click(screen.getByTestId("mobile-project-pill"));
+      await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
-      await user.click(await screen.findByTestId("mobile-tab-triage"));
+      await user.click(await screen.findByTestId("mobile-tab-inbox"));
       expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
       // Simulate transient network failures on reconnect (e.g. /api/dispatch/overview fails while waking up)
@@ -795,10 +795,10 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
 
-      // Switch to second project via mobile drawer
-      await user.click(screen.getByTestId("mobile-drawer-trigger"));
+      // Switch to second project via mobile Bottom-Sheet project switcher
+      await user.click(screen.getByTestId("mobile-project-pill"));
       await user.click(
-        await screen.findByTestId(`drawer-project-${TEST_PROJECT_2.slug}`),
+        await screen.findByTestId(`mobile-project-sheet-item-${TEST_PROJECT_2.id}`),
       );
       await waitFor(() => {
         expect(
