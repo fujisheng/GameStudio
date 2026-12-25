@@ -23,6 +23,7 @@ import {
   formatQuotaValue,
   formatResetCountdown,
   formatResetCycleLabel,
+  formatSidebarFooterQuotaLabel,
   formatUpdatedClock,
   getIndicatorSummaryText,
   getQuotaSourceLabel,
@@ -407,6 +408,8 @@ export function SubscriptionQuotaEntry({
 
   const overallLevel: UsageRangeLevel = usage?.overall.level ?? "unknown";
   const remainingRatio =
+    usage?.overall.level !== "unknown" &&
+    (usage?.overall.measurableCount ?? 0) > 0 &&
     usage?.overall.ratio !== null &&
     usage?.overall.ratio !== undefined &&
     Number.isFinite(usage.overall.ratio)
@@ -634,7 +637,7 @@ export function SubscriptionQuotaEntry({
               className="gs-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium"
             >
               <StudioIcon name="sliders" size="xs" tone="on-accent" />
-              <span>前往设置</span>
+              <span>前往额度与订阅</span>
             </button>
           </div>
         ) : (
@@ -768,7 +771,7 @@ export function SubscriptionQuotaEntry({
           }}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
         >
-          <span>额度配置</span>
+          <span>额度与订阅</span>
           <StudioIcon name="chevron-right" size="xs" tone="muted" />
         </button>
       </div>
@@ -786,7 +789,7 @@ export function SubscriptionQuotaEntry({
       style={popoverStyle}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="gs-quota-popover z-50 overflow-hidden rounded-[10px] border text-xs"
+      className="gs-quota-popover gs-squircle z-50 overflow-hidden rounded-[12px] border text-xs"
     >
       {/* Flat Header */}
       <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -849,11 +852,8 @@ export function SubscriptionQuotaEntry({
       : wsStatus === "connecting"
         ? "var(--warning, var(--gs-warning))"
         : "var(--success, var(--gs-success))";
-  const footerSummaryText = remainingPctLabel
-    ? `剩 ${remainingPctLabel}`
-    : usage && usage.overall.totalTodayCostUsd > 0
-      ? `$${usage.overall.totalTodayCostUsd.toFixed(2)}`
-      : "额度";
+  const footerQuota = formatSidebarFooterQuotaLabel(usage, loading);
+  const footerSummaryText = footerQuota.label;
 
   return (
     <>
@@ -878,6 +878,7 @@ export function SubscriptionQuotaEntry({
           }
         }}
         data-open={effectiveOpen ? "true" : "false"}
+        data-quota-state={isSidebarFooter ? footerQuota.state : undefined}
         className={
           isSidebarFooter
             ? "gs-v2-footer-quota tabular-nums"

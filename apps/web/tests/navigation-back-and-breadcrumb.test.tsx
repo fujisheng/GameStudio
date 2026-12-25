@@ -1022,7 +1022,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(screen.getByTestId("settings-nav-appearance"));
     await user.click(screen.getByTestId("settings-nav-quotas"));
 
-    const backFromSettingsBtn = await screen.findByTestId("topbar-back-button");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    const backFromSettingsBtn = await screen.findByTestId("settings-back-to-workspace");
     await user.click(backFromSettingsBtn);
     expect(
       await within(await screen.findByTestId("project-task-reports-view")).findByText(

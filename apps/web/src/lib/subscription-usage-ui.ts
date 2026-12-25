@@ -308,6 +308,81 @@ export function getIndicatorSummaryText(
   return "未启用";
 }
 
+export type SidebarFooterQuotaState =
+  | "loading"
+  | "measured"
+  | "spend_only"
+  | "unconfigured"
+  | "exhausted";
+
+/**
+ * 侧栏底脚额度显示文案（零额度或未配置时避免误导性 `0%`）。
+ */
+export function formatSidebarFooterQuotaLabel(
+  usage: SubscriptionUsageSummary | null,
+  loading: boolean,
+): { label: string; state: SidebarFooterQuotaState; remainingPercent: number | null } {
+  const hasMeasurable = Boolean(
+    usage &&
+      usage.overall.level !== "unknown" &&
+      usage.overall.measurableCount > 0 &&
+      usage.overall.ratio !== null &&
+      Number.isFinite(usage.overall.ratio),
+  );
+  const remainingPct = hasMeasurable
+    ? Math.max(0, Math.min(100, Math.round((1 - usage!.overall.ratio!) * 100)))
+    : null;
+  const hasSpend = Boolean(
+    usage &&
+      Number.isFinite(usage.overall.totalTodayCostUsd) &&
+      usage.overall.totalTodayCostUsd > 0,
+  );
+
+  if (loading && !usage) {
+    return { label: "额度", state: "loading", remainingPercent: null };
+  }
+  if (remainingPct !== null && remainingPct > 0) {
+    return {
+      label: `剩 ${remainingPct}%`,
+      state: "measured",
+      remainingPercent: remainingPct,
+    };
+  }
+  if (remainingPct === 0) {
+    if (hasSpend) {
+      return {
+        label: `$${usage!.overall.totalTodayCostUsd.toFixed(2)}`,
+        state: "exhausted",
+        remainingPercent: 0,
+      };
+    }
+    return {
+      label: "额度与订阅",
+      state: "unconfigured",
+      remainingPercent: 0,
+    };
+  }
+  if (hasSpend) {
+    return {
+      label: `$${usage!.overall.totalTodayCostUsd.toFixed(2)}`,
+      state: "spend_only",
+      remainingPercent: null,
+    };
+  }
+  if (usage) {
+    return {
+      label: "未配置额度",
+      state: "unconfigured",
+      remainingPercent: null,
+    };
+  }
+  return {
+    label: "额度与订阅",
+    state: "unconfigured",
+    remainingPercent: null,
+  };
+}
+
 export function getQuotaSourceLabel(source: string): string {
   switch (source) {
     case "provider_api":

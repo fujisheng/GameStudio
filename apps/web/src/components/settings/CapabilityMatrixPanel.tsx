@@ -373,7 +373,7 @@ export function CapabilityMatrixPanel({
     undoBanner ? (
       <div
         data-testid="matrix-undo-banner"
-        className="flex items-center justify-between gap-3 px-4 py-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] text-[11.5px]"
+        className="flex items-center justify-between gap-3 px-4 py-2 border-t border-[var(--border,var(--gs-hairline))] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px]"
       >
         <span className="text-[var(--gs-text-secondary)] truncate">
           已移出「{undoBanner.label}」，该模型已从全站选择器隐藏
@@ -443,7 +443,7 @@ export function CapabilityMatrixPanel({
                   setNewColError(null);
                 }
               }}
-              className="gs-input h-[26px] w-28 rounded-md px-2 text-base sm:text-[11.5px]"
+              className="gs-input h-[26px] w-28 rounded-md px-2 text-base sm:text-[12px]"
             />
             <button
               type="submit"
@@ -570,12 +570,12 @@ export function CapabilityMatrixPanel({
     <section
       id="settings-capability-matrix-section"
       data-testid="settings-capability-matrix-card"
-      className={isCompact ? "space-y-3" : "gs-matrix-card"}
+      className={isCompact ? "space-y-3" : "gs-matrix-card gs-squircle"}
       data-highlighted={highlighted ? "true" : "false"}
     >
       {isCompact ? (
         <>
-          <div className="gs-matrix-card">
+          <div className="gs-matrix-card gs-squircle">
             {toolbar}
             {sandboxBarNode}
             {renderUndoBanner()}
@@ -702,7 +702,7 @@ export function CapabilityMatrixPanel({
                           }
                           className="gs-matrix-mobile-tile"
                         >
-                          <span className="text-[10.5px] text-[var(--gs-text-muted)] truncate w-full">
+                          <span className="text-[11px] text-[var(--gs-text-muted)] truncate w-full">
                             {col.label}
                           </span>
                           <span
@@ -1218,7 +1218,7 @@ export function CapabilityMatrixPanel({
                       <span className="flex-1 text-xs font-medium text-[var(--gs-text-strong)]">
                         {opt.name || opt.value}
                       </span>
-                      <span className="font-mono text-[10.5px] text-[var(--gs-text-muted)]">
+                      <span className="font-mono text-[11px] text-[var(--gs-text-muted)]">
                         {opt.value}
                       </span>
                       {selected && <StudioIcon name="check" size="xs" />}

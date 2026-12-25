@@ -137,7 +137,7 @@ export function MatrixEmptyOnboarding({
     <section
       id="settings-capability-matrix-section"
       data-testid="matrix-empty-onboarding"
-      className="gs-empty-matrix-card"
+      className="gs-empty-matrix-card gs-squircle"
     >
       {/* 顶部两步引导条 */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-5 py-3.5 bg-[color-mix(in_srgb,var(--gs-surface-subtle)_52%,var(--gs-surface))]">
@@ -247,7 +247,7 @@ export function MatrixEmptyOnboarding({
             <div className="text-[13px] font-medium text-[var(--gs-text-strong)]">
               暂未探测到可用模型
             </div>
-            <p className="text-[11.5px] text-[var(--gs-text-muted)]">
+            <p className="text-[12px] text-[var(--gs-text-muted)]">
               请确认已安装并登录本机 ACP CLI（Antigravity / OpenCode / Claude Code / Codex），然后点击「刷新探测」。
             </p>
           </div>
@@ -274,7 +274,7 @@ export function MatrixEmptyOnboarding({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[12.5px] font-medium text-[var(--gs-text-strong)] truncate">
+                      <span className="text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] truncate">
                         {m.displayName || m.modelId}
                       </span>
                       {m.authStatus === "unauthenticated" && (

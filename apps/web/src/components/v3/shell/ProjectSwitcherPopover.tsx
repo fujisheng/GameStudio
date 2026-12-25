@@ -40,6 +40,7 @@ export interface ProjectSwitcherPopoverProps {
   runningCountById: Record<string, number | undefined>;
   onSelectProject: (projectId: string) => void;
   onOpenAllProjects: () => void;
+  onOpenProjectSettings?: (projectId: string) => void;
   onCreateProject: () => void;
   onClose: () => void;
   anchorRef?: React.RefObject<HTMLElement | null>;
@@ -60,6 +61,7 @@ export function ProjectSwitcherPopover({
   runningCountById,
   onSelectProject,
   onOpenAllProjects,
+  onOpenProjectSettings,
   onCreateProject,
   onClose,
   anchorRef,
@@ -246,6 +248,21 @@ export function ProjectSwitcherPopover({
         <StudioIcon name="grid-overview" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
         <span>全部项目总览</span>
       </button>
+      {activeProjectId && onOpenProjectSettings ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="project-switcher-project-settings"
+          onClick={() => {
+            onOpenProjectSettings(activeProjectId);
+            onClose();
+          }}
+          className="gs-v2-switcher-action"
+        >
+          <StudioIcon name="settings" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
+          <span>项目设置</span>
+        </button>
+      ) : null}
       <button
         type="button"
         role="menuitem"

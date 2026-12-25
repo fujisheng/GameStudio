@@ -144,7 +144,7 @@ export function DispatchTagSandboxBar({
       {decision && (
         <div
           data-testid="matrix-sandbox-summary"
-          className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11.5px]"
+          className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[12px]"
         >
           {decision.resolved && decision.selected ? (
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -175,7 +175,7 @@ export function DispatchTagSandboxBar({
                   </span>
                 </>
               )}
-              <span className="text-[10.5px] text-[var(--gs-text-subtle)]">
+              <span className="text-[11px] text-[var(--gs-text-subtle)]">
                 · {DISPATCH_SOURCE_LABELS[decision.selectionSource]}
               </span>
             </div>
