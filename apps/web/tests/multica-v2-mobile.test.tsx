@@ -660,9 +660,14 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     expect(items.map((el) => el.textContent?.trim())).toEqual([
       "任务报告",
       "Wiki 文档",
-      "机器人与团队",
+      "团队与能力",
+      "内置浏览器",
+      "协作轨迹",
+      "连接器",
+      "通知中心",
       "全部项目总览",
-      "设置与能力矩阵",
+      "工作室工具",
+      "我的与设置",
     ]);
 
     await user.click(within(pop).getByTestId("mobile-more-item-wiki"));
@@ -746,6 +751,8 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     pop = await screen.findByTestId("mobile-more-popover");
     await user.click(within(pop).getByTestId("mobile-more-item-settings"));
+    expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
   });
 

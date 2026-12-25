@@ -71,6 +71,29 @@ export const TITLE_ROW_BANNED_CHIPS = Object.freeze(["项目总管", "添加", "
 export const TITLE_ROW_SELECTOR =
   '[data-testid="workspace-title-row"], [data-v3-title-row], main h1, main h2, main h3, .gs-badge';
 
+export const ALLOWED_HEADER_BUTTON_HEIGHTS = Object.freeze([24, 28, 32, 48]);
+export const HEADER_CENTER_Y_MAX_SPREAD = 4;
+export const HEADER_CONTAINER_SELECTOR =
+  '[data-testid="board-page-header"], [data-v2-page-header="true"], .gs-v2-page-header, [data-testid="mobile-project-header"], [data-testid="mobile-hyperlink-sheet-header"]';
+
+export const STATIC_GATE_PATTERNS = Object.freeze({
+  fractionalFontSize: /(?:text-\[|font-size\s*:\s*)\d+\.\d+px/g,
+  subMinFontSize: /text-\[(?:[0-9]|10)px\]|font-size\s*:\s*(?:[0-9]|10)px\b/g,
+  backdropFilter: /backdrop-filter/gi,
+});
+
+export const CHAT_COMPOSER_SCENES = Object.freeze([
+  "supervisor",
+  "group",
+  "member",
+  "worker",
+]);
+
+const BANNED_HEX_RE = new RegExp(
+  `(?:${BANNED_HEXES.map((h) => h.replace("#", "#")).join("|")})\\b`,
+  "gi",
+);
+
 const COLOR_TOLERANCE = 3;
 
 export const MULTICA_COLOR_TOKENS = Object.freeze([
@@ -1610,8 +1633,55 @@ export const SCREEN_RECIPES = {
           steps: [
             { waitFor: '[data-testid^="key-task-row-"]' },
             { click: '[data-testid^="key-task-row-"]' },
-            { waitFor: '[data-testid="mobile-work-item-page"]' },
+            { waitFor: '[data-testid="mobile-hyperlink-sheet"], [data-testid="mobile-work-item-page"]' },
             { waitFor: '[data-testid="work-item-right-dock-pane"]' },
+            { sleep: 350 },
+          ],
+          geometry: false,
+        }),
+      "core-mobile-more-popover": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-tab-more"]',
+        steps: [
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { sleep: 250 },
+        ],
+        geometry: false,
+      },
+      "core-mobile-settings-home": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-tab-more"]',
+        steps: [
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { click: '[data-testid="mobile-more-item-settings"]' },
+          { waitFor: '[data-testid="mobile-settings-home"]' },
+          { sleep: 300 },
+        ],
+        geometry: false,
+      },
+      "core-mobile-studio-pages": {
+        path: "/",
+        localStorage: { gamestudio_v3_startup: "global_overview" },
+        ready: '[data-testid="mobile-tab-more"]',
+        steps: [
+          { click: '[data-testid="mobile-tab-more"]' },
+          { waitFor: '[data-testid="mobile-more-popover"]' },
+          { click: '[data-testid="mobile-more-item-studio_pages"]' },
+          { waitFor: '[data-testid="mobile-studio-pages-list"]' },
+          { sleep: 300 },
+        ],
+        geometry: false,
+      },
+      "core-mobile-hyperlink-sheet-stack": (ctx) =>
+        mBoard(ctx, "overview", {
+          steps: [
+            { waitFor: '[data-testid^="key-task-row-"]' },
+            { click: '[data-testid^="key-task-row-"]' },
+            { waitFor: '[data-testid="mobile-hyperlink-sheet"]' },
             { sleep: 350 },
           ],
           geometry: false,
@@ -1644,7 +1714,9 @@ export const SCREEN_RECIPES = {
           { click: '[data-testid="mobile-tab-more"]' },
           { waitFor: '[data-testid="mobile-more-popover"]' },
           { click: '[data-testid="mobile-more-item-settings"]' },
-          { waitFor: '[data-testid="studio-settings-view"]' },
+          { waitFor: '[data-testid="mobile-settings-home"]' },
+          { click: '[data-testid="mobile-me-quota-card"]' },
+          { waitFor: '[data-testid="subscription-quota-popover"]' },
           { sleep: 300 },
         ],
         geometry: false,
@@ -2439,6 +2511,15 @@ function pageAudit(cfg) {
     bannedCopyHits: [],
     countChips: [],
     titleRowChips: [],
+    fractionalFontSizes: [],
+    subMinFontSizes: [],
+    backdropFilterHits: [],
+    headerButtons: [],
+    longBoxedButtons: [],
+    unlabeledIconButtons: [],
+    numericBadges: [],
+    rightDockVisible: false,
+    composerMetrics: null,
   };
 
   for (const spec of cfg.geometry) {
@@ -2572,6 +2653,176 @@ function pageAudit(cfg) {
       if (cfg.titleRowBannedChips.includes(t)) out.titleRowChips.push(describe(el));
     }
   }
+  // ---- Gate 1..6 DOM checks ----
+  const isTransparentColor = (v) => {
+    if (!v) return true;
+    const s = String(v).trim().toLowerCase();
+    if (s === "transparent") return true;
+    const m = /^rgba?\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/.exec(s);
+    if (m) return parseFloat(m[1]) <= 0.02;
+    const m2 = /\/\s*([\d.]+)%?\s*\)$/.exec(s);
+    if (m2) return parseFloat(m2[1]) <= 0.02;
+    return false;
+  };
+  const hasVisibleBorder = (cs) => {
+    let sides = 0;
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      const w = parseFloat(cs[`border${side}Width`]) || 0;
+      const st = cs[`border${side}Style`];
+      if (w >= 0.5 && st !== "none" && !isTransparentColor(cs[`border${side}Color`])) {
+        sides += 1;
+      }
+    }
+    return sides >= 3;
+  };
+  const countHan = (s) => (s.match(/[\u4e00-\u9fff]/g) || []).length;
+  const hasReadableChar = (s) => /[A-Za-z0-9\u4e00-\u9fff]/.test(s);
+  const longBtnExclude = [
+    '[role="tab"]',
+    '[role="menuitem"]',
+    '[role="option"]',
+    '[data-testid="mobile-project-pill"]',
+    '[data-testid="project-switcher-trigger"]',
+    '[data-testid^="comm-"]',
+    '[data-testid^="kanban-card-"]',
+    '[data-testid^="mobile-project-sheet-item-"]',
+    '[data-testid^="key-task-row-"]',
+    '[data-testid^="mobile-studio-page-"]',
+    '[data-testid^="mobile-me-settings-"]',
+    '[data-testid^="mobile-tab-"]',
+    '[data-testid^="mobile-more-item-"]',
+  ].join(", ");
+
+  for (const el of all) {
+    if (el === probe || !visible(el)) continue;
+    const cs = getComputedStyle(el);
+    if (parseFloat(cs.opacity) === 0) continue;
+    const hasOwnText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (hasOwnText) {
+      const fsVal = parseFloat(cs.fontSize);
+      if (Number.isFinite(fsVal)) {
+        if (Math.abs(fsVal - Math.round(fsVal)) > 0.05) {
+          out.fractionalFontSizes.push(`${fsVal}px @ ${describe(el)}`);
+        }
+        if (fsVal < 10.95) {
+          out.subMinFontSizes.push(`${fsVal}px @ ${describe(el)}`);
+        }
+      }
+    }
+    const bf = (cs.backdropFilter || "none").trim().toLowerCase();
+    const wbf = (cs.webkitBackdropFilter || "none").trim().toLowerCase();
+    if (bf !== "none" || wbf !== "none") {
+      out.backdropFilterHits.push(`${bf !== "none" ? bf : wbf} @ ${describe(el)}`);
+    }
+
+    if (el.matches('button, [role="button"]')) {
+      const r = el.getBoundingClientRect();
+      const rawText = (el.textContent || "").trim().replace(/\s+/g, " ");
+      const isIconOnly = !hasReadableChar(rawText) && Boolean(el.querySelector("svg"));
+      if (isIconOnly) {
+        const ariaLabel = (el.getAttribute("aria-label") || "").trim();
+        const labelledBy = (el.getAttribute("aria-labelledby") || "").trim();
+        let hasLabel = Boolean(ariaLabel);
+        if (!hasLabel && labelledBy) {
+          hasLabel = labelledBy.split(/\s+/).some((id) => {
+            const ref = document.getElementById(id);
+            return Boolean(ref && (ref.textContent || "").trim());
+          });
+        }
+        if (!hasLabel && !el.closest('[aria-hidden="true"]')) {
+          out.unlabeledIconButtons.push(describe(el));
+        }
+      }
+      if (
+        rawText &&
+        r.height <= 40 &&
+        !el.matches(longBtnExclude) &&
+        countHan(rawText) > 4 &&
+        (hasVisibleBorder(cs) || !isTransparentColor(cs.backgroundColor))
+      ) {
+        out.longBoxedButtons.push(`${countHan(rawText)}字 @ ${describe(el)}`);
+      }
+    }
+  }
+
+  // Gate 3: header button heights & center Y spread
+  const headers = Array.from(document.querySelectorAll(cfg.headerContainerSelector)).filter(visible);
+  for (const header of headers) {
+    const btns = Array.from(header.querySelectorAll('button, [role="button"]')).filter((btn) => {
+      if (!visible(btn)) return false;
+      if (btn.closest('[role="menu"], [role="dialog"]')) return false;
+      return true;
+    });
+    if (btns.length === 0) continue;
+    out.headerButtons.push({
+      header: describe(header),
+      buttons: btns.map((btn) => {
+        const r = btn.getBoundingClientRect();
+        return {
+          height: r.height,
+          centerY: r.top + r.height / 2,
+          sample: describe(btn),
+        };
+      }),
+    });
+  }
+
+  // Gate 6a: unique numeric badge in navigation chrome
+  const badgeScopes = Array.from(
+    document.querySelectorAll(
+      '[data-testid="desktop-sidebar"], [data-v2-page-header="true"], [data-testid="board-page-header"], [data-testid="mobile-tab-bar"], [data-testid="mobile-more-popover"], [data-testid="mobile-project-header"]',
+    ),
+  ).filter(visible);
+  const seenBadges = new Set();
+  for (const scope of badgeScopes) {
+    for (const el of Array.from(scope.querySelectorAll("*"))) {
+      if (seenBadges.has(el) || !visible(el) || el.children.length > 0) continue;
+      if (el.tagName === "BUTTON" || el.closest("button[data-testid='mobile-header-dock-stack-count']")) continue;
+      const tid = el.getAttribute("data-testid") || "";
+      if (tid === "mobile-header-dock-stack-count" || tid === "v1-sidebar-quota-summary") continue;
+      const t = (el.textContent || "").trim();
+      if (!/^(?:\d{1,3}|\d{2}\+)$/.test(t)) continue;
+      if (el.tagName === "BUTTON") continue;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const looksLikeBadge =
+        tid.endsWith("-badge") ||
+        (!isTransparentColor(cs.backgroundColor) &&
+          (parseFloat(cs.borderTopLeftRadius) || 0) >= 6 &&
+          r.height <= 26 &&
+          r.width <= 48);
+      if (looksLikeBadge) {
+        seenBadges.add(el);
+        out.numericBadges.push({ testId: tid, text: t, sample: describe(el) });
+      }
+    }
+  }
+
+  // Gate 6b: cold-start right-dock open state
+  const dockEl = firstVisible(
+    '[data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="mobile-hyperlink-sheet"][data-mobile-hyperlink-sheet="true"], [data-testid="right-dock"]',
+  ).el;
+  out.rightDockVisible = Boolean(dockEl);
+
+  // Gate 6c: unified chat composer geometry hook
+  const composerShell = firstVisible(
+    '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+  ).el;
+  if (composerShell) {
+    const sr = composerShell.getBoundingClientRect();
+    const scs = getComputedStyle(composerShell);
+    const bar = composerShell.querySelector('[data-testid="composer-action-bar"], .gs-composer-action-bar');
+    const sendBtn = composerShell.querySelector('button[data-testid$="-send"], button[data-testid$="-send-btn"], [data-testid="composer-send-btn"]');
+    const ta = composerShell.querySelector("textarea");
+    out.composerMetrics = {
+      shellWidth: Math.round(sr.width),
+      shellRadius: Math.round(parseFloat(scs.borderTopLeftRadius) || 0),
+      actionBarHeight: bar ? Math.round(bar.getBoundingClientRect().height) : null,
+      sendButtonSize: sendBtn ? Math.round(sendBtn.getBoundingClientRect().height) : null,
+      textareaFontSize: ta ? Math.round(parseFloat(getComputedStyle(ta).fontSize) || 0) : null,
+    };
+  }
+
   probe.remove();
   return out;
 }
@@ -2584,7 +2835,130 @@ export function buildAuditConfig(platform) {
     countChipPattern: COUNT_CHIP_PATTERN,
     titleRowSelector: TITLE_ROW_SELECTOR,
     titleRowBannedChips: [...TITLE_ROW_BANNED_CHIPS],
+    headerContainerSelector: HEADER_CONTAINER_SELECTOR,
   };
+}
+
+/** Static source-text scanner for UI v3 iron laws (Gates 1 & 2). */
+export function auditStaticSourceText(content, filePath = "<memory>") {
+  const hits = [];
+  const pushMatches = (rule, regex) => {
+    const re = new RegExp(regex.source, regex.flags);
+    let m;
+    while ((m = re.exec(content)) !== null) {
+      hits.push({ rule, match: m[0], filePath });
+    }
+  };
+  pushMatches("typography:no-fractional-font-size", STATIC_GATE_PATTERNS.fractionalFontSize);
+  pushMatches("typography:min-font-size", STATIC_GATE_PATTERNS.subMinFontSize);
+  pushMatches("style:no-backdrop-filter", STATIC_GATE_PATTERNS.backdropFilter);
+  pushMatches("color:banned-hex", BANNED_HEX_RE);
+  return { ok: hits.length === 0, hits };
+}
+
+export function runStaticSourceGates({
+  rootDir = REPO_ROOT,
+  includePaths = ["apps/web/src/components/v3/mobile", "apps/web/src/components/v3/shell/MobileShell.tsx", "apps/web/src/styles/mobile-v2.css", "apps/web/src/styles/mobile-app.css"],
+} = {}) {
+  const hits = [];
+  const visited = [];
+  const walk = (target) => {
+    if (!fs.existsSync(target)) return;
+    const st = fs.statSync(target);
+    if (st.isDirectory()) {
+      for (const name of fs.readdirSync(target)) {
+        if (name === "node_modules" || name === "dist") continue;
+        walk(path.join(target, name));
+      }
+      return;
+    }
+    if (!/\.(?:tsx?|css|mjs|jsx?)$/.test(target)) return;
+    visited.push(path.relative(rootDir, target));
+    const res = auditStaticSourceText(fs.readFileSync(target, "utf8"), path.relative(rootDir, target));
+    hits.push(...res.hits);
+  };
+  for (const rel of includePaths) {
+    walk(path.resolve(rootDir, rel));
+  }
+  return { ok: hits.length === 0, filesScanned: visited.length, hits };
+}
+
+/** Asserts 0px geometric variance across the 4 chat composer scenes (Gate 6). */
+export function evaluateChatComposerParity(samples = []) {
+  const fields = ["shellWidth", "shellRadius", "actionBarHeight", "sendButtonSize", "textareaFontSize"];
+  if (samples.length < 2) {
+    return { status: "SKIP", detail: `samples=${samples.length} (need >= 2 for parity)`, diffs: {} };
+  }
+  const diffs = {};
+  const bad = [];
+  for (const field of fields) {
+    const vals = samples.map((s) => s.metrics?.[field]).filter((v) => typeof v === "number" && Number.isFinite(v));
+    if (vals.length < 2) continue;
+    const diff = Math.max(...vals) - Math.min(...vals);
+    diffs[field] = diff;
+    if (diff !== 0) {
+      bad.push(`${field}: diff=${diff}px (${samples.map((s) => `${s.scene}=${s.metrics?.[field] ?? "n/a"}`).join(", ")})`);
+    }
+  }
+  return {
+    status: bad.length === 0 ? "PASS" : "FAIL",
+    detail: bad.length === 0 ? `${samples.length} scenes identical (0px diff)` : bad.join(" | "),
+    diffs,
+  };
+}
+
+export async function measureChatComposerGeometry(browser, { baseUrl, projectId, threadId, memberId, jobId, cookies = [], viewport = "desktop" } = {}) {
+  const scenes = [
+    { scene: "supervisor", sel: { kind: "supervisor" } },
+    { scene: "group", sel: threadId ? { kind: "group", threadId } : null },
+    { scene: "member", sel: memberId ? { kind: "member", memberId } : null },
+  ].filter((s) => s.sel);
+  const samples = [];
+  for (const s of scenes) {
+    const r = await capturePage(browser, {
+      url: `${baseUrl}/`,
+      viewport,
+      platform: viewport,
+      cookies,
+      localStorage: {
+        ...themeStorage("dark"),
+        gamestudio_v3_startup: "last_location",
+        gamestudio_active_tab: "chat",
+        gamestudio_project_view: "comm",
+        ...(projectId
+          ? {
+              gamestudio_selected_project_id: projectId,
+              [`gamestudio_v3_comm_sel:${projectId}`]: JSON.stringify(s.sel),
+            }
+          : {}),
+      },
+      ready: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      settleMs: 350,
+    });
+    if (r.audit.composerMetrics) {
+      samples.push({ scene: s.scene, metrics: r.audit.composerMetrics });
+    }
+  }
+  if (jobId && projectId) {
+    const r = await capturePage(browser, {
+      url: `${baseUrl}/`,
+      viewport,
+      platform: viewport,
+      cookies,
+      localStorage: {
+        ...themeStorage("dark"),
+        gamestudio_v3_startup: "last_location",
+        gamestudio_active_tab: "chat",
+        gamestudio_selected_project_id: projectId,
+      },
+      ready: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      settleMs: 350,
+    });
+    if (r.audit.composerMetrics) {
+      samples.push({ scene: "worker", metrics: r.audit.composerMetrics });
+    }
+  }
+  return { samples, parity: evaluateChatComposerParity(samples) };
 }
 
 // ---------------------------------------------------------------------------
@@ -2596,7 +2970,16 @@ function within(actual, expected, tol = 1) {
 }
 
 /** 把页面审计结果转换为断言列表：[{ id, status: PASS|FAIL|SKIP|WARN, detail }]。 */
-export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions = [], geometry = true } = {}) {
+export function evaluateAudit(
+  audit,
+  {
+    platform,
+    consoleErrors = [],
+    exceptions = [],
+    geometry = true,
+    expectColdStartDockClosed = false,
+  } = {},
+) {
   const checks = [];
   const push = (id, status, detail = "") => checks.push({ id, status, detail });
 
@@ -2744,6 +3127,102 @@ export function evaluateAudit(audit, { platform, consoleErrors = [], exceptions 
     audit.titleRowChips.length === 0 ? "PASS" : "FAIL",
     audit.titleRowChips.slice(0, 4).join(" | ") || "none",
   );
+
+  // ---- Gate 1: zero fractional / <11px font sizes ----
+  const fracFs = audit.fractionalFontSizes ?? [];
+  push(
+    "typography:no-fractional-font-size",
+    fracFs.length === 0 ? "PASS" : "FAIL",
+    fracFs.length ? fracFs.slice(0, 6).join(" | ") : "0 fractional font sizes",
+  );
+  const subMinFs = audit.subMinFontSizes ?? [];
+  push(
+    "typography:min-font-size",
+    subMinFs.length === 0 ? "PASS" : "FAIL",
+    subMinFs.length ? subMinFs.slice(0, 6).join(" | ") : "all >= 11px",
+  );
+
+  // ---- Gate 2: zero backdrop-filter ----
+  const bfHits = audit.backdropFilterHits ?? [];
+  push(
+    "style:no-backdrop-filter",
+    bfHits.length === 0 ? "PASS" : "FAIL",
+    bfHits.length ? bfHits.slice(0, 6).join(" | ") : "0 backdrop-filter",
+  );
+
+  // ---- Gate 3: header button height ∈ {24,28,32,48} & center Y spread <= 4px ----
+  const headerGroups = audit.headerButtons ?? [];
+  if (!geometry || headerGroups.length === 0) {
+    push("header:button-heights", "SKIP", !geometry ? "geometry disabled by recipe" : "no header buttons visible");
+    push("header:button-center-y-spread", "SKIP", !geometry ? "geometry disabled by recipe" : "no header buttons visible");
+  } else {
+    const badHeights = [];
+    const badSpreads = [];
+    let maxSpread = 0;
+    for (const grp of headerGroups) {
+      const centers = [];
+      for (const b of grp.buttons ?? []) {
+        centers.push(b.centerY);
+        const okH = ALLOWED_HEADER_BUTTON_HEIGHTS.some((h) => within(b.height, h, 1));
+        if (!okH) badHeights.push(`${b.height.toFixed(1)}px @ ${b.sample}`);
+      }
+      if (centers.length >= 2) {
+        const spread = Math.max(...centers) - Math.min(...centers);
+        maxSpread = Math.max(maxSpread, spread);
+        if (spread > HEADER_CENTER_Y_MAX_SPREAD) {
+          badSpreads.push(`spread=${spread.toFixed(1)}px @ ${grp.header}`);
+        }
+      }
+    }
+    push(
+      "header:button-heights",
+      badHeights.length === 0 ? "PASS" : "FAIL",
+      badHeights.length ? badHeights.slice(0, 6).join(" | ") : `allowed={${ALLOWED_HEADER_BUTTON_HEIGHTS.join(",")}}`,
+    );
+    push(
+      "header:button-center-y-spread",
+      badSpreads.length === 0 ? "PASS" : "FAIL",
+      badSpreads.length ? badSpreads.slice(0, 4).join(" | ") : `maxSpread=${maxSpread.toFixed(1)}px <= ${HEADER_CENTER_Y_MAX_SPREAD}px`,
+    );
+  }
+
+  // ---- Gate 4: zero >4 Han-char boxed L4 buttons ----
+  const longBtns = audit.longBoxedButtons ?? [];
+  push(
+    "button:no-long-boxed-l4",
+    longBtns.length === 0 ? "PASS" : "FAIL",
+    longBtns.length ? longBtns.slice(0, 6).join(" | ") : "0 long boxed buttons",
+  );
+
+  // ---- Gate 5: all icon-only buttons have aria-label ----
+  const unlabeled = audit.unlabeledIconButtons ?? [];
+  push(
+    "a11y:icon-button-aria-label",
+    unlabeled.length === 0 ? "PASS" : "FAIL",
+    unlabeled.length ? unlabeled.slice(0, 6).join(" | ") : "all icon buttons labeled",
+  );
+
+  // ---- Gate 6: unique numeric inbox badge + optional cold-start right-dock closed ----
+  const allowedBadgeId = platform === "mobile" ? "mobile-tab-inbox-badge" : "v1-nav-inbox-badge";
+  const badges = audit.numericBadges ?? [];
+  const illegalBadges = badges.filter((b) => b.testId !== allowedBadgeId);
+  const badgeOk = illegalBadges.length === 0 && badges.length <= 1;
+  push(
+    "badge:unique-numeric-inbox",
+    badgeOk ? "PASS" : "FAIL",
+    badgeOk
+      ? `${badges.length} numeric badge (allowed=${allowedBadgeId})`
+      : badges.slice(0, 6).map((b) => `${b.testId || "<no-testid>"}=${b.text} @ ${b.sample}`).join(" | "),
+  );
+
+  if (expectColdStartDockClosed) {
+    push(
+      "dock:cold-start-closed",
+      !audit.rightDockVisible ? "PASS" : "FAIL",
+      audit.rightDockVisible ? "right dock open on cold start" : "right dock closed on cold start",
+    );
+  }
+
   return checks;
 }
 
@@ -3228,17 +3707,24 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 .desk{display:flex;height:100vh;width:100%}
 [data-testid=desktop-sidebar]{width:${bad ? 268 : 246}px;flex:none;display:flex;flex-direction:column;background:var(--app-shell);color:var(--foreground)}
 .sb-body{flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
-.sb-item{height:30px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;color:var(--muted-foreground)}
+.sb-item{height:30px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px;border-radius:8px;color:var(--muted-foreground)}
 .sb-item.active{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:9999px;background:var(--warning-soft);color:var(--warning);font-size:11px;font-weight:600;line-height:1}
 [data-testid=v1-sidebar-footer]{height:${bad ? 30 : 44}px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border-top:1px solid var(--sidebar-border)}
 [data-testid=app-shell-card]{flex:1;min-width:0;display:flex;margin:${bad ? "0 300px 0 0" : "8px 8px 8px 0"};border-radius:12px;overflow:hidden;background:var(--page-canvas)}
 [data-testid=workspace-outlet]{flex:1;min-width:0;display:flex;flex-direction:column}
 [data-testid=board-page-header]{height:${bad ? 60 : 48}px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--border);background:var(--page-canvas)}
+.hdr-actions{display:flex;align-items:center;gap:6px}
+.hdr-icon{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.hdr-bad-btn{height:35px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--foreground);padding:0 10px;font-size:12px;transform:translateY(8px)}
 main{flex:1;min-width:0;background:var(--page-canvas);padding:16px}
 .title{display:flex;align-items:baseline;gap:8px} .title h1{font-size:16px;margin:0} .title span{color:var(--muted-foreground)}
 .card{background:var(--surface);border:1px solid var(--surface-border);border-radius:12px;padding:12px;margin-top:12px}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--status-in-progress)}
-.btn{background:var(--primary);color:var(--primary-foreground);border:0;border-radius:8px;height:28px;padding:0 10px}
+.btn{background:var(--primary);color:var(--primary-foreground);border:0;border-radius:8px;height:28px;padding:0 10px;font-size:12px}
+.bad-glass{backdrop-filter:blur(8px);background:var(--surface);padding:4px}
+.bad-frac{font-size:11.5px}
+.bad-tiny{font-size:10px}
 [data-testid=execution-inspector-drawer]{width:382px;flex:none;background:var(--sidebar);border-left:1px solid var(--sidebar-border)}
 [data-testid=project-rail]{width:56px;flex:none;background:var(--sidebar)}
 [data-testid=right-dock-utility-rail]{width:40px;flex:none;background:var(--sidebar)}
@@ -3247,9 +3733,11 @@ main{flex:1;min-width:0;background:var(--page-canvas);padding:16px}
   .desk{display:none}
   .mob{display:flex;flex-direction:column;height:100vh}
   [data-testid=mobile-project-header]{height:44px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+  .mob-pill{height:32px;border:0;border-radius:9999px;background:var(--muted-fill);color:var(--foreground);padding:0 10px;font-size:13px}
+  .mob-icon{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
   .mob .content{flex:1;background:var(--page-canvas);padding:16px}
   [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
-  [data-testid=mobile-tab-bar] button{border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
+  [data-testid=mobile-tab-bar] button{position:relative;border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
 }
 .neon{background:#38bdf8;color:var(--foreground);padding:4px}
 .offtoken{background:#7a4bd1;color:var(--foreground);padding:4px}
@@ -3267,22 +3755,26 @@ ${bad ? "<script>console.error('self-test: intentional console error');</script>
   <aside data-testid="desktop-sidebar" data-v2-sidebar="true" data-collapsed="false">
     <div class="sb-body">
       <div class="sb-item active" data-testid="project-switcher-trigger">星际幸存者 ▾</div>
-      <div class="sb-item" data-testid="v1-nav-inbox">收件箱</div>
-      <div class="sb-item" data-testid="v1-nav-all-projects">全部项目</div>
+      <div class="sb-item" data-testid="v1-nav-inbox"><span>收件箱</span><span class="inbox-badge" data-testid="v1-nav-inbox-badge">2</span></div>
+      <div class="sb-item" data-testid="v1-nav-all-projects"><span>全部项目</span>${bad ? `<span class="inbox-badge" data-testid="bad-extra-badge">7</span>` : ""}</div>
       ${bad ? `<div style="margin-top:8px">团队与机器人</div>` : ""}
     </div>
-    <footer data-testid="v1-sidebar-footer"><span>68%</span><span>⚙</span></footer>
+    <footer data-testid="v1-sidebar-footer"><span>68%</span><button type="button" class="hdr-icon" aria-label="设置"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="currentColor"/></svg></button></footer>
   </aside>
   <div data-testid="app-shell-card">
     <div data-testid="workspace-outlet">
       <header data-testid="board-page-header" data-v2-page-header="true" class="gs-v2-page-header">
         <span>星际幸存者 / 任务看板</span>
-        <button class="btn">新建任务</button>
+        <div class="hdr-actions">
+          <button type="button" class="hdr-icon" aria-label="筛选"><svg width="14" height="14" viewBox="0 0 14 14"><rect width="12" height="2" x="1" y="3" fill="currentColor"/></svg></button>
+          <button type="button" class="btn">新建任务</button>
+          ${bad ? `<button type="button" class="hdr-bad-btn">立即同步所有远端任务</button><button type="button" class="hdr-icon"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="4" fill="currentColor"/></svg></button>` : ""}
+        </div>
       </header>
       <main>
         <div class="title" data-v3-title-row><h1>任务看板</h1><span>M2 冲刺</span>${bad ? `<span>项目总管</span>` : ""}</div>
         <div class="card"><span class="dot"></span> 进行中 · WI-211 战斗手感调优</div>
-        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div>` : ""}
+        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="bad-glass">blur</div><div class="bad-frac">11.5px text</div><div class="bad-tiny">10px text</div>` : ""}
       </main>
     </div>
     <section data-testid="execution-inspector-drawer" data-right-dock="true"></section>
@@ -3291,10 +3783,16 @@ ${bad ? "<script>console.error('self-test: intentional console error');</script>
 </div>
 ${bad ? `<div class="wide"></div>` : ""}
 <div class="mob">
-  <header data-testid="mobile-project-header"><button type="button" data-testid="mobile-project-pill">星际幸存者 ▾</button></header>
+  <header data-testid="mobile-project-header">
+    <button type="button" class="mob-pill" data-testid="mobile-project-pill">星际幸存者 ▾</button>
+    <div class="hdr-actions">
+      <button type="button" class="mob-icon" aria-label="搜索"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor"/></svg></button>
+      <button type="button" class="mob-icon" aria-label="新建任务"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+    </div>
+  </header>
   <div class="content"><div class="card">收件箱 · 轮到你</div></div>
   <nav data-testid="mobile-tab-bar">
-    <button type="button" data-testid="mobile-tab-inbox">收件箱</button>
+    <button type="button" data-testid="mobile-tab-inbox">收件箱<span class="inbox-badge" data-testid="mobile-tab-inbox-badge">2</span></button>
     <button type="button" data-testid="mobile-tab-board">看板</button>
     <button type="button" data-testid="mobile-tab-comm">会话</button>
     <button type="button" data-testid="mobile-tab-preview">预览</button>
@@ -3342,6 +3840,14 @@ const EXPECTED_BAD_FAILURES = Object.freeze([
   "copy:banned-text",
   "copy:count-chip",
   "copy:title-row-chip",
+  "typography:no-fractional-font-size",
+  "typography:min-font-size",
+  "style:no-backdrop-filter",
+  "header:button-heights",
+  "header:button-center-y-spread",
+  "button:no-long-boxed-l4",
+  "a11y:icon-button-aria-label",
+  "badge:unique-numeric-inbox",
 ]);
 
 function printChecks(label, checks) {
@@ -3350,7 +3856,7 @@ function printChecks(label, checks) {
   for (const c of checks) console.log(`   ${c.status.padEnd(4)} ${c.id.padEnd(30)} ${c.detail}`);
 }
 
-async function runSelfTest({ outDir, skipSeed, port, username, password }) {
+async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password }) {
   const phaseDir = path.join(outDir, "P0", "selftest");
   fs.mkdirSync(phaseDir, { recursive: true });
   const failures = [];
@@ -3396,8 +3902,42 @@ async function runSelfTest({ outDir, skipSeed, port, username, password }) {
       }
     }
 
+    // Pure-logic verification for cold-start right-dock closed, 4-scene composer parity, and static source gates
+    const closedCheck = evaluateAudit(
+      { scrollWidth: 1440, docScrollWidth: 1440, innerWidth: 1440, innerHeight: 900, rightDockVisible: false, colors: [], tokens: {}, bannedCopyHits: [], countChips: [], titleRowChips: [] },
+      { platform: "desktop", geometry: false, expectColdStartDockClosed: true },
+    ).find((x) => x.id === "dock:cold-start-closed");
+    const openCheck = evaluateAudit(
+      { scrollWidth: 1440, docScrollWidth: 1440, innerWidth: 1440, innerHeight: 900, rightDockVisible: true, colors: [], tokens: {}, bannedCopyHits: [], countChips: [], titleRowChips: [] },
+      { platform: "desktop", geometry: false, expectColdStartDockClosed: true },
+    ).find((x) => x.id === "dock:cold-start-closed");
+    if (closedCheck?.status !== "PASS" || openCheck?.status !== "FAIL") {
+      failures.push("dock:cold-start-closed pure self-check failed");
+    }
+
+    const parityOk = evaluateChatComposerParity(
+      CHAT_COMPOSER_SCENES.map((scene) => ({
+        scene,
+        metrics: { shellWidth: 760, shellRadius: 12, actionBarHeight: 32, sendButtonSize: 28, textareaFontSize: 14 },
+      })),
+    );
+    const parityBad = evaluateChatComposerParity([
+      { scene: "supervisor", metrics: { shellWidth: 760, shellRadius: 12, actionBarHeight: 32, sendButtonSize: 28, textareaFontSize: 14 } },
+      { scene: "member", metrics: { shellWidth: 820, shellRadius: 12, actionBarHeight: 32, sendButtonSize: 28, textareaFontSize: 14 } },
+    ]);
+    if (parityOk.status !== "PASS" || parityBad.status !== "FAIL") {
+      failures.push("composer parity pure self-check failed");
+    }
+
+    const staticOk = auditStaticSourceText(".x{font-size:12px;color:var(--foreground);}");
+    const staticBad = auditStaticSourceText(".x{font-size:11.5px;font-size:10px;backdrop-filter:blur(4px);color:#38bdf8;}");
+    if (!staticOk.ok || staticBad.ok || staticBad.hits.length < 4) {
+      failures.push(`static gate pure self-check failed (hits=${staticBad.hits.length})`);
+    }
+    console.log(`\n▸ extra gate hooks  (dock-closed=${closedCheck?.status}/${openCheck?.status} · composer-parity=${parityOk.status}/${parityBad.status} · static-scan=${staticOk.ok}/${!staticBad.ok})`);
+
     if (!skipSeed) {
-      const seedFailures = await runSeedSmoke({ browser, outDir, port, username, password, entries });
+      const seedFailures = await runSeedSmoke({ browser, outDir, port, dataDir, username, password, entries });
       failures.push(...seedFailures);
     } else {
       console.log("\n▸ seed smoke skipped (--skip-seed)");
@@ -3426,13 +3966,13 @@ async function ensureQaServer({ baseUrl, port, dataDir, username, password, star
   return { ...handle, started: true };
 }
 
-async function runSeedSmoke({ browser, outDir, port, username, password, entries }) {
+async function runSeedSmoke({ browser, outDir, port, dataDir, username, password, entries }) {
   const failures = [];
   const baseUrl = `http://127.0.0.1:${port}`;
   console.log(`\n▸ seed smoke · isolated QA server ${baseUrl}`);
   let qa;
   try {
-    qa = await ensureQaServer({ baseUrl, port, username, password, startServer: true });
+    qa = await ensureQaServer({ baseUrl, port, dataDir, username, password, startServer: true });
     console.log(`   ${qa.started ? "started in-process QA server" : "reusing running QA server"} at ${qa.baseUrl}`);
     const first = await seedUiV3Demo({ baseUrl: qa.baseUrl, username, password });
     const countsA = await countDemoData({ baseUrl: qa.baseUrl, username, password });
@@ -3779,8 +4319,15 @@ async function main() {
   const username = values.username ?? process.env.UIV3_QA_USERNAME ?? QA_DEFAULT_USERNAME;
   const password = values.password ?? process.env.UIV3_QA_PASSWORD ?? QA_DEFAULT_PASSWORD;
   const outDir = resolveOutDir(values.out);
+  const dataDir = values["data-dir"] ?? process.env.UIV3_QA_DATA_DIR;
+  if (flags.has("static-gates")) {
+    const res = runStaticSourceGates();
+    console.log(`static-gates: ${res.ok ? "PASS" : "FAIL"} (${res.filesScanned} files, ${res.hits.length} hits)`);
+    for (const h of res.hits.slice(0, 30)) console.log(`  ✗ ${h.rule}: ${h.match} @ ${h.filePath}`);
+    return res.ok;
+  }
   if (flags.has("self-test")) {
-    return runSelfTest({ outDir, skipSeed: flags.has("skip-seed"), port, username, password });
+    return runSelfTest({ outDir, skipSeed: flags.has("skip-seed"), port, dataDir, username, password });
   }
   const phase = values.phase ? String(values.phase).toUpperCase() : undefined;
   if (phase && !/^P[0-7]$/.test(phase)) throw new Error(`Invalid --phase ${values.phase}`);

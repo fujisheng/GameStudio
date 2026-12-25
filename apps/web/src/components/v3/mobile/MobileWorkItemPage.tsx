@@ -1,7 +1,9 @@
 import { Suspense, lazy, useState } from "react";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
+import { useOptionalStudio } from "../../../lib/store";
 import { StudioIcon } from "../../icons";
+import { isMobileHyperlinkSheetActive } from "./MobileHyperlinkSheet";
 import "../../../styles/mobile-v2.css";
 
 const LazyWorkItemDetailBody = lazy(() =>
@@ -30,8 +32,22 @@ export function MobileWorkItemPage({
   onOpenTicket,
   onOpenWorkItem,
 }: MobileWorkItemPageProps) {
+  const studio = useOptionalStudio();
   const [title, setTitle] = useState(initialTitle ?? "任务详情");
-  useBackOverlay(true, onClose, "mobile-work-item-sheet");
+  const yieldedToHyperlinkSheet = isMobileHyperlinkSheetActive();
+  const handleBack = () => {
+    const tabs = studio?.rightDockTabs ?? [];
+    if (tabs.length > 1 && studio?.activeRightDockTabId) {
+      studio.closeRightDockTab(studio.activeRightDockTabId);
+      return;
+    }
+    onClose();
+  };
+  useBackOverlay(!yieldedToHyperlinkSheet, handleBack, "mobile-work-item-sheet");
+
+  if (yieldedToHyperlinkSheet) {
+    return null;
+  }
 
   return (
     <div
@@ -48,7 +64,7 @@ export function MobileWorkItemPage({
             aria-label="返回"
             onClick={() => {
               void triggerHapticFeedback("light");
-              onClose();
+              handleBack();
             }}
             className="gs-mob-icon-btn"
           >

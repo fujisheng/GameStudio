@@ -1,7 +1,10 @@
+import { useEffect, useState } from "react";
 import { useOptionalStudio } from "../../../lib/store";
+import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { MobileAppHeaderProps } from "../../MobileAppHeader";
 import type { MobileNavDrawerProps } from "../../MobileNavDrawer";
+import { MobileHyperlinkSheet } from "../mobile/MobileHyperlinkSheet";
 import {
   MobileProjectHeader,
   type MobileProjectHeaderProps,
@@ -117,22 +120,48 @@ export function MobileShellHeader({
 
   const viewLabel = resolveMobileViewLabel(headerProps);
 
-  const onCreateWorkItem =
-    projectHeaderProps?.onCreateWorkItem ??
-    (headerProps.activeTab === "chat" &&
-    mode === "board" &&
-    activeProject &&
-    studio
-      ? undefined
-      : undefined);
+  const isBoardView =
+    headerProps.activeTab === "chat" &&
+    (headerProps.projectViewMode === "overview" ||
+      headerProps.projectViewMode === "board");
+  const isCommOrTeamView =
+    headerProps.activeTab === "chat" &&
+    (headerProps.projectViewMode === "comm" ||
+      headerProps.projectViewMode === "chat" ||
+      headerProps.projectViewMode === "team");
+  const isGlobalOverviewView =
+    headerProps.activeTab === "global_board" ||
+    headerProps.activeTab === "global_home";
+
+  let onCreateWorkItem: (() => void) | undefined =
+    projectHeaderProps?.onCreateWorkItem;
+  let createActionLabel = projectHeaderProps?.createActionLabel ?? "新建任务";
+
+  if (!onCreateWorkItem) {
+    if (isBoardView && activeProject) {
+      onCreateWorkItem = () => requestBoardCreateWorkItem(activeProject.id);
+      createActionLabel = "新建任务";
+    } else if (isCommOrTeamView && headerProps.onOpenAddMember) {
+      onCreateWorkItem = headerProps.onOpenAddMember;
+      createActionLabel = "添加成员";
+    } else if (isGlobalOverviewView && studio?.openCreateProjectModal) {
+      onCreateWorkItem = () => studio.openCreateProjectModal("idea");
+      createActionLabel = "新建项目";
+    }
+  }
+
+  const dockStackDepth =
+    projectHeaderProps?.dockStackDepth ?? studio?.rightDockTabs?.length ?? 0;
 
   const onToggleInspector =
     projectHeaderProps?.onToggleInspector ??
-    (headerProps.activeTab === "global_board" ||
-    headerProps.activeTab === "global_home" ||
-    (headerProps.activeTab === "chat" && activeProject)
-      ? headerProps.onToggleExecutionDrawer
-      : undefined);
+    (dockStackDepth > 0 && studio && !studio.rightDockOpen
+      ? () => studio.openRightDock()
+      : headerProps.activeTab === "global_board" ||
+          headerProps.activeTab === "global_home" ||
+          (headerProps.activeTab === "chat" && activeProject)
+        ? headerProps.onToggleExecutionDrawer
+        : undefined);
 
   return (
     <MobileProjectHeader
@@ -153,6 +182,8 @@ export function MobileShellHeader({
       }
       onOpenDrawer={projectHeaderProps?.onOpenDrawer ?? headerProps.onOpenDrawer}
       onCreateWorkItem={onCreateWorkItem}
+      createActionLabel={createActionLabel}
+      dockStackDepth={dockStackDepth}
       onToggleInspector={onToggleInspector}
       onOpenSearch={v3 ? () => v3.setCommandPaletteOpen(true) : undefined}
       canGoBack={showBack}
@@ -188,9 +219,24 @@ export function MobileShellOverlays({
 }: MobileShellOverlaysProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setIsMobileViewport(window.innerWidth < 1024);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
 
   const handleSelectProject = (projectId: string) => {
     drawerProps.markProjectOutcomeSeen?.(projectId);
+    if (drawerProps.activeTab === "chat" && v3?.switchProjectPreservingView) {
+      v3.switchProjectPreservingView(projectId);
+      return;
+    }
     if (
       drawerProps.activeTab === "chat" &&
       (drawerProps.projectViewMode === "comm" ||
@@ -228,6 +274,10 @@ export function MobileShellOverlays({
 
   return (
     <>
+      {isMobileViewport ? (
+        <MobileHyperlinkSheet hostSource="mobile-shell" />
+      ) : null}
+
       {exitHintVisible ? (
         <div
           data-testid="mobile-exit-toast"

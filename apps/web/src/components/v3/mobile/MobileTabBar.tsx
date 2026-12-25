@@ -1,9 +1,16 @@
-import { useState, type MouseEvent } from "react";
+import { Suspense, lazy, useState, type MouseEvent } from "react";
 import type { SubscriptionUsageSummary } from "@gamestudio/protocol";
-import type { MobileRootTab } from "../../../lib/mobile-navigation";
+import { useBackOverlay } from "../../../lib/back-overlay-registry";
+import {
+  closeMobileStudioPagesOverlay,
+  openMobileStudioPagesOverlay,
+  useMobileStudioPagesOverlayOpen,
+  type MobileRootTab,
+} from "../../../lib/mobile-navigation";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
+import { useNotificationsStore } from "../../../lib/v3/notifications";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
@@ -13,6 +20,12 @@ import {
   type MobileMoreItemId,
 } from "./MobileMorePopover";
 import "../../../styles/mobile-v2.css";
+
+const LazyMobileStudioPagesList = lazy(() =>
+  import("./MobileStudioPagesList").then((m) => ({
+    default: m.MobileStudioPagesList,
+  })),
+);
 
 export type MulticaMobileTabId = "inbox" | "board" | "comm" | "preview";
 
@@ -25,6 +38,7 @@ export interface MobileTabBarProps {
   onSelectTab: (tab: MobileRootTab) => void;
   onSelectMulticaTab?: (tab: MulticaMobileTabId) => void;
   onSelectMoreItem?: (item: MobileMoreItemId) => void;
+  onCloseMobileMeOverlay?: () => void;
   usage: SubscriptionUsageSummary | null;
   usageLoading: boolean;
   usageError: string | null;
@@ -47,6 +61,7 @@ export function MobileTabBar({
   onSelectTab,
   onSelectMulticaTab,
   onSelectMoreItem,
+  onCloseMobileMeOverlay,
   usage,
   usageLoading,
   usageError,
@@ -60,7 +75,18 @@ export function MobileTabBar({
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
+  const notificationsStore = useNotificationsStore();
   const [moreOpen, setMoreOpen] = useState(false);
+  const studioPagesOverlayOpen = useMobileStudioPagesOverlayOpen();
+
+  useBackOverlay(
+    studioPagesOverlayOpen,
+    closeMobileStudioPagesOverlay,
+    "mobile-studio-pages-overlay",
+  );
+
+  const hasUnreadNotifications =
+    needsYouCount > 0 || notificationsStore.items.some((item) => !item.read);
 
   const activeStudioTab = studio?.activeTab;
   const projectViewMode = studio?.projectViewMode;
@@ -101,6 +127,9 @@ export function MobileTabBar({
     : false;
 
   const activeMoreItem: MobileMoreItemId | null = (() => {
+    if (studioPagesOverlayOpen) {
+      return "studio_pages";
+    }
     if (!studio) {
       if (activeTab === "overview") return "overview";
       if (activeTab === "me") return "settings";
@@ -112,6 +141,17 @@ export function MobileTabBar({
     if (activeStudioTab === "global_board" || activeStudioTab === "global_home") {
       return "overview";
     }
+    if (
+      activeStudioTab === "global_chat" ||
+      activeStudioTab === "discussions" ||
+      activeStudioTab === "workflows" ||
+      activeStudioTab === "studio" ||
+      activeStudioTab === "nodes" ||
+      activeStudioTab === "users" ||
+      activeStudioTab === "member_templates"
+    ) {
+      return "studio_pages";
+    }
     if (activeStudioTab === "chat") {
       if (projectViewMode === "reports") return "reports";
       if (projectViewMode === "knowledge") return "wiki";
@@ -122,15 +162,22 @@ export function MobileTabBar({
 
   const isMoreActive =
     moreOpen ||
+    studioPagesOverlayOpen ||
     (!isInboxActive && !isBoardActive && !isCommActive && !isPreviewActive);
 
   const clearMeOverlayIfNeeded = () => {
     if (isMobileMeOverlayOpen) {
-      onSelectTab("overview");
+      if (onCloseMobileMeOverlay) {
+        onCloseMobileMeOverlay();
+      } else {
+        onSelectTab("project");
+      }
     }
   };
 
-  const closeDockIfOpen = () => {
+  const closeOverlaysForTabSwitch = () => {
+    setMoreOpen(false);
+    closeMobileStudioPagesOverlay();
     if (studio?.executionDrawerOpen) {
       rightDock?.closeRightDock?.();
     }
@@ -138,16 +185,14 @@ export function MobileTabBar({
 
   const handleInbox = () => {
     void triggerHapticFeedback("selection");
-    setMoreOpen(false);
-    closeDockIfOpen();
+    closeOverlaysForTabSwitch();
     onSelectTab("triage");
     onSelectMulticaTab?.("inbox");
   };
 
   const handleBoard = () => {
     void triggerHapticFeedback("selection");
-    setMoreOpen(false);
-    closeDockIfOpen();
+    closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
       if (targetProject) {
@@ -169,8 +214,7 @@ export function MobileTabBar({
 
   const handleComm = () => {
     void triggerHapticFeedback("selection");
-    setMoreOpen(false);
-    closeDockIfOpen();
+    closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
       if (targetProject) {
@@ -190,8 +234,7 @@ export function MobileTabBar({
 
   const handlePreview = () => {
     void triggerHapticFeedback("selection");
-    setMoreOpen(false);
-    closeDockIfOpen();
+    closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
       if (targetProject) {
@@ -213,8 +256,56 @@ export function MobileTabBar({
 
   const handleMoreSelect = (item: MobileMoreItemId) => {
     setMoreOpen(false);
-    closeDockIfOpen();
     onSelectMoreItem?.(item);
+
+    if (item === "browser") {
+      closeMobileStudioPagesOverlay();
+      if (rightDock) {
+        rightDock.openRightDockPane({
+          kind: "browser",
+          payload: { tabSlot: "default" },
+        });
+      } else {
+        studio?.openRightDockPane({
+          kind: "browser",
+          payload: { tabSlot: "default" },
+        });
+      }
+      return;
+    }
+    if (item === "trace") {
+      closeMobileStudioPagesOverlay();
+      const payload = { projectId: targetProject?.id ?? null };
+      if (rightDock) {
+        rightDock.openRightDockPane({ kind: "trace", payload });
+      } else {
+        studio?.openRightDockPane({ kind: "trace", payload });
+      }
+      return;
+    }
+    if (item === "connectors") {
+      closeMobileStudioPagesOverlay();
+      if (rightDock) {
+        rightDock.openRightDockPane({ kind: "connectors", payload: {} });
+      } else {
+        studio?.openRightDockPane({ kind: "connectors", payload: {} });
+      }
+      return;
+    }
+    if (item === "notifications") {
+      closeMobileStudioPagesOverlay();
+      v3?.openNotificationCenter?.();
+      return;
+    }
+    if (item === "studio_pages") {
+      if (studio?.executionDrawerOpen) {
+        rightDock?.closeRightDock?.();
+      }
+      openMobileStudioPagesOverlay();
+      return;
+    }
+
+    closeOverlaysForTabSwitch();
     if (!studio) {
       if (item === "overview") onSelectTab("overview");
       if (item === "settings") onSelectTab("me");
@@ -224,11 +315,11 @@ export function MobileTabBar({
       onSelectTab("overview");
       return;
     }
-    clearMeOverlayIfNeeded();
     if (item === "settings") {
-      studio.openSettings("general");
+      onSelectTab("me");
       return;
     }
+    clearMeOverlayIfNeeded();
     if (!targetProject) {
       onSelectTab("overview");
       return;
@@ -252,8 +343,34 @@ export function MobileTabBar({
         onClose={() => setMoreOpen(false)}
         activeItem={activeMoreItem}
         hasProject={studio ? Boolean(targetProject) : true}
+        hasUnreadNotifications={hasUnreadNotifications}
         onSelectItem={handleMoreSelect}
       />
+
+      {studioPagesOverlayOpen ? (
+        <div
+          data-testid="mobile-studio-pages-overlay"
+          className="gs-mob-studio-overlay lg:hidden"
+        >
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                正在加载工作室工具…
+              </div>
+            }
+          >
+            <LazyMobileStudioPagesList
+              needsYouCount={needsYouCount}
+              onBack={closeMobileStudioPagesOverlay}
+              onNavigate={(tab) => {
+                closeMobileStudioPagesOverlay();
+                clearMeOverlayIfNeeded();
+                studio?.setActiveTab(tab, { navigationMode: "drill" });
+              }}
+            />
+          </Suspense>
+        </div>
+      ) : null}
 
       {quotaOpen ? (
         <div className="gs-mob-sr-quota" aria-hidden="true">

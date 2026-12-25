@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { StudioIconName } from "../components/icons";
 import type { ConnectionChannel } from "./lan-discovery";
 import { isCapacitorRuntime } from "./runtime";
@@ -311,6 +312,7 @@ export interface MobileBackState {
   activeMobileSubPane?: "list" | "reader";
   mobileCommInDetail?: boolean;
   mobileMeOpen?: boolean;
+  mobileStudioPagesOpen?: boolean;
   canGoBackNavigation?: boolean;
   activeTab: StudioTab;
   projectViewMode: ProjectViewMode;
@@ -372,4 +374,105 @@ export function resolveMobileBackAction(
     return "return_global_home";
   }
   return "none";
+}
+
+export interface MobileSheetStackInfo<
+  T extends { id: string; parentTabId?: string | null } = {
+    id: string;
+    parentTabId?: string | null;
+  },
+> {
+  stackTabs: ReadonlyArray<T>;
+  activeIndex: number;
+  activeTab: T | null;
+  parentTab: T | null;
+  depth: number;
+  position: number;
+}
+
+/**
+ * Pure LIFO stack resolver for `MobileHyperlinkSheet`.
+ * Maps desktop right-dock tabs `[tab_0, ..., tab_k]` into a single unified
+ * fullscreen stack with precise parent unwind order.
+ */
+export function resolveMobileSheetStack<
+  T extends { id: string; parentTabId?: string | null },
+>(tabs: ReadonlyArray<T>, activeTabId: string | null): MobileSheetStackInfo<T> {
+  const depth = tabs.length;
+  if (depth === 0) {
+    return {
+      stackTabs: [],
+      activeIndex: -1,
+      activeTab: null,
+      parentTab: null,
+      depth: 0,
+      position: 0,
+    };
+  }
+  const matchedIndex = activeTabId
+    ? tabs.findIndex((t) => t.id === activeTabId)
+    : -1;
+  const activeIndex = matchedIndex >= 0 ? matchedIndex : depth - 1;
+  const activeTab = tabs[activeIndex]!;
+  const explicitParent =
+    activeTab.parentTabId && activeTab.parentTabId !== activeTab.id
+      ? tabs.find((t) => t.id === activeTab.parentTabId) ?? null
+      : null;
+  const parentTab =
+    explicitParent ?? (activeIndex > 0 ? tabs[activeIndex - 1]! : null);
+  return {
+    stackTabs: tabs,
+    activeIndex,
+    activeTab,
+    parentTab,
+    depth,
+    position: activeIndex + 1,
+  };
+}
+
+let mobileStudioPagesOverlayOpen = false;
+const mobileStudioPagesListeners = new Set<() => void>();
+
+function emitMobileStudioPagesOverlay(): void {
+  for (const listener of mobileStudioPagesListeners) {
+    listener();
+  }
+}
+
+export function openMobileStudioPagesOverlay(): void {
+  if (mobileStudioPagesOverlayOpen) return;
+  mobileStudioPagesOverlayOpen = true;
+  emitMobileStudioPagesOverlay();
+}
+
+export function closeMobileStudioPagesOverlay(): void {
+  if (!mobileStudioPagesOverlayOpen) return;
+  mobileStudioPagesOverlayOpen = false;
+  emitMobileStudioPagesOverlay();
+}
+
+function subscribeMobileStudioPagesOverlay(listener: () => void): () => void {
+  mobileStudioPagesListeners.add(listener);
+  return () => {
+    mobileStudioPagesListeners.delete(listener);
+  };
+}
+
+function getMobileStudioPagesOverlaySnapshot(): boolean {
+  return mobileStudioPagesOverlayOpen;
+}
+
+export function useMobileStudioPagesOverlayOpen(): boolean {
+  return useSyncExternalStore(
+    subscribeMobileStudioPagesOverlay,
+    getMobileStudioPagesOverlaySnapshot,
+    () => false,
+  );
+}
+
+export function resetMobileOverlaysForTests(): void {
+  if (mobileStudioPagesOverlayOpen) {
+    mobileStudioPagesOverlayOpen = false;
+    emitMobileStudioPagesOverlay();
+  }
 }

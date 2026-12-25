@@ -117,6 +117,12 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
     padding: 8px 10px;
   }
 
+  .gs-mobile-composer-shell input,
+  .gs-mobile-composer-shell textarea {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
   .gs-mobile-composer-shell:not([data-composer-mode="explore"]):not([data-composer-mode-pulse]),
   html[data-theme="dark"]
     .gs-mobile-composer-shell:not([data-composer-mode="explore"]):not([data-composer-mode-pulse]) {
