@@ -8,27 +8,57 @@ export type MobileMoreItemId =
   | "reports"
   | "wiki"
   | "team"
+  | "browser"
+  | "trace"
+  | "connectors"
+  | "notifications"
   | "overview"
+  | "studio_pages"
   | "settings";
 
 interface MobileMoreMenuItemSpec {
   id: MobileMoreItemId;
   label: string;
   icon: StudioIconName;
-  separatorBefore?: boolean;
+  requiresProject?: boolean;
+  isNotification?: boolean;
 }
 
-const MOBILE_MORE_ITEMS: ReadonlyArray<MobileMoreMenuItemSpec> = [
-  { id: "reports", label: "任务报告", icon: "file-text" },
-  { id: "wiki", label: "Wiki 文档", icon: "book-open" },
-  { id: "team", label: "机器人与团队", icon: "users" },
+interface MobileMoreMenuGroupSpec {
+  id: "project" | "tools" | "global";
+  label: string;
+  items: ReadonlyArray<MobileMoreMenuItemSpec>;
+}
+
+const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
   {
-    id: "overview",
-    label: "全部项目总览",
-    icon: "grid-overview",
-    separatorBefore: true,
+    id: "project",
+    label: "当前项目",
+    items: [
+      { id: "reports", label: "任务报告", icon: "file-text", requiresProject: true },
+      { id: "wiki", label: "Wiki 文档", icon: "book-open", requiresProject: true },
+      { id: "team", label: "团队与能力", icon: "users", requiresProject: true },
+    ],
   },
-  { id: "settings", label: "设置与能力矩阵", icon: "settings" },
+  {
+    id: "tools",
+    label: "工具",
+    items: [
+      { id: "browser", label: "内置浏览器", icon: "globe" },
+      { id: "trace", label: "协作轨迹", icon: "network" },
+      { id: "connectors", label: "连接器", icon: "link" },
+      { id: "notifications", label: "通知中心", icon: "bell", isNotification: true },
+    ],
+  },
+  {
+    id: "global",
+    label: "全局与账户",
+    items: [
+      { id: "overview", label: "全部项目总览", icon: "grid-overview" },
+      { id: "studio_pages", label: "工作室工具", icon: "layout-grid" },
+      { id: "settings", label: "我的与设置", icon: "settings" },
+    ],
+  },
 ];
 
 export interface MobileMorePopoverProps {
@@ -36,17 +66,22 @@ export interface MobileMorePopoverProps {
   onClose: () => void;
   activeItem?: MobileMoreItemId | null;
   hasProject: boolean;
+  hasUnreadNotifications?: boolean;
   onSelectItem: (item: MobileMoreItemId) => void;
 }
 
 /**
- * Multica UI v2 移动端「更多」锚定浮层菜单（拦截底栏点击、绝不跳转空页）。
+ * Unified UI v3 移动端「更多」3 分组锚定浮层菜单（宽 224px）：
+ * ① 当前项目（任务报告 / Wiki 文档 / 团队与能力）
+ * ② 工具（内置浏览器 / 协作轨迹 / 连接器 / 通知中心［仅 6px 未读圆点］）
+ * ③ 全局与账户（全部项目总览 / 工作室工具 / 我的与设置）
  */
 export function MobileMorePopover({
   open,
   onClose,
   activeItem = null,
   hasProject,
+  hasUnreadNotifications = false,
   onSelectItem,
 }: MobileMorePopoverProps) {
   useBackOverlay(open, onClose, "mobile-more-popover");
@@ -85,42 +120,54 @@ export function MobileMorePopover({
         aria-label="更多功能"
         className="gs-mob-more-pop gs-squircle"
       >
-        {MOBILE_MORE_ITEMS.map((item) => {
-          const isActive = activeItem === item.id;
-          return (
-            <div key={item.id}>
-              {item.separatorBefore ? (
-                <div className="gs-mob-more-sep" role="separator" />
-              ) : null}
-              <button
-                type="button"
-                role="menuitem"
-                data-testid={`mobile-more-item-${item.id}`}
-                data-active={isActive ? "true" : "false"}
-                onClick={() => {
-                  void triggerHapticFeedback("selection");
-                  onSelectItem(
-                    !hasProject &&
-                      (item.id === "reports" ||
-                        item.id === "wiki" ||
-                        item.id === "team")
-                      ? "overview"
-                      : item.id,
-                  );
-                  onClose();
-                }}
-                className="gs-mob-more-item"
-              >
-                <StudioIcon
-                  name={item.icon}
-                  size="sm"
-                  className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                />
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-              </button>
-            </div>
-          );
-        })}
+        {MOBILE_MORE_GROUPS.map((group, groupIdx) => (
+          <div
+            key={group.id}
+            role="group"
+            data-testid={`mobile-more-group-${group.id}`}
+            aria-label={group.label}
+          >
+            {groupIdx > 0 ? (
+              <div className="gs-mob-more-sep" role="separator" />
+            ) : null}
+            <div className="gs-mob-more-group-label">{group.label}</div>
+            {group.items.map((item) => {
+              const isActive = activeItem === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  data-testid={`mobile-more-item-${item.id}`}
+                  data-active={isActive ? "true" : "false"}
+                  onClick={() => {
+                    void triggerHapticFeedback("selection");
+                    onSelectItem(
+                      !hasProject && item.requiresProject ? "overview" : item.id,
+                    );
+                    onClose();
+                  }}
+                  className="gs-mob-more-item"
+                >
+                  <StudioIcon
+                    name={item.icon}
+                    size="sm"
+                    strokeWidth={1.6}
+                    className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.isNotification && hasUnreadNotifications ? (
+                    <span
+                      data-testid="mobile-more-notifications-dot"
+                      aria-label="有未读通知"
+                      className="gs-mob-more-dot"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -20,6 +20,8 @@ export interface MobileProjectHeaderProps {
   onModeChange: (next: WorkspaceMode) => void;
   onOpenDrawer: () => void;
   onCreateWorkItem?: () => void;
+  createActionLabel?: string;
+  dockStackDepth?: number;
   onToggleInspector?: () => void;
   onOpenSearch?: () => void;
   canGoBack?: boolean;
@@ -44,9 +46,10 @@ export function MobileProjectHeader({
   projectId = null,
   projectName,
   viewLabel = null,
-  mode,
   onOpenDrawer,
   onCreateWorkItem,
+  createActionLabel = "新建任务",
+  dockStackDepth,
   onToggleInspector,
   onOpenSearch,
   canGoBack = false,
@@ -95,6 +98,10 @@ export function MobileProjectHeader({
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
   const showBackButton = Boolean(canGoBack && onNavigateBack);
+  const resolvedDockStackDepth =
+    typeof dockStackDepth === "number"
+      ? Math.max(0, dockStackDepth)
+      : (studio?.rightDockTabs?.length ?? 0);
   const showInspectorButton = Boolean(onToggleInspector);
   const handleSearch =
     onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
@@ -198,22 +205,6 @@ export function MobileProjectHeader({
             />
           ) : null}
 
-          {mode === "board" && onCreateWorkItem ? (
-            <button
-              type="button"
-              data-testid="mobile-header-create-work-item"
-              aria-label="新建任务"
-              title="新建任务"
-              onClick={() => {
-                void triggerHapticFeedback("light");
-                onCreateWorkItem();
-              }}
-              className="gs-mob-icon-btn"
-            >
-              <StudioIcon name="plus" size="sm" />
-            </button>
-          ) : null}
-
           {handleSearch ? (
             <button
               type="button"
@@ -226,7 +217,23 @@ export function MobileProjectHeader({
               }}
               className="gs-mob-icon-btn"
             >
-              <StudioIcon name="search" size="sm" />
+              <StudioIcon name="search" size="sm" strokeWidth={1.6} />
+            </button>
+          ) : null}
+
+          {onCreateWorkItem ? (
+            <button
+              type="button"
+              data-testid="mobile-header-create-work-item"
+              aria-label={createActionLabel}
+              title={createActionLabel}
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                onCreateWorkItem();
+              }}
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
             </button>
           ) : null}
 
@@ -234,20 +241,39 @@ export function MobileProjectHeader({
             <button
               type="button"
               data-testid="mobile-open-inspector-button"
-              aria-label={executionDrawerOpen ? "收起执行详情" : "查看后台执行详情"}
+              aria-label={
+                resolvedDockStackDepth > 0
+                  ? `打开查看器栈（${resolvedDockStackDepth} 项）`
+                  : executionDrawerOpen
+                    ? "收起执行详情"
+                    : "查看后台执行详情"
+              }
               aria-expanded={executionDrawerOpen}
               aria-controls="execution-inspector-drawer"
               onClick={() => {
                 void triggerHapticFeedback("light");
                 onToggleInspector?.();
               }}
-              className="gs-mob-icon-btn"
+              className={
+                resolvedDockStackDepth > 0
+                  ? "gs-mob-icon-btn gs-mob-stack-btn"
+                  : "gs-mob-icon-btn"
+              }
             >
               <StudioIcon
                 name={executionDrawerOpen ? "panel-right-close" : "panel-right-open"}
                 size="sm"
+                strokeWidth={1.6}
               />
-              {activeWorkersCount > 0 ? (
+              {resolvedDockStackDepth > 0 ? (
+                <span
+                  data-testid="mobile-header-dock-stack-count"
+                  data-dock-stack-count={resolvedDockStackDepth}
+                  className="gs-mob-stack-count tabular-nums"
+                >
+                  {resolvedDockStackDepth}
+                </span>
+              ) : activeWorkersCount > 0 ? (
                 <span
                   aria-label="后台 Worker 运行中"
                   className="gs-mobile-trigger-dot gs-dot-success gs-dot-breathe"

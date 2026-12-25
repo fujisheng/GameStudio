@@ -234,7 +234,7 @@ export function MobileSettingsHome({
             type="button"
             data-testid="mobile-me-search-btn"
             onClick={onOpenSearch}
-            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3.5 py-2 text-left text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-2 text-left text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
           >
             <span className="flex items-center gap-2 min-w-0">
               <StudioIcon name="search" size="sm" tone="muted" />
@@ -247,7 +247,7 @@ export function MobileSettingsHome({
           type="button"
           data-testid="mobile-me-quota-card"
           onClick={onOpenQuota}
-          className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0">
             <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -278,9 +278,11 @@ export function MobileSettingsHome({
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   {unreadNotificationsCount > 0 ? (
-                    <Badge tone="warning" size="sm">
-                      {unreadNotificationsCount}
-                    </Badge>
+                    <span
+                      data-testid="mobile-me-notifications-dot"
+                      aria-label="有未读通知"
+                      className="gs-mob-more-dot"
+                    />
                   ) : null}
                   <StudioIcon name="chevron-right" size="sm" tone="muted" />
                 </span>
@@ -405,7 +407,7 @@ export function MobileSettingsHome({
           type="button"
           data-testid="mobile-me-logout-btn"
           onClick={onLogout}
-          className="mt-1 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+          className="mt-1 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
         >
           <StudioIcon name="logout" size="sm" />
           <span>退出登录</span>
