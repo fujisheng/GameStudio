@@ -1,12 +1,16 @@
 import { useMemo, useState } from "react";
 import type { Project } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import {
+  setBoardQuickFilterExact,
+  useBoardFilterState,
   useProjectOverviewData,
   type BoardSidebarQuickFilter,
 } from "../../../lib/v3/use-project-overview-data";
+import type { ActivityEntry } from "../../../lib/v3/project-activity";
 import { MemberAvatar } from "../../MemberAvatar";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -95,22 +99,119 @@ export function ProjectOverviewHome({
 }: ProjectOverviewHomeProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const rightDockActions = useOptionalRightDockActions();
+  const filterState = useBoardFilterState(project.id);
   const data = useProjectOverviewData(project.id);
   const [askingDirector, setAskingDirector] = useState(false);
 
+  const effectiveQuickFilter =
+    quickFilter !== "none" ? quickFilter : filterState.quickFilter;
+
   const displayedKeyTasks = useMemo(() => {
-    if (quickFilter === "needs_you") {
-      return data.workItems.filter(
-        (item) => item.archivedAt == null && item.status === "needs_you",
-      );
+    const q = filterState.searchQuery.trim().toLowerCase();
+    const hasFilter =
+      effectiveQuickFilter !== "none" ||
+      Boolean(q) ||
+      filterState.priorityFilter !== "all" ||
+      filterState.memberFilter !== "all" ||
+      filterState.phaseFilter !== "all" ||
+      filterState.milestoneOnly;
+    if (!hasFilter) return data.keyTasks;
+    const nowMs = Date.now();
+    const weekMs = 7 * 86_400_000;
+    const curMemberId = studio?.currentMemberId ?? null;
+    return data.workItems.filter((item) => {
+      if (item.archivedAt != null) return false;
+      if (q) {
+        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (effectiveQuickFilter === "needs_you" && item.status !== "needs_you") return false;
+      if (effectiveQuickFilter === "running" && item.status !== "in_progress") return false;
+      if (
+        effectiveQuickFilter === "due_soon" &&
+        (item.status === "done" ||
+          item.status === "canceled" ||
+          item.dueAt == null ||
+          item.dueAt > nowMs + weekMs)
+      ) {
+        return false;
+      }
+      if (
+        effectiveQuickFilter === "unassigned" &&
+        (item.status === "done" || item.status === "canceled" || item.assigneeMemberId != null)
+      ) {
+        return false;
+      }
+      if (filterState.priorityFilter !== "all" && item.priority !== filterState.priorityFilter) {
+        return false;
+      }
+      if (
+        filterState.phaseFilter !== "all" &&
+        (item.phaseName?.trim() || "未分阶段") !== filterState.phaseFilter
+      ) {
+        return false;
+      }
+      if (filterState.milestoneOnly && !item.isMilestone) return false;
+      if (filterState.memberFilter === "mine" && curMemberId) {
+        if (item.assigneeMemberId !== curMemberId && item.ownerMemberId !== curMemberId) {
+          return false;
+        }
+      } else if (filterState.memberFilter === "unclaimed") {
+        if (item.assigneeMemberId !== null) return false;
+      } else if (filterState.memberFilter !== "all") {
+        if (
+          item.assigneeMemberId !== filterState.memberFilter &&
+          item.ownerMemberId !== filterState.memberFilter
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    data.keyTasks,
+    data.workItems,
+    effectiveQuickFilter,
+    filterState.memberFilter,
+    filterState.milestoneOnly,
+    filterState.phaseFilter,
+    filterState.priorityFilter,
+    filterState.searchQuery,
+    studio?.currentMemberId,
+  ]);
+
+  const handleOpenReport = (taskId: string) => {
+    if (rightDockActions) {
+      rightDockActions.openRightDockPane({
+        kind: "task_report",
+        payload: { projectId: project.id, taskId },
+      });
+      return;
     }
-    if (quickFilter === "running") {
-      return data.workItems.filter(
-        (item) => item.archivedAt == null && item.status === "in_progress",
-      );
+    studio?.openExecutionDrawer?.("report", taskId, null);
+  };
+
+  const handleOpenMemberProfile = (memberId: string) => {
+    rightDockActions?.openRightDockPane({
+      kind: "member_profile",
+      payload: { projectId: project.id, memberId },
+    });
+  };
+
+  const handleOpenActivity = (entry: ActivityEntry) => {
+    if (!entry.targetId) return;
+    if (entry.kind === "work_item") {
+      onOpenWorkItem(entry.targetId);
+    } else if (entry.kind === "report") {
+      handleOpenReport(entry.targetId);
+    } else if (entry.kind === "turn") {
+      rightDockActions?.openRightDockPane({
+        kind: "bot_turn_replay",
+        payload: { projectId: project.id, turnId: entry.targetId },
+      });
     }
-    return data.keyTasks;
-  }, [data.keyTasks, data.workItems, quickFilter]);
+  };
 
   const handleAskDirector = async () => {
     if (askingDirector) return;
@@ -169,23 +270,7 @@ export function ProjectOverviewHome({
       data-testid="project-overview-home"
       className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-4 py-3 lg:px-5 lg:py-4"
     >
-      {embeddedInBoardShell ? (
-        <div
-          data-testid="overview-meta-strip"
-          className="flex min-w-0 items-center justify-between gap-2 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]"
-        >
-          <span className="truncate">{headerSubtitle}</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="refresh"
-            onClick={() => void data.refresh()}
-            testId="board-overview-refresh-btn"
-          >
-            刷新
-          </Button>
-        </div>
-      ) : (
+      {embeddedInBoardShell ? null : (
         <BoardHeader
           title={`${project.name} · 概览`}
           subtitle={headerSubtitle}
@@ -257,7 +342,16 @@ export function ProjectOverviewHome({
           <MilestoneSummaryCard
             milestone={data.milestone}
             statusCounts={data.statusCounts}
-            onSelectStatus={() => openBoardView("kanban")}
+            onSelectStatus={(bucket) => {
+              if (bucket === "needs_you") {
+                setBoardQuickFilterExact(project.id, "needs_you");
+              } else if (bucket === "in_progress") {
+                setBoardQuickFilterExact(project.id, "running");
+              } else {
+                setBoardQuickFilterExact(project.id, "none");
+              }
+              openBoardView("kanban");
+            }}
           />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -293,11 +387,7 @@ export function ProjectOverviewHome({
                       <button
                         key={report.taskId}
                         type="button"
-                        onClick={() =>
-                          studio?.openProjectView?.(project.id, "reports", {
-                            navigationMode: "peer",
-                          })
-                        }
+                        onClick={() => handleOpenReport(report.taskId)}
                         className="flex w-full min-w-0 items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
                         <div className="min-w-0 flex-1">
@@ -352,9 +442,11 @@ export function ProjectOverviewHome({
                 ) : (
                   <div className="divide-y divide-[var(--border,var(--gs-border))]">
                     {data.memberActivity.slice(0, 6).map((m) => (
-                      <div
+                      <button
                         key={m.memberId}
-                        className="flex items-center justify-between gap-2 px-3.5 py-2"
+                        type="button"
+                        onClick={() => handleOpenMemberProfile(m.memberId)}
+                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <MemberAvatar
@@ -381,7 +473,7 @@ export function ProjectOverviewHome({
                           />
                           <span>{m.activeCount} 项进行</span>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -397,23 +489,46 @@ export function ProjectOverviewHome({
                   </div>
                 ) : (
                   <div className="divide-y divide-[var(--border,var(--gs-border))]">
-                    {data.activity.slice(0, 6).map((entry) => (
-                      <div key={entry.id} className="px-3.5 py-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text))]">
-                            {entry.title}
-                          </span>
-                          <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                            {formatTimeShort(entry.timestamp)}
-                          </span>
-                        </div>
-                        {entry.summary ? (
-                          <div className="mt-0.5 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            {entry.summary}
+                    {data.activity.slice(0, 6).map((entry) =>
+                      entry.targetId && entry.kind !== "digest" ? (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => handleOpenActivity(entry)}
+                          className="block w-full px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text))]">
+                              {entry.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                              {formatTimeShort(entry.timestamp)}
+                            </span>
                           </div>
-                        ) : null}
-                      </div>
-                    ))}
+                          {entry.summary ? (
+                            <div className="mt-0.5 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {entry.summary}
+                            </div>
+                          ) : null}
+                        </button>
+                      ) : (
+                        <div key={entry.id} className="px-3.5 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text))]">
+                              {entry.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                              {formatTimeShort(entry.timestamp)}
+                            </span>
+                          </div>
+                          {entry.summary ? (
+                            <div className="mt-0.5 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {entry.summary}
+                            </div>
+                          ) : null}
+                        </div>
+                      ),
+                    )}
                   </div>
                 )}
               </Card>

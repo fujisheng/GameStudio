@@ -25,6 +25,17 @@ interface ProjectBoardGanttViewProps {
   projectId: string;
   timeline: BoardTimelineResponse | null;
   loading?: boolean;
+  hostedInPageHeader?: boolean;
+  zoom?: GanttZoomLevel;
+  onZoomChange?: (next: GanttZoomLevel) => void;
+  groupBy?: GroupMode;
+  onGroupByChange?: (next: GroupMode) => void;
+  showDeps?: boolean;
+  onShowDepsChange?: (next: boolean) => void;
+  cascadeDownstream?: boolean;
+  onCascadeDownstreamChange?: (next: boolean) => void;
+  jumpTodaySeq?: number;
+  toggleUnscheduledSeq?: number;
   onRefresh: () => Promise<void> | void;
   onOpenWorkItem: (itemId: string) => void;
   onOpenJob?: (jobId: string) => void;
@@ -62,15 +73,48 @@ export function ProjectBoardGanttView({
   projectId,
   timeline,
   loading = false,
+  hostedInPageHeader = false,
+  zoom: controlledZoom,
+  onZoomChange,
+  groupBy: controlledGroupBy,
+  onGroupByChange,
+  showDeps: controlledShowDeps,
+  onShowDepsChange,
+  cascadeDownstream: controlledCascade,
+  onCascadeDownstreamChange,
+  jumpTodaySeq = 0,
+  toggleUnscheduledSeq = 0,
   onRefresh,
   onOpenWorkItem,
   onOpenJob,
 }: ProjectBoardGanttViewProps) {
-  const [zoom, setZoom] = useState<GanttZoomLevel>("week");
-  const [groupBy, setGroupBy] = useState<GroupMode>("none");
-  const [showDeps, setShowDeps] = useState(true);
-  const [cascadeDownstream, setCascadeDownstream] = useState(false);
+  const [localZoom, setLocalZoom] = useState<GanttZoomLevel>("week");
+  const [localGroupBy, setLocalGroupBy] = useState<GroupMode>("none");
+  const [localShowDeps, setLocalShowDeps] = useState(true);
+  const [localCascadeDownstream, setLocalCascadeDownstream] = useState(false);
+  const zoom = controlledZoom ?? localZoom;
+  const setZoom = (next: GanttZoomLevel) => {
+    setLocalZoom(next);
+    onZoomChange?.(next);
+  };
+  const groupBy = controlledGroupBy ?? localGroupBy;
+  const setGroupBy = (next: GroupMode) => {
+    setLocalGroupBy(next);
+    onGroupByChange?.(next);
+  };
+  const showDeps = controlledShowDeps ?? localShowDeps;
+  const setShowDeps = (next: boolean) => {
+    setLocalShowDeps(next);
+    onShowDepsChange?.(next);
+  };
+  const cascadeDownstream = controlledCascade ?? localCascadeDownstream;
+  const setCascadeDownstream = (next: boolean) => {
+    setLocalCascadeDownstream(next);
+    onCascadeDownstreamChange?.(next);
+  };
   const [trayOpen, setTrayOpen] = useState(false);
+  const lastJumpTodaySeqRef = useRef(jumpTodaySeq);
+  const lastToggleUnschedSeqRef = useRef(toggleUnscheduledSeq);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [isMobile, setIsMobile] = useState(
     typeof window !== "undefined" ? window.innerWidth < 768 : false,
@@ -269,11 +313,25 @@ export function ProjectBoardGanttView({
     };
   }, [dragState, pxPerDay, commitScheduleChange]);
 
-  const handleJumpToday = () => {
+  const handleJumpToday = useCallback(() => {
     if (!rightScrollRef.current) return;
     const x = timeToGanttX(nowMs, rangeStartAt, pxPerDay);
     rightScrollRef.current.scrollLeft = Math.max(0, x - viewportW / 3);
-  };
+  }, [nowMs, pxPerDay, rangeStartAt, viewportW]);
+
+  useEffect(() => {
+    if (jumpTodaySeq > lastJumpTodaySeqRef.current) {
+      lastJumpTodaySeqRef.current = jumpTodaySeq;
+      handleJumpToday();
+    }
+  }, [handleJumpToday, jumpTodaySeq]);
+
+  useEffect(() => {
+    if (toggleUnscheduledSeq > lastToggleUnschedSeqRef.current) {
+      lastToggleUnschedSeqRef.current = toggleUnscheduledSeq;
+      setTrayOpen((v) => !v);
+    }
+  }, [toggleUnscheduledSeq]);
 
   const handleQuickScheduleToday = (row: BoardTimelineRow) => {
     const start = new Date(nowMs);
@@ -358,61 +416,92 @@ export function ProjectBoardGanttView({
 
   return (
     <div
-      className="gs-v2-board-surface gs-squircle flex flex-col overflow-hidden"
+      className="gs-v2-board-surface gs-squircle relative flex flex-col overflow-hidden"
       data-testid="board-gantt-view"
     >
-      {/* Toolbar */}
-      <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="gs-v2-view-seg">
-            {ZOOM_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                data-active={zoom === opt.value ? "true" : "false"}
-                onClick={() => setZoom(opt.value)}
-                className="gs-v2-view-seg-btn"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+      {/* Toolbar: hidden when hosted in v3 PageHeader; replaced by lightweight corner micro-strip */}
+      {hostedInPageHeader ? (
+        <div
+          data-testid="gantt-floating-microbar"
+          className="gs-ring-hairline absolute right-2.5 top-1.5 z-20 inline-flex h-6 items-center gap-1 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+        >
+          {ZOOM_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              data-active={zoom === opt.value ? "true" : "false"}
+              onClick={() => setZoom(opt.value)}
+              className={`h-5 rounded-[4px] px-1.5 text-[11px] font-medium leading-[15px] transition-colors ${
+                zoom === opt.value
+                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--border,var(--gs-border))]" />
           <button
             type="button"
             onClick={handleJumpToday}
-            className="gs-ring-hairline h-7 rounded-[7px] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            className="h-5 rounded-[4px] px-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             今日
           </button>
-          <div className="w-28">
-            <StudioSelect
-              value={groupBy}
-              onChange={(v) => setGroupBy(v as GroupMode)}
-              options={GROUP_OPTIONS}
-              size="sm"
-            />
+        </div>
+      ) : (
+        <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <div className="gs-v2-view-seg">
+              {ZOOM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  data-active={zoom === opt.value ? "true" : "false"}
+                  onClick={() => setZoom(opt.value)}
+                  className="gs-v2-view-seg-btn"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleJumpToday}
+              className="gs-ring-hairline h-7 rounded-[7px] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              今日
+            </button>
+            <div className="w-28">
+              <StudioSelect
+                value={groupBy}
+                onChange={(v) => setGroupBy(v as GroupMode)}
+                options={GROUP_OPTIONS}
+                size="sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-secondary)]">
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showDeps}
+                onChange={(e) => setShowDeps(e.target.checked)}
+              />
+              依赖连线
+            </label>
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cascadeDownstream}
+                onChange={(e) => setCascadeDownstream(e.target.checked)}
+              />
+              级联后移
+            </label>
           </div>
         </div>
-
-        <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-secondary)]">
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showDeps}
-              onChange={(e) => setShowDeps(e.target.checked)}
-            />
-            依赖连线
-          </label>
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={cascadeDownstream}
-              onChange={(e) => setCascadeDownstream(e.target.checked)}
-            />
-            级联后移
-          </label>
-        </div>
-      </div>
+      )}
 
       {dragError && (
         <div className="border-b border-[var(--gs-border)] bg-[var(--gs-danger-soft)] px-3 py-1.5 text-xs text-[var(--gs-danger)]">
@@ -455,7 +544,7 @@ export function ProjectBoardGanttView({
                           className="h-3 w-3"
                         />
                         <span className="truncate">{entry.label}</span>
-                        <span className="text-[10px] text-[var(--gs-text-muted)]">
+                        <span className="text-[11px] leading-[15px] text-[var(--gs-text-muted)]">
                           ({entry.count})
                         </span>
                       </button>
@@ -476,14 +565,14 @@ export function ProjectBoardGanttView({
                     >
                       <span className="truncate text-[var(--gs-text)]">
                         {r.number ? (
-                          <span className="mr-1 font-mono text-[10px] text-[var(--gs-text-muted)]">
+                          <span className="mr-1 font-mono text-[11px] leading-[15px] text-[var(--gs-text-muted)]">
                             #{r.number}
                           </span>
                         ) : null}
                         {r.title}
                       </span>
                       {r.isMilestone && (
-                        <span className="text-[10px] text-[var(--gs-accent)]">◆</span>
+                        <span className="text-[11px] leading-[15px] text-[var(--gs-accent)]">◆</span>
                       )}
                     </button>
                   );
@@ -506,7 +595,7 @@ export function ProjectBoardGanttView({
                 <div
                   key={t.key}
                   style={{ left: t.x, width: t.width }}
-                  className={`absolute top-0 bottom-0 border-r border-[var(--gs-border)] px-1.5 flex items-center text-[10px] tabular-nums ${
+                  className={`absolute top-0 bottom-0 border-r border-[var(--gs-border)] px-1.5 flex items-center text-[11px] leading-[15px] tabular-nums ${
                     t.isMajor
                       ? "font-medium text-[var(--gs-text-secondary)]"
                       : "text-[var(--gs-text-muted)]"

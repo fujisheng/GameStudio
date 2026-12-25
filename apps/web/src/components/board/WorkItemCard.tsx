@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   isBotMemberKind,
   type OrgMemberSummary,
   type WorkItem,
+  type WorkItemPriority,
   type WorkItemStatus,
 } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../lib/api";
@@ -10,11 +11,12 @@ import {
   formatMemberDisplayLabel,
   looksLikeRawMemberId,
 } from "../../lib/member-display";
+import { formatWorkItemKey, isFocusWorkItem } from "../../lib/v3/key-tasks";
 import { StudioIcon } from "../icons";
 import { MemberAvatar } from "../MemberAvatar";
-import { Badge } from "../ui/Badge";
-import { HighlightedText } from "../v3/board/BoardFilterBar";
-import { formatWorkItemKey, isFocusWorkItem } from "../../lib/v3/key-tasks";
+import { HighlightedText } from "../ui/HighlightedText";
+import { Menu, type MenuItem } from "../ui/Menu";
+import { StudioTooltip } from "../ui/StudioTooltip";
 
 export interface WorkItemCardProps {
   item: WorkItem;
@@ -25,6 +27,7 @@ export interface WorkItemCardProps {
   onClaim?: (item: WorkItem) => void;
   onComplete?: (item: WorkItem) => void;
   onArchive?: (item: WorkItem) => void;
+  onStatusChange?: (item: WorkItem, nextStatus: WorkItemStatus) => void;
   onOpenJob?: (job: WorkerJob) => void;
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent, item: WorkItem) => void;
@@ -39,6 +42,66 @@ const STATUS_LABELS: Record<WorkItemStatus, string> = {
   done: "已完成",
   canceled: "已取消",
 };
+
+const PRIORITY_META: Record<
+  WorkItemPriority,
+  { label: string; tooltip: string; className: string }
+> = {
+  p0: {
+    label: "P0",
+    tooltip: "优先级：紧急 (P0)",
+    className: "font-semibold text-[var(--destructive,var(--gs-danger))]",
+  },
+  p1: {
+    label: "P1",
+    tooltip: "优先级：高 (P1)",
+    className: "font-semibold text-[var(--priority-high,var(--gs-warning))]",
+  },
+  p2: {
+    label: "P2",
+    tooltip: "优先级：中 (P2)",
+    className: "font-medium text-[var(--muted-foreground,var(--gs-text-muted))]",
+  },
+  p3: {
+    label: "P3",
+    tooltip: "优先级：低 (P3)",
+    className: "font-normal text-[var(--faint-foreground,var(--gs-text-subtle))]",
+  },
+};
+
+/**
+ * Owner 拍板：无边框等宽微字优先级（取代晦涩三格信号条）。
+ * - P0：柔红
+ * - P1：柔琥珀
+ * - P2 / P3：在看板卡片上传 omitNormal 默认省略，列表视图弱灰显示。
+ */
+export function PriorityMicroText({
+  priority,
+  omitNormal = false,
+  className = "",
+}: {
+  priority: WorkItemPriority | string;
+  omitNormal?: boolean;
+  className?: string;
+}) {
+  const key = (priority?.toLowerCase() ?? "p2") as WorkItemPriority;
+  if (omitNormal && (key === "p2" || key === "p3")) {
+    return null;
+  }
+  const meta = PRIORITY_META[key] ?? PRIORITY_META.p2;
+  return (
+    <StudioTooltip content={meta.tooltip} placement="top">
+      <span
+        data-testid="work-item-priority-label"
+        data-priority={key}
+        aria-label={meta.tooltip}
+        className={`inline-flex shrink-0 items-center font-mono text-[11px] leading-[15px] tracking-tight tabular-nums ${meta.className} ${className}`.trim()}
+      >
+        {meta.label}
+      </span>
+    </StudioTooltip>
+  );
+}
 
 function readAvatarString(
   avatar: Record<string, unknown> | null | undefined,
@@ -69,13 +132,15 @@ export function MemberMicroBadge({
     if (!memberId?.trim()) return null;
     return (
       <span
-        className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-muted)] max-w-[120px] min-w-0"
+        className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
         title={roleHint ? `${roleHint}：${fallbackLabel}` : fallbackLabel}
       >
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[9px] font-medium text-[var(--gs-text-muted)]">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[11px] font-medium leading-none text-[var(--muted-foreground,var(--gs-text-muted))]">
           ?
         </span>
-        <span data-testid="work-item-member-name" className="truncate">{fallbackLabel}</span>
+        <span data-testid="work-item-member-name" className="min-w-0 truncate">
+          {fallbackLabel}
+        </span>
       </span>
     );
   }
@@ -90,7 +155,7 @@ export function MemberMicroBadge({
   const avatarUrl = readAvatarString(member.avatar, ["customUrl", "avatarUrl", "url"]);
   return (
     <span
-      className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)] max-w-[140px] min-w-0"
+      className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
       title={roleHint ? `${roleHint}：${label}` : label}
     >
       <MemberAvatar
@@ -101,7 +166,9 @@ export function MemberMicroBadge({
         size="xs"
         className="shrink-0"
       />
-      <span data-testid="work-item-member-name" className="truncate">{label}</span>
+      <span data-testid="work-item-member-name" className="min-w-0 truncate">
+        {label}
+      </span>
     </span>
   );
 }
@@ -123,6 +190,14 @@ function visibleWorkItemLabels(labels: readonly string[] | undefined): string[] 
   });
 }
 
+const STATUS_MENU_ORDER: ReadonlyArray<WorkItemStatus> = [
+  "planned",
+  "in_progress",
+  "needs_you",
+  "blocked",
+  "done",
+];
+
 export function WorkItemCard({
   item,
   linkedJobs = [],
@@ -132,12 +207,14 @@ export function WorkItemCard({
   onClaim,
   onComplete,
   onArchive,
+  onStatusChange,
   onOpenJob,
   draggable = false,
   onDragStart,
 }: WorkItemCardProps) {
   const [ticketsExpanded, setTicketsExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const isClosed = item.status === "done" || item.status === "canceled";
   const overdue = Boolean(item.healthFlags?.includes("overdue"));
@@ -156,149 +233,174 @@ export function WorkItemCard({
   ).length;
   const checklistTotal = item.checklistTotal ?? 0;
   const checklistDone = item.checklistDone ?? 0;
+  const isUnassigned = !item.assignee && !item.assigneeMemberId;
+
+  const menuItems: MenuItem[] = [
+    {
+      id: "open",
+      label: "查看详情",
+      icon: "eye",
+      onSelect: () => onOpen(item.id),
+    },
+    ...(isUnassigned && !isClosed && onClaim
+      ? [
+          {
+            id: "claim",
+            label: "认领",
+            icon: "user-check" as const,
+            testId: `work-item-claim-${item.id}`,
+            onSelect: () => onClaim(item),
+          },
+        ]
+      : []),
+    ...(!isClosed && onComplete
+      ? [
+          {
+            id: "complete",
+            label: "标记完成",
+            icon: "check-circle" as const,
+            testId: `work-item-complete-${item.id}`,
+            onSelect: () => onComplete(item),
+          },
+        ]
+      : []),
+    ...(onStatusChange
+      ? STATUS_MENU_ORDER.filter((st) => st !== item.status && st !== "done").map(
+          (st, idx) => ({
+            id: `status-${st}`,
+            label: `移至${STATUS_LABELS[st]}`,
+            dividerBefore: idx === 0,
+            onSelect: () => onStatusChange(item, st),
+          }),
+        )
+      : []),
+    ...(onArchive
+      ? [
+          {
+            id: "archive",
+            label: "归档",
+            icon: "archive" as const,
+            tone: "danger" as const,
+            dividerBefore: true,
+            testId: `work-item-archive-${item.id}`,
+            onSelect: () => onArchive(item),
+          },
+        ]
+      : []),
+  ];
+
+  // L1 semantic micro-text (strictly <= 1, borderless)
+  const semanticText =
+    activeJobCount > 0 ? (
+      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+        <span
+          aria-hidden="true"
+          className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]"
+        />
+        <span>运行中</span>
+      </span>
+    ) : item.isMilestone ? (
+      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+        <span aria-hidden="true">◆</span>
+        <span>里程碑</span>
+      </span>
+    ) : focusItem ? (
+      <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+        · 重点
+      </span>
+    ) : null;
 
   return (
     <article
       data-testid={`kanban-work-item-card-${item.id}`}
       draggable={draggable}
       onDragStart={(e) => onDragStart?.(e, item)}
-      className="gs-v2-board-card gs-squircle group relative flex flex-col gap-1.5"
+      onClick={(e) => {
+        // Ignore clicks that originated in a portaled menu outside this article
+        if (!(e.currentTarget as HTMLElement).contains(e.target as Node)) return;
+        onOpen(item.id);
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(item.id);
+        }
+      }}
+      tabIndex={0}
+      className="gs-v2-board-card gs-squircle group relative flex cursor-pointer flex-col gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
     >
-      {/* Row 1: Priority bars + key + running/focus pill + hover menu */}
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => onOpen(item.id)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-        >
-          <span
-            data-priority={item.priority}
-            aria-label={`优先级 ${item.priority.toUpperCase()}`}
-            className="gs-v2-prio-bar"
-          >
-            <i />
-            <i />
-            <i />
-          </span>
+      {/* L1: Borderless P0/P1 + WI-# + <=1 quiet semantic text + hover 22×22 [⋯] */}
+      <div className="flex min-h-[20px] items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <PriorityMicroText priority={item.priority} omitNormal />
           <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {formatWorkItemKey(item)}
           </span>
-          {activeJobCount > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              <span
-                aria-hidden="true"
-                className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]"
-              />
-              <span>运行中</span>
-            </span>
-          )}
-          {focusItem && activeJobCount === 0 && <Badge tone="accent">重点</Badge>}
-          {item.isMilestone && (
-            <span className="shrink-0 rounded-[4px] bg-[var(--brand-soft,var(--gs-accent-soft))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
-              里程碑
-            </span>
-          )}
-        </button>
-
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            aria-label="任务操作菜单"
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen((v) => !v);
-            }}
-            className="rounded-[6px] p-0.5 text-[var(--faint-foreground,var(--gs-text-muted))] opacity-70 transition hover:bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:text-[var(--foreground,var(--gs-text))] group-hover:opacity-100"
-          >
-            <StudioIcon name="more-horizontal" className="h-3.5 w-3.5" />
-          </button>
-          {menuOpen && (
-            <div
-              role="menu"
-              onMouseLeave={() => setMenuOpen(false)}
-              className="gs-v2-board-menu gs-squircle absolute right-0 top-6 z-20 min-w-[128px] space-y-0.5"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpen(item.id);
-                }}
-                className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))]"
-              >
-                <StudioIcon name="eye" className="h-3.5 w-3.5" />
-                查看详情
-              </button>
-              {!isClosed && onComplete && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onComplete(item);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))]"
-                >
-                  <StudioIcon name="check-circle" className="h-3.5 w-3.5" />
-                  标记完成
-                </button>
-              )}
-              {onArchive && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onArchive(item);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[var(--destructive,var(--gs-danger))] hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
-                >
-                  <StudioIcon name="archive" className="h-3.5 w-3.5" />
-                  归档
-                </button>
-              )}
-            </div>
-          )}
+          {semanticText}
         </div>
-      </div>
 
-      {/* Row 2: Title */}
-      <button
-        type="button"
-        onClick={() => onOpen(item.id)}
-        className="w-full min-w-0 text-left"
-      >
-        <div
-          className={`line-clamp-2 text-[13px] font-medium leading-[18px] ${
-            isClosed
-              ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
-              : "text-[var(--foreground,var(--gs-text-strong))]"
+        <button
+          ref={menuBtnRef}
+          type="button"
+          data-testid={`work-item-menu-trigger-${item.id}`}
+          aria-label="任务操作菜单"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuOpen((v) => !v);
+          }}
+          className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] text-[var(--faint-foreground,var(--gs-text-muted))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] ${
+            menuOpen ? "opacity-100 bg-[var(--surface-selected,var(--gs-surface-hover))]" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
           }`}
         >
-          <HighlightedText text={item.title} query={searchQuery} />
-        </div>
-      </button>
+          <StudioIcon name="more-horizontal" size="xs" strokeWidth={1.6} aria-hidden />
+        </button>
 
-      {/* Row 3: Milestone / phase / label chip */}
-      {singleChip && (
+        <Menu
+          open={menuOpen}
+          items={menuItems}
+          onClose={() => setMenuOpen(false)}
+          anchorRef={menuBtnRef}
+          ignoreOutsideRefs={[menuBtnRef]}
+          align="end"
+          minWidth={144}
+          ariaLabel="任务操作菜单"
+          testId={`work-item-menu-${item.id}`}
+        />
+      </div>
+
+      {/* L2: Title (<=2 lines) */}
+      <div
+        className={`line-clamp-2 text-[13px] font-medium leading-[18px] ${
+          isClosed
+            ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
+            : "text-[var(--foreground,var(--gs-text-strong))]"
+        }`}
+      >
+        <HighlightedText text={item.title} query={searchQuery} />
+      </div>
+
+      {/* L3: Independent milestone/phase row (quiet muted text, zero box) */}
+      {singleChip ? (
         <div
           data-testid={`work-item-chip-row-${item.id}`}
-          className="flex min-w-0 items-center gap-1.5"
+          className="flex min-w-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
         >
-          <span
-            title={singleChip}
-            className="inline-block max-w-full truncate rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-          >
+          <span aria-hidden="true" className="shrink-0 opacity-75">
+            ◇
+          </span>
+          <span title={singleChip} className="min-w-0 truncate">
             {singleChip}
           </span>
         </div>
-      )}
+      ) : null}
 
-      {/* Row 4: Assignee/claim + compact progress/due/complete metadata */}
+      {/* L4: Assignee (full readable width) + single compact datum */}
       <div
         data-testid={`work-item-meta-row-${item.id}`}
-        className="flex items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]"
+        className="flex min-h-[20px] items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {item.assignee || item.assigneeMemberId ? (
@@ -310,37 +412,25 @@ export function WorkItemCard({
               )}
               roleHint="执行"
             />
-          ) : onClaim && !isClosed ? (
-            <button
-              type="button"
-              data-testid={`work-item-claim-${item.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onClaim(item);
-              }}
-              className="gs-ring-hairline shrink-0 whitespace-nowrap rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            >
-              认领
-            </button>
           ) : (
-            <MemberMicroBadge
-              member={item.owner}
-              memberId={item.ownerMemberId}
-              isCurrentUser={Boolean(
-                currentMemberId && item.ownerMemberId === currentMemberId,
-              )}
-              roleHint="负责"
-            />
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              <span
+                aria-hidden="true"
+                className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-dashed border-[var(--border,var(--gs-border-strong))]"
+              />
+              <span data-testid="work-item-member-name" className="truncate">
+                未指派
+              </span>
+            </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
-          {checklistTotal > 0 && (
+        <div className="flex shrink-0 items-center gap-1 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
+          {checklistTotal > 0 ? (
             <span>
               ✓ {checklistDone}/{checklistTotal}
             </span>
-          )}
-          {dueLabel && checklistTotal === 0 && (
+          ) : dueLabel ? (
             <span
               className={
                 overdue
@@ -353,30 +443,14 @@ export function WorkItemCard({
               {overdue ? "逾期 " : ""}
               {dueLabel}
             </span>
-          )}
-          {!dueLabel && checklistTotal === 0 && item.progressPct > 0 && item.progressPct < 100 && (
+          ) : item.progressPct > 0 && item.progressPct < 100 ? (
             <span>{Math.min(100, item.progressPct)}%</span>
-          )}
-          {!isClosed && onComplete && linkedJobs.length === 0 && (
-            <button
-              type="button"
-              data-testid={`work-item-complete-${item.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onComplete(item);
-              }}
-              className="inline-flex items-center gap-0.5 rounded-[5px] px-1 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:text-[var(--success,var(--gs-success))]"
-              title="标记完成"
-            >
-              <StudioIcon name="check" className="h-3 w-3" />
-              <span>完成</span>
-            </button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {/* Embedded CLI execution rows (OD-3: zero duplicate cards) */}
-      {linkedJobs.length > 0 && (
+      {/* L5: Collapsible linked CLI execution tickets */}
+      {linkedJobs.length > 0 ? (
         <div className="gs-hairline-t mt-0.5 pt-1.5">
           <button
             type="button"
@@ -387,23 +461,25 @@ export function WorkItemCard({
             }}
             className="flex w-full items-center justify-between text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
           >
-            <span className="inline-flex items-center gap-1.5">
-              {activeJobCount > 0 && (
-                <span className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
-              )}
-              <StudioIcon name="terminal" className="h-3 w-3" />
-              <span>
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {activeJobCount > 0 ? (
+                <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
+              ) : null}
+              <StudioIcon name="terminal" size="xs" className="shrink-0" aria-hidden />
+              <span className="truncate">
                 {linkedJobs.length} 条执行工单
                 {activeJobCount > 0 ? ` · ${activeJobCount} 运行中` : ""}
               </span>
             </span>
             <StudioIcon
               name={ticketsExpanded ? "chevron-down" : "chevron-right"}
-              className="h-3 w-3"
+              size="xs"
+              className="shrink-0"
+              aria-hidden
             />
           </button>
 
-          {ticketsExpanded && (
+          {ticketsExpanded ? (
             <div className="mt-1 space-y-1">
               {linkedJobs.map((job) => {
                 const isRunning = job.status === "running" || job.status === "starting";
@@ -424,24 +500,26 @@ export function WorkItemCard({
                       ) : (
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--faint-foreground,var(--gs-text-muted))]" />
                       )}
-                      <span className="truncate text-[var(--foreground,var(--gs-text))]">{job.taskTitle}</span>
+                      <span className="truncate text-[var(--foreground,var(--gs-text))]">
+                        {job.taskTitle}
+                      </span>
                     </span>
-                    <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span className="shrink-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {job.status}
                     </span>
                   </button>
                 );
               })}
             </div>
-          )}
+          ) : null}
         </div>
-      )}
+      ) : null}
 
-      {item.waitingNote && item.status === "waiting" && (
+      {item.waitingNote && item.status === "waiting" ? (
         <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           {STATUS_LABELS.waiting}：{item.waitingNote}
         </div>
-      )}
+      ) : null}
     </article>
   );
 }
