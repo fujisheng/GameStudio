@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
+import { IconActionButton } from "./ui/IconActionButton";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import {
@@ -623,10 +624,10 @@ export function ProjectWorkerLiveSessionView({
   return (
     <section
       data-testid="worker-live-session-canvas"
-      className="gs-view-enter flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
+      className="gs-view-enter flex flex-1 min-h-0 flex-col bg-[var(--page-canvas,var(--gs-bg))]"
     >
       {/* 移动端紧凑单行路径条（桌面端复用 AppShell 唯一顶栏，不重复叠头） */}
-      <div className="flex lg:hidden shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-bg)] px-3.5 py-2">
+      <div className="gs-hairline-b flex h-11 lg:hidden shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-bg))] px-3">
         <WorkerSessionBreadcrumb
           testIdPrefix="mobile-worker-breadcrumb"
           projectId={projectId}
@@ -690,15 +691,13 @@ export function ProjectWorkerLiveSessionView({
               <span>停止</span>
             </button>
           )}
-          <button
-            type="button"
+          <IconActionButton
+            icon="panel-right-open"
+            size="md"
+            label="停靠右侧栏"
+            tooltip="停靠右侧栏"
             onClick={handleDockRight}
-            aria-label="查看任务详情"
-            title="查看任务详情"
-            className="gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
-          >
-            <StudioIcon name="file-text" size="xs" />
-          </button>
+          />
         </div>
       </div>
 
@@ -747,6 +746,7 @@ export function ProjectWorkerLiveSessionView({
         onPendingQuotesChange={setPendingQuotes}
         sending={sending}
         onSend={() => void handleSend()}
+        onStop={canStop ? () => void headerActionsRef.current.onStop?.() : undefined}
         onSendWithQuotes={(payload) => handleSend(payload)}
         sendShortcut={sendShortcut}
         skills={skills}

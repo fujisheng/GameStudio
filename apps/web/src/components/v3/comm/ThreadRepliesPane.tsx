@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   OrgMessage,
   OrgThread,
@@ -7,6 +7,9 @@ import type {
 } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import {
+  applyMentionToText,
+  buildMentionSuggestions,
+  extractActiveMentionQuery,
   formatCommTime,
   notifyCommThreadsChanged,
   subscribeCommThreadsChanged,
@@ -21,7 +24,9 @@ import type {
 } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { MemberAvatar } from "../../MemberAvatar";
-import { Button } from "../../ui/Button";
+import { MarkdownContent } from "../../MarkdownContent";
+import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
+import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
@@ -29,7 +34,7 @@ import { StatusDot } from "../../ui/StatusDot";
 
 /**
  * UI v3 右栏话题线程与群关联任务面板（right-dock kind="org_thread"）。
- * 对齐 core-comm-group-chat-active.svg。
+ * 统一 --page-canvas 底色、UnifiedChatComposer(compact)、可点击 Diff 与成员资料超链。
  */
 export function ThreadRepliesPane({
   payload,
@@ -50,6 +55,8 @@ export function ThreadRepliesPane({
   const [replyDraft, setReplyDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [activeMentionIdx, setActiveMentionIdx] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -100,6 +107,16 @@ export function ThreadRepliesPane({
     [members, studio?.members, studio?.currentMemberId, studio?.user],
   );
 
+  const mentionMatch = useMemo(() => extractActiveMentionQuery(replyDraft), [replyDraft]);
+  const mentionSuggestions = useMemo(
+    () => buildMentionSuggestions(replyDraft, members),
+    [replyDraft, members],
+  );
+
+  useEffect(() => {
+    setActiveMentionIdx(0);
+  }, [mentionMatch]);
+
   const rootMessage = useMemo<OrgMessage | null>(() => {
     if (messages.length === 0) return null;
     if (rootMessageId) {
@@ -131,6 +148,19 @@ export function ThreadRepliesPane({
     }
     return workItems.filter((wi) => ids.has(wi.id));
   }, [messages, thread?.workItemId, workItems]);
+
+  const openMemberProfile = (memberId: string | null | undefined, displayName?: string | null) => {
+    if (!memberId) return;
+    openPane({
+      kind: "member_profile",
+      title: displayName ? `${displayName} · 档案与设置` : "成员资料",
+      payload: {
+        projectId,
+        memberId,
+        initialTab: "profile",
+      },
+    });
+  };
 
   const handleSendReply = async () => {
     const text = replyDraft.trim();
@@ -177,6 +207,15 @@ export function ThreadRepliesPane({
     );
   }
 
+  const rootPayload = (rootMessage?.payload ?? {}) as Record<string, unknown>;
+  const rootFilePath =
+    typeof rootPayload.filePath === "string" && rootPayload.filePath.trim()
+      ? rootPayload.filePath.trim()
+      : null;
+  const rootDiffTaskId = String(
+    rootPayload.taskId ?? rootPayload.jobId ?? rootMessage?.workItemId ?? "",
+  ).trim();
+
   const rootAuthor = rootMessage
     ? resolveMemberDisplay(rootMessage.authorMemberId, memberMap, {
         preferredName: rootMessage.authorDisplayName,
@@ -189,13 +228,13 @@ export function ThreadRepliesPane({
   return (
     <div
       data-testid="thread-replies-pane"
-      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--gs-sidebar)] text-xs"
+      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--page-canvas,var(--gs-surface))] text-[12px]"
     >
       {/* Tabs */}
       <div
         role="tablist"
         aria-label="话题线程视图"
-        className="flex shrink-0 items-center gap-1 border-b border-[var(--gs-border)] px-3 py-2"
+        className="gs-hairline-b flex shrink-0 items-center gap-3 px-3.5"
       >
         <button
           type="button"
@@ -203,13 +242,19 @@ export function ThreadRepliesPane({
           aria-selected={activeTab === "replies"}
           data-testid="thread-pane-tab-replies"
           onClick={() => setActiveTab("replies")}
-          className={`h-7 rounded-md px-2.5 text-[11.5px] font-medium transition-colors ${
+          className={`relative h-9 px-0.5 text-[13px] transition-colors ${
             activeTab === "replies"
-              ? "bg-[var(--gs-sidebar-active,var(--gs-surface-active))] text-[var(--gs-text-strong)]"
-              : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+              ? "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+              : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
           }`}
         >
-          话题线程 ({replies.length})
+          <span>话题线程 ({replies.length})</span>
+          {activeTab === "replies" ? (
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--foreground,var(--gs-text-strong))]"
+            />
+          ) : null}
         </button>
         <button
           type="button"
@@ -217,13 +262,19 @@ export function ThreadRepliesPane({
           aria-selected={activeTab === "tasks"}
           data-testid="thread-pane-tab-tasks"
           onClick={() => setActiveTab("tasks")}
-          className={`h-7 rounded-md px-2.5 text-[11.5px] font-medium transition-colors ${
+          className={`relative h-9 px-0.5 text-[13px] transition-colors ${
             activeTab === "tasks"
-              ? "bg-[var(--gs-sidebar-active,var(--gs-surface-active))] text-[var(--gs-text-strong)]"
-              : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+              ? "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+              : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
           }`}
         >
-          群关联任务 ({linkedItems.length})
+          <span>群关联任务 ({linkedItems.length})</span>
+          {activeTab === "tasks" ? (
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--foreground,var(--gs-text-strong))]"
+            />
+          ) : null}
         </button>
       </div>
 
@@ -231,22 +282,57 @@ export function ThreadRepliesPane({
         <>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
             {rootMessage ? (
-              <div className="rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--gs-text-muted)]">
-                  <span className="truncate font-medium">
+              <div className="gs-ring-hairline space-y-1.5 rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] p-3">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <button
+                    type="button"
+                    disabled={!rootMessage.authorMemberId}
+                    onClick={() =>
+                      openMemberProfile(rootMessage.authorMemberId, rootAuthor?.displayName)
+                    }
+                    className="truncate font-medium text-[var(--foreground)] hover:underline disabled:no-underline"
+                  >
                     原消息 · {rootAuthor?.displayName ?? "成员"}
-                  </span>
+                  </button>
                   <span className="shrink-0 tabular-nums">
                     {formatCommTime(rootMessage.createdAt)}
                   </span>
                 </div>
-                <div className="whitespace-pre-wrap break-words text-[11.5px] leading-5 text-[var(--gs-text)]">
-                  {rootMessage.bodyMd}
+                <div className="text-[13px] leading-[18px] text-[var(--foreground,var(--gs-text))]">
+                  <MarkdownContent
+                    content={rootMessage.bodyMd}
+                    context={{ surface: "chat", projectId }}
+                  />
                 </div>
-                {typeof (rootMessage.payload as Record<string, unknown> | undefined)?.filePath === "string" ? (
-                  <div className="truncate font-mono text-[10px] text-[var(--gs-accent-text,var(--gs-accent))]">
-                    关联 Diff：{String((rootMessage.payload as Record<string, unknown>).filePath)}
-                  </div>
+                {rootFilePath ? (
+                  <button
+                    type="button"
+                    data-testid="thread-root-diff-link"
+                    onClick={() => {
+                      if (!rootDiffTaskId && /\.md$/i.test(rootFilePath)) {
+                        openPane({
+                          kind: "knowledge_doc",
+                          payload: {
+                            projectId,
+                            path: rootFilePath,
+                            title: rootFilePath.split("/").pop() || rootFilePath,
+                          },
+                        });
+                        return;
+                      }
+                      openPane({
+                        kind: "file_diff",
+                        payload: {
+                          projectId,
+                          taskId: rootDiffTaskId,
+                          filePath: rootFilePath,
+                        },
+                      });
+                    }}
+                    className="inline-flex max-w-full items-center gap-1 truncate rounded-[6px] bg-[var(--muted-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover)]"
+                  >
+                    <span className="truncate">关联 Diff：{rootFilePath}</span>
+                  </button>
                 ) : null}
               </div>
             ) : (
@@ -258,10 +344,10 @@ export function ThreadRepliesPane({
               />
             )}
 
-            {rootMessage ? <div className="border-t border-[var(--gs-border)]" /> : null}
+            {rootMessage ? <div className="gs-hairline-t" /> : null}
 
             {replies.length === 0 && rootMessage ? (
-              <div className="py-4 text-center text-[11px] text-[var(--gs-text-muted)]">
+              <div className="py-4 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 暂无线程回复，在下方输入框继续讨论。
               </div>
             ) : (
@@ -279,24 +365,42 @@ export function ThreadRepliesPane({
                       data-testid={`thread-reply-item-${reply.id}`}
                       className="flex items-start gap-2.5"
                     >
-                      <MemberAvatar
-                        kind={author.kind}
-                        avatarId={author.avatarId}
-                        avatarUrl={author.avatarUrl}
-                        displayName={author.displayName}
-                        size="sm"
-                      />
+                      <button
+                        type="button"
+                        disabled={!reply.authorMemberId}
+                        aria-label={`查看 ${author.displayName} 资料`}
+                        onClick={() => openMemberProfile(reply.authorMemberId, author.displayName)}
+                        className="mt-0.5 shrink-0 rounded-md disabled:cursor-default"
+                      >
+                        <MemberAvatar
+                          kind={author.kind}
+                          avatarId={author.avatarId}
+                          avatarUrl={author.avatarUrl}
+                          displayName={author.displayName}
+                          size="sm"
+                        />
+                      </button>
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-[10.5px]">
-                          <span className="truncate font-semibold text-[var(--gs-text-strong)]">
+                        <div className="flex items-center gap-1.5 text-[11px] leading-[15px]">
+                          <button
+                            type="button"
+                            disabled={!reply.authorMemberId}
+                            onClick={() =>
+                              openMemberProfile(reply.authorMemberId, author.displayName)
+                            }
+                            className="truncate font-semibold text-[var(--foreground,var(--gs-text-strong))] hover:underline disabled:no-underline"
+                          >
                             {author.displayName}
-                          </span>
-                          <span className="shrink-0 text-[9.5px] text-[var(--gs-text-subtle)] tabular-nums">
+                          </button>
+                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
                             {formatCommTime(reply.createdAt)}
                           </span>
                         </div>
-                        <div className="whitespace-pre-wrap break-words text-[11.5px] leading-5 text-[var(--gs-text-secondary)]">
-                          {reply.bodyMd}
+                        <div className="text-[13px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))]">
+                          <MarkdownContent
+                            content={reply.bodyMd}
+                            context={{ surface: "chat", projectId }}
+                          />
                         </div>
                       </div>
                     </div>
@@ -306,41 +410,99 @@ export function ThreadRepliesPane({
             )}
           </div>
 
-          {/* Reply composer */}
-          <div className="shrink-0 border-t border-[var(--gs-border)] p-3 space-y-1.5">
-            {sendError ? (
-              <div role="alert" className="text-[11px] text-[var(--gs-danger)]">
-                {sendError}
-              </div>
-            ) : null}
-            <div className="flex items-center gap-2 rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2.5 py-1.5">
-              <input
-                type="text"
-                data-testid="thread-reply-input"
-                value={replyDraft}
-                disabled={!rootMessage || sending}
-                onChange={(e) => setReplyDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSendReply();
-                  }
-                }}
-                placeholder="回复此线程…"
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)]"
-              />
-              <Button
-                variant="primary"
-                size="sm"
-                testId="thread-reply-send-btn"
-                disabled={!rootMessage || !replyDraft.trim() || sending}
-                loading={sending}
-                onClick={() => void handleSendReply()}
-              >
-                发送
-              </Button>
-            </div>
-          </div>
+          <UnifiedChatComposer
+            variant="compact"
+            testIdPrefix="thread-reply"
+            textareaTestId="thread-reply-input"
+            sendButtonTestId="thread-reply-send-btn"
+            textareaRef={textareaRef}
+            value={replyDraft}
+            onChange={setReplyDraft}
+            placeholder="回复此线程…"
+            action={{
+              sending,
+              disabled: !rootMessage || sending,
+              canSubmit: Boolean(rootMessage && replyDraft.trim()),
+              sendShortcut: studio?.sendShortcut ?? "enter",
+            }}
+            onSend={() => void handleSendReply()}
+            onKeyDown={(e) => {
+              if (mentionSuggestions.length > 0 && mentionMatch !== null) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setActiveMentionIdx((i) => (i + 1) % mentionSuggestions.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActiveMentionIdx(
+                    (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
+                  );
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !replyDraft.endsWith(" "))) {
+                  e.preventDefault();
+                  const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
+                  if (picked) setReplyDraft(applyMentionToText(replyDraft, picked.insert));
+                  return;
+                }
+              }
+            }}
+            slots={{
+              aboveShell: sendError ? (
+                <div role="alert" className="mb-1.5 text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                  {sendError}
+                </div>
+              ) : null,
+              mention: {
+                label: "提及成员",
+                active: mentionSuggestions.length > 0 && mentionMatch !== null,
+                onTrigger: () => {
+                  setReplyDraft(
+                    (prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`,
+                  );
+                  textareaRef.current?.focus();
+                },
+                popoverNode: (
+                  <ComposerPopoverAnchor
+                    open={mentionSuggestions.length > 0 && mentionMatch !== null}
+                    anchorRef={textareaRef}
+                    onClose={() => undefined}
+                    align="stretch"
+                    role="listbox"
+                    ariaLabel="@ 提及建议"
+                    testId="thread-mention-autocomplete"
+                    maxHeight={180}
+                  >
+                    {mentionSuggestions.map((s, idx) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeMentionIdx}
+                        onClick={() => {
+                          setReplyDraft(applyMentionToText(replyDraft, s.insert));
+                          textareaRef.current?.focus();
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] ${
+                          idx === activeMentionIdx
+                            ? "bg-[var(--surface-selected)]"
+                            : "hover:bg-[var(--surface-hover)]"
+                        }`}
+                      >
+                        <span className="font-mono font-medium text-[var(--brand)]">
+                          {s.label}
+                        </span>
+                        <span className="truncate text-[11px] text-[var(--muted-foreground)]">
+                          {s.meta}
+                        </span>
+                      </button>
+                    ))}
+                  </ComposerPopoverAnchor>
+                ),
+              },
+            }}
+          />
         </>
       ) : (
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
@@ -363,7 +525,7 @@ export function ThreadRepliesPane({
                     payload: { projectId, itemId: wi.id },
                   })
                 }
-                className="flex w-full items-center justify-between gap-2 rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+                className="gs-ring-hairline flex w-full items-center justify-between gap-2 rounded-[8px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <StatusDot
@@ -378,14 +540,14 @@ export function ThreadRepliesPane({
                     }
                     size={6}
                   />
-                  <span className="shrink-0 font-mono text-[10px] text-[var(--gs-text-subtle)]">
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))]">
                     WI-{wi.number}
                   </span>
-                  <span className="truncate text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+                  <span className="truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                     {wi.title}
                   </span>
                 </div>
-                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {wi.status}
                 </span>
               </button>

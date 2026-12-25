@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { isBotMemberKind, type OrgMessage, type ProjectOrgMember } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  isBotMemberKind,
+  type OrgMessage,
+  type ProjectOrgMember,
+} from "@gamestudio/protocol";
+import { api, dispatchAttachmentUrl } from "../../../lib/api";
 import {
   createMemberSession,
   formatCommTime,
@@ -10,13 +15,34 @@ import {
   writeCommDraft,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
+import {
+  COMPOSER_MAX_LINK_ATTACHMENTS,
+  composeMessageTextWithLinks,
+  type PendingLinkAttachment,
+} from "../../../lib/composer-controls";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import {
+  DISPATCH_IMAGE_ACCEPT,
+  useComposerImages,
+} from "../../../lib/use-composer-images";
 import { MemberAvatar } from "../../MemberAvatar";
+import { MarkdownContent } from "../../MarkdownContent";
+import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
+import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
+import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
+import {
+  UNIFIED_USER_BUBBLE_CLASS,
+  UnifiedMessageStream,
+} from "../../chat/UnifiedMessageStream";
+import { ComposerPendingLinksBar } from "../../composer/ComposerPendingLinksBar";
 import { StudioIcon } from "../../icons";
-import { Button, IconButton } from "../../ui/Button";
+import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
+import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { Menu, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
@@ -27,10 +53,12 @@ export interface MemberChatViewProps {
   activeThreadId?: string;
   onSelectSession?: (threadId: string) => void;
   onSessionCreated?: (thread: OrgThreadV3) => void;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 /**
- * UI v3 1v1 成员私聊视图（对齐 core-comm-dm-list-sessions.svg 与 core-comm-dm-chat-light.svg）。
+ * UI v3 1v1 成员私聊视图（统一 max-w-[760px]、48px/44px 顶栏、无框消息流与 UnifiedChatComposer）。
  */
 export function MemberChatView({
   projectId,
@@ -39,6 +67,8 @@ export function MemberChatView({
   activeThreadId,
   onSelectSession,
   onSessionCreated,
+  onBack,
+  backLabel,
 }: MemberChatViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
@@ -59,14 +89,39 @@ export function MemberChatView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => readCommDraft(projectId, draftScope));
+  const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sessionsMenuOpen, setSessionsMenuOpen] = useState(false);
+  const sessionsBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const {
+    pendingAttachments,
+    readyAttachments,
+    hasUploadingAttachments,
+    attachmentError,
+    setAttachmentError,
+    isDraggingImages,
+    imageInputRef,
+    enqueueImageFiles,
+    handleRemovePendingAttachment,
+    handleRetryPendingAttachment,
+    clearPendingAttachments,
+    handleComposerPaste,
+    handleComposerDragOver,
+    handleComposerDragLeave,
+    handleComposerDrop,
+  } = useComposerImages(projectId, {
+    scopeKey: `${projectId}:dm:${member.memberId}:${activeThread?.id ?? "new"}`,
+    maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  });
 
   useEffect(() => {
     setDraft(readCommDraft(projectId, draftScope));
+    setPendingLinks([]);
     setSendError(null);
   }, [projectId, draftScope]);
 
@@ -115,6 +170,18 @@ export function MemberChatView({
       : sorted;
   }, [messages, searchQuery]);
 
+  const openProfile = useCallback(() => {
+    rightDock?.openRightDockPane({
+      kind: "member_profile",
+      title: `${member.displayName} · 档案与设置`,
+      payload: {
+        projectId,
+        memberId: member.memberId,
+        initialTab: "profile",
+      },
+    });
+  }, [member.displayName, member.memberId, projectId, rightDock]);
+
   const handleCreateSession = async () => {
     if (creatingSession) return;
     setCreatingSession(true);
@@ -136,9 +203,19 @@ export function MemberChatView({
     }
   };
 
+  const canSubmit =
+    !hasUploadingAttachments &&
+    Boolean(draft.trim() || pendingLinks.length > 0 || readyAttachments.length > 0);
+
   const handleSend = async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+    if (!canSubmit || sending) return;
+    const textWithLinks = composeMessageTextWithLinks(draft, pendingLinks);
+    const imageLines = readyAttachments
+      .filter((att) => Boolean(att.id))
+      .map((att) => `![${att.name}](${dispatchAttachmentUrl(projectId, att.id)})`);
+    const bodyMd = [textWithLinks, ...imageLines].filter(Boolean).join("\n\n");
+    if (!bodyMd.trim()) return;
+
     setSending(true);
     setSendError(null);
     try {
@@ -147,7 +224,7 @@ export function MemberChatView({
         targetThread = await createMemberSession(
           projectId,
           member.memberId,
-          text.slice(0, 28) || `与${member.displayName}的对话`,
+          draft.trim().slice(0, 28) || `与${member.displayName}的对话`,
           studio?.currentMemberId ?? null,
         );
         onSessionCreated?.(targetThread);
@@ -156,9 +233,11 @@ export function MemberChatView({
       await api.postOrgThreadMessage(projectId, targetThread.id, {
         msgType: "chat",
         subject: "",
-        bodyMd: text,
+        bodyMd,
       });
       updateDraft("");
+      setPendingLinks([]);
+      clearPendingAttachments();
       notifyCommThreadsChanged(projectId);
       const res = await api.listOrgThreadMessages(projectId, targetThread.id);
       setMessages(res.messages ?? []);
@@ -169,134 +248,134 @@ export function MemberChatView({
     }
   };
 
+  const sessionMenuItems: MenuItem[] = sessions.map((s) => ({
+    id: s.id,
+    label: s.title || "会话",
+    checked: activeThread?.id === s.id,
+    testId: `member-chat-session-pill-${s.id}`,
+    onSelect: () => {
+      onSelectSession?.(s.id);
+      setSessionsMenuOpen(false);
+    },
+  }));
+
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
+
+  const subtitle = `${member.title || (isBot ? "AI 伙伴" : "协作成员")}${
+    activeThread ? ` · ${activeThread.title}` : ""
+  }`;
 
   return (
     <div
       data-testid="member-chat-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {/* Clean header */}
-      <div
-        data-testid="member-chat-header"
-        data-v3-title-row="true"
-        className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] px-4 sm:px-5"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <MemberAvatar
-            kind={member.kind}
-            avatar={member.avatar}
-            displayName={member.displayName}
-            size="md"
-            status={
-              activeThread?.activeTurnStatus === "running"
-                ? "running"
-                : isBot
-                  ? "idle"
-                  : null
-            }
-          />
-          <div className="min-w-0">
-            <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--gs-text-strong)]">
-              {member.displayName}
-            </h2>
-            <p className="truncate text-[10.5px] leading-4 text-[var(--gs-text-muted)]">
-              {member.title || (isBot ? "AI 伙伴" : "协作成员")} · 会话：
-              {activeThread?.title || "新对话"}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="member-chat-new-session-btn"
-            loading={creatingSession}
-            onClick={() => void handleCreateSession()}
+      <UnifiedChatHeader
+        testId="member-chat-header"
+        onBack={onBack}
+        backLabel={backLabel ?? "返回成员"}
+        leading={
+          <button
+            type="button"
+            aria-label={`查看 ${member.displayName} 资料`}
+            onClick={openProfile}
+            className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
           >
-            + 新建会话
-          </Button>
-          <IconButton
-            icon="search"
-            label="搜索会话消息"
-            size="sm"
-            variant="secondary"
-            testId="member-chat-search-toggle"
-            onClick={() => setSearchOpen((v) => !v)}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            testId="member-chat-open-profile-btn"
-            onClick={() =>
-              rightDock?.openRightDockPane({
-                kind: "member_profile",
-                title: `${member.displayName} · 档案与设置`,
-                payload: {
-                  projectId,
-                  memberId: member.memberId,
-                  initialTab: "profile",
-                },
-              })
-            }
-          >
-            成员资料
-          </Button>
-        </div>
-      </div>
+            <MemberAvatar
+              kind={member.kind}
+              avatar={member.avatar}
+              displayName={member.displayName}
+              size="sm"
+              status={
+                activeThread?.activeTurnStatus === "running"
+                  ? "running"
+                  : isBot
+                    ? "idle"
+                    : null
+              }
+            />
+          </button>
+        }
+        title={member.displayName}
+        subtitle={subtitle}
+        actions={
+          <>
+            {sessions.length > 1 ? (
+              <>
+                <button
+                  ref={sessionsBtnRef}
+                  type="button"
+                  data-testid="member-chat-sessions-trigger"
+                  aria-label="切换历史会话"
+                  onClick={() => setSessionsMenuOpen((v) => !v)}
+                  className="hidden h-7 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] sm:inline-flex"
+                >
+                  <span>历史</span>
+                  <StudioIcon name="chevron-down" size="xs" />
+                </button>
+                <Menu
+                  open={sessionsMenuOpen}
+                  items={sessionMenuItems}
+                  anchorRef={sessionsBtnRef}
+                  align="end"
+                  ariaLabel="切换私聊会话"
+                  testId="member-chat-sessions-menu"
+                  onClose={() => setSessionsMenuOpen(false)}
+                />
+              </>
+            ) : null}
+            <IconActionButton
+              icon="plus"
+              size="md"
+              label="新建会话"
+              loading={creatingSession}
+              testId="member-chat-new-session-btn"
+              onClick={() => void handleCreateSession()}
+            />
+            <IconActionButton
+              icon="search"
+              size="md"
+              label="搜索会话消息"
+              active={searchOpen}
+              testId="member-chat-search-toggle"
+              onClick={() => setSearchOpen((v) => !v)}
+            />
+            <IconActionButton
+              icon="user"
+              size="md"
+              label="成员资料"
+              testId="member-chat-open-profile-btn"
+              onClick={openProfile}
+            />
+          </>
+        }
+        belowHeader={
+          searchOpen ? (
+            <div className="gs-hairline-b flex shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-2">
+              <StudioIcon name="search" size="xs" tone="muted" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索私聊消息…"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-subtle))]"
+              />
+              {searchQuery ? (
+                <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
+                  清除
+                </Button>
+              ) : null}
+            </div>
+          ) : null
+        }
+      />
 
-      {/* Optional compact session strip */}
-      {sessions.length > 1 ? (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-4 py-1.5">
-          {sessions.map((s) => {
-            const active = activeThread?.id === s.id;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                data-testid={`member-chat-session-pill-${s.id}`}
-                onClick={() => onSelectSession?.(s.id)}
-                className={`h-6 shrink-0 rounded-[6px] border px-2 text-[10.5px] transition-colors ${
-                  active
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))] font-medium text-[var(--gs-text-strong)]"
-                    : "border-[var(--gs-border)] bg-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-                }`}
-              >
-                {s.title || "会话"}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {searchOpen ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-4 py-2">
-          <StudioIcon name="search" size="xs" tone="muted" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索私聊消息…"
-            className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)]"
-          />
-          {searchQuery ? (
-            <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
-              清除
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Messages */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+      <UnifiedMessageStream variant="canvas">
         {loading && messages.length === 0 ? (
-          <div className="mx-auto max-w-[820px]">
-            <SkeletonGroup label="正在加载私聊消息">
-              <SkeletonText lines={4} />
-            </SkeletonGroup>
-          </div>
+          <SkeletonGroup label="正在加载私聊消息">
+            <SkeletonText lines={4} />
+          </SkeletonGroup>
         ) : error && messages.length === 0 ? (
           <ErrorState
             size="sm"
@@ -316,126 +395,183 @@ export function MemberChatView({
             }
           />
         ) : (
-          <div className="mx-auto max-w-[820px] space-y-4">
-            {visibleMessages.map((msg) => {
-              const isSelf =
-                Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
-                Boolean(currentUserId && msg.authorUserId === currentUserId) ||
-                (!msg.authorMemberId && msg.authorKind === "human");
-              const botTurnId =
-                typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
-                  ? String((msg.payload as Record<string, unknown>).botTurnId)
-                  : null;
+          visibleMessages.map((msg) => {
+            const isSelf =
+              Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
+              Boolean(currentUserId && msg.authorUserId === currentUserId) ||
+              (!msg.authorMemberId && msg.authorKind === "human");
+            const botTurnId =
+              typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
+                ? String((msg.payload as Record<string, unknown>).botTurnId)
+                : null;
 
-              if (isSelf) {
-                return (
-                  <div
-                    key={msg.id}
-                    data-testid={`dm-msg-${msg.id}`}
-                    className="flex items-end justify-end gap-2.5"
-                  >
-                    <span className="shrink-0 text-[9.5px] text-[var(--gs-text-subtle)] tabular-nums">
-                      {formatCommTime(msg.createdAt)}
-                    </span>
-                    <div className="max-w-[72%] rounded-[10px] border border-[var(--gs-accent)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))] px-3.5 py-2.5 text-[12px] leading-5 text-[var(--gs-text)]">
-                      <div className="whitespace-pre-wrap break-words">{msg.bodyMd}</div>
-                      <OrgMessageCard projectId={projectId} message={msg} />
-                    </div>
-                  </div>
-                );
-              }
-
+            if (isSelf) {
               return (
                 <div
                   key={msg.id}
                   data-testid={`dm-msg-${msg.id}`}
-                  className="flex items-end gap-2.5"
+                  className="flex flex-col items-end gap-1"
+                >
+                  <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
+                    <ChatAutolinkText text={msg.bodyMd} />
+                    <OrgMessageCard projectId={projectId} message={msg} />
+                  </div>
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    {formatCommTime(msg.createdAt)}
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={msg.id}
+                data-testid={`dm-msg-${msg.id}`}
+                className="group flex items-start gap-2.5"
+              >
+                <button
+                  type="button"
+                  aria-label={`查看 ${member.displayName} 资料`}
+                  onClick={openProfile}
+                  className="mt-0.5 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
                 >
                   <MemberAvatar
                     kind={member.kind}
                     avatar={member.avatar}
                     displayName={member.displayName}
-                    size="md"
+                    size="sm"
                     status={isBot ? "idle" : null}
                   />
-                  <div className="max-w-[76%] rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3.5 py-2.5 text-[12px] leading-5 text-[var(--gs-text-secondary)]">
-                    <div className="whitespace-pre-wrap break-words text-[var(--gs-text)]">
-                      {msg.bodyMd}
-                    </div>
-                    <OrgMessageCard projectId={projectId} message={msg} />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-[11px] leading-[15px]">
+                    <button
+                      type="button"
+                      onClick={openProfile}
+                      className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:underline"
+                    >
+                      {member.displayName}
+                    </button>
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                      {formatCommTime(msg.createdAt)}
+                    </span>
                     {botTurnId ? (
-                      <div className="mt-1.5">
-                        <button
-                          type="button"
-                          data-testid={`msg-replay-turn-${msg.id}`}
+                      <div className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <IconActionButton
+                          icon="history"
+                          size="sm"
+                          label="回放回合"
+                          tooltip="回放回合"
+                          testId={`msg-replay-turn-${msg.id}`}
                           onClick={() =>
                             rightDock?.openRightDockPane({
                               kind: "bot_turn_replay",
                               payload: { projectId, turnId: botTurnId },
                             })
                           }
-                          className="rounded-[5px] border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
-                        >
-                          回放回合
-                        </button>
+                        />
                       </div>
                     ) : null}
                   </div>
-                  <span className="shrink-0 text-[9.5px] text-[var(--gs-text-subtle)] tabular-nums">
-                    {formatCommTime(msg.createdAt)}
-                  </span>
+                  <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                    <MarkdownContent
+                      content={msg.bodyMd}
+                      context={{ surface: "chat", projectId }}
+                    />
+                  </div>
+                  <OrgMessageCard projectId={projectId} message={msg} />
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })
         )}
-      </div>
+      </UnifiedMessageStream>
 
-      {/* Composer */}
-      <div className="shrink-0 px-4 pb-3.5 pt-2 sm:px-5">
-        <div className="mx-auto max-w-[820px]">
-          {sendError ? (
+      <UnifiedChatComposer
+        variant="canvas"
+        testIdPrefix="member-chat"
+        textareaTestId="member-chat-input"
+        sendButtonTestId="member-chat-send-btn"
+        value={draft}
+        onChange={updateDraft}
+        placeholder={`发消息给 ${member.displayName}${activeThread ? `（当前会话：${activeThread.title}）` : ""}…`}
+        tone={isDraggingImages ? "drag-active" : "default"}
+        action={{
+          sending,
+          isGenerating: isBot && activeThread?.activeTurnStatus === "running",
+          canSendWhileGenerating: true,
+          canSubmit,
+          sendShortcut: studio?.sendShortcut ?? "enter",
+        }}
+        onSend={() => void handleSend()}
+        onPaste={handleComposerPaste}
+        onDragOver={handleComposerDragOver}
+        onDragLeave={handleComposerDragLeave}
+        onDrop={handleComposerDrop}
+        inputNode={
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept={DISPATCH_IMAGE_ACCEPT}
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              enqueueImageFiles(files);
+            }}
+          />
+        }
+        slots={{
+          aboveShell: sendError ? (
             <div
               role="alert"
               data-testid="member-chat-send-error"
-              className="mb-1.5 rounded-[7px] border border-[var(--gs-danger)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--gs-danger)]"
+              className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
             >
               {sendError}
             </div>
-          ) : null}
-          <div className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-2.5">
-            <textarea
-              rows={2}
-              data-testid="member-chat-input"
-              value={draft}
-              onChange={(e) => updateDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={`发消息给 ${member.displayName}${activeThread ? `（当前会话：${activeThread.title}）` : ""}…`}
-              className="w-full resize-none bg-transparent text-[12px] leading-5 text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)]"
-            />
-            <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2">
-              <span className="text-[10px] text-[var(--gs-text-subtle)]">
-                1v1 私密会话 · 按 Enter 发送
-              </span>
-              <Button
-                variant="primary"
-                size="sm"
-                testId="member-chat-send-btn"
-                disabled={!draft.trim() || sending}
-                loading={sending}
-                onClick={() => void handleSend()}
-              >
-                发送
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
+          ) : null,
+          attachments: {
+            enabled: true,
+            allowLinks: true,
+            imageCount: pendingAttachments.length,
+            maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+            linkCount: pendingLinks.length,
+            maxLinks: COMPOSER_MAX_LINK_ATTACHMENTS,
+            onPickFiles: () => imageInputRef.current?.click(),
+            onAddLink: (link) =>
+              setPendingLinks((prev) =>
+                [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+              ),
+            pendingNode: (
+              <>
+                <ComposerAttachmentBar
+                  projectId={projectId}
+                  images={pendingAttachments}
+                  error={attachmentError}
+                  onDismissError={() => setAttachmentError(null)}
+                  onRemoveImage={handleRemovePendingAttachment}
+                  onRetryImage={handleRetryPendingAttachment}
+                  testIdPrefix="member-chat"
+                />
+                <ComposerPendingLinksBar
+                  testId="member-chat-pending-links"
+                  links={pendingLinks}
+                  onOpenLink={
+                    rightDock?.openExternalLink
+                      ? (url) => rightDock.openExternalLink?.(url, "composer")
+                      : undefined
+                  }
+                  onRemove={(id) =>
+                    setPendingLinks((prev) => prev.filter((item) => item.id !== id))
+                  }
+                />
+              </>
+            ),
+          },
+        }}
+      />
     </div>
   );
 }

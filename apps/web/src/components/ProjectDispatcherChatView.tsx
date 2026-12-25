@@ -22,7 +22,9 @@ import {
   formatOrgRoleLabel,
 } from "../lib/org-labels";
 import { useBackOverlay } from "../lib/back-overlay-registry";
-import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
+import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
@@ -117,11 +119,7 @@ import {
   writeCachedProjectDispatch,
 } from "../lib/workspace-snapshot";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
-import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
-import { ComposerModeSwitch } from "./composer/ComposerModeSwitch";
-import { ComposerPendingImagesBar } from "./composer/ComposerPendingImagesBar";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
-import { ComposerSendButton } from "./composer/ComposerSendButton";
 import {
   DISPATCH_IMAGE_ACCEPT,
   useComposerImages,
@@ -129,7 +127,6 @@ import {
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
   composeMessageTextWithLinks,
-  useAutoResizeTextarea,
   type PendingLinkAttachment,
 } from "../lib/composer-controls";
 import { ChatOutlineNav } from "./ChatOutlineNav";
@@ -468,6 +465,33 @@ export function ProjectDispatcherChatView({
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const modeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevHintChatModeRef = useRef<ChatInteractionMode>(chatMode);
+  const [transientModeHint, setTransientModeHint] =
+    useState<ChatInteractionMode | null>(null);
+  const [modeHintSeq, setModeHintSeq] = useState(0);
+  useEffect(() => {
+    if (prevHintChatModeRef.current === chatMode) return;
+    prevHintChatModeRef.current = chatMode;
+    if (modeHintTimerRef.current) {
+      clearTimeout(modeHintTimerRef.current);
+      modeHintTimerRef.current = null;
+    }
+    setTransientModeHint(chatMode);
+    setModeHintSeq((seq) => seq + 1);
+    modeHintTimerRef.current = setTimeout(() => {
+      setTransientModeHint(null);
+      modeHintTimerRef.current = null;
+    }, 1400);
+  }, [chatMode]);
+  useEffect(() => {
+    return () => {
+      if (modeHintTimerRef.current) {
+        clearTimeout(modeHintTimerRef.current);
+      }
+    };
+  }, []);
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProject?.id ?? null;
   const requestSeqRef = useRef(0);
@@ -597,15 +621,15 @@ export function ProjectDispatcherChatView({
   }, [projectId]);
 
   useLayoutEffect(() => {
+    const isChatSurface = projectViewMode === "chat" || projectViewMode === "comm";
+    const wasChatSurface =
+      prevViewModeRef.current === "chat" || prevViewModeRef.current === "comm";
     const switchedProject = prevScrollProjectIdRef.current !== projectId;
-    const returnedFromSubview =
-      !switchedProject &&
-      prevViewModeRef.current !== "chat" &&
-      projectViewMode === "chat";
+    const returnedFromSubview = !switchedProject && !wasChatSurface && isChatSurface;
     prevScrollProjectIdRef.current = projectId;
     prevViewModeRef.current = projectViewMode;
 
-    if (projectViewMode === "chat") {
+    if (isChatSurface) {
       if (returnedFromSubview && projectId) {
         const saved = savedScrollByProjectRef.current[projectId];
         if (saved && !saved.wasNearBottom) {
@@ -1050,7 +1074,7 @@ export function ProjectDispatcherChatView({
   }, []);
 
   useLayoutEffect(() => {
-    if (projectViewMode !== "chat") {
+    if (projectViewMode !== "chat" && projectViewMode !== "comm") {
       return;
     }
     const container = scrollContainerRef.current;
@@ -1104,7 +1128,7 @@ export function ProjectDispatcherChatView({
 
   useEffect(() => {
     if (
-      projectViewMode !== "chat" ||
+      (projectViewMode !== "chat" && projectViewMode !== "comm") ||
       !projectId ||
       !isNearBottomRef.current ||
       paginationRef.current?.hasMoreNewer
@@ -1127,8 +1151,6 @@ export function ProjectDispatcherChatView({
     setPendingLinks([]);
     setLightboxState(null);
   }, [projectId]);
-
-  useAutoResizeTextarea(textareaRef, draftText);
 
   const handleSendMessage = async (
     overrideText?: string,
@@ -2048,6 +2070,7 @@ export function ProjectDispatcherChatView({
         openTaskReport?.(
           quote.targetId,
           quote.meta?.projectId || projectId || undefined,
+          { target: "right_dock" },
         );
         return;
       }
@@ -2055,6 +2078,7 @@ export function ProjectDispatcherChatView({
         openKnowledgeDoc?.(
           quote.targetId,
           quote.meta?.projectId || projectId || undefined,
+          { target: "right_dock" },
         );
         return;
       }
@@ -2063,11 +2087,13 @@ export function ProjectDispatcherChatView({
           openTaskReport?.(
             quote.meta.sourceTaskId,
             quote.meta?.projectId || projectId || undefined,
+            { target: "right_dock" },
           );
         } else {
           openKnowledgeDoc?.(
             quote.targetId,
             quote.meta?.projectId || projectId || undefined,
+            { target: "right_dock" },
           );
         }
         return;
@@ -2233,7 +2259,7 @@ export function ProjectDispatcherChatView({
             <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
               {projects.length === 0 ? "尚未添加项目" : "选择一个项目开始对话"}
             </h2>
-            <p className="text-[12.5px] gs-text-muted leading-relaxed">
+            <p className="text-[13px] gs-text-muted leading-relaxed">
               {projects.length === 0
                 ? can?.("project_manage") !== false
                   ? "点击左侧「我的项目」旁的「+」新建或导入项目工作区。"
@@ -2677,7 +2703,7 @@ export function ProjectDispatcherChatView({
                         : "regular"
                     }
                   />
-                  <span className="tabular-nums text-[10.5px]">
+                  <span className="tabular-nums text-[11px]">
                     {outlineItems.length}
                   </span>
                 </button>
@@ -2802,7 +2828,7 @@ export function ProjectDispatcherChatView({
                           : "项目总控"}
                       </span>
                     </div>
-                    <p className="mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
+                    <p className="mx-auto max-w-md text-[13px] gs-text-muted leading-relaxed">
                       <span>
                         {formatCharterPreview(
                           directorProfile?.charterMd,
@@ -2955,14 +2981,20 @@ export function ProjectDispatcherChatView({
                                 openTaskReport?.(
                                   reportConversion.targetKey,
                                   activeProject?.id,
+                                  { target: "right_dock" },
                                 );
                               } else if (reportConversion.sourceTaskId) {
                                 openTaskReport?.(
                                   reportConversion.sourceTaskId,
                                   activeProject?.id,
+                                  { target: "right_dock" },
                                 );
                               } else {
-                                openKnowledgeDoc?.(reportConversion.targetKey);
+                                openKnowledgeDoc?.(
+                                  reportConversion.targetKey,
+                                  activeProject?.id,
+                                  { target: "right_dock" },
+                                );
                               }
                             }}
                             className="mb-1 inline-flex max-w-[86%] sm:max-w-[78%] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
@@ -2976,11 +3008,11 @@ export function ProjectDispatcherChatView({
                           </button>
                         )}
                         {msg.authorDisplayName && (
-                          <div className="mb-0.5 pr-1 text-[10px] gs-text-muted">
+                          <div className="mb-0.5 pr-1 text-[11px] gs-text-muted">
                             {msg.authorDisplayName}
                           </div>
                         )}
-                        <div className={`gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
+                        <div className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[14px] rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -3076,7 +3108,7 @@ export function ProjectDispatcherChatView({
                               检测到长期工作流约定：{standingProposal.summary}
                             </span>
                             {isSolidified ? (
-                              <span className="text-[10.5px] font-medium text-[var(--gs-text-strong)]">
+                              <span className="text-[11px] font-medium text-[var(--gs-text-strong)]">
                                 已固化至 .gamestudio/hooks.json
                               </span>
                             ) : (
@@ -3099,7 +3131,7 @@ export function ProjectDispatcherChatView({
                                     [msg.id]: true,
                                   }));
                                 }}
-                                className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium"
+                                className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium"
                               >
                                 一键固化为项目钩子
                               </button>
@@ -3621,35 +3653,35 @@ export function ProjectDispatcherChatView({
                         <div className="min-w-0 flex-1 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <span className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] truncate">
+                              <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] truncate">
                                 {creativeCard.title}
                               </span>
-                              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
+                              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono tabular-nums">
                                 v{creativeCard.revision}
                               </span>
                               {cardRevising ? (
-                                <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[10px]">
+                                <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[11px]">
                                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
                                   <span>修订中</span>
                                 </span>
                               ) : cardConverted ? (
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] tabular-nums">
                                   已定稿 · 已转 {creativeCard.expandedTicketIds.length} 个工单
                                 </span>
                               ) : (
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                                   创意报告待审阅
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          <p className="text-[11.5px] leading-relaxed gs-text-secondary line-clamp-2">
+                          <p className="text-[12px] leading-relaxed gs-text-secondary line-clamp-2">
                             {excerpt}
                           </p>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--gs-hairline)]">
-                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] gs-text-muted tabular-nums">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] gs-text-muted tabular-nums">
                               {!cardConverted && creativeCard.openQuestionCount > 0 && (
                                 <>
                                   <span>待确认 {creativeCard.openQuestionCount} 题</span>
@@ -3823,7 +3855,7 @@ export function ProjectDispatcherChatView({
                         )}
                         {isLegacyExploreMsg && (
                           <div className="mb-1 flex items-center justify-between gap-2">
-                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                               历史创意讨论
                             </span>
                             <button
@@ -3834,7 +3866,7 @@ export function ProjectDispatcherChatView({
                                   [msg.id]: false,
                                 }))
                               }
-                              className="text-[10.5px] gs-text-muted hover:text-[var(--gs-text)]"
+                              className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                             >
                               收起
                             </button>
@@ -4119,411 +4151,499 @@ export function ProjectDispatcherChatView({
             </div>
           )}
 
-          {/* 中断恢复提示下移至输入区正上方 */}
-          {thread?.interruptedTurn && thread.status !== "planning" && (
-            <div className="shrink-0 px-5 sm:px-8 pb-2">
-              <div
-                data-testid="interrupted-recovery-banner"
-                className="gs-callout gs-callout-warning mx-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <StudioIcon name="alert-triangle" size="sm" tone="warning" />
-                  <span className="truncate font-medium">
-                    上次调度中断：「{thread.interruptedTurn.userInput}」
-                  </span>
-                  <StudioHelpTip
-                    title={UI_HELP_COPY.interruptedTurn.title}
-                    content={UI_HELP_COPY.interruptedTurn.body}
-                  />
-                </div>
-                <button
-                  type="button"
-                  data-testid="recover-interrupted-button"
-                  disabled={recoveringTurn}
-                  onClick={() => void handleRecoverInterrupted()}
-                  className="gs-btn-primary rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
-                >
-                  {recoveringTurn ? "恢复中…" : "一键恢复调度"}
-                </button>
-              </div>
-            </div>
-          )}
+          {/* 底部悬浮统一输入浮卡 */}
+          {(() => {
+            const mentionMatch =
+              projectMembers.length >= 2 ? /(?:^|\s)@([^\s@]*)$/.exec(draftText) : null;
+            const mentionNeedle = (mentionMatch?.[1] ?? "").toLowerCase();
+            const mentionFiltered = mentionMatch
+              ? projectMembers.filter(
+                  (m) =>
+                    !mentionNeedle ||
+                    (m.slug && m.slug.toLowerCase().includes(mentionNeedle)) ||
+                    m.displayName.toLowerCase().includes(mentionNeedle),
+                )
+              : [];
+            const mentionShowAll =
+              Boolean(mentionMatch) &&
+              (!mentionNeedle || "all".includes(mentionNeedle) || "所有人".includes(mentionNeedle));
+            const mentionOpen =
+              Boolean(mentionMatch) && (mentionShowAll || mentionFiltered.length > 0);
+            const insertMention = (token: string) => {
+              setDraftText((prev) => prev.replace(/@([^\s@]*)$/, `@${token} `));
+              textareaRef.current?.focus();
+            };
 
-          {isProjectCoordinatorStale && activeProject && (
-            <div
-              data-testid="project-coordinator-stale-bar"
-              className="mx-auto mb-2 w-full max-w-[760px] px-1"
-            >
-              <div className="gs-stale-binding-bar">
-                <span data-testid="project-coordinator-stale-badge">
-                  总控模型已移出我的模型 · 下轮自动回退
-                </span>
-                <button
-                  type="button"
-                  data-testid="project-coordinator-reset-auto"
-                  onClick={() => {
-                    void api
-                      .updateProjectDispatchSettings(activeProject.id, {
-                        dispatcherAgent: null,
-                        dispatcherModel: null,
-                      })
-                      .then(() => loadDispatch({ resetWindow: false }))
-                      .catch(() => undefined);
-                  }}
-                  className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
-                >
-                  切回自动
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* 底部悬浮一体化输入条 */}
-          <ChatComposerShell
-            variant="canvas"
-            shellTestId="dispatch-composer-shell"
-            composerMode={chatMode}
-            composerModePulse={modePulse}
-            shellClassName={isDraggingImages ? "border-[var(--gs-accent)]" : ""}
-            onDragOver={handleComposerDragOver}
-            onDragLeave={handleComposerDragLeave}
-            onDrop={handleComposerDrop}
-            aboveShell={
-              activeExplorePlan && !isExplorePlanConverted(activeExplorePlan) ? (() => {
-                const planTargetId = `explore-plan:${activeExplorePlan.id}`;
-                const planQuoteSummary = getQuotedTargetSummary(
-                  quotedTargetIndex,
-                  planTargetId,
-                );
-                return (
+            const aboveShellNode = (
+              <>
+                {thread?.interruptedTurn && thread.status !== "planning" && (
                   <div
-                    data-quote-target-id={planTargetId}
-                    data-quote-target-kind="explore_plan"
-                    data-quote-source-label="创意报告草案"
-                    data-quote-title={activeExplorePlan.title}
-                    data-quote-state={planQuoteSummary.state}
-                    data-card-selected={selectedCardId === planTargetId ? "true" : "false"}
-                    onClick={(e) => {
-                      if (shouldIgnoreCardSelectClick(e)) return;
-                      setSelectedCardId(planTargetId);
-                    }}
-                    onContextMenu={(e) =>
-                      openChatTargetContextMenu(e, {
-                        cardId: planTargetId,
-                        quote: buildExplorePlanQuote(activeExplorePlan),
-                        copyText: `${activeExplorePlan.title}\n${activeExplorePlan.summary}`,
-                        headerLabel: `创意报告 · ${activeExplorePlan.title}`,
-                        isCard: true,
-                      })
-                    }
-                    className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary gs-quote-card-selectable ${
-                      planQuoteSummary.state === "draft"
-                        ? "gs-quoted-target-draft"
-                        : planQuoteSummary.state === "referenced"
-                          ? "gs-quoted-target-referenced"
-                          : ""
-                    } ${selectedCardId === planTargetId ? "gs-quote-card-selected" : ""}`}
+                    data-testid="interrupted-recovery-banner"
+                    className="gs-callout gs-callout-warning mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
                   >
-                    <span className="truncate">
-                      {activeExplorePlan.revising ? "正在更新创意报告" : "创意报告待审阅"}：{activeExplorePlan.title}（v{activeExplorePlan.revision} · {activeExplorePlan.tasks.length} 项拟拆工单）
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <StudioIcon name="alert-triangle" size="sm" tone="warning" />
+                      <span className="truncate font-medium">
+                        上次调度中断：「{thread.interruptedTurn.userInput}」
+                      </span>
+                      <StudioHelpTip
+                        title={UI_HELP_COPY.interruptedTurn.title}
+                        content={UI_HELP_COPY.interruptedTurn.body}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="recover-interrupted-button"
+                      disabled={recoveringTurn}
+                      onClick={() => void handleRecoverInterrupted()}
+                      className="gs-btn-primary rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      {recoveringTurn ? "恢复中…" : "一键恢复调度"}
+                    </button>
+                  </div>
+                )}
+
+                {isProjectCoordinatorStale && activeProject && (
+                  <div data-testid="project-coordinator-stale-bar" className="mb-2 w-full">
+                    <div className="gs-stale-binding-bar">
+                      <span data-testid="project-coordinator-stale-badge">
+                        总控模型已移出我的模型 · 下轮自动回退
+                      </span>
                       <button
                         type="button"
-                        data-testid="open-active-explore-plan-btn"
-                        onClick={() =>
-                          openCreativeReport?.(
-                            activeExplorePlan.id,
-                            activeProject?.id,
-                            { mode: "drawer" },
-                          )
-                        }
-                        className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium"
+                        data-testid="project-coordinator-reset-auto"
+                        onClick={() => {
+                          void api
+                            .updateProjectDispatchSettings(activeProject.id, {
+                              dispatcherAgent: null,
+                              dispatcherModel: null,
+                            })
+                            .then(() => loadDispatch({ resetWindow: false }))
+                            .catch(() => undefined);
+                        }}
+                        className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
                       >
-                        打开审阅与批注
+                        切回自动
                       </button>
                     </div>
                   </div>
-                );
-              })() : undefined
-            }
-          >
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept={DISPATCH_IMAGE_ACCEPT}
-                multiple
-                data-testid="dispatch-image-input"
-                className="hidden"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = "";
-                  enqueueImageFiles(files);
-                }}
-              />
+                )}
 
-              <ComposerPendingImagesBar
-                projectId={projectId}
-                items={pendingAttachments}
-                error={attachmentError}
-                onDismissError={() => setAttachmentError(null)}
-                onRemove={handleRemovePendingAttachment}
-                onRetry={handleRetryPendingAttachment}
-                onPreview={(items, index) => {
-                  const target = items[index];
-                  if (target && typeof openRightDockPane === "function") {
-                    openRightDockPane({
-                      kind: "image_viewer",
-                      singletonKey: `img:${target.src}`,
-                      title: target.title || target.alt,
-                      payload: { ...target, gallery: items },
-                    });
-                    return;
-                  }
-                  setLightboxState({ items, index });
-                }}
-                testIdPrefix="dispatch"
-              />
-
-              <ComposerPendingLinksBar
-                links={pendingLinks}
-                onOpenLink={
-                  rightDockActions?.canHandleExternalLink?.(
-                    pendingLinks[0]?.url ?? "https://example.com",
-                    "composer",
-                  )
-                    ? (url) => {
-                        rightDockActions?.openExternalLink?.(url, "composer");
-                      }
-                    : undefined
-                }
-                onRemove={(linkId) =>
-                  setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
-                }
-              />
-
-              <ComposerPendingQuotesBar
-                testId="dispatch-pending-quotes"
-                quotes={pendingQuotes}
-                onUpdateQuote={(quoteId, patch) =>
-                  setPendingQuotes((prev) =>
-                    prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
-                  )
-                }
-                onRemoveQuote={(quoteId) =>
-                  setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
-                }
-                onClearAll={() => setPendingQuotes([])}
-                onLocateSource={handleJumpToQuotedSource}
-              />
-
-              {(cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim())) && (
-                <CapabilityCuiPalette
-                  skills={skills}
-                  query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
-                  projectId={activeProject.id}
-                  projectEngine={activeProject.engineType}
-                  onClose={() => setCuiPaletteOpen(false)}
-                  onInsertPrompt={(text) => {
-                    setDraftText(text);
-                    setCuiPaletteOpen(false);
-                  }}
-                  onRunResult={(result) => {
-                    setActiveCapabilityRun(result);
-                    if (typeof openRightDockPane === "function") {
-                      openRightDockPane({
-                        kind: "capability_run",
-                        title: result.slug || undefined,
-                        payload: { result },
-                      });
-                    } else {
-                      openExecutionDrawer("report", null, null);
-                    }
-                    setDraftText("");
-                    setCuiPaletteOpen(false);
-                  }}
-                />
-              )}
-
-              {(() => {
-                if (projectMembers.length < 2) return null;
-                const match = /(?:^|\s)@([^\s@]*)$/.exec(draftText);
-                if (!match) return null;
-                const needle = (match[1] ?? "").toLowerCase();
-                const filteredMembers = projectMembers.filter((m) => {
-                  if (!needle) return true;
-                  return (
-                    (m.slug && m.slug.toLowerCase().includes(needle)) ||
-                    m.displayName.toLowerCase().includes(needle)
-                  );
-                });
-                const showAll = !needle || "all".includes(needle) || "所有人".includes(needle);
-                if (!showAll && filteredMembers.length === 0) return null;
-                const insertMention = (token: string) => {
-                  setDraftText((prev) =>
-                    prev.replace(/@([^\s@]*)$/, `@${token} `),
-                  );
-                };
-                return (
-                  <div
-                    data-testid="chat-mention-popover"
-                    className="mb-1.5 max-h-44 overflow-y-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-1 text-xs"
-                  >
-                    {showAll && (
-                      <button
-                        type="button"
-                        onClick={() => insertMention("all")}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)]"
-                      >
-                        <span className="font-medium text-[var(--gs-text)]">@all</span>
-                        <span className="text-[10px] text-[var(--gs-text-muted)]">仅通知人类</span>
-                      </button>
-                    )}
-                    {filteredMembers.map((m) => (
-                      <button
-                        key={m.memberId}
-                        type="button"
-                        onClick={() => insertMention(m.slug || m.displayName)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)]"
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <MemberAvatar
-                            kind={m.kind}
-                            avatar={m.avatar}
-                            displayName={m.displayName}
-                            size="xs"
-                          />
-                          <span className="truncate font-medium text-[var(--gs-text)]">
-                            @{m.displayName}
+                {activeExplorePlan && !isExplorePlanConverted(activeExplorePlan)
+                  ? (() => {
+                      const planTargetId = `explore-plan:${activeExplorePlan.id}`;
+                      const planQuoteSummary = getQuotedTargetSummary(
+                        quotedTargetIndex,
+                        planTargetId,
+                      );
+                      return (
+                        <div
+                          data-quote-target-id={planTargetId}
+                          data-quote-target-kind="explore_plan"
+                          data-quote-source-label="创意报告草案"
+                          data-quote-title={activeExplorePlan.title}
+                          data-quote-state={planQuoteSummary.state}
+                          data-card-selected={selectedCardId === planTargetId ? "true" : "false"}
+                          onClick={(e) => {
+                            if (shouldIgnoreCardSelectClick(e)) return;
+                            setSelectedCardId(planTargetId);
+                          }}
+                          onContextMenu={(e) =>
+                            openChatTargetContextMenu(e, {
+                              cardId: planTargetId,
+                              quote: buildExplorePlanQuote(activeExplorePlan),
+                              copyText: `${activeExplorePlan.title}\n${activeExplorePlan.summary}`,
+                              headerLabel: `创意报告 · ${activeExplorePlan.title}`,
+                              isCard: true,
+                            })
+                          }
+                          className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] gs-ring-hairline px-3 py-1.5 text-[11px] gs-text-secondary gs-quote-card-selectable ${
+                            planQuoteSummary.state === "draft"
+                              ? "gs-quoted-target-draft"
+                              : planQuoteSummary.state === "referenced"
+                                ? "gs-quoted-target-referenced"
+                                : ""
+                          } ${selectedCardId === planTargetId ? "gs-quote-card-selected" : ""}`}
+                        >
+                          <span className="truncate">
+                            {activeExplorePlan.revising ? "正在更新创意报告" : "创意报告待审阅"}：
+                            {activeExplorePlan.title}（v{activeExplorePlan.revision} ·{" "}
+                            {activeExplorePlan.tasks.length} 项拟拆工单）
                           </span>
-                          {m.title && (
-                            <span className="hidden truncate text-[10px] text-[var(--gs-text-muted)] sm:inline">
-                              {m.title}
-                            </span>
-                          )}
-                        </span>
-                        <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
-                          {m.kind === "human" ? "人类" : "机器人"}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                );
-              })()}
+                          <button
+                            type="button"
+                            data-testid="open-active-explore-plan-btn"
+                            onClick={() =>
+                              openCreativeReport?.(
+                                activeExplorePlan.id,
+                                activeProject?.id,
+                                { mode: "drawer" },
+                              )
+                            }
+                            className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium"
+                          >
+                            打开审阅与批注
+                          </button>
+                        </div>
+                      );
+                    })()
+                  : null}
+              </>
+            );
 
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                data-testid="dispatch-chat-input"
+            const isExplore = chatMode === "explore";
+            const transientStatus =
+              sending ||
+              derivedStatus?.stage === "received" ||
+              derivedStatus?.stage === "planning" ||
+              derivedStatus?.stage === "working" ||
+              derivedStatus?.stage === "timeout" ||
+              derivedStatus?.stage === "failed" ? (
+                <span
+                  data-testid="dispatch-composer-transient-status"
+                  className="inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[11px]"
+                >
+                  {sending ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--foreground)]">
+                      <StudioIcon name="loader" size="xs" spin />
+                      <span>入队中…</span>
+                    </span>
+                  ) : derivedStatus?.stage === "received" ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--foreground)]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand)] gs-dot-breathe" />
+                      <span>队列中…</span>
+                    </span>
+                  ) : derivedStatus?.stage === "planning" ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--muted-foreground)]">
+                      <StudioIcon name="loader" size="xs" spin />
+                      <span>规划中…</span>
+                    </span>
+                  ) : derivedStatus?.stage === "working" ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--muted-foreground)]">
+                      <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+                      <span>执行中…</span>
+                    </span>
+                  ) : derivedStatus?.stage === "timeout" ? (
+                    <span className="inline-flex items-center gap-1 font-medium gs-status-text-warning">
+                      <span>等待超时</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 font-medium gs-status-text-danger">
+                      <span>发送失败</span>
+                    </span>
+                  )}
+                </span>
+              ) : null;
+
+            return (
+              <UnifiedChatComposer
+                variant="canvas"
+                testIdPrefix="dispatch"
+                shellTestId="dispatch-composer-shell"
+                textareaTestId="dispatch-chat-input"
+                sendButtonTestId="dispatch-chat-send"
+                textareaRef={textareaRef}
                 value={draftText}
-                onChange={(e) => setDraftText(e.target.value)}
+                onChange={setDraftText}
+                placeholder={
+                  isExplore
+                    ? "创意探索模式（不改代码）：描述创意想法，系统将输出可批注打磨的创意报告，定稿后再转工单…"
+                    : `给「${activeProject.name}」发消息，或键入 / 调用能力…`
+                }
+                tone={isDraggingImages ? "drag-active" : isExplore ? "explore" : "default"}
+                composerMode={chatMode}
+                composerModePulse={modePulse}
                 onPaste={handleComposerPaste}
+                onDragOver={handleComposerDragOver}
+                onDragLeave={handleComposerDragLeave}
+                onDrop={handleComposerDrop}
                 onKeyDown={(e) => {
                   if (e.key === "Tab" && e.shiftKey) {
                     e.preventDefault();
                     setChatMode((prev) => (prev === "explore" ? "auto" : "explore"));
-                    return;
-                  }
-                  if (sendShortcut === "mod_enter") {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      void handleSendMessage();
-                    }
-                  } else if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSendMessage();
                   }
                 }}
-                placeholder={
-                  chatMode === "explore"
-                    ? `创意探索模式（不改代码）：描述创意想法，系统将输出可批注打磨的创意报告，定稿后再转工单…`
-                    : `给「${activeProject.name}」发消息，或键入 / 调用能力…`
-                }
-                className="gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
-              />
-              <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <ComposerAttachMenu
-                    disabled={sending}
-                    imageCount={pendingAttachments.length}
-                    maxImages={DISPATCH_MESSAGE_MAX_ATTACHMENTS}
-                    linkCount={pendingLinks.length}
-                    maxLinks={COMPOSER_MAX_LINK_ATTACHMENTS}
-                    slashOpen={cuiPaletteOpen}
-                    onPickImages={() => imageInputRef.current?.click()}
-                    onAddLink={(link) =>
-                      setPendingLinks((prev) => [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS))
-                    }
-                    onOpenSlashCommands={() => setCuiPaletteOpen((prev) => !prev)}
+                action={{
+                  sending,
+                  isGenerating: thread?.status === "planning",
+                  canSendWhileGenerating: false,
+                  canSubmit:
+                    !hasUploadingAttachments &&
+                    thread?.status !== "planning" &&
+                    (hasSendableChatQuoteContent(draftText, pendingQuotes) ||
+                      readyAttachments.length > 0 ||
+                      pendingLinks.length > 0),
+                  justSentPulse,
+                  sendShortcut,
+                }}
+                onSend={() => void handleSendMessage()}
+                onStop={sending ? () => sendControllerRef.current?.abort() : undefined}
+                inputNode={
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept={DISPATCH_IMAGE_ACCEPT}
+                    multiple
+                    data-testid="dispatch-image-input"
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      enqueueImageFiles(files);
+                    }}
                   />
-
-                  {(sending ||
-                    derivedStatus?.stage === "received" ||
-                    derivedStatus?.stage === "planning" ||
-                    derivedStatus?.stage === "working" ||
-                    derivedStatus?.stage === "timeout" ||
-                    derivedStatus?.stage === "failed") && (
-                    <span
-                      data-testid="dispatch-composer-transient-status"
-                      className="ml-0.5 inline-flex items-center gap-1 text-[11px] min-w-0 overflow-hidden"
+                }
+                slots={{
+                  aboveShell: aboveShellNode,
+                  attachments: {
+                    enabled: true,
+                    allowLinks: true,
+                    imageCount: pendingAttachments.length,
+                    maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+                    linkCount: pendingLinks.length,
+                    maxLinks: COMPOSER_MAX_LINK_ATTACHMENTS,
+                    triggerTestId: "dispatch-attach-trigger-btn",
+                    menuTestId: "dispatch-attach-menu",
+                    imageItemTestId: "dispatch-attach-image-item",
+                    linkItemTestId: "dispatch-attach-link-item",
+                    linkFormTestId: "dispatch-link-form",
+                    onPickFiles: () => imageInputRef.current?.click(),
+                    onAddLink: (link) =>
+                      setPendingLinks((prev) =>
+                        [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+                      ),
+                    pendingNode: (
+                      <>
+                        <ComposerAttachmentBar
+                          projectId={projectId}
+                          images={pendingAttachments}
+                          error={attachmentError}
+                          onDismissError={() => setAttachmentError(null)}
+                          onRemoveImage={handleRemovePendingAttachment}
+                          onRetryImage={handleRetryPendingAttachment}
+                          onPreview={(items, index) => {
+                            const target = items[index];
+                            if (target && typeof openRightDockPane === "function") {
+                              openRightDockPane({
+                                kind: "image_viewer",
+                                singletonKey: `img:${target.src}`,
+                                title: target.title || target.alt,
+                                payload: { ...target, gallery: items },
+                              });
+                              return;
+                            }
+                            setLightboxState({ items, index });
+                          }}
+                          testIdPrefix="dispatch"
+                        />
+                        <ComposerPendingLinksBar
+                          links={pendingLinks}
+                          onOpenLink={
+                            rightDockActions?.canHandleExternalLink?.(
+                              pendingLinks[0]?.url ?? "https://example.com",
+                              "composer",
+                            )
+                              ? (url) => {
+                                  rightDockActions?.openExternalLink?.(url, "composer");
+                                }
+                              : undefined
+                          }
+                          onRemove={(linkId) =>
+                            setPendingLinks((prev) =>
+                              prev.filter((item) => item.id !== linkId),
+                            )
+                          }
+                        />
+                        <ComposerPendingQuotesBar
+                          testId="dispatch-pending-quotes"
+                          quotes={pendingQuotes}
+                          onUpdateQuote={(quoteId, patch) =>
+                            setPendingQuotes((prev) =>
+                              prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+                            )
+                          }
+                          onRemoveQuote={(quoteId) =>
+                            setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+                          }
+                          onClearAll={() => setPendingQuotes([])}
+                          onLocateSource={handleJumpToQuotedSource}
+                        />
+                      </>
+                    ),
+                  },
+                  mention:
+                    projectMembers.length >= 2
+                      ? {
+                          label: "提及成员",
+                          triggerTestId: "dispatch-mention-trigger-btn",
+                          buttonRef: mentionBtnRef,
+                          active: mentionOpen,
+                          onTrigger: () => {
+                            setDraftText(
+                              (prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`,
+                            );
+                            textareaRef.current?.focus();
+                          },
+                          popoverNode: (
+                            <ComposerPopoverAnchor
+                              open={mentionOpen}
+                              anchorRef={textareaRef}
+                              onClose={() => undefined}
+                              align="stretch"
+                              role="listbox"
+                              ariaLabel="提及成员"
+                              testId="chat-mention-popover"
+                              maxHeight={184}
+                            >
+                              {mentionShowAll && (
+                                <button
+                                  type="button"
+                                  onClick={() => insertMention("all")}
+                                  className="flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover)]"
+                                >
+                                  <span className="font-medium text-[var(--foreground)]">@all</span>
+                                  <span className="text-[11px] text-[var(--muted-foreground)]">
+                                    仅通知人类
+                                  </span>
+                                </button>
+                              )}
+                              {mentionFiltered.map((m) => (
+                                <button
+                                  key={m.memberId}
+                                  type="button"
+                                  onClick={() => insertMention(m.slug || m.displayName)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover)]"
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <MemberAvatar
+                                      kind={m.kind}
+                                      avatar={m.avatar}
+                                      displayName={m.displayName}
+                                      size="xs"
+                                    />
+                                    <span className="truncate font-medium text-[var(--foreground)]">
+                                      @{m.displayName}
+                                    </span>
+                                    {m.title && (
+                                      <span className="hidden truncate text-[11px] text-[var(--muted-foreground)] sm:inline">
+                                        {m.title}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                                    {m.kind === "human" ? "人类" : "机器人"}
+                                  </span>
+                                </button>
+                              ))}
+                            </ComposerPopoverAnchor>
+                          ),
+                        }
+                      : undefined,
+                  commands: {
+                    label: "能力指令",
+                    open: cuiPaletteOpen,
+                    triggerTestId: "cui-slash-trigger-btn",
+                    onToggle: () => setCuiPaletteOpen((prev) => !prev),
+                    popoverNode:
+                      cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim()) ? (
+                        <CapabilityCuiPalette
+                          skills={skills}
+                          query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
+                          projectId={activeProject.id}
+                          projectEngine={activeProject.engineType}
+                          onClose={() => setCuiPaletteOpen(false)}
+                          onInsertPrompt={(text) => {
+                            setDraftText(text);
+                            setCuiPaletteOpen(false);
+                          }}
+                          onRunResult={(result) => {
+                            setActiveCapabilityRun(result);
+                            if (typeof openRightDockPane === "function") {
+                              openRightDockPane({
+                                kind: "capability_run",
+                                title: result.slug || undefined,
+                                payload: { result },
+                              });
+                            } else {
+                              openExecutionDrawer("report", null, null);
+                            }
+                            setDraftText("");
+                            setCuiPaletteOpen(false);
+                          }}
+                        />
+                      ) : null,
+                  },
+                  modeControl: (
+                    <div
+                      data-testid="dispatch-chat-mode-control"
+                      className="relative inline-flex shrink-0 items-center"
                     >
-                      {sending ? (
-                        <span className="inline-flex items-center gap-1 text-[var(--gs-text)] font-medium">
-                          <StudioIcon name="loader" size="xs" spin />
-                          <span>入队中…</span>
-                        </span>
-                      ) : derivedStatus?.stage === "received" ? (
-                        <span className="inline-flex items-center gap-1 text-[var(--gs-text)] font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--gs-accent)] gs-dot-breathe" />
-                          <span>队列中…</span>
-                        </span>
-                      ) : derivedStatus?.stage === "planning" ? (
-                        <span className="inline-flex items-center gap-1 text-[var(--gs-text-secondary)] font-medium">
-                          <StudioIcon name="loader" size="xs" spin />
-                          <span>规划中…</span>
-                        </span>
-                      ) : derivedStatus?.stage === "working" ? (
-                        <span className="inline-flex items-center gap-1 text-[var(--gs-text-secondary)] font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
-                          <span>执行中…</span>
-                        </span>
-                      ) : derivedStatus?.stage === "timeout" ? (
-                        <span className="inline-flex items-center gap-1 gs-status-text-warning font-medium">
-                          <span>等待超时</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 gs-status-text-danger font-medium">
-                          <span>发送失败</span>
+                      {transientModeHint !== null && (
+                        <span
+                          key={`${transientModeHint}-${modeHintSeq}`}
+                          role="status"
+                          aria-live="polite"
+                          data-testid="dispatch-chat-mode-hint"
+                          data-mode={transientModeHint}
+                          className="gs-composer-mode-hint pointer-events-none absolute bottom-[calc(100%+8px)] left-0 z-30 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
+                        >
+                          <StudioIcon
+                            name={transientModeHint === "explore" ? "lightbulb" : "zap"}
+                            size="xs"
+                            className="shrink-0"
+                          />
+                          <span>{transientModeHint === "explore" ? "探索" : "自动"}</span>
                         </span>
                       )}
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <ComposerModeSwitch
-                    mode={chatMode}
-                    disabled={sending}
-                    onChange={setChatMode}
-                  />
-                  <ComposerSendButton
-                    testId="dispatch-chat-send"
-                    disabled={
-                      sending ||
-                      hasUploadingAttachments ||
-                      thread?.status === "planning" ||
-                      (!hasSendableChatQuoteContent(draftText, pendingQuotes) &&
-                        readyAttachments.length === 0 &&
-                        pendingLinks.length === 0)
-                    }
-                    sending={sending}
-                    justSentPulse={justSentPulse}
-                    sendShortcut={sendShortcut}
-                    onClick={() => void handleSendMessage()}
-                  />
-                </div>
-              </div>
-            </ChatComposerShell>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isExplore}
+                        aria-label={
+                          isExplore
+                            ? "当前探索模式，点击切回自动模式 (Shift+Tab)"
+                            : "当前自动模式，点击切换探索模式 (Shift+Tab)"
+                        }
+                        title={
+                          isExplore
+                            ? "探索模式（只读梳理方案）· Shift+Tab 切回自动"
+                            : "自动模式（直接拆单执行）· Shift+Tab 切换探索"
+                        }
+                        data-testid="dispatch-chat-mode-toggle"
+                        data-mode={chatMode}
+                        data-disabled={sending ? "true" : "false"}
+                        disabled={sending}
+                        onClick={() => {
+                          if (sending) return;
+                          void triggerHapticFeedback("selection");
+                          setChatMode(isExplore ? "auto" : "explore");
+                        }}
+                        onKeyDown={(e) => {
+                          if (sending) return;
+                          if (e.key === "ArrowLeft" || e.key === "Home") {
+                            e.preventDefault();
+                            setChatMode("auto");
+                          } else if (e.key === "ArrowRight" || e.key === "End") {
+                            e.preventDefault();
+                            setChatMode("explore");
+                          }
+                        }}
+                        className="gs-composer-mode-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border-0"
+                      >
+                        <StudioIcon
+                          name={isExplore ? "lightbulb" : "zap"}
+                          size="toolbar"
+                          strokeWidth={1.6}
+                          weight={isExplore ? "duotone" : "regular"}
+                        />
+                      </button>
+                    </div>
+                  ),
+                  statusHint: transientStatus,
+                }}
+              />
+            );
+          })()}
           </div>
 
           {isDesktopViewport && desktopOutlineExpanded && outlineItems.length > 0 && (

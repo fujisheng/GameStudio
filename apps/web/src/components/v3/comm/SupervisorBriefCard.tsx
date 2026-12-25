@@ -246,7 +246,7 @@ export function SupervisorBriefCard({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   {digest.completed.length > 0 ? (
                     <div className="flex flex-wrap items-baseline gap-1">
@@ -349,7 +349,7 @@ export function SupervisorBriefCard({
           className="gs-v2-inline-decisions max-h-[280px] overflow-y-auto"
         >
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
               <StudioIcon name="alert-triangle" size="xs" tone="warning" />
               <span>待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）</span>
             </div>
@@ -408,7 +408,7 @@ export function SupervisorBriefCard({
                         }))
                       }
                       placeholder="可选补充说明…"
-                      className="h-7 w-full rounded-[6px] border border-[var(--gs-border)] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus:border-[var(--brand,var(--gs-accent))]"
+                      className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus:ring-1 focus:ring-[var(--brand,var(--gs-accent))]"
                     />
                   ) : null}
 

@@ -238,18 +238,18 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     );
 
     const composerWrapper = screen.getByTestId("worker-chat-composer");
-    expect(composerWrapper.className).toContain("bg-[var(--gs-bg)]");
+    expect(composerWrapper.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
     expect(composerWrapper.className).not.toContain("border-t");
     expect(composerWrapper.className).not.toContain("bg-[var(--gs-composer)]");
 
     const shell = within(composerWrapper).getByTestId(
       "worker-chat-composer-shell",
     );
+    expect(shell.className).toContain("gs-unified-composer");
     expect(shell.className).toContain("gs-composer");
     expect(shell.className).toContain("gs-mobile-composer-shell");
     expect(shell.className).toContain("max-w-[760px]");
     expect(shell.className).toContain("rounded-xl");
-    expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByTestId("drawer-steer-input");
     expect(textarea.className).toContain("bg-transparent");
@@ -267,10 +267,8 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(metaFooter).toHaveTextContent("已用 12s");
 
     const sendBtn = within(shell).getByTestId("drawer-steer-send");
+    expect(sendBtn.className).toContain("gs-unified-send-btn");
     expect(sendBtn.className).toContain("gs-btn-primary");
-    expect(sendBtn.className.split(/\s+/)).toContain("rounded-full");
-    expect(sendBtn.className.split(/\s+/)).toContain("h-8");
-    expect(sendBtn.className.split(/\s+/)).toContain("w-8");
     expect(sendBtn.textContent?.trim()).toBe("");
     expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
 
@@ -366,16 +364,16 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     );
 
     const composerWrapper = screen.getByTestId("worker-chat-composer");
-    expect(composerWrapper.className).toContain("bg-[var(--gs-bg)]");
+    expect(composerWrapper.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
     expect(composerWrapper.className).not.toContain("border-t");
     expect(composerWrapper.className).not.toContain("bg-[var(--gs-composer)]");
 
     const shell = within(composerWrapper).getByTestId(
       "worker-chat-composer-shell",
     );
+    expect(shell.className).toContain("gs-unified-composer");
     expect(shell.className).toContain("gs-composer");
     expect(shell.className).toContain("rounded-xl");
-    expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByTestId("drawer-steer-input");
     expect(textarea.className).toContain("bg-transparent");
@@ -396,9 +394,9 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     );
 
     const shell = await screen.findByTestId("task-chat-composer-shell");
+    expect(shell.className).toContain("gs-unified-composer");
     expect(shell.className).toContain("gs-composer");
     expect(shell.className).toContain("rounded-xl");
-    expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByLabelText("发送指令给 Agent");
     expect(textarea.className).toContain("bg-transparent");
@@ -408,7 +406,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
       name: /立即中断转向/,
     });
     expect(interruptBtn.className).not.toContain("gs-callout-warning");
-    expect(interruptBtn.className).toContain("gs-btn-ghost");
+    expect(interruptBtn.tagName).toBe("BUTTON");
   });
 
   it("unifies StudioGlobalDispatcherChatView composer into borderless floating .gs-composer rounded-xl card", async () => {

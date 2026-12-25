@@ -155,7 +155,7 @@ export function CommunicationHome() {
       >
         <Suspense
           fallback={
-            <div className="flex flex-1 items-center justify-center text-xs text-[var(--gs-text-subtle)]">
+            <div className="flex flex-1 items-center justify-center bg-[var(--page-canvas,var(--gs-bg))] text-[12px] text-[var(--muted-foreground,var(--gs-text-subtle))]">
               正在加载沟通视图…
             </div>
           }
