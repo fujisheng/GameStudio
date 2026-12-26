@@ -918,6 +918,13 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
     }
 
     it("surfaces 1, 2, 3, 4, 6: TurnExecutionStatusCard, progress_capsule, global chat, global board, and global queue route task clicks to report drawer and chat-icon clicks to worker live session", async () => {
+      const origInnerWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1440,
+      });
+      try {
       installFullRoutingMock();
       const user = userEvent.setup();
       render(<App />);
@@ -970,8 +977,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
 
       // Surface 3: StudioGlobalDispatcherChatView
       await user.click(screen.getByTestId("v1-nav-all-projects"));
-      await user.click(await screen.findByTestId("global-studio-tools-trigger"));
-      await user.click(await screen.findByTestId("global-tool-global-chat"));
+      await user.click(await screen.findByTestId("col2-studio-tool-global_chat"));
       const globalChat = await screen.findByTestId(
         "studio-global-dispatcher-chat",
       );
@@ -1035,6 +1041,13 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       await user.click(screen.getByTestId("v1-nav-all-projects"));
       const overview = await screen.findByTestId("global-overview-view");
       expect(within(overview).getByTestId("global-filter-tab-all")).toBeInTheDocument();
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: origInnerWidth,
+        });
+      }
     });
 
     it("surface 5: ProjectTaskKanbanBoard expanded active-workers row routes task body to report and 实时对话 button to Worker live chat", async () => {

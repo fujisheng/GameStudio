@@ -439,16 +439,26 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(collabGroup.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(4);
     expect(platformGroup.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(5);
 
-    // Rescued 通用能力库 opens capabilities view directly in 1 click
+    // Rescued 通用能力库 drills into Col 2 categories/skills with ZERO nested gs-split-grid in Col 3
     const capsRow = within(platformGroup).getByTestId("col2-studio-tool-capabilities");
     expect(capsRow).toHaveTextContent("通用能力库");
     await user.click(capsRow);
-    await waitFor(() => {
-      expect(screen.getByTestId("col2-studio-tool-capabilities")).toHaveAttribute("data-active", "true");
-    });
+    const capsBack = await screen.findByTestId("col2-studio-capabilities-back");
+    expect(capsBack).toBeInTheDocument();
+    const capsView = await screen.findByTestId("project-capabilities-view");
+    expect(capsView.querySelector(".gs-split-grid")).toBeNull();
+    expect(capsView.querySelector(".gs-wiki-sidebar")).toBeNull();
+
+    // Returning from Col 2 drill-down preserves active tool highlight and restores 2-group Studio menu
+    await user.click(capsBack);
+    const returnedPanel = await screen.findByTestId("col2-studio-panel");
+    expect(within(returnedPanel).getByTestId("col2-studio-tool-capabilities")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
 
     // GlobalOverviewView header has ZERO buried 工作室工具 dropdown
-    await user.click(within(panel).getByTestId("col2-studio-tool-overview"));
+    await user.click(within(returnedPanel).getByTestId("col2-studio-tool-overview"));
     const overview = await screen.findByTestId("global-overview-view");
     expect(within(overview).queryByTestId("global-studio-tools-trigger")).toBeNull();
     expect(within(overview).queryByTestId("global-studio-tools-menu")).toBeNull();
@@ -538,9 +548,9 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
       "角色模板库",
     );
     await user.click(within(stackLinks).getByTestId("settings-models-link-capabilities"));
-    await waitFor(() => {
-      expect(screen.getByTestId("col2-studio-tool-capabilities")).toHaveAttribute("data-active", "true");
-    });
+    expect(await screen.findByTestId("col2-studio-capabilities-back")).toBeInTheDocument();
+    const capsViewFromSettings = await screen.findByTestId("project-capabilities-view");
+    expect(capsViewFromSettings.querySelector(".gs-split-grid")).toBeNull();
 
     // Return to Settings -> Dispatch -> 1-click jump to active project's 团队 → 项目配置
     await user.click(screen.getByTestId("v1-footer-settings-btn"));

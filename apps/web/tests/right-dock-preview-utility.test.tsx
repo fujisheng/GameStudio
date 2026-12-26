@@ -255,7 +255,7 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
     const railPreview = await screen.findByTestId("v1-nav-preview");
-    expect(railPreview).toHaveTextContent("游戏预览");
+    expect(railPreview).toHaveAttribute("aria-label", expect.stringContaining("游戏预览"));
     expect(railPreview).toHaveAttribute("data-active", "false");
 
     // 2. Wait for inline cluster in ProjectDispatcherChatView before clicking header [▶]

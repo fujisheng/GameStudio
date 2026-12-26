@@ -935,18 +935,19 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const user = userEvent.setup();
     render(<App />);
 
-    // (a) Sidebar project nav in v3 keeps labels clean (no duplicate numeric "1 进行" badges)
+    // (a) 3+1 rail & Docs Col 2 keep labels clean (no duplicate numeric "1 进行" badges)
     await user.click(await screen.findByTestId("project-view-tab-board"));
     const sidebar = await screen.findByTestId("desktop-sidebar");
     await within(sidebar).findByTestId("project-view-tab-board");
     expect(within(sidebar).queryAllByText("1 进行").length).toBeLessThanOrEqual(1);
-    // "任务报告" child row does not show duplicated task count
-    const reportsTab = within(sidebar).getByTestId("project-view-tab-reports");
+    await user.click(within(sidebar).getByTestId("rail-nav-docs"));
+    const reportsTab = await within(sidebar).findByTestId("project-view-tab-reports");
     expect(reportsTab).not.toHaveTextContent("6");
     expect(reportsTab).not.toHaveTextContent("7");
 
     // (b) Right Execution Inspector (project overview): no complementary "近 4/6 条已完成" and no duplicate "执行中"
-    await user.keyboard("{Control>}.{/Control}");
+    await user.click(await screen.findByTestId("header-tool-add-pane"));
+    await user.click(await screen.findByTestId("utility-menu-overview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const activeWorkerCard = await within(drawer).findByTestId("drawer-worker-card-job-active-1");
     expect(within(drawer).queryByTestId("drawer-toggle-all-history")).toBeNull();
@@ -959,27 +960,26 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(focusedView).toBeInTheDocument();
     await user.keyboard("{Control>}.{/Control}");
 
-    // (c) Project Task Reports: sidebar rollup tab & KPI cards do not duplicate coverage / complementary synthesized count
+    // (c) Project Task Reports: rollup tab & KPI cards do not duplicate coverage / complementary synthesized count
     await user.click(reportsTab);
     const reportsView = await screen.findByTestId("project-task-reports-view");
-    const rollupTab = within(reportsView).getByTestId("task-reports-rollup-tab");
-    expect(rollupTab).not.toHaveTextContent("60%");
-    expect(rollupTab).not.toHaveTextContent("决策 7");
     const rollupMain = await within(reportsView).findByTestId("task-reports-rollup-view");
     expect(within(rollupMain).queryByText(/自动合成 2/)).toBeNull();
     expect(within(rollupMain).getAllByText(/60%/)).toHaveLength(1);
 
-    // (d) Project Wiki: when all 2 docs are canonical, header shows "共 2 篇" instead of "现行 2 / 共 2"
+    // (d) Project Wiki: count moved into Col 2 Docs panel ("Wiki" / "2") and header omits "现行 2 / 共 2"
     await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
+    const docsCol2 = within(sidebar).getByTestId("col2-docs-panel");
     await waitFor(() => {
-      expect(within(kbView).getByRole("heading", { level: 1, name: "Wiki" }).parentElement).toHaveTextContent("2");
+      expect(docsCol2).toHaveTextContent("Wiki");
+      expect(docsCol2).toHaveTextContent("2");
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
     // (e) Project Capabilities: scope toggle does not duplicate "(+1)" or "(2)", doctor strip omits duplicate "(1/2 就绪)"
-    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
-    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-team"));
+    await user.click(await within(sidebar).findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
     await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
     const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");

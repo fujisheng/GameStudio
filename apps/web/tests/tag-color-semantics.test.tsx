@@ -39,6 +39,7 @@ vi.mock("../src/lib/store", () => ({
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
@@ -728,11 +729,16 @@ describe("Tag & Badge Color Semantics Governance", () => {
       });
 
       const user = userEvent.setup();
-      render(<ProjectTaskReportsView projectId="proj-1" projectName="StarRunner" />);
+      render(
+        <div className="flex">
+          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
+          <ProjectTaskReportsView projectId="proj-1" projectName="StarRunner" />
+        </div>,
+      );
 
       await screen.findByText("结构化报告治理");
       // IssueStudio v3 list rows render quiet pure-text source metadata without loud badges
-      const reportRow = screen.getAllByTestId("task-report-item")[0]!;
+      const reportRow = screen.getAllByTestId("col2-docs-report-item")[0]!;
       expect(reportRow.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
 
       await user.click(screen.getByText("结构化报告治理"));
@@ -937,9 +943,14 @@ describe("Tag & Badge Color Semantics Governance", () => {
         new Error("skip audit in unit test"),
       );
 
-      render(<ProjectKnowledgeBaseView projectId="proj-1" projectName="StarRunner" />);
+      render(
+        <div className="flex">
+          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
+          <ProjectKnowledgeBaseView projectId="proj-1" projectName="StarRunner" />
+        </div>,
+      );
 
-      const docRows = await screen.findAllByTestId("kb-doc-item");
+      const docRows = await screen.findAllByTestId("col2-docs-wiki-item");
       // IssueStudio v3 Wiki rows render quiet pure text (zero loud badges on draft/category metadata)
       for (const row of docRows) {
         expect(row.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
@@ -947,7 +958,7 @@ describe("Tag & Badge Color Semantics Governance", () => {
       expect(screen.getAllByText("草案").length).toBeGreaterThan(0);
       expect(screen.getByText("架构规范")).not.toHaveClass("gs-badge-warning");
       // Expand historical section to verify superseded marker keeps quiet warning text (not loud danger/accent)
-      const histToggle = screen.queryByTestId("wiki-section-historical-toggle");
+      const histToggle = screen.queryByTestId("col2-docs-wiki-historical-toggle");
       if (histToggle) await userEvent.setup().click(histToggle);
       const supersededMatches = await screen.findAllByText(/已替代/);
       expect(supersededMatches.length).toBeGreaterThan(0);

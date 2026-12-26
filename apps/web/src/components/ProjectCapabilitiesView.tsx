@@ -41,6 +41,13 @@ import {
   setTeamCol2SelectedSkillId,
   useTeamCol2State,
 } from "../lib/v3/team-col2-store";
+import {
+  setStudioCapabilitiesCategory,
+  setStudioCapabilitiesScope,
+  setStudioCapabilitiesSearch,
+  setStudioCapabilitiesSelectedSkillId,
+  useStudioCol2Store,
+} from "../lib/v3/studio-col2-store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
@@ -185,6 +192,7 @@ export function ProjectCapabilitiesView({
   const isStudioMode = viewMode === "studio";
   const isProjectMode = viewMode === "project";
   const teamCol2 = useTeamCol2State();
+  const studioCol2 = useStudioCol2Store();
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
@@ -195,10 +203,15 @@ export function ProjectCapabilitiesView({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const isCol2HostedDesktop =
+  const isProjectCol2Hosted =
     isProjectMode &&
     isDesktopViewport &&
     (teamCol2.hostCount > 0 || teamCol2.shellHosted);
+  const isStudioCol2Hosted =
+    isStudioMode &&
+    isDesktopViewport &&
+    (studioCol2.hostCount > 0 || studioCol2.shellHosted);
+  const isCol2HostedDesktop = isProjectCol2Hosted || isStudioCol2Hosted;
 
   const effectiveProjectId = isStudioMode
     ? null
@@ -225,59 +238,95 @@ export function ProjectCapabilitiesView({
   >("all");
   const [localSearchText, setLocalSearchText] = useState("");
 
-  const scopeFilter: ScopeFilter = isCol2HostedDesktop
+  const scopeFilter: ScopeFilter = isProjectCol2Hosted
     ? teamCol2.capabilitiesScope
-    : localScopeFilter;
+    : isStudioCol2Hosted
+      ? studioCol2.capabilitiesScope
+      : localScopeFilter;
   const setScopeFilter = useCallback(
     (updater: ScopeFilter | ((prev: ScopeFilter) => ScopeFilter)) => {
-      const prev = isCol2HostedDesktop
+      const prev = isProjectCol2Hosted
         ? teamCol2.capabilitiesScope
-        : localScopeFilter;
+        : isStudioCol2Hosted
+          ? studioCol2.capabilitiesScope
+          : localScopeFilter;
       const next = typeof updater === "function" ? updater(prev) : updater;
       setLocalScopeFilter(next);
-      if (isCol2HostedDesktop) {
+      if (isProjectCol2Hosted) {
         setTeamCol2CapabilitiesScope(next === "studio" ? "all" : next);
+      } else if (isStudioCol2Hosted) {
+        setStudioCapabilitiesScope(next === "project" ? "all" : next);
       }
     },
-    [isCol2HostedDesktop, localScopeFilter, teamCol2.capabilitiesScope],
+    [
+      isProjectCol2Hosted,
+      isStudioCol2Hosted,
+      localScopeFilter,
+      studioCol2.capabilitiesScope,
+      teamCol2.capabilitiesScope,
+    ],
   );
 
-  const categoryFilter: "all" | CapabilityCategory = isCol2HostedDesktop
+  const categoryFilter: "all" | CapabilityCategory = isProjectCol2Hosted
     ? teamCol2.capabilitiesCategory
-    : localCategoryFilter;
+    : isStudioCol2Hosted
+      ? studioCol2.capabilitiesCategory
+      : localCategoryFilter;
   const setCategoryFilter = useCallback(
     (
       updater:
         | ("all" | CapabilityCategory)
         | ((prev: "all" | CapabilityCategory) => "all" | CapabilityCategory),
     ) => {
-      const prev = isCol2HostedDesktop
+      const prev = isProjectCol2Hosted
         ? teamCol2.capabilitiesCategory
-        : localCategoryFilter;
+        : isStudioCol2Hosted
+          ? studioCol2.capabilitiesCategory
+          : localCategoryFilter;
       const next = typeof updater === "function" ? updater(prev) : updater;
       setLocalCategoryFilter(next);
-      if (isCol2HostedDesktop) {
+      if (isProjectCol2Hosted) {
         setTeamCol2CapabilitiesCategory(next);
+      } else if (isStudioCol2Hosted) {
+        setStudioCapabilitiesCategory(next);
       }
     },
-    [isCol2HostedDesktop, localCategoryFilter, teamCol2.capabilitiesCategory],
+    [
+      isProjectCol2Hosted,
+      isStudioCol2Hosted,
+      localCategoryFilter,
+      studioCol2.capabilitiesCategory,
+      teamCol2.capabilitiesCategory,
+    ],
   );
 
-  const searchText = isCol2HostedDesktop
+  const searchText = isProjectCol2Hosted
     ? teamCol2.capabilitiesSearch
-    : localSearchText;
+    : isStudioCol2Hosted
+      ? studioCol2.capabilitiesSearch
+      : localSearchText;
   const setSearchText = useCallback(
     (updater: string | ((prev: string) => string)) => {
-      const prev = isCol2HostedDesktop
+      const prev = isProjectCol2Hosted
         ? teamCol2.capabilitiesSearch
-        : localSearchText;
+        : isStudioCol2Hosted
+          ? studioCol2.capabilitiesSearch
+          : localSearchText;
       const next = typeof updater === "function" ? updater(prev) : updater;
       setLocalSearchText(next);
-      if (isCol2HostedDesktop) {
+      if (isProjectCol2Hosted) {
         setTeamCol2CapabilitiesSearch(next);
+      } else if (isStudioCol2Hosted) {
+        setStudioCapabilitiesSearch(next);
       }
     },
-    [isCol2HostedDesktop, localSearchText, teamCol2.capabilitiesSearch],
+    [
+      isProjectCol2Hosted,
+      isStudioCol2Hosted,
+      localSearchText,
+      studioCol2.capabilitiesSearch,
+      teamCol2.capabilitiesSearch,
+    ],
   );
   const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
   const [filterPopoverLeft, setFilterPopoverLeft] = useState(16);
@@ -610,11 +659,17 @@ export function ProjectCapabilitiesView({
     });
   }, [scopeAndEngineSkills, categoryFilter, searchText, inventoryBySkillId]);
 
+  const hostedSelectedSkillId = isProjectCol2Hosted
+    ? teamCol2.capabilitiesSelectedSkillId
+    : isStudioCol2Hosted
+      ? studioCol2.capabilitiesSelectedSkillId
+      : null;
+
   const activeSkill = useMemo(() => {
     if (filteredSkills.length === 0) return null;
-    if (isCol2HostedDesktop && teamCol2.capabilitiesSelectedSkillId) {
+    if (isCol2HostedDesktop && hostedSelectedSkillId) {
       const fromCol2 = filteredSkills.find(
-        (s) => s.id === teamCol2.capabilitiesSelectedSkillId,
+        (s) => s.id === hostedSelectedSkillId,
       );
       if (fromCol2) return fromCol2;
     }
@@ -625,29 +680,33 @@ export function ProjectCapabilitiesView({
     return filteredSkills[0] ?? null;
   }, [
     filteredSkills,
+    hostedSelectedSkillId,
     isCol2HostedDesktop,
     selectedSkillId,
-    teamCol2.capabilitiesSelectedSkillId,
   ]);
 
   useEffect(() => {
-    if (!isCol2HostedDesktop || !teamCol2.capabilitiesSelectedSkillId) return;
-    if (selectedSkillId !== teamCol2.capabilitiesSelectedSkillId) {
-      setSelectedSkillId(teamCol2.capabilitiesSelectedSkillId);
+    if (!isCol2HostedDesktop || !hostedSelectedSkillId) return;
+    if (selectedSkillId !== hostedSelectedSkillId) {
+      setSelectedSkillId(hostedSelectedSkillId);
+    }
+  }, [hostedSelectedSkillId, isCol2HostedDesktop, selectedSkillId, setSelectedSkillId]);
+
+  useEffect(() => {
+    if (!isCol2HostedDesktop || !activeSkill) return;
+    if (isProjectCol2Hosted && teamCol2.capabilitiesSelectedSkillId !== activeSkill.id) {
+      setTeamCol2SelectedSkillId(activeSkill.id);
+    } else if (isStudioCol2Hosted && studioCol2.capabilitiesSelectedSkillId !== activeSkill.id) {
+      setStudioCapabilitiesSelectedSkillId(activeSkill.id);
     }
   }, [
+    activeSkill,
     isCol2HostedDesktop,
-    selectedSkillId,
-    setSelectedSkillId,
+    isProjectCol2Hosted,
+    isStudioCol2Hosted,
+    studioCol2.capabilitiesSelectedSkillId,
     teamCol2.capabilitiesSelectedSkillId,
   ]);
-
-  useEffect(() => {
-    if (!isCol2HostedDesktop) return;
-    if (activeSkill && teamCol2.capabilitiesSelectedSkillId !== activeSkill.id) {
-      setTeamCol2SelectedSkillId(activeSkill.id);
-    }
-  }, [activeSkill, isCol2HostedDesktop, teamCol2.capabilitiesSelectedSkillId]);
 
   // Hydrate full detail & L2 reference docs on demand for the selected capability
   useEffect(() => {

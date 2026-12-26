@@ -1,4 +1,5 @@
 import {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -13,6 +14,7 @@ import {
   MIN_COL2_WIDTH,
   useOptionalStudio,
 } from "../../../lib/store";
+import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import {
   deriveActiveDomain,
   useOptionalWorkspaceV3,
@@ -21,14 +23,37 @@ import {
 import { formatCol2ToggleShortcut } from "../../../lib/platform-shortcuts";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
-import { InboxCol2Panel } from "./col2/InboxCol2Panel";
-import { ChatCol2Panel } from "./col2/ChatCol2Panel";
-import { WorkCol2Panel } from "./col2/WorkCol2Panel";
-import { DocsCol2Panel } from "./col2/DocsCol2Panel";
-import { TeamCol2Panel } from "./col2/TeamCol2Panel";
-import { PreviewCol2Panel } from "./col2/PreviewCol2Panel";
-import { StudioCenterCol2Panel } from "./col2/StudioCenterCol2Panel";
-import { SettingsCol2Panel } from "./col2/SettingsCol2Panel";
+
+const LazyInboxCol2Panel = lazyWithRetry(() =>
+  import("./col2/InboxCol2Panel").then((m) => ({ default: m.InboxCol2Panel })),
+);
+const LazyChatCol2Panel = lazyWithRetry(() =>
+  import("./col2/ChatCol2Panel").then((m) => ({ default: m.ChatCol2Panel })),
+);
+const LazyWorkCol2Panel = lazyWithRetry(() =>
+  import("./col2/WorkCol2Panel").then((m) => ({ default: m.WorkCol2Panel })),
+);
+const LazyDocsCol2Panel = lazyWithRetry(() =>
+  import("./col2/DocsCol2Panel").then((m) => ({ default: m.DocsCol2Panel })),
+);
+const LazyTeamCol2Panel = lazyWithRetry(() =>
+  import("./col2/TeamCol2Panel").then((m) => ({ default: m.TeamCol2Panel })),
+);
+const LazyPreviewCol2Panel = lazyWithRetry(() =>
+  import("./col2/PreviewCol2Panel").then((m) => ({
+    default: m.PreviewCol2Panel,
+  })),
+);
+const LazyStudioCenterCol2Panel = lazyWithRetry(() =>
+  import("./col2/StudioCenterCol2Panel").then((m) => ({
+    default: m.StudioCenterCol2Panel,
+  })),
+);
+const LazySettingsCol2Panel = lazyWithRetry(() =>
+  import("./col2/SettingsCol2Panel").then((m) => ({
+    default: m.SettingsCol2Panel,
+  })),
+);
 
 interface Col2RestoreClaimContextValue {
   hasInlineRestore: boolean;
@@ -174,38 +199,38 @@ export function Col2DomainHost({
   const renderPanel = () => {
     switch (activeDomain) {
       case "inbox":
-        return <InboxCol2Panel {...commonProps} />;
+        return <LazyInboxCol2Panel {...commonProps} />;
       case "comm":
         return (
-          <ChatCol2Panel
+          <LazyChatCol2Panel
             {...commonProps}
             onOpenCreateGroup={onOpenCreateGroup}
           />
         );
       case "work":
-        return <WorkCol2Panel {...commonProps} />;
+        return <LazyWorkCol2Panel {...commonProps} />;
       case "docs":
-        return <DocsCol2Panel {...commonProps} />;
+        return <LazyDocsCol2Panel {...commonProps} />;
       case "team":
         return (
-          <TeamCol2Panel
+          <LazyTeamCol2Panel
             {...commonProps}
             onOpenAddMember={onOpenAddMember}
             pendingProposalsCount={pendingProposalsCount}
           />
         );
       case "preview":
-        return <PreviewCol2Panel {...commonProps} />;
+        return <LazyPreviewCol2Panel {...commonProps} />;
       case "studio":
         return (
-          <StudioCenterCol2Panel
+          <LazyStudioCenterCol2Panel
             {...commonProps}
             onCreateProject={() => studio.openCreateProjectModal("idea")}
           />
         );
       case "settings":
         return (
-          <SettingsCol2Panel
+          <LazySettingsCol2Panel
             {...commonProps}
             searchQuery={settingsSearchQuery}
             onSearchQueryChange={onSettingsSearchQueryChange}
@@ -218,13 +243,16 @@ export function Col2DomainHost({
     <section
       data-testid="col2-domain-host"
       data-v5-col2="true"
+      data-3plus1-col="2"
       data-domain={activeDomain}
       data-resizing={isResizing ? "true" : "false"}
       aria-label="上下文列表栏"
       style={{ "--gs-v5-col2-w": `${studio.effectiveCol2Width}px` } as CSSProperties}
       className="gs-v5-col2 relative flex h-full shrink-0 flex-col min-h-0 overflow-hidden"
     >
-      {renderPanel()}
+      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+        {renderPanel()}
+      </Suspense>
       <PanelResizeHandle
         side="left"
         testId="left-sidebar-resize-handle"

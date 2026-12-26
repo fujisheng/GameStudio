@@ -1534,6 +1534,7 @@ export function AppShell() {
 
       <div
         data-testid="spatial-shell-v5"
+        data-3plus1-shell="true"
         data-col1-mode={col1Mode}
         data-col2-open={col2Open ? "true" : "false"}
         data-col4-open={rightDockOpen ? "true" : "false"}

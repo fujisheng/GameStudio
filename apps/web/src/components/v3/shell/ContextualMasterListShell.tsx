@@ -306,6 +306,7 @@ export function MasterListGroup({
 
 export interface MasterListRowProps {
   active?: boolean;
+  unread?: boolean;
   onClick?: () => void;
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -318,6 +319,7 @@ export interface MasterListRowProps {
 
 export function MasterListRow({
   active = false,
+  unread,
   onClick,
   leading,
   trailing,
@@ -332,6 +334,7 @@ export function MasterListRow({
       type="button"
       data-testid={testId}
       data-active={active ? "true" : "false"}
+      data-unread={unread === undefined ? undefined : unread ? "true" : "false"}
       aria-current={active ? ariaCurrent ?? "page" : undefined}
       onClick={onClick}
       className={`gs-v5-master-row flex w-full items-start gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors ${className}`.trim()}

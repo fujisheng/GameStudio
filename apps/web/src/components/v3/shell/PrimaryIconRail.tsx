@@ -115,6 +115,7 @@ interface CoreDomainItemSpec {
   dotTone?: "brand" | "warning" | "success" | null;
   dotTestId?: string;
   badgeCount?: number;
+  unread?: boolean;
 }
 
 /**
@@ -402,6 +403,18 @@ export function PrimaryIconRail({
     v3?.setNotificationCenterOpen(true);
   };
 
+  const workUnread = Boolean(
+    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "overview"),
+  );
+  const docsUnread = Boolean(
+    sidebarProjectId &&
+      (studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports") ||
+        studio?.isProjectSubviewUnread?.(sidebarProjectId, "knowledge")),
+  );
+  const teamUnread = Boolean(
+    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "skills"),
+  );
+
   const coreDomains: CoreDomainItemSpec[] = [
     {
       domain: "inbox",
@@ -421,6 +434,7 @@ export function PrimaryIconRail({
       testId: "rail-nav-comm",
       dotTone: commUnread || activeProjRunning > 0 ? "brand" : null,
       dotTestId: "rail-nav-comm-dot",
+      unread: commUnread,
     },
     {
       domain: "work",
@@ -429,6 +443,9 @@ export function PrimaryIconRail({
       shortcutKey: "3",
       icon: "kanban",
       testId: "project-view-tab-board",
+      dotTone: workUnread ? "brand" : null,
+      dotTestId: "project-view-unread-overview",
+      unread: workUnread,
     },
     {
       domain: "docs",
@@ -437,6 +454,9 @@ export function PrimaryIconRail({
       shortcutKey: "4",
       icon: "book-open",
       testId: "rail-nav-docs",
+      dotTone: docsUnread ? "brand" : null,
+      dotTestId: "rail-nav-docs-dot",
+      unread: docsUnread,
     },
     {
       domain: "team",
@@ -445,8 +465,9 @@ export function PrimaryIconRail({
       shortcutKey: "5",
       icon: "users",
       testId: "project-view-tab-team",
-      dotTone: pendingProposalsCount > 0 ? "warning" : null,
+      dotTone: pendingProposalsCount > 0 ? "warning" : teamUnread ? "brand" : null,
       dotTestId: "rail-nav-team-dot",
+      unread: teamUnread,
     },
     {
       domain: "preview",
@@ -630,6 +651,22 @@ export function PrimaryIconRail({
       <button
         type="button"
         role="menuitem"
+        data-testid="nav-settings"
+        onClick={() => {
+          setAccountMenuOpen(false);
+          openSettings("general");
+        }}
+        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+          activeTab === "settings" ? "gs-nav-item-active" : "gs-nav-item"
+        }`}
+      >
+        <StudioIcon name="settings" size="sm" tone="muted" />
+        <span>设置中心</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
         data-testid="menu-theme-toggle-button"
         onClick={() => toggleTheme()}
         className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
@@ -751,6 +788,8 @@ export function PrimaryIconRail({
     <aside
       data-testid="primary-icon-rail"
       data-v5-col1="true"
+      data-3plus1-col="1"
+      data-expanded={isExpanded ? "true" : "false"}
       data-col1-mode={col1Mode}
       data-mac-inset={isMacDesktop ? "true" : "false"}
       aria-label="主域图标导航"
@@ -895,6 +934,7 @@ export function PrimaryIconRail({
                   data-testid={item.testId}
                   data-rail-domain={item.domain}
                   data-active={active ? "true" : "false"}
+                  data-unread={item.unread ? "true" : "false"}
                   aria-current={active ? "page" : undefined}
                   aria-label={
                     showBadge ? `${item.tooltip} (${inboxBadgeLabel})` : item.tooltip

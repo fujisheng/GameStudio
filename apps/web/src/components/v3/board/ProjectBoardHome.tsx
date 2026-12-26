@@ -63,8 +63,13 @@ import {
   useWorkCol2State,
 } from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
-import { WorkItemDetailCanvas } from "./WorkItemDetailCanvas";
 import "../../../styles/work-detail-v5.css";
+
+const WorkItemDetailCanvas = lazyWithRetry(() =>
+  import("./WorkItemDetailCanvas").then((m) => ({
+    default: m.WorkItemDetailCanvas,
+  })),
+);
 
 const BOARD_VIEW_TABS: ReadonlyArray<{
   value: BoardView;
@@ -799,15 +804,17 @@ export function ProjectBoardHome() {
 
   if (selectedWorkItemId) {
     return (
-      <WorkItemDetailCanvas
-        project={project}
-        itemId={selectedWorkItemId}
-        workItems={workItems}
-        jobs={jobs}
-        projectMembers={projectMembers}
-        onBackToBoard={handleBackToBoard}
-        onRefreshBoard={loadData}
-      />
+      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+        <WorkItemDetailCanvas
+          project={project}
+          itemId={selectedWorkItemId}
+          workItems={workItems}
+          jobs={jobs}
+          projectMembers={projectMembers}
+          onBackToBoard={handleBackToBoard}
+          onRefreshBoard={loadData}
+        />
+      </Suspense>
     );
   }
 

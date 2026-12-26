@@ -325,12 +325,24 @@ function resetStudioMock(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Mobile Pages Layout Redesign TDD Guards", () => {
+  const originalWidth = window.innerWidth;
+
   beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
     resetStudioMock();
     window.localStorage.clear();
   });
 
   afterEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalWidth,
+    });
     cleanup();
     vi.restoreAllMocks();
   });

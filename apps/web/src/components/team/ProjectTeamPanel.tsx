@@ -166,7 +166,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
         api.listOrgMemberProposals(projectId, "pending").catch(() => ({ proposals: [] })),
       ]);
       setMembers(mRes.members ?? []);
-      setOrgSettings(mRes.orgSettings);
+      if (mRes.orgSettings) {
+        setOrgSettings(mRes.orgSettings);
+      }
       setCanManageOrg(Boolean(mRes.effectivePermissions?.manage_org));
       const nextPending = (pRes.proposals ?? []).length;
       setPendingProposalsCount(nextPending);
@@ -213,7 +215,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
         setSavingOrgMode(false);
       }
     },
-    [bumpOrgMembersVersion, load, orgSettings.orgMode, projectId, savingOrgMode],
+    [bumpOrgMembersVersion, load, orgSettings?.orgMode, projectId, savingOrgMode],
   );
 
   useEffect(() => {
@@ -700,7 +702,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 aria-pressed={orgSettings.orgMode === "solo"}
                 disabled={savingOrgMode}
                 onClick={() => void handleSetOrgMode("solo")}
-                className="gs-v2-org-mode-option flex w-full flex-col items-stretch gap-1 px-3.5 py-3 text-left"
+                className="gs-v2-org-mode-option flex w-full flex-col items-stretch overflow-hidden gap-1 px-3.5 py-3 text-left"
               >
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                   <StudioIcon name="user" size="sm" />
@@ -717,7 +719,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                 aria-pressed={orgSettings.orgMode === "team"}
                 disabled={savingOrgMode}
                 onClick={() => void handleSetOrgMode("team")}
-                className="gs-v2-org-mode-option flex w-full flex-col items-stretch gap-1 px-3.5 py-3 text-left"
+                className="gs-v2-org-mode-option flex w-full flex-col items-stretch overflow-hidden gap-1 px-3.5 py-3 text-left"
               >
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                   <StudioIcon name="users" size="sm" />

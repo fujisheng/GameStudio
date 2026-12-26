@@ -2170,6 +2170,7 @@ export function ProjectTaskReportsView({
             </>
           ) : (
             <IconActionButton
+              testId="reports-header-refresh-btn"
               icon="refresh"
               label="刷新任务报告"
               loading={loading}
@@ -2851,6 +2852,30 @@ export function ProjectTaskReportsView({
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
+        {isLgDesktop && error && (
+          <div
+            data-testid="reports-error-state"
+            className="gs-callout gs-callout-danger mx-auto mb-4 w-full max-w-[760px] shrink-0 rounded-xl p-2 space-y-2"
+          >
+            <ErrorState
+              size="sm"
+              title="任务报告加载失败"
+              message={error}
+              testId="reports-error-card"
+            />
+            <div className="flex justify-end px-2 pb-1">
+              <button
+                type="button"
+                data-testid="task-reports-retry-button"
+                disabled={loading}
+                onClick={() => void loadReports({ showLoading: true })}
+                className="gs-btn-ghost shrink-0 h-[28px] rounded-[6px] border-0 px-2.5 text-[11px] font-medium disabled:opacity-50"
+              >
+                重试
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ============ 视图 A：项目级任务报告汇总 ============ */}
         {target.kind === "rollup" && (

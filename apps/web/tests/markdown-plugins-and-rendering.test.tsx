@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MarkdownContent } from "../src/components/MarkdownContent";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { api, type ProjectKnowledgeItem } from "../src/lib/api";
 import type { SettingsSection } from "../src/lib/settings-catalog";
@@ -704,7 +705,10 @@ describe("6. Wiki View & Settings Center Integration", () => {
     const user = userEvent.setup();
     render(
       <StudioHarness>
-        <ProjectKnowledgeBaseView projectId="p1" projectName="Showcase" />
+        <div className="flex">
+          <DocsCol2Panel projectId="p1" project={null} onCollapse={() => {}} />
+          <ProjectKnowledgeBaseView projectId="p1" projectName="Showcase" />
+        </div>
       </StudioHarness>,
     );
 
@@ -717,8 +721,8 @@ describe("6. Wiki View & Settings Center Integration", () => {
       );
     });
 
-    // Click direct audio item in sidebar list
-    await user.click(within(view).getByText("bgm.wav"));
+    // Click direct audio item in unified Col 2 Docs panel
+    await user.click(await screen.findByText("bgm.wav"));
     await waitFor(() => {
       const audio = view.querySelector("audio");
       expect(audio).not.toBeNull();

@@ -669,6 +669,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         id="execution-inspector-drawer"
         data-testid="execution-inspector-drawer"
         data-right-dock="true"
+        data-3plus1-col="4"
         data-docked="true"
         data-inspector-scope={inspectorScope}
         data-active-pane-kind={effectiveTab?.kind ?? ""}

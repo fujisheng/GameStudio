@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateProjectModal } from "../src/components/CreateProjectModal";
 import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectStructureStandardizationPanel } from "../src/components/ProjectStructureStandardizationPanel";
 import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
@@ -470,9 +471,12 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     });
 
     const kbView = render(
-      <ProjectKnowledgeBaseView projectId="proj-1" projectName="UnityGame" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
+        <ProjectKnowledgeBaseView projectId="proj-1" projectName="UnityGame" />
+      </div>,
     );
-    const ledgerBtn = await screen.findByRole("button", { name: /硬约束/ });
+    const ledgerBtn = await screen.findByTestId("col2-docs-ledger-CONSTRAINTS.md");
     await user.click(ledgerBtn);
     await waitFor(() => {
       expect(getFileSpy).toHaveBeenCalledWith(

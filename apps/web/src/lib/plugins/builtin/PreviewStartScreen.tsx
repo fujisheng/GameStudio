@@ -67,7 +67,7 @@ export function PreviewStartScreen({
           data-preview-start="true"
           disabled={disabled || busy}
           onClick={onStart}
-          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed"
+          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[11px] font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <StudioIcon
             name={busy ? "loader" : errorMsg ? "refresh" : "play"}

@@ -311,7 +311,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(within(empty).getByText("暂无项目")).toBeInTheDocument();
     expect(screen.queryByText(/我的游戏/)).toBeNull();
     expect(screen.queryByTestId("sidebar-empty-onboarding")).toBeNull();
-    expect(screen.getByTestId("v1-empty-create-project")).toBeInTheDocument();
+    expect(await screen.findByTestId("col2-studio-create-project")).toBeInTheDocument();
 
     // No ACP status pill anywhere
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();

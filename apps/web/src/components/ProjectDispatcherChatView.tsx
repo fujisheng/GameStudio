@@ -263,6 +263,7 @@ export function ProjectDispatcherChatView({
     projectViewMode,
     setProjectViewMode,
     executionDrawerOpen,
+    closeExecutionDrawer,
     openRightDockPane,
     openExecutionDrawer,
     focusedWorkerSessionJobId,
@@ -1525,6 +1526,7 @@ export function ProjectDispatcherChatView({
   useEffect(() => {
     if (executionDrawerOpen) {
       setMobileOutlineOpen(false);
+      setUserToggledDesktopOutline(false);
     }
   }, [executionDrawerOpen]);
   const remainingOlderCount =
@@ -4625,7 +4627,11 @@ export function ProjectDispatcherChatView({
                               }
                               onClick={() => {
                                 if (isDesktopViewport) {
-                                  setUserToggledDesktopOutline((prev) => !(prev ?? false));
+                                  const next = !(userToggledDesktopOutline ?? false);
+                                  if (next && executionDrawerOpen) {
+                                    closeExecutionDrawer();
+                                  }
+                                  setUserToggledDesktopOutline(next);
                                 } else {
                                   setMobileOutlineOpen((prev) => !prev);
                                 }

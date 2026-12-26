@@ -594,10 +594,10 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Navigate to project Task Reports view
-    await user.click(await screen.findByTestId("project-view-tab-board"));
+    // Navigate to project Task Reports view via unified Docs domain
+    await user.click(await screen.findByTestId("rail-nav-docs"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
-    await user.click(await screen.findByTestId("task-report-item"));
+    await user.click(await screen.findByTestId("col2-docs-report-item"));
 
     const detail = await screen.findByTestId("task-report-detail-view");
     const filesToggle = await within(detail).findByTestId(

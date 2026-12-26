@@ -1258,7 +1258,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   title={rep.title}
                   onClick={() => handleSelectReport(rep)}
                   onContextMenu={(e) => openReportRowContextMenu(e, rep)}
-                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full shrink-0 flex-col gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
                 >
                   <span className="flex w-full min-w-0 items-start gap-2">
                     <StudioIcon
@@ -1308,10 +1308,15 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
           count={(showRollupRow ? 1 : 0) + filteredCreativePlans.length}
           testId="col2-docs-group-creative"
         >
-          {showRollupRow ? (
+          {showRollupRow ? (() => {
+            const reportsUnread = Boolean(
+              projectId && studio?.isProjectSubviewUnread?.(projectId, "reports"),
+            );
+            return (
             <MasterListRow
               testId="project-view-tab-reports"
               active={inReports && docsState.reportsTarget.kind === "rollup"}
+              unread={reportsUnread}
               leading={
                 <StudioIcon
                   name="layers"
@@ -1321,9 +1326,19 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
               }
               title="项目任务报告汇总"
               meta="核心决策 · 选型 · 架构总览"
+              trailing={
+                reportsUnread ? (
+                  <span
+                    data-testid="project-view-unread-reports"
+                    aria-hidden="true"
+                    className="gs-sidebar-unread-dot h-1.5 w-1.5 rounded-full bg-[var(--brand)]"
+                  />
+                ) : undefined
+              }
               onClick={handleSelectRollup}
             />
-          ) : null}
+            );
+          })() : null}
           {filteredCreativePlans.map((plan) => {
             const selected =
               inReports &&
@@ -1351,7 +1366,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                 aria-current={selected ? "page" : undefined}
                 title={plan.title}
                 onClick={() => handleSelectCreativePlan(plan)}
-                className="gs-v5-master-row gs-v5-docs-report-row flex w-full shrink-0 flex-col gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
               >
                 <span className="flex w-full min-w-0 items-start gap-2">
                   <StudioIcon
@@ -1391,9 +1406,15 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
           count={filteredWikiDocs.length}
           testId="col2-docs-group-wiki"
         >
+          {(() => {
+            const knowledgeUnread = Boolean(
+              projectId && studio?.isProjectSubviewUnread?.(projectId, "knowledge"),
+            );
+            return (
           <MasterListRow
             testId="project-view-tab-kb"
             active={inWiki && !docsState.wikiActivePath}
+            unread={knowledgeUnread}
             leading={
               <StudioIcon
                 name="book-open"
@@ -1403,8 +1424,19 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
             }
             title="全部 Wiki 文档"
             meta="策划 · 架构 · 美术 · QA"
+            trailing={
+              knowledgeUnread ? (
+                <span
+                  data-testid="project-view-unread-knowledge"
+                  aria-hidden="true"
+                  className="gs-sidebar-unread-dot h-1.5 w-1.5 rounded-full bg-[var(--brand)]"
+                />
+              ) : undefined
+            }
             onClick={openWikiCenter}
           />
+            );
+          })()}
           {wikiDirGroups.map(([dirKey, docsInDir]) => {
             const isOpen = !collapsedDirs[dirKey];
             const dirLabel = WIKI_DIR_LABELS[dirKey] ?? dirKey;
@@ -1468,9 +1500,9 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                           title={doc.title || doc.name}
                           onClick={() => handleSelectWikiDoc(doc.path)}
                           onContextMenu={(e) => openWikiRowContextMenu(e, doc)}
-                          className="gs-v5-master-row flex w-full items-start gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                          className="gs-v5-master-row flex w-full min-w-0 max-w-full items-stretch overflow-hidden gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
                         >
-                          <span className="mt-[2px] flex shrink-0 items-center justify-center">
+                          <span className="mt-[2px] flex shrink-0 items-center justify-center self-start">
                             <StudioIcon
                               name={getKindIconName(doc.kind)}
                               size="xs"
@@ -1478,7 +1510,10 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                             />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] leading-[18px]">
+                            <span
+                              title={doc.title || doc.name}
+                              className="block truncate text-[13px] leading-[18px]"
+                            >
                               {doc.title || doc.name}
                             </span>
                             {metaLabel ? (
@@ -1539,11 +1574,11 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                         title={doc.title || doc.name}
                         onClick={() => handleSelectWikiDoc(doc.path)}
                         onContextMenu={(e) => openWikiRowContextMenu(e, doc)}
-                        className={`gs-v5-master-row flex w-full items-start gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors ${
+                        className={`gs-v5-master-row flex w-full min-w-0 max-w-full items-stretch overflow-hidden gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors ${
                           selected ? "" : "opacity-75 hover:opacity-100"
                         }`}
                       >
-                        <span className="mt-[2px] flex shrink-0 items-center justify-center">
+                        <span className="mt-[2px] flex shrink-0 items-center justify-center self-start">
                           <StudioIcon
                             name={getKindIconName(doc.kind)}
                             size="xs"
@@ -1551,7 +1586,10 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                           />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] leading-[18px]">
+                          <span
+                            title={doc.title || doc.name}
+                            className="block truncate text-[13px] leading-[18px]"
+                          >
                             {doc.title || doc.name}
                           </span>
                           <span className="mt-0.5 block truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
@@ -1614,9 +1652,9 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   title={`${art.title}\n${art.path}`}
                   onClick={() => handleSelectLegacyArtifact(art.path)}
                   onContextMenu={(e) => openArchiveRowContextMenu(e, art)}
-                  className="gs-v5-master-row flex w-full items-start gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                  className="gs-v5-master-row flex w-full min-w-0 max-w-full items-stretch overflow-hidden gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
                 >
-                  <span className="mt-[2px] flex shrink-0 items-center justify-center">
+                  <span className="mt-[2px] flex shrink-0 items-center justify-center self-start">
                     <StudioIcon
                       name={getKindIconName(art.kind)}
                       size="xs"

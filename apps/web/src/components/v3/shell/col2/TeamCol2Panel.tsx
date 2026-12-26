@@ -217,9 +217,18 @@ export function TeamCol2Panel({
   useEffect(() => {
     if (inSkills && !prevInSkillsRef.current) {
       setTeamCol2DrillMode("capabilities");
+    } else if (!inSkills && prevInSkillsRef.current) {
+      setTeamCol2DrillMode("root");
     }
     prevInSkillsRef.current = inSkills;
   }, [inSkills]);
+
+  useEffect(() => {
+    if (!inSkills) {
+      setTeamCol2DrillMode("root");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const activeSubView: TeamSubViewV5 = inSkills
     ? "skills"
@@ -605,9 +614,15 @@ export function TeamCol2Panel({
           label="能力与扩展"
           testId="col2-team-group-capabilities"
         >
+          {(() => {
+            const skillsUnread = Boolean(
+              projectId && studio?.isProjectSubviewUnread?.(projectId, "skills"),
+            );
+            return (
           <MasterListRow
             testId="project-view-tab-skills"
             active={inSkills}
+            unread={skillsUnread}
             leading={
               <StudioIcon
                 name="blocks"
@@ -622,14 +637,25 @@ export function TeamCol2Panel({
                 : "按分类浏览"
             }
             trailing={
-              <StudioIcon
-                name="chevron-right"
-                size="xs"
-                className="text-[var(--faint-foreground)]"
-              />
+              <span className="inline-flex items-center gap-1.5">
+                {skillsUnread ? (
+                  <span
+                    data-testid="project-view-unread-skills"
+                    aria-hidden="true"
+                    className="gs-sidebar-unread-dot h-1.5 w-1.5 rounded-full bg-[var(--brand)]"
+                  />
+                ) : null}
+                <StudioIcon
+                  name="chevron-right"
+                  size="xs"
+                  className="text-[var(--faint-foreground)]"
+                />
+              </span>
             }
             onClick={() => selectSubView("skills")}
           />
+            );
+          })()}
         </MasterListGroup>
       ) : null}
 

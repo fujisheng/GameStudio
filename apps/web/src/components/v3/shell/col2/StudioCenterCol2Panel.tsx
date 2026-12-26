@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { CapabilityCategory, Skill } from "@gamestudio/protocol";
 import {
+  CAPABILITY_CATEGORY_LABELS,
   DISCUSSION_STATUS_LABELS,
   formatTimeShort,
 } from "../../../../lib/format";
 import { useOptionalStudio } from "../../../../lib/store";
 import {
+  registerStudioCol2Host,
   requestOpenCreateDiscussion,
+  setStudioCapabilitiesCategory,
+  setStudioCapabilitiesDrilledIn,
+  setStudioCapabilitiesScope,
+  setStudioCapabilitiesSearch,
+  setStudioCapabilitiesSelectedSkillId,
   setStudioDiscussionFilter,
   setStudioDiscussionSearch,
   setStudioDiscussionsDrilledIn,
@@ -80,10 +88,52 @@ const DISCUSSION_FILTER_OPTIONS: ReadonlyArray<{
   { value: "promoted", label: "已转化" },
 ];
 
+const CAPABILITY_CATEGORY_ORDER: ReadonlyArray<CapabilityCategory> = [
+  "design",
+  "art",
+  "config",
+  "engineering",
+  "qa",
+  "workflow",
+  "general",
+];
+
+const CAPABILITY_CATEGORY_RANK: Readonly<Record<CapabilityCategory, number>> =
+  Object.fromEntries(
+    CAPABILITY_CATEGORY_ORDER.map((cat, idx) => [cat, idx]),
+  ) as Record<CapabilityCategory, number>;
+
+function resolveDisplaySkillTitle(
+  sk: Pick<Skill, "name" | "slug" | "contentMd">,
+): string {
+  const rawName = (sk.name ?? "").trim();
+  const isSlugLike =
+    !rawName ||
+    rawName === sk.slug ||
+    /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(rawName);
+  if (!isSlugLike) {
+    return rawName;
+  }
+  const md = sk.contentMd ?? "";
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.trim().match(/^#\s+(.+)$/);
+    if (!m?.[1]) continue;
+    const heading = m[1]
+      .replace(/^Skill\s*[:：]\s*/i, "")
+      .replace(/\s*\([^)]*\)\s*$/, "")
+      .trim();
+    if (heading && heading.toLowerCase() !== sk.slug.toLowerCase()) {
+      return heading;
+    }
+  }
+  return rawName || sk.slug;
+}
+
 /**
- * Wave 2 T5: Studio Center Col 2 panel.
+ * Wave 2 T5 + Wave 3 polish: Studio Center Col 2 panel.
  * - Default mode: 2 clean groups exposing all 9 cross-project tools (incl. rescued 通用能力库).
- * - In-place drill-down mode: Discussions list replacing the old nested gs-discussions-grid sidebar.
+ * - In-place drill-down modes: Discussions list (replaces gs-discussions-grid) and
+ *   Studio Capabilities categories/skills (replaces nested gs-split-grid inside Col 3).
  */
 export function StudioCenterCol2Panel({
   onCollapse,
@@ -98,8 +148,13 @@ export function StudioCenterCol2Panel({
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const discFilterBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  useEffect(() => {
+    return registerStudioCol2Host();
+  }, []);
+
   const projects = studio?.projects ?? [];
   const discussions = studio?.discussions ?? [];
+  const allSkills = studio?.skills ?? [];
   const selectedProjectId = studio?.selectedProjectId ?? "all";
   const selectedDiscussionId = studio?.selectedDiscussionId ?? null;
   const attentionById = v3?.projectAttentionById ?? {};
@@ -114,11 +169,8 @@ export function StudioCenterCol2Panel({
     if (!didInitRef.current) {
       didInitRef.current = true;
       prevToolRef.current = activeTool;
-      if (activeTool === "discussions") {
-        setStudioDiscussionsDrilledIn(true);
-      } else {
-        setStudioDiscussionsDrilledIn(false);
-      }
+      setStudioDiscussionsDrilledIn(activeTool === "discussions");
+      setStudioCapabilitiesDrilledIn(activeTool === "capabilities");
       return;
     }
     const prev = prevToolRef.current;
@@ -128,10 +180,95 @@ export function StudioCenterCol2Panel({
     } else if (activeTool !== "discussions" && prev === "discussions") {
       setStudioDiscussionsDrilledIn(false);
     }
+    if (activeTool === "capabilities" && prev !== "capabilities") {
+      setStudioCapabilitiesDrilledIn(true);
+    } else if (activeTool !== "capabilities" && prev === "capabilities") {
+      setStudioCapabilitiesDrilledIn(false);
+    }
   }, [activeTool]);
 
   const showDiscussionsDrillDown =
     activeTool === "discussions" && col2State.discussionsDrilledIn;
+  const showCapabilitiesDrillDown =
+    activeTool === "capabilities" && col2State.capabilitiesDrilledIn;
+
+  const studioOnlySkillsCount = useMemo(
+    () => allSkills.filter((sk) => sk.scope === "studio").length,
+    [allSkills],
+  );
+
+  const scopeFilteredStudioSkills = useMemo(
+    () =>
+      col2State.capabilitiesScope === "studio"
+        ? allSkills.filter((sk) => sk.scope === "studio")
+        : allSkills,
+    [allSkills, col2State.capabilitiesScope],
+  );
+
+  const studioCategoryCounts = useMemo(() => {
+    const counts: Record<CapabilityCategory, number> = {
+      design: 0,
+      art: 0,
+      config: 0,
+      engineering: 0,
+      qa: 0,
+      workflow: 0,
+      general: 0,
+    };
+    for (const sk of scopeFilteredStudioSkills) {
+      const cat = sk.category ?? "general";
+      counts[cat] = (counts[cat] ?? 0) + 1;
+    }
+    return counts;
+  }, [scopeFilteredStudioSkills]);
+
+  const visibleStudioCategories = useMemo(
+    () =>
+      CAPABILITY_CATEGORY_ORDER.filter(
+        (cat) =>
+          (studioCategoryCounts[cat] ?? 0) > 0 ||
+          col2State.capabilitiesCategory === cat,
+      ),
+    [col2State.capabilitiesCategory, studioCategoryCounts],
+  );
+
+  const filteredStudioSkills = useMemo(() => {
+    const cq = col2State.capabilitiesSearch.trim().toLowerCase();
+    const matched = scopeFilteredStudioSkills.filter((sk) => {
+      const cat = sk.category ?? "general";
+      if (
+        col2State.capabilitiesCategory !== "all" &&
+        cat !== col2State.capabilitiesCategory
+      ) {
+        return false;
+      }
+      if (!cq) return true;
+      const catLabel = (CAPABILITY_CATEGORY_LABELS[cat] ?? "").toLowerCase();
+      return `${resolveDisplaySkillTitle(sk)} ${sk.name} ${sk.slug} ${sk.description ?? ""} ${cat} ${catLabel}`
+        .toLowerCase()
+        .includes(cq);
+    });
+    return [...matched].sort((a, b) => {
+      const aActive = (a.status ?? "active") === "active" ? 0 : 1;
+      const bActive = (b.status ?? "active") === "active" ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      const catDiff =
+        (CAPABILITY_CATEGORY_RANK[a.category ?? "general"] ?? 99) -
+        (CAPABILITY_CATEGORY_RANK[b.category ?? "general"] ?? 99);
+      if (catDiff !== 0) return catDiff;
+      return a.slug.localeCompare(b.slug);
+    });
+  }, [
+    col2State.capabilitiesCategory,
+    col2State.capabilitiesSearch,
+    scopeFilteredStudioSkills,
+  ]);
+
+  const activeStudioSkillId =
+    col2State.capabilitiesSelectedSkillId ??
+    studio?.selectedCapabilityId ??
+    filteredStudioSkills[0]?.id ??
+    null;
 
   const projectScopedDiscussions = useMemo(() => {
     const base =
@@ -212,11 +349,8 @@ export function StudioCenterCol2Panel({
     visibleCollabTools.length + visiblePlatformTools.length;
 
   const selectTool = (tool: StudioToolV5) => {
-    if (tool === "discussions") {
-      setStudioDiscussionsDrilledIn(true);
-    } else {
-      setStudioDiscussionsDrilledIn(false);
-    }
+    setStudioDiscussionsDrilledIn(tool === "discussions");
+    setStudioCapabilitiesDrilledIn(tool === "capabilities");
     if (v3?.setStudioTool) {
       v3.setStudioTool(tool);
     } else {
@@ -225,6 +359,158 @@ export function StudioCenterCol2Panel({
       });
     }
   };
+
+  if (showCapabilitiesDrillDown) {
+    return (
+      <div
+        data-col2-mode="capabilities"
+        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <ContextualMasterListShell
+          testId="col2-studio-panel"
+          title="通用能力库"
+          count={filteredStudioSkills.length}
+          onCollapse={onCollapse}
+          searchPlaceholder="搜索能力包、分类或 slug..."
+          searchValue={col2State.capabilitiesSearch}
+          onSearchChange={setStudioCapabilitiesSearch}
+          subStripSlot={
+            <button
+              type="button"
+              data-testid="col2-studio-capabilities-back"
+              onClick={() => setStudioCapabilitiesDrilledIn(false)}
+              className="inline-flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <StudioIcon name="arrow-left" size="xs" />
+              <span>返回工作室中心</span>
+            </button>
+          }
+          filterSlot={
+            <FilterTrigger
+              label={
+                col2State.capabilitiesScope === "all" ? "全部能力" : "仅通用能力"
+              }
+              active={col2State.capabilitiesScope !== "studio"}
+              testId="col2-studio-cap-scope-toggle"
+              onClick={() =>
+                setStudioCapabilitiesScope(
+                  col2State.capabilitiesScope === "all" ? "studio" : "all",
+                )
+              }
+            />
+          }
+          sortSlot={
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
+              按分类
+            </span>
+          }
+        >
+          <MasterListGroup
+            label="能力分类"
+            testId="col2-studio-cap-group-categories"
+          >
+            <MasterListRow
+              testId="col2-studio-cap-category-all"
+              active={col2State.capabilitiesCategory === "all"}
+              leading={
+                <StudioIcon
+                  name="layers"
+                  size="sm"
+                  className="text-[var(--muted-foreground)]"
+                />
+              }
+              title="全部"
+              trailing={
+                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                  {scopeFilteredStudioSkills.length}
+                </span>
+              }
+              onClick={() => setStudioCapabilitiesCategory("all")}
+            />
+            {visibleStudioCategories.map((cat) => (
+              <MasterListRow
+                key={cat}
+                testId={`col2-studio-cap-category-${cat}`}
+                active={col2State.capabilitiesCategory === cat}
+                leading={
+                  <StudioIcon
+                    name="blocks"
+                    size="sm"
+                    className="text-[var(--muted-foreground)]"
+                  />
+                }
+                title={CAPABILITY_CATEGORY_LABELS[cat]}
+                trailing={
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {studioCategoryCounts[cat] ?? 0}
+                  </span>
+                }
+                onClick={() => setStudioCapabilitiesCategory(cat)}
+              />
+            ))}
+          </MasterListGroup>
+
+          <MasterListGroup
+            label="能力清单"
+            count={filteredStudioSkills.length}
+            testId="col2-studio-cap-group-list"
+          >
+            {filteredStudioSkills.length === 0 ? (
+              <div className="space-y-1.5 px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
+                <div>
+                  {col2State.capabilitiesScope === "studio" &&
+                  studioOnlySkillsCount === 0
+                    ? "暂无通用能力包"
+                    : "暂无匹配能力包"}
+                </div>
+                {col2State.capabilitiesScope === "studio" &&
+                allSkills.length > studioOnlySkillsCount ? (
+                  <button
+                    type="button"
+                    data-testid="col2-studio-cap-show-all-btn"
+                    onClick={() => setStudioCapabilitiesScope("all")}
+                    className="inline-flex h-[24px] items-center rounded-[6px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                  >
+                    查看全部能力
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              filteredStudioSkills.map((sk) => {
+                const cat = sk.category ?? "general";
+                const isSelected = activeStudioSkillId === sk.id;
+                return (
+                  <MasterListRow
+                    key={sk.id}
+                    testId={`col2-studio-cap-item-${sk.slug}`}
+                    active={isSelected}
+                    leading={
+                      <StudioIcon
+                        name={sk.scope === "studio" ? "sparkles" : "file-code"}
+                        size="sm"
+                        className="text-[var(--muted-foreground)]"
+                      />
+                    }
+                    title={resolveDisplaySkillTitle(sk)}
+                    meta={`${CAPABILITY_CATEGORY_LABELS[cat]} · ${sk.scope === "studio" ? "通用" : "专属"}`}
+                    trailing={
+                      sk.status === "deprecated" ? (
+                        <StatusDot tone="warning" size={6} />
+                      ) : null
+                    }
+                    onClick={() => {
+                      setStudioCapabilitiesSelectedSkillId(sk.id);
+                      studio?.setSelectedCapabilityId?.(sk.id);
+                    }}
+                  />
+                );
+              })
+            )}
+          </MasterListGroup>
+        </ContextualMasterListShell>
+      </div>
+    );
+  }
 
   if (showDiscussionsDrillDown) {
     const activeDiscFilterLabel =
@@ -501,6 +787,18 @@ export function StudioCenterCol2Panel({
             }
             title={tool.label}
             meta={tool.desc}
+            trailing={
+              tool.id === "capabilities" ? (
+                <span className="inline-flex items-center gap-0.5 text-[var(--faint-foreground)]">
+                  {studioOnlySkillsCount > 0 ? (
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {studioOnlySkillsCount}
+                    </span>
+                  ) : null}
+                  <StudioIcon name="chevron-right" size="xs" />
+                </span>
+              ) : undefined
+            }
             onClick={() => selectTool(tool.id)}
           />
         ))}

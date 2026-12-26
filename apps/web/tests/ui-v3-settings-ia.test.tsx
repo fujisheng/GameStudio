@@ -365,6 +365,7 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
 
     // Error banner + retry + no anchor snap-back inside full App
     render(<App />);
+    await user.click(await screen.findByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("subscription-quota-trigger"));
     const popover = await screen.findByTestId("subscription-quota-popover");
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));

@@ -320,7 +320,7 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
 
     // 1) Left nav uses concise single-line labels (no redundant subtitle paragraphs)
     const modelsNav = screen.getByTestId("settings-nav-models");
-    expect(modelsNav.textContent?.trim()).toBe("CLI 与模型");
+    expect(modelsNav).toHaveTextContent("CLI 与模型");
     expect(within(settingsView).queryByText("自研 ACP 基座与并发策略")).toBeNull();
     expect(within(settingsView).queryByText("主题配色与操作习惯")).toBeNull();
 

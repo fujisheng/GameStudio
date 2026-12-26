@@ -343,6 +343,7 @@ export function RightDockUtilityCluster({
           label="添加工具面板"
           tooltip="添加工具面板"
           testId="header-tool-add-pane"
+          data-dock-tabs-count={String(rightDockTabs.length)}
           active={popoverOpen}
           aria-haspopup="menu"
           aria-expanded={popoverOpen}

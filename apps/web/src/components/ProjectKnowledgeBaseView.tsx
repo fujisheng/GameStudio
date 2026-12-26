@@ -1946,7 +1946,7 @@ export function ProjectKnowledgeBaseView({
       {/* 移动端 (<1024px) Wiki 树栏；桌面 >=1024px 统一由 Col 2 DocsCol2Panel 承载 */}
       {!isLgDesktop && (
       <aside
-        className={`gs-wiki-sidebar gs-split-aside gs-v2-wiki-aside relative w-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b ${
+        className={`gs-wiki-sidebar gs-split-aside gs-v2-wiki-aside relative w-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:hidden ${
           mobilePane === "reader" ? "hidden" : "flex flex-1"
         }`}
       >

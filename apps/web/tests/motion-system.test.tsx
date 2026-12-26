@@ -586,29 +586,29 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
-    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
+    expect(sidebar).toHaveAttribute("data-v5-sidebar", "true");
+    const col1 = await screen.findByTestId("primary-icon-rail");
+    const col2 = await screen.findByTestId("col2-domain-host");
+    expect(col1.style.getPropertyValue("--gs-v5-col1-w")).toBe("52px");
+    expect(col2.style.getPropertyValue("--gs-v5-col2-w")).toBe("260px");
     expect(document.documentElement.dataset.reducedMotion).toBe("false");
 
-    // Popover opens with data-motion-state and closes cleanly when sidebar collapses
+    // Popover opens with data-motion-state and stays mounted across Col 2 collapse (Col 1 stays pinned)
     await user.click(screen.getByTestId("account-menu-trigger"));
     const popover = await screen.findByTestId("account-menu-popover");
     await waitFor(() => {
       expect(popover).toHaveAttribute("data-motion-state", "entered");
     });
 
-    // Cmd/Ctrl+B collapses desktop sidebar
+    // Cmd/Ctrl+B collapses Col 2
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "true");
-    await waitFor(() => {
-      expect(screen.queryByTestId("account-menu-popover")).toBeNull();
-    });
+    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
 
-    // Cmd/Ctrl+B restores desktop sidebar
+    // Cmd/Ctrl+B restores Col 2
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
-    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
+    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
 
     // Project switcher switches cleanly to proj-frosttd and renders board header
     await user.click(await screen.findByTestId("project-switcher-trigger"));
@@ -630,9 +630,10 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     const stage = await screen.findByTestId("main-view-stage");
     expect(stage.className).toContain("gs-view-enter");
     expect(stage).toHaveAttribute("data-view-key", "chat");
+    await screen.findByTestId("project-dispatcher-chat-view");
 
-    // Open docked right execution drawer via Ctrl+. shortcut
-    fireEvent.keyDown(window, { key: ".", ctrlKey: true });
+    // Open docked right execution drawer via header tool button
+    await user.click(await screen.findByTestId("header-tool-dock-toggle"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer).toHaveAttribute("data-resizing", "false");
@@ -640,16 +641,17 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
       expect(drawer).toHaveAttribute("data-motion-state", "entered");
     });
 
-    // Browser-like right-dock tab bar replaces fixed segmented thumb; verify tab bar & switching between open panes
+    // RightDock opens cleanly on demand (empty state quick-open -> add trace tab)
+    expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
+    await user.click(await screen.findByTestId("header-tool-add-pane"));
+    await user.click(await screen.findByTestId("utility-menu-trace"));
     const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
-    expect(tabBar).toBeInTheDocument();
     expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(1);
     await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
-    await user.click(await screen.findByRole("menuitem", { name: /协作轨迹/ }));
-    expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(2);
-    const overviewTab = within(tabBar).getAllByRole("tab")[0]!;
-    await user.click(overviewTab);
-    expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("menuitem", { name: /关闭全部标签/ })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: /关闭全部标签/ })).toBeNull());
+    expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(1);
 
     // Close drawer via Ctrl+. (single toggle from any tab) -> exits then unmounts
     fireEvent.keyDown(window, { key: ".", ctrlKey: true });

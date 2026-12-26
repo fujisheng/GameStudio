@@ -395,8 +395,8 @@ export function GlobalOverviewView() {
               }
               description="可以切换到「全部」查看工作室里的所有项目。"
               primaryAction={{
-                label: "查看全部项目",
-                variant: "secondary",
+                label: "查看全部",
+                variant: "ghost",
                 onClick: () => v3?.setGlobalFilter("all"),
               }}
             />

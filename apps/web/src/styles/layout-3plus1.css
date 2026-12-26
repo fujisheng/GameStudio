@@ -138,7 +138,10 @@
 /* Col 3 header fallback left padding when Col 2 is collapsed */
 .gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-v2-page-header,
 .gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] [data-v2-page-header="true"],
-.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-unified-chat-header {
+.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-unified-chat-header,
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-v2-page-header,
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] [data-v2-page-header="true"],
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-unified-chat-header {
   padding-left: 48px;
 }
 

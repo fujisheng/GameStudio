@@ -9,6 +9,7 @@ import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesVi
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
@@ -1129,7 +1130,10 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     // B) Task Reports: read done report list & detail have 0 green dots
     const { container: reportsContainer } = render(
       <StudioProvider>
-        <ProjectTaskReportsView projectId="proj-active" projectName="StarRunner" />
+        <div className="flex">
+          <DocsCol2Panel projectId="proj-active" project={null} onCollapse={() => {}} />
+          <ProjectTaskReportsView projectId="proj-active" projectName="StarRunner" />
+        </div>
       </StudioProvider>,
     );
     await waitFor(() => {

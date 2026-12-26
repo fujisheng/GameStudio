@@ -739,7 +739,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                       data-active={isActive ? "true" : "false"}
                       aria-current={isActive ? "page" : undefined}
                       onClick={() => handleSelectWorkItem(item.id)}
-                      className="gs-v5-master-row flex w-full flex-col gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                      className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
                     >
                       <span className="line-clamp-2 block text-[13px] leading-[18px] break-words">
                         {item.title}

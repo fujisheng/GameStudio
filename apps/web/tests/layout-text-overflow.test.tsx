@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill } from "@gamestudio/protocol";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesView";
 import { SettingsRow } from "../src/components/settings/SettingsControls";
 import { api } from "../src/lib/api";
@@ -390,21 +391,24 @@ describe("Site-wide layout text overflow & container containment", () => {
 
   it("2. Wiki view constrains left directory column, title/path tooltips, role badge, and reader heading", async () => {
     render(
-      <ProjectKnowledgeBaseView
-        projectId={SAMPLE_PROJECT.id}
-        projectName={LONG_PROJECT_NAME}
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId={SAMPLE_PROJECT.id} project={SAMPLE_PROJECT} onCollapse={() => {}} />
+        <ProjectKnowledgeBaseView
+          projectId={SAMPLE_PROJECT.id}
+          projectName={LONG_PROJECT_NAME}
+        />
+      </div>,
     );
 
-    const docBtn = await screen.findByTestId("kb-doc-item");
+    const docBtn = await screen.findByTestId("col2-docs-wiki-item");
     const root = screen.getByTestId("project-knowledge-base-view");
-    const aside = docBtn.closest("aside");
+    const col2 = screen.getByTestId("col2-docs-panel");
     const main = root.querySelector("main");
 
     expect(root.className).toContain("gs-split-view");
-    expect(aside?.className).toContain("gs-split-aside");
-    expect(aside?.className).toContain("min-w-0");
-    expect(aside?.className).toContain("overflow-x-hidden");
+    expect(root.querySelector("aside")).toBeNull();
+    expect(col2.className).toContain("overflow-hidden");
+    expect(col2.className).toContain("min-w-0");
     expect(main?.className).toContain("gs-split-main");
     expect(main?.className).toContain("min-w-0");
     expect(main?.className).toContain("overflow-x-hidden");
@@ -414,12 +418,9 @@ describe("Site-wide layout text overflow & container containment", () => {
     expect(docBtn.className).toContain("max-w-full");
 
     const titleEl = docBtn.querySelector(`[title="${LONG_DOC_TITLE}"]`);
-    const roleEl = docBtn.querySelector(`[title*="${LONG_ROLE_LABEL}"]`);
     expect(docBtn.getAttribute("data-path")).toBe(LONG_DOC_PATH);
     expect(titleEl).not.toBeNull();
     expect(titleEl?.className).toContain("truncate");
-    expect(roleEl).not.toBeNull();
-    expect(roleEl?.className).toContain("truncate");
 
     await waitFor(() => {
       const readerHeading = main?.querySelector("h2");
@@ -429,21 +430,24 @@ describe("Site-wide layout text overflow & container containment", () => {
 
   it("3. Task Reports view constrains left index items, legacy artifacts, role badges, and squeezed rollup/detail cards", async () => {
     render(
-      <ProjectTaskReportsView
-        projectId={SAMPLE_PROJECT.id}
-        projectName={LONG_PROJECT_NAME}
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId={SAMPLE_PROJECT.id} project={SAMPLE_PROJECT} onCollapse={() => {}} />
+        <ProjectTaskReportsView
+          projectId={SAMPLE_PROJECT.id}
+          projectName={LONG_PROJECT_NAME}
+        />
+      </div>,
     );
 
-    const repBtn = await screen.findByTestId("task-report-item");
+    const repBtn = await screen.findByTestId("col2-docs-report-item");
     const root = screen.getByTestId("project-task-reports-view");
-    const aside = repBtn.closest("aside");
+    const col2 = screen.getByTestId("col2-docs-panel");
     const main = root.querySelector("main");
 
     expect(root.className).toContain("gs-split-view");
-    expect(aside?.className).toContain("gs-split-aside-wide");
-    expect(aside?.className).toContain("min-w-0");
-    expect(aside?.className).toContain("overflow-x-hidden");
+    expect(root.querySelector("aside")).toBeNull();
+    expect(col2.className).toContain("overflow-hidden");
+    expect(col2.className).toContain("min-w-0");
     expect(main?.className).toContain("gs-split-main");
     expect(main?.className).toContain("min-w-0");
     expect(main?.className).toContain("overflow-x-hidden");
@@ -451,12 +455,12 @@ describe("Site-wide layout text overflow & container containment", () => {
     expect(repBtn.className).toContain("items-stretch");
     expect(repBtn.className).toContain("min-w-0");
     expect(repBtn.className).toContain("max-w-full");
-    expect(repBtn.querySelector(`[title="${LONG_TASK_TITLE}"]`)).not.toBeNull();
+    expect(repBtn.textContent).toContain(LONG_TASK_TITLE);
 
     // Rollup overview KPI grid uses container-query responsive grid
     expect(main?.querySelector(".gs-report-kpi-grid")).not.toBeNull();
     // Rollup decision/tech headers wrap safely inside narrow containers
-    const decisionTitle = screen.getByText(LONG_DOC_TITLE);
+    const decisionTitle = within(main!).getByText(LONG_DOC_TITLE);
     expect(decisionTitle.className).toContain("break-words");
   });
 

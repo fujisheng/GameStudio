@@ -10,6 +10,7 @@ import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { SettingsRow } from "../src/components/settings/SettingsControls";
 import {
   api,
@@ -602,22 +603,24 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
 
   it("1. Wiki (ProjectKnowledgeBaseView): constrains left sidebar & doc rows while preserving lg:w-[320px] and wrapping reader header", async () => {
     render(
-      <ProjectKnowledgeBaseView
-        projectId={MOCK_PROJECT.id}
-        projectName={MOCK_PROJECT.name}
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId={MOCK_PROJECT.id} project={MOCK_PROJECT} onCollapse={() => {}} />
+        <ProjectKnowledgeBaseView
+          projectId={MOCK_PROJECT.id}
+          projectName={MOCK_PROJECT.name}
+        />
+      </div>,
     );
 
     const root = await screen.findByTestId("project-knowledge-base-view");
     expect(root.className).toContain("gs-split-pane");
+    expect(root.querySelector("aside")).toBeNull();
 
-    const aside = root.querySelector("aside");
-    expect(aside).toBeTruthy();
-    expect(aside!.className).toContain("lg:w-[248px]");
-    expect(aside!.className).toContain("overflow-hidden");
-    expect(aside!.className).toContain("min-w-0");
+    const col2 = await screen.findByTestId("col2-docs-panel");
+    expect(col2.className).toContain("overflow-hidden");
+    expect(col2.className).toContain("min-w-0");
 
-    const docBtn = await screen.findByTestId("kb-doc-item");
+    const docBtn = await screen.findByTestId("col2-docs-wiki-item");
     expect(docBtn.className).toContain("items-stretch");
     expect(docBtn.className).toContain("min-w-0");
     expect(docBtn.className).toContain("max-w-full");
@@ -639,25 +642,24 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
 
   it("2. Task Reports (ProjectTaskReportsView): constrains rollup, report items, legacy items, and right detail headings/paths", async () => {
     render(
-      <ProjectTaskReportsView
-        projectId={MOCK_PROJECT.id}
-        projectName={MOCK_PROJECT.name}
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId={MOCK_PROJECT.id} project={MOCK_PROJECT} onCollapse={() => {}} />
+        <ProjectTaskReportsView
+          projectId={MOCK_PROJECT.id}
+          projectName={MOCK_PROJECT.name}
+        />
+      </div>,
     );
 
     const root = await screen.findByTestId("project-task-reports-view");
     expect(root.className).toContain("gs-split-pane");
+    expect(root.querySelector("aside")).toBeNull();
 
-    const aside = root.querySelector("aside");
-    expect(aside).toBeTruthy();
-    expect(aside!.className).toContain("overflow-hidden");
-    expect(aside!.className).toContain("min-w-0");
+    const col2 = await screen.findByTestId("col2-docs-panel");
+    expect(col2.className).toContain("overflow-hidden");
+    expect(col2.className).toContain("min-w-0");
 
-    const rollupBtn = await screen.findByTestId("task-reports-rollup-tab");
-    expect(rollupBtn.className).toContain("items-stretch");
-    expect(rollupBtn.className).toContain("overflow-hidden");
-
-    const reportBtn = await screen.findByTestId("task-report-item");
+    const reportBtn = await screen.findByTestId("col2-docs-report-item");
     expect(reportBtn.className).toContain("items-stretch");
     expect(reportBtn.className).toContain("min-w-0");
     expect(reportBtn.className).toContain("max-w-full");
@@ -666,8 +668,8 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
     expect(reportTitleEl.className).toContain("line-clamp-2");
     expect(reportTitleEl.className).toContain("break-words");
 
-    const legacySection = await screen.findByTestId("task-reports-legacy-artifacts");
-    const legacyBtn = legacySection.querySelector("button");
+    const legacySection = await screen.findByTestId("col2-docs-group-archives");
+    const legacyBtn = legacySection.querySelector("button[data-path]");
     expect(legacyBtn).toBeTruthy();
     expect(legacyBtn!.className).toContain("items-stretch");
     expect(legacyBtn!.className).toContain("min-w-0");

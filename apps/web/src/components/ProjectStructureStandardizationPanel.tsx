@@ -456,14 +456,15 @@ export function ProjectStructureStandardizationPanel({
 
               <div className="flex items-center justify-end pt-1">
                 <Button
-                  variant="primary"
-                  size="lg"
+                  variant="secondary"
+                  size="md"
                   leadingIcon="sparkles"
                   loading={applying}
                   testId="structure-apply-btn"
+                  title="一键执行规范化"
                   onClick={() => void handleApply()}
                 >
-                  {applying ? "规范化执行中…" : "一键执行规范化"}
+                  {applying ? "执行中…" : "执行规范"}
                 </Button>
               </div>
             </section>

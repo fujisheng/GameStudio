@@ -772,10 +772,10 @@ export function GameCreatorStudioView() {
                 type="button"
                 data-testid={`stage-step-${st.id}`}
                 onClick={() => setStageTab(st.id)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] transition ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-none border-b-2 px-1.5 text-[12px] transition ${
                   active
-                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
-                    : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                    ? "border-[var(--brand,var(--gs-accent))] bg-transparent font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    : "border-transparent bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground)]"
                 }`}
               >
                 <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[11px] tabular-nums">
@@ -807,7 +807,7 @@ export function GameCreatorStudioView() {
         <section className="gs-surface min-w-0 flex flex-col rounded-2xl border overflow-hidden min-h-[560px] max-h-[78vh]">
           <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
             <div>
-              <h2 className="text-sm font-bold">和 AI 聊玩法与修改细节</h2>
+              <h2 className="text-[13px] font-bold">和 AI 聊玩法与修改细节</h2>
               <p className="text-[11px] gs-text-muted">
                 支持直接发参考图、对某个细节提意见，满意后再更新到方案
               </p>
@@ -1156,13 +1156,13 @@ export function GameCreatorStudioView() {
                 }}
                 disabled={!canDiscuss}
                 placeholder="说说你想补充的想法、希望修改的细节，或直接 Ctrl+V 粘贴参考图..."
-                className="gs-surface-subtle flex-1 rounded-xl border px-3 py-2 text-xs leading-relaxed placeholder:opacity-60 focus:border-[var(--gs-accent)] focus:outline-none"
+                className="gs-surface-subtle flex-1 rounded-xl border px-3 py-2 text-[12px] leading-relaxed placeholder:opacity-60 focus:border-[var(--gs-accent)] focus:outline-none"
               />
 
               <button
                 type="submit"
                 disabled={!composerText.trim() || sending || !canDiscuss}
-                className="inline-flex items-center gap-1 rounded-xl gs-btn-primary px-3.5 py-2.5 text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl gs-btn-primary px-3.5 py-2.5 text-[12px] font-semibold disabled:opacity-50"
               >
                 <StudioIcon name="send" size="sm" />
                 <span>发送</span>
@@ -1177,7 +1177,7 @@ export function GameCreatorStudioView() {
           className="gs-surface min-w-0 rounded-2xl border p-5 space-y-4 min-h-[560px]"
         >
           {loadingBlueprint && !blueprint ? (
-            <div className="flex items-center justify-center py-24 text-xs gs-text-muted gap-2">
+            <div className="flex items-center justify-center py-24 text-[12px] gs-text-muted gap-2">
               <StudioIcon name="loader" size="md" spin />
               <span>正在载入创作蓝图...</span>
             </div>
@@ -1191,7 +1191,7 @@ export function GameCreatorStudioView() {
                       <h2 className="text-base font-bold">
                         ① 游戏调研与总概念方案
                       </h2>
-                      <p className="text-xs gs-text-muted">
+                      <p className="text-[12px] gs-text-muted">
                         先在左侧和 AI 把玩法主线聊清楚；确认总方案后，一键进入技术/美术/玩法/QA 细化。
                       </p>
                     </div>
@@ -1255,23 +1255,24 @@ export function GameCreatorStudioView() {
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--gs-border)]">
-                    <span className="text-xs gs-text-muted">
+                    <span className="text-[12px] gs-text-muted">
                       下一步：把总方案细化拆成技术、美术、玩法与 QA 专项文档
                     </span>
                     <button
                       type="button"
                       data-testid="confirm-concept-button"
+                      title="确认总方案，细化技术 / 美术 / 玩法 / QA 方案"
                       disabled={busyAction !== null || !canDiscuss}
                       onClick={() =>
                         void handleConfirmConceptAndGenerateSpecs("all")
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2.5 text-xs font-semibold disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2.5 text-[12px] font-semibold disabled:opacity-50"
                     >
                       <StudioIcon name="check-circle" size="md" />
                       <span>
                         {busyAction === "specs"
-                          ? "细化生成中..."
-                          : "确认总方案，细化技术 / 美术 / 玩法 / QA 方案"}
+                          ? "生成中…"
+                          : "确认细化"}
                       </span>
                       <StudioIcon name="arrow-right" size="sm" />
                     </button>

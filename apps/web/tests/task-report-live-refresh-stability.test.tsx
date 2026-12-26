@@ -17,6 +17,7 @@ import type {
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectWorkerLiveSessionView } from "../src/components/ProjectWorkerLiveSessionView";
 import { TaskReportFileDiffPanel } from "../src/components/TaskReportFileDiffPanel";
 import {
@@ -1231,14 +1232,17 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const userEvt = userEvent.setup();
     render(
       <StudioProvider>
-        <ProjectTaskReportsView
-          projectId={project.id}
-          projectName={project.name}
-        />
+        <div className="flex">
+          <DocsCol2Panel projectId={project.id} project={null} onCollapse={() => {}} />
+          <ProjectTaskReportsView
+            projectId={project.id}
+            projectName={project.name}
+          />
+        </div>
       </StudioProvider>,
     );
 
-    const taskItem = await screen.findByTestId("task-report-item");
+    const taskItem = await screen.findByTestId("col2-docs-report-item");
     await userEvt.click(taskItem);
 
     const detailArticle = await screen.findByTestId("task-report-detail-view");
@@ -1300,9 +1304,9 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     expect(
       changedToggle.querySelector('[data-studio-icon="loader"]'),
     ).toBeNull();
-    const refreshBtn = screen.getByTestId("reports-aside-refresh-btn");
+    const refreshBtn = screen.queryByTestId("reports-header-refresh-btn");
     expect(
-      refreshBtn.querySelector(".gs-icon-spin"),
+      refreshBtn?.querySelector(".gs-icon-spin") ?? null,
     ).toBeNull();
 
     // 释放更新后的报告，验证及时更新且 article 仍为同一实例

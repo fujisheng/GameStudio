@@ -1,20 +1,36 @@
 import { useSyncExternalStore } from "react";
+import type { CapabilityCategory } from "@gamestudio/protocol";
 
 export type StudioDiscussionFilter = "all" | "active" | "running" | "promoted";
+export type StudioCapabilitiesScope = "studio" | "all";
 
 export interface StudioCol2Snapshot {
+  hostCount: number;
+  shellHosted: boolean;
   discussionsDrilledIn: boolean;
   discussionFilter: StudioDiscussionFilter;
   discussionSearch: string;
   createDiscussionNonce: number;
+  capabilitiesDrilledIn: boolean;
+  capabilitiesCategory: "all" | CapabilityCategory;
+  capabilitiesScope: StudioCapabilitiesScope;
+  capabilitiesSearch: string;
+  capabilitiesSelectedSkillId: string | null;
   pendingSettingsAnchorId: string | null;
 }
 
 const DEFAULT_SNAPSHOT: StudioCol2Snapshot = {
+  hostCount: 0,
+  shellHosted: false,
   discussionsDrilledIn: false,
   discussionFilter: "all",
   discussionSearch: "",
   createDiscussionNonce: 0,
+  capabilitiesDrilledIn: false,
+  capabilitiesCategory: "all",
+  capabilitiesScope: "studio",
+  capabilitiesSearch: "",
+  capabilitiesSelectedSkillId: null,
   pendingSettingsAnchorId: null,
 };
 
@@ -59,6 +75,23 @@ export function useStudioCol2Store(): StudioCol2Snapshot {
   );
 }
 
+/**
+ * Marks that StudioCenterCol2Panel is mounted inside the 3+1 shell.
+ * `shellHosted` stays true even if Col 2 collapses so Studio 通用能力库 does not
+ * re-spawn a duplicate nested `gs-split-grid` sidebar inside Col 3.
+ */
+export function registerStudioCol2Host(): () => void {
+  updateSnapshot({
+    hostCount: snapshot.hostCount + 1,
+    shellHosted: true,
+  });
+  return () => {
+    updateSnapshot({
+      hostCount: Math.max(0, snapshot.hostCount - 1),
+    });
+  };
+}
+
 export function setStudioDiscussionsDrilledIn(drilledIn: boolean): void {
   updateSnapshot({ discussionsDrilledIn: drilledIn });
 }
@@ -73,6 +106,30 @@ export function setStudioDiscussionSearch(query: string): void {
 
 export function requestOpenCreateDiscussion(): void {
   updateSnapshot({ createDiscussionNonce: snapshot.createDiscussionNonce + 1 });
+}
+
+export function setStudioCapabilitiesDrilledIn(drilledIn: boolean): void {
+  updateSnapshot({ capabilitiesDrilledIn: drilledIn });
+}
+
+export function setStudioCapabilitiesCategory(
+  category: "all" | CapabilityCategory,
+): void {
+  updateSnapshot({ capabilitiesCategory: category });
+}
+
+export function setStudioCapabilitiesScope(
+  scope: StudioCapabilitiesScope,
+): void {
+  updateSnapshot({ capabilitiesScope: scope });
+}
+
+export function setStudioCapabilitiesSearch(query: string): void {
+  updateSnapshot({ capabilitiesSearch: query });
+}
+
+export function setStudioCapabilitiesSelectedSkillId(id: string | null): void {
+  updateSnapshot({ capabilitiesSelectedSkillId: id });
 }
 
 export function setPendingSettingsAnchorId(anchorId: string | null): void {

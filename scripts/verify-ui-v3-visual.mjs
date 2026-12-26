@@ -157,7 +157,7 @@ export const GEOMETRY_SPEC = Object.freeze({
   desktop: [
     {
       id: "geometry:desktop-sidebar",
-      selector: '[data-testid="desktop-sidebar"]:not([data-3plus1-rail="true"])',
+      selector: '[data-testid="desktop-sidebar"]:not([data-3plus1-rail="true"]):not([data-v5-sidebar="true"])',
       kind: "sidebar-v2",
       expectExpanded: 246,
       expectCollapsed: 52,
@@ -166,7 +166,7 @@ export const GEOMETRY_SPEC = Object.freeze({
     },
     {
       id: "geometry:app-shell-card",
-      selector: '[data-testid="app-shell-card"]',
+      selector: '[data-testid="app-shell-card"]:not([data-3plus1-card="true"])',
       kind: "shell-card",
       minRatio: 0.78,
       minWidthAt1440: 1120,
@@ -430,8 +430,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-knowledge-base-view"]',
     steps: [
-      { waitFor: '[data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]', timeoutMs: 8000 },
-      { click: '[data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]' },
+      { waitFor: '[data-testid="col2-docs-wiki-item"][data-path*="ecs-performance-budget"], [data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]', timeoutMs: 8000 },
+      { click: '[data-testid="col2-docs-wiki-item"][data-path*="ecs-performance-budget"], [data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]' },
       { sleep: 450 },
     ],
     settleMs: 600,
@@ -448,8 +448,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-knowledge-base-view"]',
     steps: [
-      { waitFor: '[data-testid="kb-doc-item"]', timeoutMs: 8000 },
-      { click: '[data-testid="kb-doc-item"]' },
+      { waitFor: '[data-testid="col2-docs-wiki-item"], [data-testid="kb-doc-item"]', timeoutMs: 8000 },
+      { click: '[data-testid="col2-docs-wiki-item"], [data-testid="kb-doc-item"]' },
       { sleep: 450 },
     ],
     settleMs: 600,
@@ -473,16 +473,15 @@ export const SCREEN_RECIPES = {
     localStorage: {
       gamestudio_v3_startup: "last_location",
       gamestudio_active_tab: "chat",
-      gamestudio_project_view: "knowledge",
+      gamestudio_project_view: "team",
       ...(ctx.projectIdBySlug["uiv3-star-survivor"]
         ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
         : {}),
     },
-    ready: '[data-testid="wiki-governance-menu-trigger"]',
+    ready: '[data-testid="col2-team-project-settings"]',
     steps: [
-      { click: '[data-testid="wiki-governance-menu-trigger"]' },
-      { click: '[data-testid="wiki-structure-health-trigger"]' },
-      { waitFor: '[data-testid="wiki-structure-panel"]' },
+      { click: '[data-testid="col2-team-project-settings"]' },
+      { waitFor: '[data-testid="project-settings-structure-section"], [data-testid="wiki-structure-panel"]' },
       { sleep: 350 },
     ],
     settleMs: 600,
@@ -513,8 +512,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
+      { waitFor: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
       { sleep: 400 },
     ],
@@ -532,8 +531,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
+      { waitFor: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-detail-view"]', timeoutMs: 8000 },
       { sleep: 400 },
     ],
@@ -551,8 +550,8 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-task-reports-view"]',
     steps: [
-      { waitFor: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
-      { click: '[data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
+      { waitFor: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]', timeoutMs: 8000 },
+      { click: '[data-testid="col2-docs-report-item"][data-task-id="uiv3-rep-combat-m2"], [data-testid="task-report-item"][data-task-id="uiv3-rep-combat-m2"]' },
       { waitFor: '[data-testid="task-report-annotations-toggle"]', timeoutMs: 8000 },
       { click: '[data-testid="task-report-annotations-toggle"]' },
       { waitFor: '[data-testid="task-report-annotations-sidebar"]', timeoutMs: 8000 },
@@ -612,9 +611,9 @@ export const SCREEN_RECIPES = {
         ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
         : {}),
     },
-    ready: '[data-testid="team-tab-org-graph"]',
+    ready: '[data-testid="col2-team-view-org_graph"], [data-testid="team-tab-org-graph"]',
     steps: [
-      { click: '[data-testid="team-tab-org-graph"]' },
+      { click: '[data-testid="col2-team-view-org_graph"], [data-testid="team-tab-org-graph"]' },
       { waitFor: '[data-testid="org-graph-panel"]' },
       { sleep: 400 },
     ],
@@ -630,9 +629,9 @@ export const SCREEN_RECIPES = {
         ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
         : {}),
     },
-    ready: '[data-testid="team-tab-costs"]',
+    ready: '[data-testid="col2-team-view-costs"], [data-testid="team-tab-costs"]',
     steps: [
-      { click: '[data-testid="team-tab-costs"]' },
+      { click: '[data-testid="col2-team-view-costs"], [data-testid="team-tab-costs"]' },
       { waitFor: '[data-testid="turns-cost-trend-panel"]' },
       { sleep: 450 },
     ],
@@ -696,11 +695,9 @@ export const SCREEN_RECIPES = {
   "ext-global-discussions": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-trigger"]',
+    ready: '[data-testid="col2-studio-tool-discussions"]',
     steps: [
-      { click: '[data-testid="global-studio-tools-trigger"]' },
-      { waitFor: '[data-testid="global-tool-discussions"]' },
-      { click: '[data-testid="global-tool-discussions"]' },
+      { click: '[data-testid="col2-studio-tool-discussions"]' },
       { waitFor: '[data-testid="discussions-view"]' },
       { sleep: 400 },
     ],
@@ -709,11 +706,9 @@ export const SCREEN_RECIPES = {
   "ext-global-workflows": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-trigger"]',
+    ready: '[data-testid="col2-studio-tool-workflows"]',
     steps: [
-      { click: '[data-testid="global-studio-tools-trigger"]' },
-      { waitFor: '[data-testid="global-tool-workflows"]' },
-      { click: '[data-testid="global-tool-workflows"]' },
+      { click: '[data-testid="col2-studio-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
       { sleep: 400 },
     ],
@@ -722,11 +717,9 @@ export const SCREEN_RECIPES = {
   "ext-global-workflow-launch": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-trigger"]',
+    ready: '[data-testid="col2-studio-tool-workflows"]',
     steps: [
-      { click: '[data-testid="global-studio-tools-trigger"]' },
-      { waitFor: '[data-testid="global-tool-workflows"]' },
-      { click: '[data-testid="global-tool-workflows"]' },
+      { click: '[data-testid="col2-studio-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
       { click: '[data-testid^="workflow-template-"] button[aria-label="启动工作流"]' },
       { waitFor: '[data-testid="launch-workflow-modal"]' },
@@ -740,11 +733,9 @@ export const SCREEN_RECIPES = {
   "ext-global-creator-studio": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-trigger"]',
+    ready: '[data-testid="col2-studio-tool-studio"]',
     steps: [
-      { click: '[data-testid="global-studio-tools-trigger"]' },
-      { waitFor: '[data-testid="global-tool-studio"]' },
-      { click: '[data-testid="global-tool-studio"]' },
+      { click: '[data-testid="col2-studio-tool-studio"]' },
       { waitFor: '[data-testid="game-creator-studio"]' },
       { sleep: 450 },
     ],
@@ -753,11 +744,9 @@ export const SCREEN_RECIPES = {
   "ext-global-nodes": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-trigger"]',
+    ready: '[data-testid="col2-studio-tool-nodes"]',
     steps: [
-      { click: '[data-testid="global-studio-tools-trigger"]' },
-      { waitFor: '[data-testid="global-tool-nodes"]' },
-      { click: '[data-testid="global-tool-nodes"]' },
+      { click: '[data-testid="col2-studio-tool-nodes"]' },
       { waitFor: '[data-testid="nodes-governance-view"]' },
       { sleep: 400 },
     ],
@@ -791,7 +780,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "supervisor" }),
           ready: '[data-testid="supervisor-report-view"]',
-          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
+          steps: [{ waitFor: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
           settleMs: 700,
         };
       },
@@ -802,7 +791,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "supervisor" }),
           ready: '[data-testid="supervisor-report-view"]',
-          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
+          steps: [{ waitFor: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 400 }],
           settleMs: 700,
         };
       },
@@ -813,7 +802,7 @@ export const SCREEN_RECIPES = {
           path: "/",
           localStorage: commBaseStorage(pid, { kind: "group", threadId: "__empty__" }),
           ready: '[data-testid="comm-group-empty-state"]',
-          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 300 }],
+          steps: [{ waitFor: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 300 }],
           settleMs: 600,
         };
       },
@@ -862,7 +851,7 @@ export const SCREEN_RECIPES = {
             devId ? { [devId]: { expanded: true } } : undefined,
           ),
           ready: '[data-testid="member-chat-view"]',
-          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
+          steps: [{ waitFor: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
           settleMs: 700,
         };
       },
@@ -879,7 +868,7 @@ export const SCREEN_RECIPES = {
             devId ? { [devId]: { expanded: true } } : undefined,
           ),
           ready: '[data-testid="member-chat-view"]',
-          steps: [{ waitFor: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
+          steps: [{ waitFor: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]' }, { sleep: 350 }],
           settleMs: 700,
         };
       },
@@ -893,10 +882,9 @@ export const SCREEN_RECIPES = {
             pid,
             devId ? { kind: "member", memberId: devId } : { kind: "supervisor" },
           ),
-          ready: '[data-testid="desktop-sidebar"][data-v2-sidebar="true"]',
+          ready: '[data-testid="col2-chat-panel"], [data-testid="desktop-sidebar"][data-v2-sidebar="true"]',
           steps: [
-            { click: '[data-testid="v1-section-bots-toggle"]' },
-            ...(devId ? [{ waitFor: `[data-testid="v1-nav-bot-${devId}"]` }] : []),
+            ...(devId ? [{ waitFor: `[data-testid="comm-member-more-${devId}"], [data-testid="v1-nav-bot-${devId}"]`, timeoutMs: 8000 }] : []),
             { sleep: 250 },
           ],
           settleMs: 500,
@@ -1030,9 +1018,9 @@ export const SCREEN_RECIPES = {
               }
             : {}),
         },
-        ready: '[data-testid="v1-nav-preview"]',
+        ready: '[data-testid="header-tool-preview"], [data-testid="v1-nav-preview"]',
         steps: [
-          { click: '[data-testid="v1-nav-preview"]' },
+          { click: '[data-testid="header-tool-preview"]' },
           { waitFor: '[data-testid="right-dock-game-preview-pane"]', timeoutMs: 8000 },
           { waitFor: '[data-testid="preview-idle-start-screen"], [data-testid="project-preview-view"]', timeoutMs: 8000 },
           { sleep: 400 },
@@ -1160,7 +1148,7 @@ export const SCREEN_RECIPES = {
           { click: '[data-testid="v1-sidebar-search-trigger"]' },
           { waitFor: '[data-testid="palette-item-dock-connectors"]' },
           { click: '[data-testid="palette-item-dock-connectors"]' },
-          { click: '[data-testid="v1-nav-preview"]' },
+          { click: '[data-testid="header-tool-preview"]' },
           { waitFor: '[data-testid="right-dock-tab-overflow-trigger"], [data-testid="right-dock-wide-toggle"]' },
           { sleep: 250 },
         ],
@@ -2830,6 +2818,7 @@ async function pageAudit(cfg) {
     '[role="menuitem"]',
     '[role="option"]',
     ".gs-select-trigger",
+    ".gs-v5-master-row",
     '[data-testid^="settings-nav-"]',
     '[data-testid="mobile-project-pill"]',
     '[data-testid="project-switcher-trigger"]',
@@ -3020,11 +3009,11 @@ async function pageAudit(cfg) {
   }
 
   // ---- v7.0 3+1 static DOM audits (before interactive [+] launcher probe) ----
-  const shellEl = firstVisible('[data-testid="gs-shell"], [data-3plus1-shell="true"]').el;
+  const shellEl = firstVisible('[data-testid="gs-shell"], [data-3plus1-shell="true"], [data-testid="spatial-shell-v5"]').el;
   const col1El = firstVisible(
-    '[data-testid="col1-rail"], [data-3plus1-col="1"], [data-testid="desktop-sidebar"][data-3plus1-rail="true"]',
+    '[data-testid="col1-rail"], [data-3plus1-col="1"], [data-testid="primary-icon-rail"], [data-v5-col1="true"], [data-testid="desktop-sidebar"][data-3plus1-rail="true"]',
   ).el;
-  const col2El = firstVisible('[data-testid="col2-list"], [data-3plus1-col="2"]').el;
+  const col2El = firstVisible('[data-testid="col2-list"], [data-3plus1-col="2"], [data-testid="col2-domain-host"], [data-v5-col2="true"]').el;
   const col3CanvasEl = firstVisible('[data-testid="col3-canvas"], [data-3plus1-col="3"]').el;
   const col3ScopeEl =
     col3CanvasEl ??
@@ -3174,7 +3163,7 @@ async function pageAudit(cfg) {
         '[data-testid="col4-dock"] [role="tab"], [data-testid="col4-dock"] .gs-dock-tab, [data-testid="right-dock-tab-bar"] [role="tab"], [data-testid^="right-dock-tab-"]',
       ),
     ).filter(visible);
-    const launcherBtn = firstVisible('[data-testid="header-tool-launcher"], [data-testid="right-dock-tool-launcher"]').el;
+    const launcherBtn = firstVisible('[data-testid="header-tool-launcher"], [data-testid="right-dock-tool-launcher"], [data-testid="header-tool-add-pane"]').el;
     if (!launcherBtn) {
       const hasLegacyCluster = Boolean(
         firstVisible('[data-testid="right-dock-utility-cluster"], [data-testid="header-tool-dock-menu"]').el,
@@ -3378,7 +3367,12 @@ export async function measureChatComposerGeometry(browser, { baseUrl, projectId,
             }
           : {}),
       },
-      ready: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      ready: '[data-testid="rail-nav-comm"], [data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      steps: [
+        { waitFor: '[data-testid="rail-nav-comm"]', timeoutMs: 8000 },
+        { click: '[data-testid="rail-nav-comm"]' },
+        { waitFor: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer', timeoutMs: 8000 },
+      ],
       settleMs: 350,
     });
     if (r.audit.composerMetrics) {
@@ -3395,9 +3389,16 @@ export async function measureChatComposerGeometry(browser, { baseUrl, projectId,
         ...themeStorage("dark"),
         gamestudio_v3_startup: "last_location",
         gamestudio_active_tab: "chat",
+        gamestudio_project_view: "comm",
         gamestudio_selected_project_id: projectId,
       },
-      ready: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      ready: '[data-testid="rail-nav-comm"]',
+      steps: [
+        { click: '[data-testid="rail-nav-comm"]' },
+        { waitFor: `[data-testid="col2-chat-worker-${jobId}"]`, timeoutMs: 8000 },
+        { click: `[data-testid="col2-chat-worker-${jobId}"]` },
+        { waitFor: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer', timeoutMs: 8000 },
+      ],
       settleMs: 350,
     });
     if (r.audit.composerMetrics) {
