@@ -56,10 +56,18 @@
   }
 }
 
-/* Quiet empty snippet hierarchy inside ProjectPulseCard */
+/* Quiet empty snippet hierarchy inside ProjectPulseCard (WCAG >=4.5:1) */
 .gs-p5-pulse-empty-snippet {
-  color: var(--faint-foreground, var(--gs-text-subtle));
-  opacity: 0.72;
+  color: var(--muted-foreground, var(--gs-text-secondary));
+  opacity: 1;
+}
+
+.gs-settings-bottom-fade {
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--page-canvas, var(--gs-surface))
+  );
 }
 
 /* =====================================================================

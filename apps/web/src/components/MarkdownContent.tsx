@@ -693,7 +693,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     <EmbeddedScrollRegion
       axes="horizontal"
       ariaLabel="数据表格"
-      className="my-4 border-y border-[var(--border,var(--gs-hairline))]"
+      className="my-4 min-w-0 max-w-full overflow-x-auto border-y border-[var(--border,var(--gs-hairline))]"
     >
       <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
         {children}

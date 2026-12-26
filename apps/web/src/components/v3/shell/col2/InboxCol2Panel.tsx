@@ -7,6 +7,7 @@ import {
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
   NEEDS_YOU_SOURCE_LABELS,
+  normalizeWorkItemTitlePrefix,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxRunningJobLike,
@@ -399,7 +400,7 @@ export function InboxCol2Panel({
           className="gs-v5-master-row flex w-full flex-col gap-0.5 rounded-[8px] px-2.5 py-2 text-left transition-colors"
         >
           <span className="line-clamp-2 text-pretty text-[13px] leading-[18px]">
-            {item.title}
+            {normalizeWorkItemTitlePrefix(item.title)}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground)]">
             <span className="shrink-0">

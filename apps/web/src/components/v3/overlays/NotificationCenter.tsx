@@ -346,7 +346,11 @@ export function NotificationCenter({
                   ? `前往收件箱（${v3?.needsYouCount} 项待拍板）`
                   : "前往收件箱"
               }
-              dotTone={(v3?.needsYouCount ?? 0) > 0 ? "warning" : null}
+              dotTone={
+                visibleItems.length > 0 && (v3?.needsYouCount ?? 0) > 0
+                  ? "warning"
+                  : null
+              }
               testId="notification-center-open-needs-you"
               onClick={handleJumpToInbox}
             />

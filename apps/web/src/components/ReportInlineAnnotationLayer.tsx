@@ -306,7 +306,6 @@ export function ReportInlineAnnotationLayer({
   suppressedToolbar = false,
 }: ReportInlineAnnotationLayerProps) {
   const [layouts, setLayouts] = useState<ResolvedAnnotationLayout[]>([]);
-  const [inlineHintIds, setInlineHintIds] = useState<Set<string>>(() => new Set());
   const [containerWidth, setContainerWidth] = useState(760);
   const [hasOuterMargin, setHasOuterMargin] = useState(true);
 
@@ -346,14 +345,10 @@ export function ReportInlineAnnotationLayer({
     const container = containerRef.current;
     if (!active || !container) {
       setLayouts([]);
-      setInlineHintIds(new Set());
       return;
     }
     const cRect = container.getBoundingClientRect();
-    let effectiveWidth = 760;
-    let effectiveOuterMargin = true;
     if (cRect.width > 0) {
-      effectiveWidth = cRect.width;
       setContainerWidth(cRect.width);
       const parentEl = container.parentElement;
       const parentRect = parentEl?.getBoundingClientRect();
@@ -361,25 +356,16 @@ export function ReportInlineAnnotationLayer({
         ? Math.max(0, parentEl.offsetWidth - parentEl.clientWidth)
         : 0;
       const rightRoom = parentRect ? parentRect.right - scrollbarW - cRect.right : 0;
-      effectiveOuterMargin = rightRoom >= 56;
-      setHasOuterMargin(effectiveOuterMargin);
+      setHasOuterMargin(rightRoom >= 56);
     }
     const baseLayouts = resolveAnnotationLayouts(
       container,
       controller.annotations,
     );
     let desiredTopChanged = false;
-    const nextHintIds = new Set<string>();
-    const safeRightEdge = effectiveWidth - (effectiveOuterMargin ? 6 : 48);
 
     const recovered = baseLayouts.map((layout) => {
       if (layout.hasRangeMatch || layout.rects.length > 0) {
-        if (layout.rects.length > 0) {
-          const lastRect = layout.rects[layout.rects.length - 1]!;
-          if (lastRect.left + lastRect.width + 38 <= safeRightEdge) {
-            nextHintIds.add(layout.annotation.id);
-          }
-        }
         return layout;
       }
       const quote = layout.annotation.anchor.quoteText?.trim() ?? "";
@@ -413,12 +399,6 @@ export function ReportInlineAnnotationLayer({
       if (nextDesiredTop !== layout.desiredTop) {
         desiredTopChanged = true;
       }
-      if (fallbackRects.length > 0) {
-        const lastRect = fallbackRects[fallbackRects.length - 1]!;
-        if (lastRect.left + lastRect.width + 38 <= safeRightEdge) {
-          nextHintIds.add(layout.annotation.id);
-        }
-      }
       return {
         ...layout,
         rects: fallbackRects,
@@ -445,7 +425,6 @@ export function ReportInlineAnnotationLayer({
     } else {
       setLayouts(recovered);
     }
-    setInlineHintIds(nextHintIds);
   }, [active, containerRef, controller.annotations]);
 
   const scheduleRecompute = useCallback(() => {
@@ -1123,14 +1102,6 @@ export function ReportInlineAnnotationLayer({
 
         if (rects.length > 0) {
           const suppressedIndices = suppressedRectMap.get(ann.id);
-          const lastRect = rects[rects.length - 1]!;
-          const lastSuppressed = suppressedIndices?.has(rects.length - 1) ?? false;
-          const showCue = inlineHintIds.has(ann.id) && !lastSuppressed;
-          const cueLeft = lastRect.left + lastRect.width + 6;
-          const cueTop = Math.max(
-            0,
-            lastRect.top + Math.max(0, (lastRect.height - 18) / 2),
-          );
           return (
             <span key={`${ann.id}-group`} className="contents">
               {rects.map((rect, idx) => {
@@ -1157,30 +1128,6 @@ export function ReportInlineAnnotationLayer({
                   />
                 );
               })}
-              {showCue && (
-                <button
-                  type="button"
-                  data-testid={`annotation-inline-hint-${ann.id}`}
-                  data-annotation-id={ann.id}
-                  data-status={ann.status}
-                  aria-label="查看行内批注"
-                  title="查看行内批注"
-                  style={{
-                    left: `${cueLeft}px`,
-                    top: `${cueTop}px`,
-                  }}
-                  onMouseEnter={() => onHoverAnnotation?.(ann.id)}
-                  onMouseLeave={() => onHoverAnnotation?.(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openPopoverForLayout(layout, [ann.id]);
-                  }}
-                  className="gs-v3-annotation-inline-hint pointer-events-auto absolute z-10"
-                >
-                  <StudioIcon name="annotate" size="xs" strokeWidth={1.6} aria-hidden />
-                  <span>1</span>
-                </button>
-              )}
             </span>
           );
         }
@@ -1239,12 +1186,16 @@ export function ReportInlineAnnotationLayer({
           const targetId = cluster.primary.annotation.id;
           const count = cluster.items.length;
           const clusterIds = cluster.items.map((l) => l.annotation.id);
+          const primaryIdx = controller.annotations.findIndex((a) => a.id === targetId);
+          const primaryIndex = primaryIdx >= 0 ? primaryIdx + 1 : 1;
+          const pinLabel = count > 1 ? `#${primaryIndex} (${count})` : `#${primaryIndex}`;
           return (
             <button
               key={`cluster-${cluster.key}`}
               type="button"
               data-testid={`annotation-margin-pin-${targetId}`}
               data-annotation-cluster="true"
+              data-annotation-index={String(primaryIndex)}
               data-cluster-count={String(count)}
               data-annotation-ids={clusterIds.join(",")}
               data-annotation-id={targetId}
@@ -1254,10 +1205,10 @@ export function ReportInlineAnnotationLayer({
               style={{ top: `${cluster.top}px`, right: "0px" }}
               title={
                 cluster.openCount > 0
-                  ? `${count} 条批注（${cluster.openCount} 待处理）· 点击查看`
-                  : `${count} 条批注 · 点击查看`
+                  ? `${count > 1 ? `${count} 条批注` : `批注 #${primaryIndex}`}（${cluster.openCount} 待处理）· 点击查看`
+                  : `${count > 1 ? `${count} 条批注` : `批注 #${primaryIndex}`} · 点击查看`
               }
-              aria-label={`查看段落批注（共 ${count} 条，待处理 ${cluster.openCount} 条）`}
+              aria-label={`查看段落批注（#${primaryIndex}，共 ${count} 条，待处理 ${cluster.openCount} 条）`}
               onMouseEnter={() => onHoverAnnotation?.(targetId)}
               onMouseLeave={() => onHoverAnnotation?.(null)}
               onClick={(e) => {
@@ -1267,7 +1218,7 @@ export function ReportInlineAnnotationLayer({
               className="gs-v3-annotation-cluster-btn pointer-events-auto absolute z-20"
             >
               <StudioIcon name="annotate" size="xs" strokeWidth={1.6} aria-hidden />
-              <span>{count}</span>
+              <span className="tabular-nums">{pinLabel}</span>
             </button>
           );
         })}

@@ -11,6 +11,8 @@ export interface PreviewStartScreenProps {
   disabled?: boolean;
   busy?: boolean;
   onStart: () => void;
+  onOpenProjectSettings?: () => void;
+  onSwitchToWebgl?: () => void;
   secondaryAction?: ReactNode;
 }
 
@@ -28,15 +30,22 @@ export function PreviewStartScreen({
   disabled = false,
   busy = false,
   onStart,
+  onOpenProjectSettings,
+  onSwitchToWebgl,
   secondaryAction,
 }: PreviewStartScreenProps) {
   const effectiveLabel = startLabel ?? (errorMsg ? "重试预览" : "开始预览");
   const isDisabled = disabled || busy;
+  const isUnityError = Boolean(errorMsg && errorMsg.includes("Unity"));
+  const hasUnityRecoveryActions =
+    isUnityError && Boolean(onOpenProjectSettings || onSwitchToWebgl);
   const recoveryHint =
     hint ??
     (errorMsg
-      ? errorMsg.includes("Unity")
-        ? "前往「团队与能力 → 项目设置」绑定 Unity 目录，或切至 WebGL 预览。"
+      ? isUnityError
+        ? hasUnityRecoveryActions
+          ? "绑定 Unity 工程目录或切换至 WebGL 预览即可开始。"
+          : "前往「团队与能力 → 项目设置」绑定 Unity 目录，或切至 WebGL 预览。"
         : "确认预览服务与工程目录就绪后重试，或从左侧切换其他预览源。"
       : null);
 
@@ -101,6 +110,28 @@ export function PreviewStartScreen({
             />
             <span>{effectiveLabel}</span>
           </button>
+          {hasUnityRecoveryActions && onOpenProjectSettings && (
+            <button
+              type="button"
+              data-testid="preview-goto-project-settings-btn"
+              onClick={onOpenProjectSettings}
+              className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium"
+            >
+              <StudioIcon name="settings" size="xs" />
+              <span>前往项目设置</span>
+            </button>
+          )}
+          {hasUnityRecoveryActions && onSwitchToWebgl && (
+            <button
+              type="button"
+              data-testid="preview-switch-webgl-btn"
+              onClick={onSwitchToWebgl}
+              className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium"
+            >
+              <StudioIcon name="globe" size="xs" />
+              <span>切至 WebGL 预览</span>
+            </button>
+          )}
           {secondaryAction}
         </div>
       </div>

@@ -79,6 +79,18 @@ const WORK_ITEM_EVENT_LABELS: Record<string, string> = {
   blocked: "标记受阻",
   waiting: "等待外部",
   dispatched: "派发工单",
+  dependency: "依赖",
+  dependency_added: "添加依赖",
+  dependency_removed: "移除依赖",
+  dependency_blocked: "依赖受阻",
+  dependency_resolved: "解除依赖",
+  checklist: "检查项",
+  checklist_added: "添加检查项",
+  checklist_updated: "更新检查项",
+  review: "审阅",
+  review_approved: "审阅通过",
+  review_rejected: "审阅退回",
+  reopened: "重新打开",
 };
 
 function formatStatusLabel(raw: string): string {
@@ -207,7 +219,7 @@ export function WorkItemDetailBody({
         }
       }
       setItemIndexById(idxMap);
-      const nextTitle = `#${dRes.item.number} ${dRes.item.title}`;
+      const nextTitle = `${formatWorkItemKey(dRes.item)} ${dRes.item.title}`;
       if (lastEmittedTitleRef.current !== nextTitle) {
         lastEmittedTitleRef.current = nextTitle;
         onTitleChangeRef.current?.(nextTitle);

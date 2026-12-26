@@ -2677,14 +2677,18 @@ export function ProjectDispatcherChatView({
                     clearSelection();
                   }
                 }}
-                className={CHAT_CANVAS_SCROLL_CLASS}
+                className={
+                  !loading && !error && visibleMessages.length === 0 && !activePendingTurn && !derivedStatus
+                    ? "gs-scroll-feather flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] px-3 sm:px-6 py-4"
+                    : CHAT_CANVAS_SCROLL_CLASS
+                }
               >
                 <div
                   ref={messagesInnerRef}
                   data-testid="dispatch-chat-stream"
                   className={`gs-chat-stream mx-auto w-full max-w-[760px] ${
                     !loading && !error && visibleMessages.length === 0 && !activePendingTurn && !derivedStatus
-                      ? "flex min-h-full flex-col justify-center"
+                      ? "my-auto flex flex-col justify-center"
                       : ""
                   }`}
                 >
@@ -2745,7 +2749,7 @@ export function ProjectDispatcherChatView({
                   </button>
                 </div>
               ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
-                <div className="@container w-full mx-auto max-w-[760px] py-8 text-center space-y-5">
+                <div className="@container w-full mx-auto max-w-[760px] py-4 text-center space-y-5">
                   <div className="flex flex-col items-center gap-2.5">
                     {directorMember ? (
                       <button

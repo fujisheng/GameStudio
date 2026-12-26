@@ -286,17 +286,17 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
 }
 
 .gs-work-detail-inline-submit {
-  background-color: var(--surface-selected, var(--gs-surface-subtle)) !important;
-  color: var(--muted-foreground, var(--gs-text-secondary)) !important;
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, var(--page-canvas, var(--gs-surface))) !important;
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 74%, transparent) !important;
   border: 0;
   box-shadow: none;
-  opacity: 0.78 !important;
+  opacity: 1 !important;
 }
 
 html[data-theme="dark"] .gs-work-detail-inline-submit:disabled {
-  background-color: var(--surface-raised, var(--gs-surface-subtle)) !important;
-  color: var(--muted-foreground, var(--gs-text-secondary)) !important;
-  opacity: 0.78 !important;
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, var(--page-canvas, var(--gs-surface))) !important;
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 74%, transparent) !important;
+  opacity: 1 !important;
 }
 
 .gs-work-detail-send-active {

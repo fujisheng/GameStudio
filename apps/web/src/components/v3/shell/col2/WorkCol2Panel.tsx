@@ -570,10 +570,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <span
-                    title={`已完成 ${overview.milestone.doneCount} / 共 ${overview.milestone.totalCount} 项（里程碑进度 ${overview.milestone.progressPct}%）`}
+                    title={`里程碑下已完成 ${overview.milestone.doneCount}/${overview.milestone.totalCount} 项，各子项加权均进度 ${overview.milestone.progressPct}%（页头计数含全部工作项）`}
                     className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
                   >
-                    {overview.milestone.doneCount}/{overview.milestone.totalCount} ·{" "}
+                    {overview.milestone.doneCount}/{overview.milestone.totalCount} 完成 · 均进度{" "}
                     {overview.milestone.progressPct}%
                   </span>
                   <IconActionButton

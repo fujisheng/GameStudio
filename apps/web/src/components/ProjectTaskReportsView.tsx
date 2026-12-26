@@ -49,6 +49,7 @@ import {
 } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
   ExplorePlanPanel,
   type ExplorePlanExpandedTicketSummary,
@@ -1512,8 +1513,15 @@ export function ProjectTaskReportsView({
         ? `批注 (${activeTargetTotalAnnotationCount})`
         : "批注转任务";
 
+  const rightDockActions = useOptionalRightDockActions();
   const showLeftAnnotationsDrawer =
     annotationsOpen && Boolean(activeAnnotationTarget);
+
+  useEffect(() => {
+    if (showLeftAnnotationsDrawer && isLgDesktop) {
+      rightDockActions?.closeRightDock();
+    }
+  }, [isLgDesktop, rightDockActions, showLeftAnnotationsDrawer]);
 
   useBackOverlay(
     showLeftAnnotationsDrawer && !isLgDesktop,

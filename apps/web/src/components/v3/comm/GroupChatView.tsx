@@ -418,7 +418,7 @@ export function GroupChatView({
         leading={
           <span
             aria-hidden="true"
-            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+            className="inline-flex h-[20px] w-[20px] -mr-1 shrink-0 items-center justify-center rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             #
           </span>
@@ -535,9 +535,8 @@ export function GroupChatView({
                       onActionDone={() => void loadMessages()}
                     />
                   </div>
-                  <div className="flex items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
-                    <span>{formatCommTime(msg.createdAt)}</span>
-                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div className="flex items-center justify-end gap-1 leading-[16px] text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    <div className="-my-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                       <IconActionButton
                         icon="message"
                         size="sm"
@@ -547,6 +546,7 @@ export function GroupChatView({
                         onClick={() => openThreadDock(msg.id)}
                       />
                     </div>
+                    <span>{formatCommTime(msg.createdAt)}</span>
                   </div>
                   {replies.length > 0 ? (
                     <button

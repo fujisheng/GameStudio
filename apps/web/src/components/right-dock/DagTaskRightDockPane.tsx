@@ -187,7 +187,7 @@ export function DagTaskRightDockPane({
     workItem: linkedWorkItem
       ? {
           id: linkedWorkItem.id,
-          label: `#${linkedWorkItem.number} ${linkedWorkItem.title}`,
+          label: `WI-${linkedWorkItem.number} ${linkedWorkItem.title}`,
           status: linkedWorkItem.status,
         }
       : null,

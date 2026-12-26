@@ -526,12 +526,14 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     tabListWidth > 0
       ? tabListWidth
       : hasWinCaptionInset
-        ? Math.max(0, panelWidth - 138 - 88)
+        ? Math.max(0, panelWidth - 138 - 44)
         : 0;
   const compactInactiveTabs =
     resolvedTabs.length > 1 &&
-    effectiveTabListWidth > 0 &&
-    (effectiveTabListWidth < 220 || (resolvedTabs.length >= 3 && effectiveTabListWidth < 280));
+    (hasWinCaptionInset ||
+      (effectiveTabListWidth > 0 &&
+        (effectiveTabListWidth < 220 ||
+          (resolvedTabs.length >= 3 && effectiveTabListWidth < 280))));
 
   const maxVisibleTabs =
     effectiveTabListWidth > 0
@@ -539,8 +541,8 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         ? Math.max(
             2,
             Math.min(
-              rightDockWide ? 4 : 3,
-              Math.floor(Math.max(0, effectiveTabListWidth - 130) / 32) + 1,
+              rightDockWide ? 4 : hasWinCaptionInset ? 2 : 3,
+              Math.floor(Math.max(0, effectiveTabListWidth - 132) / 32) + 1,
             ),
           )
         : Math.max(
@@ -700,6 +702,14 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         ]
       : []),
   ];
+
+  const hasSecondaryDockActions = Boolean(
+    hasTabs && (resolvedOpenInMain || resolvedRefresh || moreMenuItems.length > 0),
+  );
+  const moveActionsToSubbar =
+    hasSecondaryDockActions &&
+    hasWinCaptionInset &&
+    (overflowTabs.length > 0 || compactInactiveTabs);
 
   const keepAliveTabs = resolvedTabs.filter(
     (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
@@ -966,7 +976,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
               data-tauri-drag-region="false"
               className="flex shrink-0 items-center gap-0.5 pl-1"
             >
-              {hasTabs && resolvedOpenInMain ? (
+              {!moveActionsToSubbar && hasTabs && resolvedOpenInMain ? (
                 <IconActionButton
                   icon="external-link"
                   label={resolvedOpenInMain.label}
@@ -975,7 +985,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   onClick={() => resolvedOpenInMain.onClick()}
                 />
               ) : null}
-              {hasTabs && resolvedRefresh ? (
+              {!moveActionsToSubbar && hasTabs && resolvedRefresh ? (
                 <IconActionButton
                   icon="refresh"
                   label="刷新"
@@ -984,7 +994,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   onClick={() => void resolvedRefresh()}
                 />
               ) : null}
-              {hasTabs && moreMenuItems.length > 0 ? (
+              {!moveActionsToSubbar && hasTabs && moreMenuItems.length > 0 ? (
                 <>
                   <IconActionButton
                     ref={moreBtnRef}
@@ -1021,6 +1031,59 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
               />
             </div>
           </div>
+
+          {moveActionsToSubbar ? (
+            <div
+              data-testid="right-dock-win-subbar"
+              className="flex h-[32px] shrink-0 items-center justify-end gap-0.5 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-2.5"
+            >
+              {hasTabs && resolvedOpenInMain ? (
+                <IconActionButton
+                  icon="external-link"
+                  size="sm"
+                  label={resolvedOpenInMain.label}
+                  disabled={resolvedOpenInMain.disabled}
+                  testId={resolvedOpenInMain.testId ?? "right-dock-open-in-main"}
+                  onClick={() => resolvedOpenInMain.onClick()}
+                />
+              ) : null}
+              {hasTabs && resolvedRefresh ? (
+                <IconActionButton
+                  icon="refresh"
+                  size="sm"
+                  label="刷新"
+                  loading={isRefreshing}
+                  testId="right-dock-refresh"
+                  onClick={() => void resolvedRefresh()}
+                />
+              ) : null}
+              {hasTabs && moreMenuItems.length > 0 ? (
+                <>
+                  <IconActionButton
+                    ref={moreBtnRef}
+                    icon="more-horizontal"
+                    size="sm"
+                    label="更多"
+                    active={moreMenuOpen}
+                    testId="right-dock-more-menu-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded={moreMenuOpen}
+                    onClick={() => setMoreMenuOpen((prev) => !prev)}
+                  />
+                  <Menu
+                    open={moreMenuOpen}
+                    items={moreMenuItems}
+                    anchorRef={moreBtnRef}
+                    align="end"
+                    ariaLabel="右侧栏更多操作"
+                    testId="right-dock-more-menu"
+                    onClose={() => setMoreMenuOpen(false)}
+                    ignoreOutsideRefs={[moreBtnRef]}
+                  />
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Pane content stage */}
           <div

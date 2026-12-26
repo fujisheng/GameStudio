@@ -9,6 +9,8 @@ import { StudioIcon } from "../../../components/icons";
 import { PreviewDeviceOverlay } from "../../../components/PreviewDeviceOverlay";
 import { Button } from "../../../components/ui/Button";
 import { api, unityPreviewSandboxUrl } from "../../api";
+import { useOptionalStudio } from "../../store";
+import { useOptionalWorkspaceV3 } from "../../v3/workspace-context";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { PreviewStartScreen } from "./PreviewStartScreen";
 import { UnityLiveStreamStage, type UnityLiveMode } from "./UnityLiveStreamStage";
@@ -57,6 +59,8 @@ function UnityGamePreviewStage({
   paneActive = true,
   layoutKey,
 }: GamePreviewStageProps) {
+  const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const [status, setStatus] = useState<UnityPreviewStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -467,6 +471,19 @@ function UnityGamePreviewStage({
               onCanPreviewChange?.(true, null);
             }
             onLiveActiveChange?.(active);
+          }}
+          onOpenProjectSettings={() => {
+            if (v3) {
+              v3.setActiveDomain("team", { projectId: project.id });
+              v3.setTeamSubView("project_settings");
+            } else {
+              studio?.setProjectViewMode("team");
+            }
+          }}
+          onSwitchToWebgl={() => {
+            setModeTouched(true);
+            setWebglStarted(false);
+            setPreviewMode("webgl");
           }}
           isFullscreen={isFullscreen}
           onToggleFullscreen={onToggleFullscreen}

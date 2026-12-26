@@ -743,7 +743,7 @@ export function MemberProfileRightDockPane({
       data-testid="member-profile-right-dock-pane"
     >
       {/* Person-like Profile Header */}
-      <div className={`border-b border-[var(--border,var(--gs-hairline))] px-3.5 pt-3 space-y-2.5 ${isBot ? "pb-0" : "pb-2"}`}>
+      <div className={`shrink-0 relative z-10 border-b border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 pt-3 space-y-2.5 ${isBot ? "pb-0" : "pb-2"}`}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative shrink-0">
             <button
@@ -863,7 +863,12 @@ export function MemberProfileRightDockPane({
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane p-3.5 space-y-3.5">
+      <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-pt-4 gs-scroll-pane px-3.5 pb-3.5 space-y-3.5">
+        <div
+          aria-hidden="true"
+          data-testid="member-profile-top-fade"
+          className="sticky top-0 z-[5] -mx-3.5 -mb-2 h-3.5 pointer-events-none bg-gradient-to-b from-[var(--page-canvas,var(--gs-surface))] to-transparent"
+        />
         {error && (
           <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--gs-danger)]">
             {error}
@@ -889,7 +894,7 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={displayNameDraft}
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="gs-input h-9 w-full rounded-[7px] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
+                  className="gs-input h-[42px] w-full rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
                 />
               </label>
               <label className="block space-y-1">
@@ -902,7 +907,7 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="gs-input h-9 w-full rounded-[7px] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
+                  className="gs-input h-[42px] w-full rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
                 />
               </label>
               <div className="space-y-1">
@@ -916,8 +921,8 @@ export function MemberProfileRightDockPane({
                   size="sm"
                   className={
                     projectMember?.orgRole === "owner"
-                      ? "w-full !h-9 sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--page-canvas,var(--gs-bg))] !border !border-[var(--border,var(--gs-border))] !text-[var(--muted-foreground,var(--gs-text-muted))] !opacity-90 !cursor-default [&_.gs-chevron-flip]:!hidden"
-                      : "w-full !h-9 sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border !border-transparent hover:!bg-[var(--gs-surface-hover)]"
+                      ? "w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--page-canvas,var(--gs-bg))] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] !text-[var(--muted-foreground,var(--gs-text-muted))] !opacity-90 !cursor-default [&_.gs-chevron-flip]:!hidden"
+                      : "w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] hover:!bg-[var(--gs-surface-hover)] focus-visible:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))]"
                   }
                   options={[
                     ...(projectMember?.orgRole === "owner"
@@ -941,7 +946,7 @@ export function MemberProfileRightDockPane({
                   onChange={setReportsToDraft}
                   disabled={!canManageOrg || saving}
                   size="sm"
-                  className="w-full !h-9 sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border !border-transparent hover:!bg-[var(--gs-surface-hover)]"
+                  className="w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] hover:!bg-[var(--gs-surface-hover)] focus-visible:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))]"
                   options={reportsToOptions}
                   testId="profile-reports-to-select"
                 />
@@ -977,7 +982,7 @@ export function MemberProfileRightDockPane({
                     value={charterDraft}
                     onChange={(e) => setCharterDraft(e.target.value)}
                     placeholder="描述这位伙伴的职责、沟通语气、判断原则与汇报方式…"
-                    className="gs-input w-full resize-none rounded-[8px] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
+                    className="gs-input w-full resize-none rounded-[8px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -990,7 +995,7 @@ export function MemberProfileRightDockPane({
                     value={neverRulesDraft}
                     onChange={(e) => setNeverRulesDraft(e.target.value)}
                     placeholder="例如：不要跳过测试直接标记完成"
-                    className="gs-input w-full resize-none rounded-[8px] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
+                    className="gs-input w-full resize-none rounded-[8px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
                   />
                 </div>
                 {!(canEditCharter || canManageOrg) ? (
@@ -1182,7 +1187,7 @@ export function MemberProfileRightDockPane({
                         value={dailyTurnsLimitDraft}
                         onChange={(e) => setDailyTurnsLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1195,7 +1200,7 @@ export function MemberProfileRightDockPane({
                         value={dailyUsdLimitDraft}
                         onChange={(e) => setDailyUsdLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1 sm:col-span-2">
@@ -1208,7 +1213,7 @@ export function MemberProfileRightDockPane({
                         value={dailyTokensLimitDraft}
                         onChange={(e) => setDailyTokensLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                   </div>
@@ -1381,7 +1386,7 @@ export function MemberProfileRightDockPane({
                   value={changeReason}
                   onChange={(e) => setChangeReason(e.target.value)}
                   placeholder="变更说明（可选）"
-                  className="gs-input h-9 w-full min-w-0 shrink-0 rounded-[7px] px-2.5 text-[16px] leading-[22px] sm:h-8 sm:w-auto sm:flex-1 sm:shrink sm:text-[13px] sm:leading-[18px]"
+                  className="gs-input h-[42px] w-full min-w-0 shrink-0 rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] sm:h-8 sm:w-auto sm:flex-1 sm:shrink sm:text-[13px] sm:leading-[18px]"
                 />
                 <div className="flex items-center justify-end gap-2 shrink-0">
                   <Button

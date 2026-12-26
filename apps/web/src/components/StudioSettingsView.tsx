@@ -1704,6 +1704,13 @@ export function StudioSettingsView({
         </header>
       ) : null}
       <div
+        className={
+          externalSidebarNav
+            ? "relative flex flex-1 min-h-0 flex-col overflow-hidden"
+            : "contents"
+        }
+      >
+      <div
         data-testid={externalSidebarNav ? "settings-scroll-container" : undefined}
         className={
           externalSidebarNav
@@ -3123,7 +3130,7 @@ export function StudioSettingsView({
               )}
 
               {section === "dispatch" && (
-                <div className="space-y-6">
+                <div className="space-y-8">
                   <SettingsSection
                     id="settings-execution-section"
                     testId="settings-execution-card"
@@ -5202,6 +5209,14 @@ export function StudioSettingsView({
           )}
         </div>
       </div>
+      </div>
+      {externalSidebarNav ? (
+        <div
+          aria-hidden="true"
+          data-testid="settings-bottom-scroll-fade"
+          className="gs-settings-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
+        />
+      ) : null}
       </div>
 
       {simulatorOpen && (

@@ -1016,11 +1016,30 @@ html[data-theme="dark"] .gs-mobile-docs-switcher-tab[data-active="true"] {
     width: 36%;
   }
 
+  .gs-report-prose table th:first-child:nth-last-child(4),
+  .gs-report-prose table td:first-child:nth-last-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table th:first-child:nth-last-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table td:first-child:nth-last-child(4) {
+    width: 44%;
+  }
+
+  .gs-report-prose table th:nth-child(2):nth-last-child(3),
+  .gs-report-prose table td:nth-child(2):nth-last-child(3),
+  .gs-report-prose table th:nth-child(3):nth-last-child(2),
+  .gs-report-prose table td:nth-child(3):nth-last-child(2),
+  .gs-v2-wiki-view .gs-wiki-prose table th:nth-child(2):nth-last-child(3),
+  .gs-v2-wiki-view .gs-wiki-prose table td:nth-child(2):nth-last-child(3),
+  .gs-v2-wiki-view .gs-wiki-prose table th:nth-child(3):nth-last-child(2),
+  .gs-v2-wiki-view .gs-wiki-prose table td:nth-child(3):nth-last-child(2) {
+    width: 22%;
+  }
+
   .gs-report-prose table th:last-child:nth-child(4),
   .gs-report-prose table td:last-child:nth-child(4),
   .gs-v2-wiki-view .gs-wiki-prose table th:last-child:nth-child(4),
   .gs-v2-wiki-view .gs-wiki-prose table td:last-child:nth-child(4) {
-    width: 16%;
+    width: 12%;
+    text-align: right !important;
     white-space: nowrap;
   }
 }
@@ -1207,7 +1226,8 @@ html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-he
 
 .gs-report-hairline-table {
   width: 100%;
-  min-width: 440px;
+  min-width: 0;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 18px;

@@ -69,6 +69,8 @@ export interface UnityLiveStreamStageProps {
   modeSwitcher: ReactNode;
   onBackToChat: () => void;
   onLiveActiveChange?: (active: boolean) => void;
+  onOpenProjectSettings?: () => void;
+  onSwitchToWebgl?: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   toolbarSlots?: PreviewToolbarSlots;
@@ -167,6 +169,8 @@ export function UnityLiveStreamStage({
   liveMode = "editor_play",
   modeSwitcher,
   onLiveActiveChange,
+  onOpenProjectSettings,
+  onSwitchToWebgl,
   isFullscreen = false,
   onToggleFullscreen,
   toolbarSlots,
@@ -2179,6 +2183,8 @@ export function UnityLiveStreamStage({
                   disabled={busyAction !== null || !inspection?.isUnityProject}
                   busy={busyAction === "start"}
                   onStart={() => void handleStartLive(false)}
+                  onOpenProjectSettings={onOpenProjectSettings}
+                  onSwitchToWebgl={onSwitchToWebgl}
                   secondaryAction={
                     liveMode === "packaged" &&
                     currentError &&

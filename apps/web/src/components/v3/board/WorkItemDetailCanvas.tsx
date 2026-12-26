@@ -1045,6 +1045,11 @@ export function WorkItemDetailCanvas({
             testId="work-detail-review-btn"
             aria-expanded={reviewPanelOpen}
             disabled={!detail?.item}
+            className={
+              hasInlinePrimaryCta
+                ? "!border-0 !shadow-none bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : undefined
+            }
             onClick={() => setReviewPanelOpen((v) => !v)}
           >
             审阅

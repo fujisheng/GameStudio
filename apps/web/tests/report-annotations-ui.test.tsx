@@ -588,7 +588,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     expect(screen.queryByTestId("report-annotations-panel")).toBeNull();
     const pin1 = await screen.findByTestId("annotation-margin-pin-ann-1");
     expect(pin1).toHaveAttribute("data-annotation-cluster", "true");
-    expect(pin1).toHaveTextContent("1");
+    expect(pin1).toHaveTextContent("#1");
     expect(
       screen.getByTestId("annotation-quote-underline-ann-1"),
     ).toBeInTheDocument();
@@ -620,7 +620,7 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     });
     const pin2 = await screen.findByTestId("annotation-margin-pin-ann-2");
     expect(pin2).toHaveAttribute("data-annotation-cluster", "true");
-    expect(pin2).toHaveTextContent("1");
+    expect(pin2).toHaveTextContent("#2");
 
     // 划词后点击「引用」，直达项目总控对话并携带 task_report 划词引用
     sel.removeAllRanges();
