@@ -173,28 +173,24 @@ const CATEGORY_SHORT_MAP: Readonly<Record<KnowledgeCategory, string>> = {
 const DOC_STATUS_META: Readonly<
   Record<
     KnowledgeDocStatus,
-    { label: string; shortLabel: string; badgeClass: string }
+    { label: string; shortLabel: string }
   >
 > = {
   canonical: {
     label: "现行基线",
     shortLabel: "现行",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   draft: {
     label: "草案",
     shortLabel: "草案",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   superseded: {
     label: "已替代",
     shortLabel: "已替代",
-    badgeClass: "gs-badge gs-badge-warning",
   },
   archived: {
     label: "已归档",
     shortLabel: "已归档",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
 };
 
@@ -2260,10 +2256,12 @@ export function ProjectKnowledgeBaseView({
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
-        <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b lg:hidden">
-          <button
-            type="button"
-            data-testid="wiki-mobile-back-to-list"
+        <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border,var(--gs-border))] lg:hidden">
+          <IconActionButton
+            testId="wiki-mobile-back-to-list"
+            icon="arrow-left"
+            label="返回目录"
+            className="lg:hidden"
             onClick={() => {
               setCreateOpen(false);
               setStructurePanelOpen(false);
@@ -2273,11 +2271,7 @@ export function ProjectKnowledgeBaseView({
                 setMobilePane("list");
               }
             }}
-            className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shrink-0 lg:hidden"
-          >
-            <StudioIcon name="arrow-left" size="sm" />
-            <span>返回目录</span>
-          </button>
+          />
 
           {activeItem && !createOpen && !structurePanelOpen ? (
             <div className="flex items-center gap-1.5 shrink-0">
@@ -2288,9 +2282,11 @@ export function ProjectKnowledgeBaseView({
                   setDrawerFocusAnnotationId(null);
                   setAnnotationsOpen((v) => !v);
                 }}
-                className={`${
-                  annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
-                } inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium`}
+                className={`inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
+                  annotationsOpen
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                }`}
               >
                 <StudioIcon name="edit" size="xs" />
                 <span>{wikiToggleButtonLabel}</span>
@@ -2485,21 +2481,22 @@ export function ProjectKnowledgeBaseView({
               )}
 
               <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="lg"
                   onClick={() => setCreateOpen(false)}
-                  className="gs-btn-ghost rounded-xl border px-4 py-2 text-xs font-medium"
                 >
                   取消
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
-                  data-testid="kb-create-submit"
+                  variant="primary"
+                  size="lg"
+                  testId="kb-create-submit"
                   disabled={savingDoc || !newFileName.trim()}
-                  className="gs-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
                 >
                   {savingDoc ? "保存中…" : "写入 Wiki"}
-                </button>
+                </Button>
               </div>
             </form>
           ) : !activeItem ? (
@@ -2596,24 +2593,26 @@ export function ProjectKnowledgeBaseView({
                 </div>
               </header>
 
-              {/* 历史文档隔离警示（左 2px 细竖线轻量提示） */}
+              {/* 历史文档隔离警示（安静单行图标提示，零左竖线） */}
               {activeIsHistorical && activeItemStatus && !editingDoc && (
                 <div
                   data-testid="wiki-historical-warning"
-                  className="gs-v3-compare-bar-accent py-1 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border,var(--gs-wiki-hairline))] pb-3 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
                 >
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <div className="font-semibold text-[var(--gs-text)]">
-                      历史参考文档（{DOC_STATUS_META[activeItemStatus].label} · 非现行约束）
-                    </div>
-                    <p className="text-[12px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <StudioIcon name="info" size="xs" tone="muted" className="shrink-0" />
+                    <span className="min-w-0 truncate">
+                      <span className="font-medium text-[var(--foreground,var(--gs-text))]">
+                        历史参考文档（{DOC_STATUS_META[activeItemStatus].label} · 非现行约束）
+                      </span>
+                      {" · "}
                       此文档仅用于历史溯源，不覆盖现行 canonical 规范。
-                      {activeItem.supersededBy && (
-                        <span className="ml-1 font-mono break-all">
+                      {activeItem.supersededBy ? (
+                        <span className="ml-1 font-mono text-[11px]">
                           替代文档：{activeItem.supersededBy}
                         </span>
-                      )}
-                    </p>
+                      ) : null}
+                    </span>
                   </div>
                   {activeItem.supersededBy && (
                     <button
@@ -2625,7 +2624,7 @@ export function ProjectKnowledgeBaseView({
                             activeItem.supersededBy!,
                         )
                       }
-                      className="inline-flex items-center gap-1 border-0 bg-transparent px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text-strong)] hover:underline shrink-0"
+                      className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       <span>查看现行文档</span>
                       <StudioIcon name="arrow-right" size="xs" />
@@ -2756,19 +2755,19 @@ export function ProjectKnowledgeBaseView({
                           同类别图片资产 ({siblingImages.length})
                         </span>
                         {wikiGalleryItems.length > 0 && (
-                          <button
-                            type="button"
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leadingIcon="zoom-in"
                             onClick={() => {
                               const idx = wikiGalleryItems.findIndex(
                                 (g) => g.sourcePath === activeItem.path,
                               );
                               setWikiLightboxIdx(idx >= 0 ? idx : 0);
                             }}
-                            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium"
                           >
-                            <StudioIcon name="zoom-in" size="xs" />
-                            <span>幻灯片缩放查看</span>
-                          </button>
+                            幻灯片缩放查看
+                          </Button>
                         )}
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
@@ -2779,10 +2778,10 @@ export function ProjectKnowledgeBaseView({
                               key={img.path}
                               type="button"
                               onClick={() => handleSelectDoc(img.path)}
-                              className={`overflow-hidden rounded-xl border text-left transition ${
+                              className={`overflow-hidden rounded-lg border-0 text-left transition-colors ${
                                 selected
-                                  ? "border-[var(--gs-accent)]"
-                                  : "border-[var(--gs-border)] hover:border-[var(--gs-border-strong)]"
+                                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold"
+                                  : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                               }`}
                             >
                               {img.rawUrl && (
@@ -3026,7 +3025,7 @@ export function ProjectKnowledgeBaseView({
               </div>
               {ex.kind === "markdown" && (
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   testId="wiki-promote-doc-btn"
                   disabled={updatingAdmissionPath === ex.path}

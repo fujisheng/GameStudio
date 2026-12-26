@@ -14,7 +14,8 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
-import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import "../../styles/v3/preview-team-v2.css";
 
@@ -184,16 +185,16 @@ export function OrgAutomationsPanel({
 
   return (
     <div className="space-y-4" data-testid="org-automations-panel">
-      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
+      <div className="space-y-3 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">新建自动化 / 事件等待</h3>
             {projectName ? (
               <span
                 data-testid="org-automations-scope-badge"
-                className="gs-v2-chip"
+                className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
               >
-                项目级 · {projectName}
+                · 项目级 · {projectName}
               </span>
             ) : null}
           </div>
@@ -281,104 +282,108 @@ export function OrgAutomationsPanel({
             placeholder="提醒/唤醒内容模板（可选）"
             className="gs-v2-input min-w-[180px] flex-1"
           />
-          <button
-            type="button"
-            data-testid="automation-create-btn"
+          <Button
+            variant="primary"
+            size="md"
+            leadingIcon="plus"
+            testId="automation-create-btn"
             disabled={!name.trim() || !memberId}
             onClick={() => void handleCreate()}
-            className="gs-v2-btn-pri h-[30px] px-3"
           >
-            <StudioIcon name="plus" size="xs" />
-            <span>创建规则</span>
-          </button>
+            创建规则
+          </Button>
         </div>
       </div>
 
       {error && (
-        <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
+        <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="gs-v2-inset-row gs-ring-hairline px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+        <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
           {notice}
         </div>
       )}
 
       {automations.length === 0 ? (
-        <div className="gs-v2-dashed-card py-8 text-center text-[12px]">
+        <div className="py-8 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           暂无自动化规则
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
           {automations.map((auto) => (
             <div
               key={auto.id}
               data-testid={`automation-row-${auto.id}`}
-              className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3.5 space-y-2"
+              className="space-y-2 py-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{auto.name}</span>
-                    <span className="gs-v2-chip">
-                      {TRIGGER_LABELS[auto.triggerKind]}
-                    </span>
-                    <span className="gs-v2-chip">
-                      {ACTION_LABELS[auto.actionKind]}
-                    </span>
                     <span
-                      className={`gs-v2-chip ${
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                         auto.status === "escalated" || auto.status === "failed"
-                          ? "gs-v2-chip-bad"
+                          ? "text-[var(--destructive,var(--gs-danger))]"
                           : auto.status === "active"
-                            ? "gs-v2-chip-ok"
-                            : ""
+                            ? "text-[var(--foreground,var(--gs-text-secondary))]"
+                            : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                       }`}
                     >
-                      {auto.status}
+                      <StatusDot
+                        tone={
+                          auto.status === "escalated" || auto.status === "failed"
+                            ? "danger"
+                            : auto.status === "active"
+                              ? "success"
+                              : "neutral"
+                        }
+                        size={6}
+                      />
+                      <span>{auto.status}</span>
                     </span>
                   </div>
                   <div className="mt-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                    成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName} · 尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
+                    {TRIGGER_LABELS[auto.triggerKind]} · {ACTION_LABELS[auto.actionKind]} · 成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName} · 尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
                     {auto.maxRunsPerHour}/h · {auto.maxRunsPerDay}/d
                     {auto.lastStatus ? ` · 上次: ${auto.lastStatus}` : ""}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <button
-                    type="button"
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void handleToggle(auto)}
-                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     {auto.enabled ? "暂停" : "恢复"}
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void handleTrigger(auto)}
-                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     立即触发
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void handleShowRuns(auto)}
-                    className="gs-v2-btn-ghost h-7 px-2 text-[11px]"
                   >
                     记录
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
                     onClick={() => void handleDelete(auto)}
-                    className="gs-v2-btn-danger h-7 px-2 text-[11px]"
                   >
                     删除
-                  </button>
+                  </Button>
                 </div>
               </div>
 
               {selectedRuns?.automationId === auto.id && (
-                <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1 text-[11px]">
+                <div className="space-y-1 border-t border-[var(--border,var(--gs-border))] pt-2 text-[11px]">
                   {selectedRuns.runs.length === 0 ? (
                     <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">暂无执行记录</div>
                   ) : (

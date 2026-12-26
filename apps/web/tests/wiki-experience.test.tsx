@@ -472,6 +472,7 @@ describe("3. Wiki Interactive Component Experience", () => {
     // 点击历史已替代文档 -> 展示醒目历史隔离警示横幅，并可跳转现行替代文档
     await user.click(within(view).getByText("Phase 1 旧版架构规划"));
     const banner = await within(view).findByTestId("wiki-historical-warning");
+    expect(banner.className).not.toContain("gs-v3-compare-bar-accent");
     expect(banner).toHaveTextContent(/历史参考/);
     const jumpBtn = within(banner).getByTestId("wiki-jump-superseded-by");
     await user.click(jumpBtn);

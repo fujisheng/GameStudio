@@ -6,6 +6,8 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import { Button } from "../ui/Button";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import "../../styles/v3/preview-team-v2.css";
 
 interface OrgMemberProposalsCardProps {
@@ -15,22 +17,29 @@ interface OrgMemberProposalsCardProps {
   onDecided?: () => void;
 }
 
-const STATUS_META: Record<string, { label: string; cls: string }> = {
+const STATUS_META: Record<
+  string,
+  { label: string; dotTone: StatusDotTone; textCls: string }
+> = {
   pending: {
     label: "待审批",
-    cls: "gs-v2-chip gs-v2-chip-warn",
+    dotTone: "warning",
+    textCls: "text-[var(--warning,var(--gs-warning))]",
   },
   approved: {
     label: "已批准",
-    cls: "gs-v2-chip gs-v2-chip-ok",
+    dotTone: "success",
+    textCls: "text-[var(--success,var(--gs-success))]",
   },
   rejected: {
     label: "已拒绝",
-    cls: "gs-v2-chip gs-v2-chip-bad",
+    dotTone: "danger",
+    textCls: "text-[var(--destructive,var(--gs-danger))]",
   },
   canceled: {
     label: "已取消",
-    cls: "gs-v2-chip",
+    dotTone: "neutral",
+    textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]",
   },
 };
 
@@ -87,38 +96,41 @@ export function OrgMemberProposalsCard({
       <div
         key={p.id}
         data-testid={`org-proposal-${p.id}`}
-        className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3 space-y-1.5"
+        className="space-y-1.5 py-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{p.displayName}</span>
-            <span className="gs-v2-chip">
+            <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {p.kind === "bot" ? "Bot" : "人类"} · {p.title || p.orgRole}
             </span>
-            <span className={meta.cls}>
-              {meta.label}
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${meta.textCls}`}
+            >
+              <StatusDot tone={meta.dotTone} size={6} />
+              <span>{meta.label}</span>
             </span>
           </div>
           {p.status === "pending" && canManageOrg && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                data-testid={`proposal-approve-${p.id}`}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="primary"
+                size="md"
+                testId={`proposal-approve-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "approved")}
-                className="gs-v2-btn-pri h-7 px-2.5 text-[11px]"
               >
                 批准创建
-              </button>
-              <button
-                type="button"
-                data-testid={`proposal-reject-${p.id}`}
+              </Button>
+              <Button
+                variant="ghost"
+                size="md"
+                testId={`proposal-reject-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "rejected")}
-                className="gs-v2-btn-ghost h-7 px-2.5 text-[11px]"
               >
                 拒绝
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -145,9 +157,9 @@ export function OrgMemberProposalsCard({
   return (
     <div
       data-testid="org-member-proposals-card"
-      className="gs-v2-muted-section gs-ring-hairline gs-squircle p-4 space-y-3 text-[12px]"
+      className="space-y-3 text-[12px]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border,var(--gs-border))] pb-2.5">
         <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
           成员组建提议审批（待处理 {pending.length}）
         </div>
@@ -159,29 +171,29 @@ export function OrgMemberProposalsCard({
       </div>
 
       {error && (
-        <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-2.5 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]">
+        <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]">
           {error}
         </div>
       )}
 
       {pending.length === 0 ? (
-        <div className="gs-v2-dashed-card px-3 py-5 text-center text-[12px]">
+        <div className="py-6 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           暂无待审批成员提议（Bot 只能提出提议，须人类审批后才会创建成员）
         </div>
       ) : (
-        <div className="space-y-2">{pending.map(renderProposal)}</div>
+        <div className="divide-y divide-[var(--border,var(--gs-border))]">{pending.map(renderProposal)}</div>
       )}
 
       {decided.length > 0 && (
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-2">
           <button
             type="button"
             onClick={() => setShowDecided((v) => !v)}
-            className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
+            className="border-0 bg-transparent p-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text))]"
           >
             {showDecided ? "收起" : "展开"}历史记录（{decided.length}）
           </button>
-          {showDecided && <div className="space-y-2">{decided.map(renderProposal)}</div>}
+          {showDecided && <div className="divide-y divide-[var(--border,var(--gs-border))]">{decided.map(renderProposal)}</div>}
         </div>
       )}
     </div>

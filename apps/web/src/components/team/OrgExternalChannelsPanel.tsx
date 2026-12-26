@@ -6,9 +6,10 @@ import type {
   OrgBridgeTokenSummary,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconActionButton } from "../ui/IconActionButton";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { InlineMenu } from "../v3/pages/PageHeader";
 import "../../styles/v3/preview-team-v2.css";
@@ -163,9 +164,9 @@ export function OrgExternalChannelsPanel({
   };
 
   return (
-    <div className="space-y-4" data-testid="org-external-channels-panel">
+    <div className="space-y-5" data-testid="org-external-channels-panel">
       {/* External Channel List */}
-      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
+      <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">
@@ -175,15 +176,15 @@ export function OrgExternalChannelsPanel({
               密钥加密存储，入站消息默认标记为不可信外部数据。
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="channel-open-create-btn"
+          <Button
+            variant="primary"
+            size="md"
+            leadingIcon="plus"
+            testId="channel-open-create-btn"
             onClick={() => setChannelModalOpen(true)}
-            className="gs-v2-btn-pri h-7 px-2.5 text-[12px] shrink-0"
           >
-            <StudioIcon name="plus" size="xs" />
-            <span>添加绑定</span>
-          </button>
+            添加绑定
+          </Button>
         </div>
 
         <Dialog
@@ -244,61 +245,71 @@ export function OrgExternalChannelsPanel({
               />
             )}
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => setChannelModalOpen(false)} className="gs-v2-btn-ghost h-8 px-3">
+              <Button variant="ghost" size="lg" onClick={() => setChannelModalOpen(false)}>
                 取消
-              </button>
-              <button
-                type="button"
-                data-testid="channel-create-btn"
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                testId="channel-create-btn"
                 disabled={!name.trim()}
                 onClick={() => void handleCreateChannel()}
-                className="gs-v2-btn-pri h-8 px-3"
               >
                 保存绑定
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>
 
         {error && (
-          <div className="gs-ring-hairline rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
+          <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
             {error}
           </div>
         )}
         {notice && (
-          <div className="gs-v2-inset-row gs-ring-hairline px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+          <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
             {notice}
           </div>
         )}
 
         {bindings.length === 0 ? (
-          <div className="gs-v2-dashed-card py-5 text-center text-[12px]">
+          <div className="py-5 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             暂无外部渠道绑定
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
             {bindings.map((b) => (
               <div
                 key={b.id}
                 data-testid={`channel-row-${b.id}`}
-                className="gs-v2-inset-row gs-ring-hairline flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]"
               >
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-[var(--foreground,var(--gs-text))]">{b.name}</span>
-                    <span className="gs-v2-chip font-mono">
+                    <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {b.channelKind}
                     </span>
                     <span
-                      className={`gs-v2-chip ${
-                        b.status === "ready"
-                          ? "gs-v2-chip-ok"
-                          : b.status === "error"
-                            ? "gs-v2-chip-bad"
-                            : ""
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                        b.status === "error"
+                          ? "text-[var(--destructive,var(--gs-danger))]"
+                          : b.status === "ready"
+                            ? "text-[var(--foreground,var(--gs-text-secondary))]"
+                            : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                       }`}
                     >
-                      {b.status}
+                      <StatusDot
+                        tone={
+                          b.status === "ready"
+                            ? "success"
+                            : b.status === "error"
+                              ? "danger"
+                              : "neutral"
+                        }
+                        size={6}
+                      />
+                      <span>{b.status}</span>
                     </span>
                     {b.hasSecret && (
                       <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -347,7 +358,7 @@ export function OrgExternalChannelsPanel({
       </div>
 
       {/* Bridge Tokens & CLI Help */}
-      <div className="gs-v2-surface-card gs-ring-hairline gs-squircle p-4 space-y-3">
+      <div className="space-y-3 border-t border-[var(--border,var(--gs-border))] pt-5">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">桥接令牌</h3>
@@ -355,14 +366,15 @@ export function OrgExternalChannelsPanel({
               供外部 Agent / Orca Bot 使用的受限作用域令牌（gsb_*），仅存储哈希。
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="bridge-token-open-create-btn"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="key"
+            testId="bridge-token-open-create-btn"
             onClick={() => setTokenModalOpen(true)}
-            className="gs-v2-btn-ghost h-7 px-2.5 text-[12px] shrink-0"
           >
             生成令牌
-          </button>
+          </Button>
         </div>
 
         <Dialog
@@ -381,18 +393,18 @@ export function OrgExternalChannelsPanel({
               className="gs-v2-input w-full"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setTokenModalOpen(false)} className="gs-v2-btn-ghost h-8 px-3">
+              <Button variant="ghost" size="lg" onClick={() => setTokenModalOpen(false)}>
                 取消
-              </button>
-              <button
-                type="button"
-                data-testid="bridge-token-create-btn"
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                testId="bridge-token-create-btn"
                 disabled={!tokenName.trim()}
                 onClick={() => void handleCreateToken()}
-                className="gs-v2-btn-pri h-8 px-3"
               >
                 生成
-              </button>
+              </Button>
             </div>
           </div>
         </Dialog>
@@ -400,28 +412,28 @@ export function OrgExternalChannelsPanel({
         {createdToken && (
           <div
             data-testid="bridge-token-created-banner"
-            className="gs-ring-hairline rounded-lg bg-[var(--warning-soft,var(--gs-warning-soft))] px-3 py-2 text-[12px] text-[var(--foreground,var(--gs-text))] space-y-1"
+            className="space-y-1 rounded-lg bg-[var(--warning-soft,var(--gs-warning-soft))] px-3 py-2 text-[12px] text-[var(--foreground,var(--gs-text))]"
           >
             <div className="font-medium">请立即复制（仅此一次显示）：</div>
             <div className="flex items-center gap-2">
               <code className="flex-1 truncate font-mono text-[11px]">{createdToken}</code>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => void navigator.clipboard?.writeText(createdToken).catch(() => undefined)}
-                className="gs-v2-btn-ghost h-6 px-2 text-[11px]"
               >
                 复制
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {tokens.length > 0 && (
-          <div className="space-y-1.5">
+          <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
             {tokens.map((t) => (
               <div
                 key={t.id}
-                className="gs-v2-inset-row gs-ring-hairline flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[12px]"
+                className="flex flex-wrap items-center justify-between gap-2 py-2 text-[12px]"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-[var(--foreground,var(--gs-text))]">{t.name}</span>
@@ -433,21 +445,21 @@ export function OrgExternalChannelsPanel({
                   </span>
                 </div>
                 {t.enabled && (
-                  <button
-                    type="button"
-                    data-testid={`bridge-token-revoke-${t.id}`}
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    testId={`bridge-token-revoke-${t.id}`}
                     onClick={() => void handleRevokeToken(t.id)}
-                    className="gs-v2-btn-danger h-6 px-2 text-[11px]"
                   >
                     吊销
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}
           </div>
         )}
 
-        <div className="gs-v2-code-panel gs-ring-hairline p-2.5 font-mono text-[11px] leading-4 space-y-1">
+        <div className="space-y-1 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 font-mono text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
           <div># 配置 gs org CLI（也支持 STUDIO_BRIDGE_TOKEN 环境变量）</div>
           <div>npm run gs-org -- config set --token gsb_... {projectId ? `--project ${projectId}` : ""}</div>
           <div>npm run gs-org -- send --to @director --type question --subject &quot;Sync&quot; --body &quot;Status?&quot;</div>
