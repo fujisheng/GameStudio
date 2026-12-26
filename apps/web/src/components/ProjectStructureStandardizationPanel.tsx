@@ -8,6 +8,7 @@ import {
 } from "../lib/api";
 import { ENGINE_TYPE_LABELS } from "../lib/format";
 import { StudioIcon } from "./icons";
+import { Button } from "./ui/Button";
 import { ProgressBar } from "./ui/ProgressBar";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -28,19 +29,25 @@ interface ProjectStructureStandardizationPanelProps {
 }
 
 const GRADE_META: Readonly<
-  Record<StandardizationGrade, { label: string; badgeClass: string }>
+  Record<
+    StandardizationGrade,
+    { label: string; dotTone: "success" | "warning" | "danger"; textCls: string }
+  >
 > = {
   standard: {
     label: "已符合规范",
-    badgeClass: "gs-badge gs-badge-success",
+    dotTone: "success",
+    textCls: "text-[var(--success,var(--gs-success))]",
   },
   needs_attention: {
     label: "部分待规范",
-    badgeClass: "gs-badge gs-badge-warning",
+    dotTone: "warning",
+    textCls: "text-[var(--warning,var(--gs-warning))]",
   },
   unstandardized: {
     label: "待规范化",
-    badgeClass: "gs-badge gs-badge-danger",
+    dotTone: "danger",
+    textCls: "text-[var(--destructive,var(--gs-danger))]",
   },
 };
 
@@ -172,11 +179,11 @@ export function ProjectStructureStandardizationPanel({
     >
       <div className="mx-auto w-full max-w-3xl flex flex-col gap-5">
         {/* 顶栏 */}
-        <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--gs-border)]">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--border,var(--gs-border))] pb-4">
           <div className="flex flex-col gap-1 min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <StudioIcon name="shield-check" size="md" tone="muted" />
-              <h2 className="text-[16px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
+              <h2 className="text-[16px] font-semibold tracking-tight text-[var(--foreground,var(--gs-text-strong))]">
                 {projectName} · 项目标准结构与治理
               </h2>
               <StudioHelpTip
@@ -185,13 +192,14 @@ export function ProjectStructureStandardizationPanel({
                 content={UI_HELP_COPY.structureAuditPanel.body}
               />
               {audit && (
-                <span className={`${gradeMeta.badgeClass} px-2 py-0.5 text-[11px]`}>
-                  {gradeMeta.label} · {audit.complianceScore}/100
+                <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${gradeMeta.textCls}`}>
+                  <StatusDot tone={gradeMeta.dotTone} size={6} />
+                  <span>{gradeMeta.label} · {audit.complianceScore}/100</span>
                 </span>
               )}
             </div>
             {audit?.summary && (
-              <p className="text-xs gs-text-muted leading-relaxed">
+              <p className="text-xs leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {audit.summary}
               </p>
             )}
@@ -212,80 +220,78 @@ export function ProjectStructureStandardizationPanel({
               </div>
             )}
             {audit?.workspaceRoot && (
-              <p className="text-[11px] gs-text-muted font-mono truncate">
+              <p className="truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 工作区：{audit.workspaceRoot}
               </p>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-testid="structure-rebind-workspace-btn"
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="folder-open"
+              testId="structure-rebind-workspace-btn"
               disabled={bindingWorkspace}
               onClick={() => setWorkspacePickerOpen(true)}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
             >
-              <StudioIcon name="folder-open" size="xs" />
-              <span>{audit?.exists ? "更换工作区" : "选择工作区"}</span>
-            </button>
-            <button
-              type="button"
+              {audit?.exists ? "更换工作区" : "选择工作区"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="refresh"
+              loading={loading}
               onClick={() => void onRefresh()}
-              disabled={loading}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
             >
-              <StudioIcon name="refresh" size="xs" spin={loading} />
-              <span>重新体检</span>
-            </button>
-            <button
-              type="button"
+              重新体检
+            </Button>
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="close"
               onClick={onClose}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
             >
-              <StudioIcon name="close" size="xs" />
-              <span>返回文档</span>
-            </button>
+              返回文档
+            </Button>
           </div>
         </div>
 
         {errorMsg && (
-          <div className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs">
+          <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3.5 py-2.5 text-xs text-[var(--destructive,var(--gs-danger))]">
             {errorMsg}
           </div>
         )}
 
         {feedbackMsg && (
-          <div className="gs-callout gs-callout-success rounded-xl px-3.5 py-2.5 text-xs">
+          <div className="rounded-lg bg-[var(--success-soft,var(--gs-success-soft))] px-3.5 py-2.5 text-xs text-[var(--foreground,var(--gs-text))]">
             {feedbackMsg}
           </div>
         )}
 
         {!audit || !audit.exists ? (
-          <div className="gs-v2-rw-card gs-ring-hairline rounded-2xl p-6 text-center space-y-3 text-xs gs-text-muted">
+          <div className="space-y-3 rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] p-6 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             <div>
               当前项目尚未绑定可访问的本地工作区目录，绑定后可在{" "}
               <code className="font-mono">docs/</code> 维护固化文档并在{" "}
               <code className="font-mono">.gamestudio/</code> 管理项目中间产物与配置。
             </div>
-            <button
-              type="button"
-              data-testid="structure-bind-workspace-btn"
+            <Button
+              variant="primary"
+              size="lg"
+              leadingIcon="folder-open"
+              testId="structure-bind-workspace-btn"
               disabled={bindingWorkspace}
               onClick={() => setWorkspacePickerOpen(true)}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
             >
-              <StudioIcon name="folder-open" size="sm" />
-              <span>
-                {bindingWorkspace ? "绑定中..." : "选择并绑定工作区目录"}
-              </span>
-            </button>
+              {bindingWorkspace ? "绑定中..." : "选择并绑定工作区目录"}
+            </Button>
           </div>
         ) : (
           <>
             {/* 1. 源码与引擎资产只读保护区 */}
             <section className="gs-doc-surface py-1 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--gs-text-strong)] inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   <StudioIcon name="shield-check" size="sm" tone="muted" />
                   <span>源码与引擎保护区</span>
                   <StudioHelpTip
@@ -294,7 +300,7 @@ export function ProjectStructureStandardizationPanel({
                     content={UI_HELP_COPY.protectedZones.body}
                   />
                 </span>
-                <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
+                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {ENGINE_TYPE_LABELS[audit.detectedEngine]} ·{" "}
                   {audit.isGitRepo ? "Git 仓库" : "普通目录"}
                 </span>
@@ -305,19 +311,19 @@ export function ProjectStructureStandardizationPanel({
                     <span
                       key={zone.path}
                       title={zone.label}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 text-[11px]"
                     >
-                      <span className="font-mono font-semibold text-[var(--gs-text)]">
+                      <span className="font-mono font-semibold text-[var(--foreground,var(--gs-text))]">
                         {zone.path}
                       </span>
-                      <span className="gs-text-muted text-[11px]">
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {zone.fileCount > 0 ? `${zone.fileCount} 项` : "受保护"}
                       </span>
                     </span>
                   ))}
                 </div>
               ) : (
-                <div className="text-[12px] gs-text-muted">
+                <div className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   仅作用于文档目录与 <code className="font-mono">.gamestudio/</code>，不触碰源码或引擎资产。
                 </div>
               )}
@@ -326,7 +332,7 @@ export function ProjectStructureStandardizationPanel({
             {/* 2. 规范化执行配置 */}
             <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   <span>规范化策略</span>
                   <StudioHelpTip
                     testId="structure-strategy-help"
@@ -334,7 +340,7 @@ export function ProjectStructureStandardizationPanel({
                     content={UI_HELP_COPY.structureStrategy.body}
                   />
                 </h3>
-                <span className="text-[11px] gs-text-muted tabular-nums">
+                <span className="tabular-nums text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   核心 Wiki {audit.docStats.coreWikiCount} · 隔离过程{" "}
                   {audit.docStats.processQuarantineCount} · 历史{" "}
                   {audit.docStats.historicalCount}
@@ -347,12 +353,12 @@ export function ProjectStructureStandardizationPanel({
                   data-testid="structure-mode-non_destructive"
                   data-active={mode === "non_destructive" ? "true" : "false"}
                   onClick={() => setMode("non_destructive")}
-                  className="gs-v2-std-mode-btn gs-ring-hairline rounded-xl p-3 text-left transition"
+                  className="gs-v2-std-mode-btn rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-accent-soft))]"
                 >
-                  <div className="font-semibold text-[var(--gs-text-strong)]">
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     无损规范化（推荐）
                   </div>
-                  <p className="text-[11px] gs-text-muted mt-1 leading-relaxed">
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
                     原地保留原项目文件，三账本与四域 Wiki 补齐于{" "}
                     <code className="font-mono text-[11px]">docs/</code>
                     ，清单、门禁与运行态中间产物隔离在{" "}
@@ -365,12 +371,12 @@ export function ProjectStructureStandardizationPanel({
                   data-testid="structure-mode-organize_docs"
                   data-active={mode === "organize_docs" ? "true" : "false"}
                   onClick={() => setMode("organize_docs")}
-                  className="gs-v2-std-mode-btn gs-ring-hairline rounded-xl p-3 text-left transition"
+                  className="gs-v2-std-mode-btn rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-accent-soft))]"
                 >
-                  <div className="font-semibold text-[var(--gs-text-strong)]">
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     标准目录整理（可回滚）
                   </div>
-                  <p className="text-[11px] gs-text-muted mt-1 leading-relaxed">
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
                     归位核心文档至{" "}
                     <code className="font-mono text-[11px]">
                       docs/&#123;design,tech,art,qa&#125;
@@ -380,7 +386,7 @@ export function ProjectStructureStandardizationPanel({
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-x-4 gap-y-2 text-[12px] gs-text-secondary">
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -449,34 +455,30 @@ export function ProjectStructureStandardizationPanel({
               </div>
 
               <div className="flex items-center justify-end pt-1">
-                <button
-                  type="button"
-                  data-testid="structure-apply-btn"
-                  disabled={applying}
+                <Button
+                  variant="primary"
+                  size="lg"
+                  leadingIcon="sparkles"
+                  loading={applying}
+                  testId="structure-apply-btn"
                   onClick={() => void handleApply()}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
                 >
-                  {applying ? (
-                    <StudioIcon name="loader" size="sm" spin />
-                  ) : (
-                    <StudioIcon name="sparkles" size="sm" />
-                  )}
-                  <span>{applying ? "规范化执行中…" : "一键执行规范化"}</span>
-                </button>
+                  {applying ? "规范化执行中…" : "一键执行规范化"}
+                </Button>
               </div>
             </section>
 
             {/* 3. 标准结构 8 项体检清单 */}
             <section className="gs-doc-section flex flex-col gap-2">
-              <h3 className="text-xs font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                 标准结构合规检查项（{audit.checks.filter((c) => c.status === "pass").length}/
                 {audit.checks.length} 通过）
               </h3>
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="divide-y divide-[var(--border,var(--gs-border))]">
                 {audit.checks.map((chk) => (
                   <div
                     key={chk.id}
-                    className="gs-doc-entry py-1 flex items-start gap-2.5"
+                    className="flex items-start gap-2.5 py-2.5"
                   >
                     <span className="mt-1.5 shrink-0">
                       <StatusDot
@@ -487,14 +489,14 @@ export function ProjectStructureStandardizationPanel({
                               ? "warning"
                               : "danger"
                         }
-                        size={7}
+                        size={6}
                       />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-[var(--gs-text)]">
+                      <div className="text-xs font-medium text-[var(--foreground,var(--gs-text))]">
                         {chk.title}
                       </div>
-                      <div className="text-[11px] gs-text-muted mt-0.5 leading-snug">
+                      <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {chk.detail}
                       </div>
                     </div>
@@ -506,35 +508,35 @@ export function ProjectStructureStandardizationPanel({
             {/* 4. 文档资产分类预演 */}
             {audit.classifiedDocs.length > 0 && (
               <section className="gs-doc-section flex flex-col gap-2">
-                <h3 className="text-xs font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   发现的文档资产与治理去向（共 {audit.classifiedDocs.length} 份）
                 </h3>
                 <div
                   ref={docsScrollRef}
-                  className="divide-y divide-[var(--gs-hairline)] max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
+                  className="max-h-60 divide-y divide-[var(--border,var(--gs-hairline))] overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
                 >
                   {audit.classifiedDocs.slice(0, 40).map((doc) => (
                     <div
                       key={doc.path}
-                      className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                      className="flex items-center justify-between gap-3 px-1 py-2 text-xs"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-medium text-[var(--gs-text)] truncate">
+                          <span className="truncate font-medium text-[var(--foreground,var(--gs-text))]">
                             {doc.title}
                           </span>
-                          <span className="font-mono text-[11px] gs-text-muted truncate">
+                          <span className="truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {doc.path}
                           </span>
                         </div>
-                        <div className="text-[11px] gs-text-muted mt-0.5 truncate">
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {doc.reason}
                           {doc.targetPath && mode === "organize_docs"
                             ? ` → ${doc.targetPath}`
                             : ""}
                         </div>
                       </div>
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[11px]">
+                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {doc.disposition === "admit_core"
                           ? "核心 Wiki"
                           : doc.disposition === "archive_historical"
@@ -550,51 +552,45 @@ export function ProjectStructureStandardizationPanel({
             {/* 5. 备份与一键回滚记录 */}
             {audit.backups.length > 0 && (
               <section className="gs-doc-section flex flex-col gap-2">
-                <h3 className="text-xs font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   规范化安全快照与一键回滚
                 </h3>
-                <div className="divide-y divide-[var(--gs-hairline)]">
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {audit.backups.map((bk) => (
                     <div
                       key={bk.runId}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      className="flex items-center justify-between gap-3 px-1 py-2.5 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono font-medium text-[var(--gs-text)]">
+                          <span className="font-mono font-medium text-[var(--foreground,var(--gs-text))]">
                             {bk.runId}
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-                            {bk.mode === "non_destructive"
-                              ? "无损规范化"
-                              : "标准目录整理"}
+                          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            · {bk.mode === "non_destructive" ? "无损规范化" : "标准目录整理"}
                           </span>
                           {bk.rolledBackAt && (
-                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-                              已回滚
+                            <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              · 已回滚
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] gs-text-muted mt-0.5 tabular-nums">
+                        <div className="mt-0.5 tabular-nums text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {formatTime(bk.createdAt)} · 新建 {bk.createdCount} · 修改{" "}
                           {bk.modifiedCount} · 移动 {bk.movedCount}
                         </div>
                       </div>
                       {!bk.rolledBackAt && (
-                        <button
-                          type="button"
-                          data-testid="structure-rollback-btn"
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon="retry"
+                          testId="structure-rollback-btn"
                           disabled={rollingBackId === bk.runId}
                           onClick={() => void handleRollback(bk.runId)}
-                          className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                         >
-                          <StudioIcon name="retry" size="xs" />
-                          <span>
-                            {rollingBackId === bk.runId
-                              ? "回滚中…"
-                              : "一键回滚"}
-                          </span>
-                        </button>
+                          {rollingBackId === bk.runId ? "回滚中…" : "一键回滚"}
+                        </Button>
                       )}
                     </div>
                   ))}
@@ -603,7 +599,7 @@ export function ProjectStructureStandardizationPanel({
             )}
 
             {lastResult && lastResult.skippedSafetyItems.length > 0 && (
-              <div className="gs-surface-subtle rounded-xl border px-3.5 py-2.5 text-[11px] gs-text-muted">
+              <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 安全跳过项（{lastResult.skippedSafetyItems.length}）：
                 {lastResult.skippedSafetyItems.slice(0, 5).join("；")}
               </div>

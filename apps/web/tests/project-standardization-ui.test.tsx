@@ -375,6 +375,9 @@ describe("Project Onboarding Standardization UI", () => {
 
     await user.click(trigger);
     const panel = await screen.findByTestId("wiki-structure-panel");
+    expect(panel.querySelectorAll(".gs-doc-entry")).toHaveLength(0);
+    expect(within(panel).getByTestId("structure-mode-non_destructive").className).not.toContain("gs-ring-hairline");
+    expect(within(panel).getByTestId("structure-mode-organize_docs").className).not.toContain("gs-ring-hairline");
     expect(within(panel).getByText("Assets")).toBeTruthy();
     expect(within(panel).getByText(/核心三账本骨架/)).toBeTruthy();
 

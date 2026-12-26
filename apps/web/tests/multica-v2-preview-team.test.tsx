@@ -536,7 +536,9 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
     await user.click(toggle);
     expect(onSwitchToSideDock).toHaveBeenCalledTimes(1);
 
-    await user.click(await screen.findByTestId("preview-device-dropdown-trigger"));
+    const deviceTrigger = await screen.findByTestId("preview-device-dropdown-trigger");
+    expect(deviceTrigger.className).toContain("gs-filter-trigger");
+    await user.click(deviceTrigger);
     const menu = await screen.findByTestId("preview-device-dropdown-menu");
     expect(within(menu).getByTestId("preview-quick-preset-responsive")).toBeInTheDocument();
     expect(within(menu).getByTestId("preview-quick-preset-16-9")).toBeInTheDocument();
@@ -617,7 +619,12 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
 
     // Switch through all remaining sub-tabs
     await user.click(screen.getByTestId("team-tab-org-graph"));
-    expect(await screen.findByTestId("org-graph-panel")).toBeInTheDocument();
+    const orgGraph = await screen.findByTestId("org-graph-panel");
+    expect(orgGraph).toBeInTheDocument();
+    expect(orgGraph.querySelectorAll(".gs-v2-chip")).toHaveLength(0);
+    expect(orgGraph.querySelectorAll(".gs-v2-btn-ghost")).toHaveLength(0);
+    expect(within(orgGraph).getByTestId("org-graph-pause-bot-dir").className).toContain("gs-icon-action-btn");
+    expect(within(orgGraph).getByTestId("org-graph-profile-bot-dir").className).toContain("gs-icon-action-btn");
     expect(mockSetProjectTeamSection).toHaveBeenCalledWith(SAMPLE_WEB_PROJECT.id, "org_graph");
 
     await user.click(screen.getByTestId("team-tab-proposals"));

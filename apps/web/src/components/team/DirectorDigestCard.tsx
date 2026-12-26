@@ -3,6 +3,9 @@ import type { DirectorDailyDigest } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { IconActionButton } from "../ui/IconActionButton";
+import { StatusDot } from "../ui/StatusDot";
 import "../../styles/v3/preview-team-v2.css";
 
 interface DirectorDigestCardProps {
@@ -63,45 +66,45 @@ export function DirectorDigestCard({
 
   return (
     <div
-      className="gs-v2-surface-card gs-ring-hairline gs-squircle p-3.5 space-y-2.5 text-[12px]"
+      className="space-y-3 border-t border-[var(--border,var(--gs-border))] pt-4 text-[12px]"
       data-testid="director-digest-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
           <StudioIcon name="file-text" size="sm" tone="muted" />
-          <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))] truncate">
+          <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
             {digest.directorName}日报 · {digest.dateKey}
           </span>
         </div>
         {!compact && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+          <div className="flex items-center gap-1">
+            <IconActionButton
+              icon="refresh"
+              label="刷新日报"
+              size="sm"
               disabled={busy}
               onClick={() => void load()}
-              className="gs-v2-btn-ghost h-6 px-2 text-[11px]"
-            >
-              刷新
-            </button>
-            <button
-              type="button"
-              data-testid="director-digest-deliver-btn"
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="director-digest-deliver-btn"
               disabled={busy}
               onClick={() => void handleDeliver()}
-              className="gs-v2-btn-pri h-6 px-2 text-[11px]"
             >
               推送至收件箱
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
       {notice && <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{notice}</div>}
 
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1">
-          <div className="text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
-            需要你决定 ({digest.needsYou.length})
+      <div className="grid gap-x-6 gap-y-3 border-t border-[var(--border,var(--gs-border))] pt-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+            <StatusDot tone="warning" size={6} />
+            <span>需要你决定 ({digest.needsYou.length})</span>
           </div>
           {digest.needsYou.length === 0 ? (
             <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无</div>
@@ -111,7 +114,7 @@ export function DirectorDigestCard({
                 key={item.itemId}
                 type="button"
                 onClick={() => openItem(item.itemId)}
-                className="block w-full truncate text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
+                className="block w-full truncate border-0 bg-transparent p-0 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
               >
                 #{item.number} {item.title}
               </button>
@@ -119,9 +122,10 @@ export function DirectorDigestCard({
           )}
         </div>
 
-        <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1">
-          <div className="text-[11px] font-medium text-[var(--success,var(--gs-success))]">
-            已完成 ({digest.completed.length})
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--success,var(--gs-success))]">
+            <StatusDot tone="success" size={6} />
+            <span>已完成 ({digest.completed.length})</span>
           </div>
           {digest.completed.length === 0 ? (
             <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无</div>
@@ -131,7 +135,7 @@ export function DirectorDigestCard({
                 key={item.itemId}
                 type="button"
                 onClick={() => openItem(item.itemId)}
-                className="block w-full truncate text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
+                className="block w-full truncate border-0 bg-transparent p-0 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
               >
                 #{item.number} {item.title}
                 {item.ticketCount ? ` (${item.ticketCount} 工单)` : ""}
@@ -140,9 +144,10 @@ export function DirectorDigestCard({
           )}
         </div>
 
-        <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1">
-          <div className="text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
-            风险与阻塞 ({digest.risksAndBlocked.length})
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+            <StatusDot tone="danger" size={6} />
+            <span>风险与阻塞 ({digest.risksAndBlocked.length})</span>
           </div>
           {digest.risksAndBlocked.length === 0 ? (
             <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无</div>
@@ -152,7 +157,7 @@ export function DirectorDigestCard({
                 key={item.itemId}
                 type="button"
                 onClick={() => openItem(item.itemId)}
-                className="block w-full truncate text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
+                className="block w-full truncate border-0 bg-transparent p-0 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:underline"
               >
                 #{item.number} {item.title}
                 {item.note ? ` · ${item.note}` : ""}
@@ -161,15 +166,16 @@ export function DirectorDigestCard({
           )}
         </div>
 
-        <div className="gs-v2-inset-row gs-ring-hairline p-2.5 space-y-1">
-          <div className="text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
-            进行中 ({digest.inProgressCount})
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
+            <StatusDot tone="neutral" size={6} />
+            <span>进行中 ({digest.inProgressCount})</span>
           </div>
           {digest.slowestInProgress ? (
             <button
               type="button"
               onClick={() => openItem(digest.slowestInProgress!.itemId)}
-              className="block w-full truncate text-left text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:underline"
+              className="block w-full truncate border-0 bg-transparent p-0 text-left text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:underline"
             >
               最慢：#{digest.slowestInProgress.number} {digest.slowestInProgress.title}（
               {Math.round(digest.slowestInProgress.ageHours ?? 0)}h）

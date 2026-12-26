@@ -235,8 +235,11 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     fireEvent.click(screen.getByTestId("memory-export-btn"));
     await waitFor(() => expect(exportSpy).toHaveBeenCalledWith("p-1", "bot-dir"));
 
-    // Switch to forgotten filter & restore
-    fireEvent.click(screen.getByTestId("memory-filter-forgotten"));
+    // Switch to forgotten filter & restore (filter row migrated to QuietTabs)
+    const forgottenTab = screen.getByTestId("memory-filter-forgotten");
+    expect(forgottenTab.getAttribute("role")).toBe("tab");
+    expect(screen.getByTestId("member-memory-panel").querySelectorAll('button.border-\\[var\\(--gs-border\\)\\]')).toHaveLength(0);
+    fireEvent.click(forgottenTab);
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith("p-1", "bot-dir", expect.objectContaining({ state: "forgotten" }));
       expect(screen.getByTestId("memory-restore-mfact-f")).toBeTruthy();
