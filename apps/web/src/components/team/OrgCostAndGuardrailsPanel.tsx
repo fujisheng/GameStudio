@@ -109,15 +109,18 @@ export function OrgCostAndGuardrailsPanel({
       className="space-y-4 text-[12px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">协调成本归因与护栏审计</div>
           {projectName ? (
-            <span
-              data-testid="org-cost-guardrails-scope-badge"
-              className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-            >
-              · 项目级 · {projectName}
-            </span>
+            <>
+              <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
+              <span
+                data-testid="org-cost-guardrails-scope-badge"
+                className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                项目级 · {projectName}
+              </span>
+            </>
           ) : null}
         </div>
         <div className="w-[116px] shrink-0">
@@ -143,25 +146,25 @@ export function OrgCostAndGuardrailsPanel({
 
       {/* Calm horizontal hairline KPI strip */}
       <div className="grid grid-cols-2 divide-y divide-[var(--border,var(--gs-border))] border-y border-[var(--border,var(--gs-border))] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-        <div className="space-y-1 px-3 py-3 first:pl-0">
+        <div className="space-y-1 py-3 pr-3 lg:px-4 lg:first:pl-0">
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">协调成本（Bot 回合）</div>
           <div className="text-[16px] font-semibold leading-6 text-[var(--foreground,var(--gs-text))] tabular-nums">
-            ${(costs?.coordinationCostUsd ?? 0).toFixed(4)}
+            ${(costs?.coordinationCostUsd ?? 0).toFixed(2)}
           </div>
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-            {costs?.coordinationTurns ?? 0} 回合 · {costs?.coordinationTokens ?? 0} tokens
+            {costs?.coordinationTurns ?? 0} 回合 · {costs?.coordinationTokens ?? 0} Token
           </div>
         </div>
-        <div className="space-y-1 px-3 py-3 first:pl-0">
+        <div className="space-y-1 py-3 pl-3 lg:px-4">
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">执行成本（CLI Worker）</div>
           <div className="text-[16px] font-semibold leading-6 text-[var(--foreground,var(--gs-text))] tabular-nums">
-            ${(costs?.executionCostUsd ?? 0).toFixed(4)}
+            ${(costs?.executionCostUsd ?? 0).toFixed(2)}
           </div>
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-            {costs?.executionTokens ?? 0} tokens
+            {costs?.executionTokens ?? 0} Token
           </div>
         </div>
-        <div className="space-y-1 px-3 py-3 first:pl-0">
+        <div className="space-y-1 py-3 pr-3 lg:px-4">
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">协调开销占比</div>
           <div className="text-[16px] font-semibold leading-6 text-[var(--foreground,var(--gs-text))] tabular-nums">
             {(costs?.overheadRatioPct ?? 0).toFixed(1)}%
@@ -170,7 +173,7 @@ export function OrgCostAndGuardrailsPanel({
             {formatDailyBudgetText(costs?.dailyBudgetUsd, guardrailConfig?.projectDailyBudgetUsd)}
           </div>
         </div>
-        <div className="space-y-1 px-3 py-3 first:pl-0">
+        <div className="space-y-1 py-3 pl-3 lg:px-4">
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">拦截回合 / 独立回合池</div>
           <div className="text-[16px] font-semibold leading-6 text-[var(--foreground,var(--gs-text))] tabular-nums">
             {costs?.heldTurns ?? 0}
@@ -178,7 +181,7 @@ export function OrgCostAndGuardrailsPanel({
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
             {pool || guardrailConfig
               ? formatBotTurnPoolText(pool, guardrailConfig)
-              : "独立于 WorkerSlots"}
+              : "独立于 Worker 并发槽"}
           </div>
         </div>
       </div>
@@ -203,7 +206,7 @@ export function OrgCostAndGuardrailsPanel({
         <div className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-3.5">
           <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">按成员归因</div>
           {(costs?.byMember ?? []).length === 0 ? (
-            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无数据</div>
+            <div className="py-3 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无数据</div>
           ) : (
             <div className="divide-y divide-[var(--border,var(--gs-border))]">
               {costs!.byMember.map((m) => (
@@ -233,9 +236,9 @@ export function OrgCostAndGuardrailsPanel({
         </div>
 
         <div className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-3.5">
-          <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">按 Work Item 归因</div>
+          <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">按工作项归因</div>
           {(costs?.byItem ?? []).length === 0 ? (
-            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无数据</div>
+            <div className="py-3 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无数据</div>
           ) : (
             <div className="divide-y divide-[var(--border,var(--gs-border))]">
               {costs!.byItem.map((it) => (
@@ -268,11 +271,16 @@ export function OrgCostAndGuardrailsPanel({
         className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-3.5"
         data-testid="org-recent-turns-list"
       >
-        <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
-          最近 Bot 回合（点击回放时间线）
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
+            最近 Bot 回合
+          </div>
+          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            点击任意记录回放时间线
+          </span>
         </div>
         {turns.length === 0 ? (
-          <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无回合记录</div>
+          <div className="py-3 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无回合记录</div>
         ) : (
           <div className="divide-y divide-[var(--border,var(--gs-border))]">
             {turns.map((t) => (
@@ -340,7 +348,7 @@ export function OrgCostAndGuardrailsPanel({
       >
         <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">护栏事件流水</div>
         {events.length === 0 ? (
-          <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无护栏触发记录</div>
+          <div className="py-3 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无护栏触发记录</div>
         ) : (
           <div className="divide-y divide-[var(--border,var(--gs-border))]">
             {events.map((ev) => {

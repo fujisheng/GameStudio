@@ -7,6 +7,7 @@ import {
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
 import { PreviewDeviceOverlay } from "../../../components/PreviewDeviceOverlay";
+import { Button } from "../../../components/ui/Button";
 import { api, unityPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { PreviewStartScreen } from "./PreviewStartScreen";
@@ -421,23 +422,23 @@ function UnityGamePreviewStage({
         {renderedModeSwitcher}
         <div
           data-testid="preview-plugin-disabled-card"
-          className="gs-wiki-paper max-w-sm w-full rounded-2xl p-5 text-center flex flex-col items-center gap-3"
+          className="gs-v2-preview-card gs-ring-hairline gs-squircle max-w-sm w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
         >
           <span className="gs-empty-medallion h-10 w-10">
             <StudioIcon name="gamepad" size="md" tone="warning" />
           </span>
-          <h2 className="text-[14px] font-semibold text-[var(--gs-text)]">
+          <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             「Unity 游戏预览」已禁用
           </h2>
-          <button
-            type="button"
-            data-testid="preview-open-plugin-store"
+          <Button
+            variant="primary"
+            size="md"
+            leadingIcon="settings"
+            testId="preview-open-plugin-store"
             onClick={onOpenPluginStore}
-            className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
           >
-            <StudioIcon name="settings" size="xs" />
-            <span>前往插件 Store</span>
-          </button>
+            前往插件商店
+          </Button>
         </div>
       </>
     );
@@ -549,14 +550,14 @@ function UnityGamePreviewStage({
                 placeholder="Builds/WebGL 或绝对路径"
                 value={bindPathInput}
                 onChange={(e) => setBindPathInput(e.target.value)}
-                className="gs-input h-7 flex-1 min-w-0 rounded-md border px-2 text-xs font-mono"
+                className="gs-v2-input h-7 flex-1 min-w-0 font-mono"
               />
               <button
                 type="button"
                 data-testid="unity-preview-bind-path-save"
                 disabled={busyAction !== null}
                 onClick={() => void handleSaveBuildPath()}
-                className="gs-btn-primary h-7 shrink-0 rounded-md px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                className="gs-v2-btn-pri h-7 shrink-0 px-2.5 text-[11px]"
               >
                 应用
               </button>
@@ -620,7 +621,7 @@ function UnityGamePreviewStage({
       {renderedModeSwitcher}
       <div
         data-testid="unity-preview-setup-card"
-        className="gs-wiki-paper max-w-lg w-full rounded-2xl p-4 sm:p-5 space-y-3.5 text-left"
+        className="gs-v2-preview-card gs-ring-hairline gs-squircle max-w-lg w-full rounded-2xl p-5 sm:p-6 space-y-4 text-left"
       >
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -656,14 +657,14 @@ function UnityGamePreviewStage({
             placeholder="Builds/WebGL 或绝对路径"
             value={bindPathInput}
             onChange={(e) => setBindPathInput(e.target.value)}
-            className="gs-input h-8 flex-1 min-w-0 rounded-lg border px-2.5 text-xs font-mono"
+            className="gs-v2-input h-8 flex-1 min-w-0 font-mono"
           />
           <button
             type="button"
             data-testid="unity-preview-bind-path-save"
             disabled={busyAction !== null}
             onClick={() => void handleSaveBuildPath()}
-            className="gs-btn-ghost h-8 shrink-0 rounded-lg border px-2.5 text-xs font-medium disabled:opacity-50"
+            className="gs-v2-btn-ghost h-8 shrink-0 px-2.5 text-xs font-medium"
           >
             绑定
           </button>
@@ -694,7 +695,7 @@ function UnityGamePreviewStage({
             data-testid="unity-preview-generate-sample-btn"
             disabled={busyAction !== null}
             onClick={() => void handleGenerateSample()}
-            className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            className="gs-v2-btn-pri h-8 px-3 text-xs font-medium"
           >
             {busyAction === "sample" ? (
               <StudioIcon name="loader" size="xs" spin />
@@ -710,7 +711,7 @@ function UnityGamePreviewStage({
             disabled={!inspection?.webglBuildReady || busyAction !== null}
             title={inspection?.buildSupportNote}
             onClick={() => void handleTriggerBuild()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium disabled:opacity-45"
+            className="gs-v2-btn-ghost h-8 px-3 text-xs font-medium"
           >
             {busyAction === "build" || buildJob?.status === "building" ? (
               <StudioIcon name="loader" size="xs" spin />

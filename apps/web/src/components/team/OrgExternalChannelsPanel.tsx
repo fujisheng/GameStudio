@@ -6,6 +6,7 @@ import type {
   OrgBridgeTokenSummary,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconActionButton } from "../ui/IconActionButton";
@@ -34,6 +35,22 @@ const DIRECTION_OPTIONS: ReadonlyArray<{ value: ExternalChannelDirection; label:
   { value: "inbound", label: "仅入站接收" },
 ];
 
+const CHANNEL_KIND_SHORT_LABELS: Record<string, string> = {
+  generic_webhook: "通用 Webhook",
+  slack: "Slack Webhook",
+  feishu: "飞书 Webhook",
+  telegram: "Telegram Bot",
+  orca_bridge: "Orca Bridge",
+  custom: "自定义适配器",
+};
+
+const CHANNEL_STATUS_META: Record<string, { label: string; tone: "success" | "danger" | "neutral"; textCls: string }> = {
+  ready: { label: "已就绪", tone: "success", textCls: "text-[var(--foreground,var(--gs-text-secondary))]" },
+  error: { label: "异常", tone: "danger", textCls: "text-[var(--destructive,var(--gs-danger))]" },
+  unconfigured: { label: "未配置", tone: "neutral", textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
+  disabled: { label: "已禁用", tone: "neutral", textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
+};
+
 export function OrgExternalChannelsPanel({
   projectId,
   embeddedInSettings = false,
@@ -52,6 +69,14 @@ export function OrgExternalChannelsPanel({
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
+    }).catch(() => undefined);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -277,82 +302,87 @@ export function OrgExternalChannelsPanel({
             暂无外部渠道绑定
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
-            {bindings.map((b) => (
-              <div
-                key={b.id}
-                data-testid={`channel-row-${b.id}`}
-                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-[var(--foreground,var(--gs-text))]">{b.name}</span>
-                    <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      {b.channelKind}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                        b.status === "error"
-                          ? "text-[var(--destructive,var(--gs-danger))]"
-                          : b.status === "ready"
-                            ? "text-[var(--foreground,var(--gs-text-secondary))]"
-                            : "text-[var(--muted-foreground,var(--gs-text-muted))]"
-                      }`}
-                    >
-                      <StatusDot
-                        tone={
-                          b.status === "ready"
-                            ? "success"
-                            : b.status === "error"
-                              ? "danger"
-                              : "neutral"
-                        }
-                        size={6}
-                      />
-                      <span>{b.status}</span>
-                    </span>
-                    {b.hasSecret && (
-                      <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        secret {b.secretHint ?? "••••"}
+          <div className="divide-y divide-[var(--border,var(--gs-border))] border-y border-[var(--border,var(--gs-border))]">
+            {bindings.map((b) => {
+              const stMeta = CHANNEL_STATUS_META[b.status] ?? {
+                label: b.status,
+                tone: "neutral" as const,
+                textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]",
+              };
+              const inboundPath = `/api/org/webhooks/inbound/${b.id}`;
+              return (
+                <div
+                  key={b.id}
+                  data-testid={`channel-row-${b.id}`}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 text-[12px]"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">{b.name}</span>
+                      <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${stMeta.textCls}`}
+                      >
+                        <StatusDot tone={stMeta.tone} size={6} />
+                        <span>{stMeta.label}</span>
                       </span>
-                    )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span>{CHANNEL_KIND_SHORT_LABELS[b.channelKind] ?? b.channelKind}</span>
+                      {b.hasSecret && (
+                        <>
+                          <span aria-hidden="true" className="opacity-45">·</span>
+                          <span className="font-mono">密钥 {b.secretHint ?? "••••"}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true" className="opacity-45">·</span>
+                      <span className="truncate font-mono">{inboundPath}</span>
+                      <button
+                        type="button"
+                        aria-label={`复制 ${b.name} 入站路径`}
+                        onClick={() => handleCopy(`in:${b.id}`, inboundPath)}
+                        className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                      >
+                        <StudioIcon name={copiedKey === `in:${b.id}` ? "check" : "copy"} size="xs" />
+                      </button>
+                      {b.lastError ? (
+                        <span className="text-[var(--destructive,var(--gs-danger))]">· 错误：{b.lastError}</span>
+                      ) : null}
+                    </div>
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    入站路径：/api/org/webhooks/inbound/{b.id}
-                    {b.lastError ? ` · 错误：${b.lastError}` : ""}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <IconActionButton
+                      icon="play"
+                      label="测试渠道推送"
+                      tooltip="测试推送"
+                      testId={`channel-test-${b.id}`}
+                      onClick={() => void handleTest(b)}
+                    />
+                    <InlineMenu
+                      align="end"
+                      trigger={(tp) => (
+                        <IconActionButton {...tp} icon="more-horizontal" label="更多渠道操作" />
+                      )}
+                      items={[
+                        {
+                          id: "toggle",
+                          label: b.enabled ? "禁用" : "启用",
+                          onSelect: () => void handleToggle(b),
+                        },
+                        {
+                          id: "delete",
+                          label: "删除绑定",
+                          tone: "danger" as const,
+                          icon: "trash",
+                          dividerBefore: true,
+                          onSelect: () => void handleDelete(b),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <IconActionButton
-                    icon="play"
-                    label="测试渠道"
-                    testId={`channel-test-${b.id}`}
-                    onClick={() => void handleTest(b)}
-                  />
-                  <InlineMenu
-                    align="end"
-                    trigger={(tp) => (
-                      <IconActionButton {...tp} icon="more-horizontal" label="更多渠道操作" />
-                    )}
-                    items={[
-                      {
-                        id: "toggle",
-                        label: b.enabled ? "禁用" : "启用",
-                        onSelect: () => void handleToggle(b),
-                      },
-                      {
-                        id: "delete",
-                        label: "删除绑定",
-                        tone: "danger" as const,
-                        icon: "trash",
-                        dividerBefore: true,
-                        onSelect: () => void handleDelete(b),
-                      },
-                    ]}
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -429,41 +459,67 @@ export function OrgExternalChannelsPanel({
         )}
 
         {tokens.length > 0 && (
-          <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
+          <div className="divide-y divide-[var(--border,var(--gs-border))] border-y border-[var(--border,var(--gs-border))]">
             {tokens.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-2 text-[12px]"
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-[12px]"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-[var(--foreground,var(--gs-text))]">{t.name}</span>
-                  <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {t.tokenPrefix}
-                  </span>
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {t.enabled ? "有效" : "已吊销"} · {t.scopes.join(", ")}
-                  </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">{t.name}</span>
+                    <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                      <StatusDot tone={t.enabled ? "success" : "neutral"} size={6} />
+                      <span>{t.enabled ? "有效" : "已吊销"}</span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span>{t.tokenPrefix}</span>
+                    <span aria-hidden="true" className="opacity-45">·</span>
+                    <span>{t.scopes.join(", ")}</span>
+                  </div>
                 </div>
                 {t.enabled && (
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    testId={`bridge-token-revoke-${t.id}`}
+                  <button
+                    type="button"
+                    data-testid={`bridge-token-revoke-${t.id}`}
                     onClick={() => void handleRevokeToken(t.id)}
+                    className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                   >
-                    吊销
-                  </Button>
+                    <StudioIcon name="trash" size="xs" />
+                    <span>吊销</span>
+                  </button>
                 )}
               </div>
             ))}
           </div>
         )}
 
-        <div className="space-y-1 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 font-mono text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-          <div># 配置 gs org CLI（也支持 STUDIO_BRIDGE_TOKEN 环境变量）</div>
-          <div>npm run gs-org -- config set --token gsb_... {projectId ? `--project ${projectId}` : ""}</div>
-          <div>npm run gs-org -- send --to @director --type question --subject &quot;Sync&quot; --body &quot;Status?&quot;</div>
-          <div>node scripts/gs-orca-bridge.mjs poll {projectId ? `--project ${projectId}` : "--project <id>"}</div>
+        <div className="relative rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 pr-10">
+          <button
+            type="button"
+            aria-label="复制 CLI 配置命令"
+            onClick={() =>
+              handleCopy(
+                "cli-snippet",
+                [
+                  `npm run gs-org -- config set --token gsb_... ${projectId ? `--project ${projectId}` : ""}`.trim(),
+                  `npm run gs-org -- send --to @director --type question --subject "Sync" --body "Status?"`,
+                  `node scripts/gs-orca-bridge.mjs poll ${projectId ? `--project ${projectId}` : "--project <id>"}`,
+                ].join("\n"),
+              )
+            }
+            className="absolute right-2 top-2 inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+          >
+            <StudioIcon name={copiedKey === "cli-snippet" ? "check" : "copy"} size="xs" />
+          </button>
+          <div className="space-y-1 overflow-x-auto font-mono text-[11px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            <div className="text-[var(--muted-foreground,var(--gs-text-muted))]"># 配置 gs org CLI（也支持 STUDIO_BRIDGE_TOKEN 环境变量）</div>
+            <div className="whitespace-nowrap">npm run gs-org -- config set --token gsb_... {projectId ? `--project ${projectId}` : ""}</div>
+            <div className="whitespace-nowrap">npm run gs-org -- send --to @director --type question --subject &quot;Sync&quot; --body &quot;Status?&quot;</div>
+            <div className="whitespace-nowrap">node scripts/gs-orca-bridge.mjs poll {projectId ? `--project ${projectId}` : "--project <id>"}</div>
+          </div>
         </div>
       </div>
     </div>

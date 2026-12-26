@@ -4,6 +4,7 @@ import type {
   StudioPluginRecord,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { Button } from "../../../components/ui/Button";
 import { api, customPluginPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { PreviewStartScreen } from "./PreviewStartScreen";
@@ -115,13 +116,13 @@ function CustomGamePreviewStage({
   return (
     <div
       data-testid="custom-plugin-preview-empty"
-      className="gs-wiki-paper max-w-sm w-full rounded-2xl p-5 text-left space-y-3"
+      className="gs-v2-preview-card gs-ring-hairline gs-squircle max-w-sm w-full rounded-2xl p-6 text-left space-y-3.5"
     >
       <div className="flex items-center gap-2.5">
         <span className="gs-empty-medallion h-9 w-9 shrink-0">
-          <StudioIcon name="blocks" size="md" />
+          <StudioIcon name="blocks" size="md" tone="muted" />
         </span>
-        <h2 className="text-[14px] font-semibold text-[var(--gs-text)] truncate">
+        <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))] truncate">
           {record.manifest.name} · 未发现构建
         </h2>
       </div>
@@ -130,29 +131,20 @@ function CustomGamePreviewStage({
           {subdirs.map((sub) => (
             <span
               key={sub}
-              className="gs-badge gs-badge-neutral font-mono text-[11px] px-2 py-0.5"
+              className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
             >
               {sub}
             </span>
           ))}
         </div>
       )}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void loadStatus()}
-          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
-        >
-          <StudioIcon name="refresh" size="xs" />
-          <span>重新扫描</span>
-        </button>
-        <button
-          type="button"
-          onClick={onBackToChat}
-          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
-        >
-          <span>返回</span>
-        </button>
+      <div className="flex items-center gap-2 pt-0.5">
+        <Button variant="primary" size="md" leadingIcon="refresh" onClick={() => void loadStatus()}>
+          重新扫描
+        </Button>
+        <Button variant="ghost" size="md" onClick={onBackToChat}>
+          返回
+        </Button>
       </div>
     </div>
   );

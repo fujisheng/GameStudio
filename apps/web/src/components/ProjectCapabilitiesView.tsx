@@ -156,6 +156,27 @@ function resolveDisplaySkillTitle(sk: Pick<Skill, "name" | "slug" | "contentMd">
   return rawName || sk.slug;
 }
 
+function stripLeadingMatchingH1(md: string, displayTitle: string): string {
+  const normalizedTarget = displayTitle.trim().toLowerCase();
+  if (!normalizedTarget) return md;
+  const lines = md.split(/\r?\n/);
+  let idx = 0;
+  while (idx < lines.length && lines[idx]!.trim() === "") idx += 1;
+  const match = lines[idx]?.trim().match(/^#\s+(.+)$/);
+  if (!match?.[1]) return md;
+  const heading = match[1]
+    .replace(/^Skill\s*[:：]\s*/i, "")
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .trim()
+    .toLowerCase();
+  if (heading === normalizedTarget) {
+    lines.splice(idx, 1);
+    while (idx < lines.length && lines[idx]!.trim() === "") lines.splice(idx, 1);
+    return lines.join("\n");
+  }
+  return md;
+}
+
 export type CapabilitiesViewMode = "studio" | "project" | "combined";
 
 export interface ProjectCapabilitiesViewProps {
@@ -188,6 +209,7 @@ export function ProjectCapabilitiesView({
     setCapabilitiesMobilePane,
     enterMobileSubPane,
     exitMobileSubPane,
+    col2Open,
   } = useStudio();
 
   const isStudioMode = viewMode === "studio";
@@ -873,7 +895,10 @@ export function ProjectCapabilitiesView({
       const triggerRect = dRect && dRect.width > 0 ? dRect : mRect;
       if (!triggerRect) return;
       const maxWidth = Math.min(320, Math.max(220, window.innerWidth - 24));
-      const desired = triggerRect.left - wrapRect.left;
+      const desired =
+        triggerRect.left - wrapRect.left > wrapRect.width * 0.5
+          ? triggerRect.right - wrapRect.left - maxWidth
+          : triggerRect.left - wrapRect.left;
       const maxLeft = Math.max(12, wrapRect.width - maxWidth - 12);
       setFilterPopoverLeft(Math.max(12, Math.min(desired, maxLeft)));
     };
@@ -1092,10 +1117,13 @@ export function ProjectCapabilitiesView({
         className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
           s === "deprecated"
             ? "text-[var(--warning,var(--gs-warning))]"
-            : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+            : "text-[var(--muted-foreground,var(--gs-text-secondary))]"
         }`}
       >
-        <StatusDot tone={s === "deprecated" ? "warning" : "neutral"} size={5} />
+        <StatusDot
+          tone={s === "deprecated" ? "warning" : s === "active" ? "success" : "neutral"}
+          size={6}
+        />
         <span>{SKILL_STATUS_LABEL[s]}</span>
       </span>
     );
@@ -1150,6 +1178,10 @@ export function ProjectCapabilitiesView({
 
   const isEmptyProjectOnly =
     isProjectMode && scopeFilter === "project" && projectOnlyCount === 0;
+  const isCol2CollapsedHosted = isCol2HostedDesktop && col2Open === false;
+  const showHeaderFilterTrigger =
+    !isEmptyProjectOnly && !isCol2CollapsedHosted;
+  const placeFilterInActions = isCol2HostedDesktop && showHeaderFilterTrigger;
 
   return (
     <div
@@ -1183,7 +1215,7 @@ export function ProjectCapabilitiesView({
             </span>
           }
           tabs={
-            !isEmptyProjectOnly ? (
+            !isEmptyProjectOnly && (!isCol2HostedDesktop || categoryFilter !== "all") ? (
               <div className="flex min-w-0 items-center gap-1.5">
                 {!isCol2HostedDesktop ? (
                   <div className="gs-wiki-search-shell relative flex h-[28px] w-48 items-center rounded-[7px] px-2">
@@ -1212,6 +1244,27 @@ export function ProjectCapabilitiesView({
                     {CAPABILITY_CATEGORY_LABELS[categoryFilter]}
                   </span>
                 ) : null}
+                {!isCol2HostedDesktop ? (
+                  <FilterTrigger
+                    ref={desktopFilterTriggerRef}
+                    label="筛选"
+                    activeCount={
+                      secondaryFilterCount +
+                      (categoryFilter !== "all" ? 1 : 0) +
+                      (!isStudioMode && scopeFilter !== (isProjectMode ? "project" : "all") ? 1 : 0)
+                    }
+                    open={filtersPopoverOpen}
+                    testId="capabilities-filter-trigger"
+                    onClear={hasActiveFilters ? handleResetFilters : undefined}
+                    onClick={() => setFiltersPopoverOpen((v) => !v)}
+                  />
+                ) : null}
+              </div>
+            ) : undefined
+          }
+          actions={
+            <>
+              {placeFilterInActions ? (
                 <FilterTrigger
                   ref={desktopFilterTriggerRef}
                   label="筛选"
@@ -1225,11 +1278,7 @@ export function ProjectCapabilitiesView({
                   onClear={hasActiveFilters ? handleResetFilters : undefined}
                   onClick={() => setFiltersPopoverOpen((v) => !v)}
                 />
-              </div>
-            ) : undefined
-          }
-          actions={
-            <>
+              ) : null}
               {!isEmptyProjectOnly && hostTools.length > 0 && (
                 <IconActionButton
                   icon="cpu"
@@ -1397,7 +1446,7 @@ export function ProjectCapabilitiesView({
         )}
 
         {/* 按需展开的统一 L2 筛选浮层（分类 / 归属 / 引擎 / 角色 / 工具形态） */}
-        {!isEmptyProjectOnly && filtersPopoverOpen && (
+        {showHeaderFilterTrigger && filtersPopoverOpen && (
           <div
             ref={filterPopoverRef}
             data-testid="capabilities-secondary-filters"
@@ -1623,24 +1672,38 @@ export function ProjectCapabilitiesView({
       {/* 主体：左精炼概览目录 + 右完整详情与工具透明阅读区 */}
       {filteredSkills.length === 0 ? (
         <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane p-6 flex items-center justify-center">
-          <div className="gs-empty-state max-w-lg w-full space-y-3.5">
-            <span className="gs-empty-medallion mx-auto">
-              <StudioIcon name={isEmptyProjectOnly ? "sliders" : "blocks"} size="md" />
+          <div className="max-w-md w-full text-center space-y-4 py-8">
+            <span className="gs-empty-medallion mx-auto h-11 w-11">
+              <StudioIcon name={isEmptyProjectOnly ? "sliders" : "blocks"} size="md" tone="muted" />
             </span>
             <div className="space-y-1.5">
-              <div className="text-[14px] font-semibold text-[var(--gs-text)]">
+              <div className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                 {isEmptyProjectOnly
                   ? "当前项目暂无专属能力包"
                   : scopedSkills.length === 0
                     ? "当前还没有可用能力包"
                     : "没有匹配当前筛选条件的能力包"}
               </div>
-              <p className="text-[12px] gs-text-muted leading-relaxed">
-                {isEmptyProjectOnly
-                  ? `工作室已配备 ${studioSharedCount} 个通用能力包，可在「通用能力库」统一管理并会对本项目自动生效。你可以在此同步本项目的 .agents/skills，或新建仅适用于本项目的专属规范。`
-                  : scopedSkills.length === 0
-                    ? "可以同步仓库内的 .agents/skills 自动导入，或新建自定义能力包沉淀团队规范。"
-                    : "尝试清除搜索词或重置引擎、角色与分类筛选。"}
+              <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] leading-relaxed">
+                {isEmptyProjectOnly ? (
+                  <>
+                    工作室已配备 {studioSharedCount} 个通用能力包，自动对本项目生效。可同步仓库内{" "}
+                    <code className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-0.5 font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">
+                      .agents/skills
+                    </code>
+                    ，或新建专属规范。
+                  </>
+                ) : scopedSkills.length === 0 ? (
+                  <>
+                    可同步仓库内的{" "}
+                    <code className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-0.5 font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">
+                      .agents/skills
+                    </code>{" "}
+                    自动导入，或新建自定义能力包沉淀团队规范。
+                  </>
+                ) : (
+                  "尝试清除搜索词或重置引擎、角色与分类筛选。"
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1654,7 +1717,7 @@ export function ProjectCapabilitiesView({
                       setActiveTab("capabilities", { navigationMode: "drill" })
                     }
                   >
-                    {`通用能力 (${studioSharedCount})`}
+                    {`查看通用能力 (${studioSharedCount})`}
                   </Button>
                   <Button
                     variant="ghost"
@@ -1662,7 +1725,7 @@ export function ProjectCapabilitiesView({
                     testId="project-show-inherited-capabilities-btn"
                     onClick={() => setScopeFilter("all")}
                   >
-                    在此查看本项目生效的全部能力
+                    显示全部生效能力
                   </Button>
                 </>
               )}
@@ -1671,7 +1734,7 @@ export function ProjectCapabilitiesView({
                   重置筛选
                 </Button>
               )}
-              {canManageCap && !isStudioMode && (
+              {canManageCap && !isStudioMode && !isEmptyProjectOnly && (
                 <Button
                   variant="ghost"
                   size="md"
@@ -1693,6 +1756,19 @@ export function ProjectCapabilitiesView({
                 </Button>
               )}
             </div>
+            {canManageCap && isEmptyProjectOnly && (
+              <div>
+                <button
+                  type="button"
+                  disabled={syncing || projects.length === 0}
+                  onClick={() => void handleSyncLocal()}
+                  className="inline-flex h-[24px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-45"
+                >
+                  <StudioIcon name="folder-sync" size="xs" />
+                  <span>同步仓库 .agents/skills</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -2060,8 +2136,8 @@ export function ProjectCapabilitiesView({
                       </p>
                     )}
 
-                    {/* 紧凑结构化属性条（替代 6 个冗杂灰色方块） */}
-                    <div className="gs-cap-meta-strip gs-ring-hairline gs-squircle rounded-xl px-3.5 py-2.5 grid gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 text-[12px]">
+                    {/* 紧凑结构化属性条（container-query 在 728px 自动退化 2 列） */}
+                    <div className="gs-cap-meta-strip gs-ring-hairline gs-squircle rounded-xl px-4 py-3 grid gap-x-5 gap-y-2.5 text-[12px]">
                       <div className="min-w-0">
                         <span className="gs-text-muted">适用引擎：</span>
                         <span className="inline-flex flex-wrap items-center gap-x-1 font-medium text-[var(--gs-text)]">
@@ -2085,7 +2161,7 @@ export function ProjectCapabilitiesView({
                             : "自动匹配"}
                         </span>
                       </div>
-                      <div className="min-w-0">
+                      <div className="gs-cap-meta-third min-w-0">
                         <span className="gs-text-muted">执行器与并发：</span>
                         <span className="inline-flex flex-wrap items-center gap-1 font-medium text-[var(--gs-text)]">
                           <span>
@@ -2103,7 +2179,7 @@ export function ProjectCapabilitiesView({
                           )}
                         </span>
                       </div>
-                      <div className="min-w-0 sm:col-span-2 lg:col-span-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 border-t border-[var(--gs-hairline)]">
+                      <div className="gs-cap-meta-row-span min-w-0 grid gap-x-5 gap-y-1.5 pt-2 border-t border-[var(--gs-hairline)]">
                         <div>
                           <span className="gs-text-muted">协议：</span>
                           <span className="font-mono text-[11px] font-medium text-[var(--gs-text)]">
@@ -2111,7 +2187,7 @@ export function ProjectCapabilitiesView({
                           </span>
                         </div>
                         {activeSkill.upstream && (
-                          <div className="min-w-0">
+                          <div className="gs-cap-meta-upstream min-w-0">
                             <span className="gs-text-muted">来源与参考：</span>
                             <span className="text-[var(--gs-text-secondary)] break-words">
                               {activeSkill.upstream}
@@ -2187,10 +2263,8 @@ export function ProjectCapabilitiesView({
                     </div>
 
                     {activeInventory.items.length === 0 ? (
-                      <div className="py-1 text-xs flex items-center gap-1.5">
-                        <span className="font-medium text-[var(--foreground,var(--gs-text))]">
-                          当前能力无绑定外部或脚本工具
-                        </span>
+                      <div className="py-1 text-[12px] flex items-center gap-1.5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span>当前能力无绑定外部或脚本工具</span>
                         <StudioHelpTip
                           testId="capabilities-pure-spec-help"
                           title={UI_HELP_COPY.capabilityPureSpec.title}
@@ -2553,11 +2627,11 @@ export function ProjectCapabilitiesView({
                           <span>完整能力规范正文</span>
                         </h3>
                         {activeContentStats && (
-                          <span className="gs-inspector-metric-pill">
+                          <span className="text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                             <span>{activeContentStats.charCount} 字</span>
                             {activeContentStats.sectionCount > 0 && (
                               <>
-                                <span className="opacity-40">·</span>
+                                <span className="mx-1 opacity-45">·</span>
                                 <span>{activeContentStats.sectionCount} 节</span>
                               </>
                             )}
@@ -2581,7 +2655,10 @@ export function ProjectCapabilitiesView({
 
                     <div className="gs-doc-surface py-1 gs-selectable">
                       <MarkdownContent
-                        content={activeSkill.contentMd}
+                        content={stripLeadingMatchingH1(
+                          activeSkill.contentMd,
+                          resolveDisplaySkillTitle(activeSkill),
+                        )}
                         className="gs-wiki-prose text-[13px]"
                         context={{
                           surface: "capability",

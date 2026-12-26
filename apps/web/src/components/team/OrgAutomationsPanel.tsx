@@ -14,6 +14,7 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
@@ -28,8 +29,16 @@ interface OrgAutomationsPanelProps {
 const TRIGGER_LABELS: Record<OrgAutomationTriggerKind, string> = {
   scheduled: "定时周期",
   event: "事件触发",
-  once: "单次等待 (7天兜底)",
-  watch_merge: "合入/CI 监视",
+  once: "单次等待（7 天兜底）",
+  watch_merge: "合入 / CI 监视",
+};
+
+const AUTOMATION_STATUS_META: Record<string, { label: string; tone: "success" | "danger" | "neutral"; textCls: string }> = {
+  active: { label: "启用中", tone: "success", textCls: "text-[var(--foreground,var(--gs-text-secondary))]" },
+  paused: { label: "已暂停", tone: "neutral", textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
+  completed: { label: "已完成", tone: "neutral", textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
+  escalated: { label: "已升级", tone: "danger", textCls: "text-[var(--destructive,var(--gs-danger))]" },
+  failed: { label: "已失败", tone: "danger", textCls: "text-[var(--destructive,var(--gs-danger))]" },
 };
 
 const ACTION_LABELS: Record<OrgAutomationActionKind, string> = {
@@ -185,71 +194,95 @@ export function OrgAutomationsPanel({
 
   return (
     <div className="space-y-4" data-testid="org-automations-panel">
-      <div className="space-y-3 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-4">
+      <div className="gs-v2-surface-card space-y-3.5 p-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))]">新建自动化 / 事件等待</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">新建自动化 / 事件等待</h3>
             {projectName ? (
-              <span
-                data-testid="org-automations-scope-badge"
-                className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-              >
-                · 项目级 · {projectName}
-              </span>
+              <>
+                <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
+                <span
+                  data-testid="org-automations-scope-badge"
+                  className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
+                  项目级 · {projectName}
+                </span>
+              </>
             ) : null}
           </div>
           <p className="mt-0.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-            {projectName
-              ? "按所选项目生效 · 内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"
-              : "内置冷却、小时/日频控与幂等去重护栏，watch_merge 超过重试上限自动升级 Owner。"}
+            内置冷却、小时与日频控以及幂等去重护栏；合入监视超过重试上限将自动升级给项目拥有者。
           </p>
         </div>
 
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <input
-            type="text"
-            data-testid="automation-name-input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="规则名称"
-            className="gs-v2-input"
-          />
-          <StudioSelect
-            ariaLabel="归属成员"
-            testId="automation-member-select"
-            size="sm"
-            preserveUnknownValue={false}
-            value={memberId}
-            onChange={setMemberId}
-            options={buildMemberSelectOptions({
-              members,
-              studioMembers: studio?.members ?? [],
-              selectedMemberId: memberId,
-              ...currentCtx,
-            })}
-          />
-          <StudioSelect
-            ariaLabel="触发类型"
-            testId="automation-trigger-select"
-            size="sm"
-            value={triggerKind}
-            onChange={(v) => setTriggerKind(v as OrgAutomationTriggerKind)}
-            options={Object.entries(TRIGGER_LABELS).map(([value, label]) => ({
-              value,
-              label,
-            }))}
-          />
-          <StudioSelect
-            ariaLabel="执行动作"
-            testId="automation-action-select"
-            size="sm"
-            value={actionKind}
-            onChange={(v) => setActionKind(v as OrgAutomationActionKind)}
-            options={Object.entries(ACTION_LABELS).map(([value, label]) => ({
-              value,
-              label,
-            }))}
-          />
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <label className="space-y-1 min-w-0">
+            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              规则名称 <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
+            </span>
+            <input
+              type="text"
+              data-testid="automation-name-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：每日 M2 风险巡检"
+              className="gs-v2-input h-[30px] w-full"
+            />
+          </label>
+          <div className="space-y-1 min-w-0">
+            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              归属成员
+            </span>
+            <StudioSelect
+              ariaLabel="归属成员"
+              testId="automation-member-select"
+              size="sm"
+              preserveUnknownValue={false}
+              value={memberId}
+              onChange={setMemberId}
+              className="h-[30px] w-full"
+              options={buildMemberSelectOptions({
+                members,
+                studioMembers: studio?.members ?? [],
+                selectedMemberId: memberId,
+                ...currentCtx,
+              })}
+            />
+          </div>
+          <div className="space-y-1 min-w-0">
+            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              触发类型
+            </span>
+            <StudioSelect
+              ariaLabel="触发类型"
+              testId="automation-trigger-select"
+              size="sm"
+              value={triggerKind}
+              onChange={(v) => setTriggerKind(v as OrgAutomationTriggerKind)}
+              className="h-[30px] w-full"
+              options={Object.entries(TRIGGER_LABELS).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+            />
+          </div>
+          <div className="space-y-1 min-w-0">
+            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              执行动作
+            </span>
+            <StudioSelect
+              ariaLabel="执行动作"
+              testId="automation-action-select"
+              size="sm"
+              value={actionKind}
+              onChange={(v) => setActionKind(v as OrgAutomationActionKind)}
+              className="h-[30px] w-full"
+              options={Object.entries(ACTION_LABELS).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -261,7 +294,7 @@ export function OrgAutomationsPanel({
               value={intervalMinutes}
               onChange={(e) => setIntervalMinutes(e.target.value)}
               placeholder="间隔分钟"
-              className="gs-v2-input w-28"
+              className="gs-v2-input h-[30px] w-28"
             />
           )}
           {triggerKind === "event" && (
@@ -271,6 +304,7 @@ export function OrgAutomationsPanel({
                 size="sm"
                 value={eventType}
                 onChange={(v) => setEventType(v as OrgAutomationEventName)}
+                className="h-[30px] w-full"
                 options={EVENT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
               />
             </div>
@@ -279,8 +313,8 @@ export function OrgAutomationsPanel({
             type="text"
             value={promptTemplate}
             onChange={(e) => setPromptTemplate(e.target.value)}
-            placeholder="提醒/唤醒内容模板（可选）"
-            className="gs-v2-input min-w-[180px] flex-1"
+            placeholder="提醒或唤醒内容模板（可选）"
+            className="gs-v2-input h-[30px] min-w-[200px] flex-1"
           />
           <Button
             variant="primary"
@@ -311,76 +345,71 @@ export function OrgAutomationsPanel({
           暂无自动化规则
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
-          {automations.map((auto) => (
-            <div
-              key={auto.id}
-              data-testid={`automation-row-${auto.id}`}
-              className="space-y-2 py-3"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{auto.name}</span>
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                        auto.status === "escalated" || auto.status === "failed"
-                          ? "text-[var(--destructive,var(--gs-danger))]"
-                          : auto.status === "active"
-                            ? "text-[var(--foreground,var(--gs-text-secondary))]"
-                            : "text-[var(--muted-foreground,var(--gs-text-muted))]"
-                      }`}
+        <div className="divide-y divide-[var(--border,var(--gs-border))] border-y border-[var(--border,var(--gs-border))]">
+          {automations.map((auto) => {
+            const stMeta = AUTOMATION_STATUS_META[auto.status] ?? {
+              label: auto.status,
+              tone: "neutral" as const,
+              textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]",
+            };
+            return (
+              <div
+                key={auto.id}
+                data-testid={`automation-row-${auto.id}`}
+                className="space-y-2 py-3.5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">{auto.name}</span>
+                      <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${stMeta.textCls}`}
+                      >
+                        <StatusDot tone={stMeta.tone} size={6} />
+                        <span>{stMeta.label}</span>
+                      </span>
+                    </div>
+                    <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                      {TRIGGER_LABELS[auto.triggerKind]} · {ACTION_LABELS[auto.actionKind]} · 成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName}
+                    </div>
+                    <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                      尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds} 秒 · 限流 {auto.maxRunsPerHour} 次/时、{auto.maxRunsPerDay} 次/日
+                      {auto.lastStatus ? ` · 上次：${auto.lastStatus}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleToggle(auto)}
                     >
-                      <StatusDot
-                        tone={
-                          auto.status === "escalated" || auto.status === "failed"
-                            ? "danger"
-                            : auto.status === "active"
-                              ? "success"
-                              : "neutral"
-                        }
-                        size={6}
-                      />
-                      <span>{auto.status}</span>
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                    {TRIGGER_LABELS[auto.triggerKind]} · {ACTION_LABELS[auto.actionKind]} · 成员：{resolveMemberDisplay(auto.memberId, memberMap, { fallbackLabel: "未知成员", currentMemberId: currentCtx.currentMemberId }).displayName} · 尝试 {auto.attempts}/{auto.maxAttempts} · 冷却 {auto.cooldownSeconds}s · 限流{" "}
-                    {auto.maxRunsPerHour}/h · {auto.maxRunsPerDay}/d
-                    {auto.lastStatus ? ` · 上次: ${auto.lastStatus}` : ""}
+                      {auto.enabled ? "暂停" : "恢复"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleTrigger(auto)}
+                    >
+                      立即触发
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleShowRuns(auto)}
+                    >
+                      记录
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(auto)}
+                      className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+                    >
+                      <StudioIcon name="trash" size="xs" />
+                      <span>删除</span>
+                    </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void handleToggle(auto)}
-                  >
-                    {auto.enabled ? "暂停" : "恢复"}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void handleTrigger(auto)}
-                  >
-                    立即触发
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void handleShowRuns(auto)}
-                  >
-                    记录
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => void handleDelete(auto)}
-                  >
-                    删除
-                  </Button>
-                </div>
-              </div>
 
               {selectedRuns?.automationId === auto.id && (
                 <div className="space-y-1 border-t border-[var(--border,var(--gs-border))] pt-2 text-[11px]">
@@ -401,7 +430,8 @@ export function OrgAutomationsPanel({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
