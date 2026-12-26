@@ -210,8 +210,15 @@ function expectNonCollapsingButtonClasses(el: HTMLElement) {
 }
 
 describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", () => {
+  const originalInnerWidth = window.innerWidth;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(buildReportsFixture());
     vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue({
       taskId: "tkt-001",
@@ -245,6 +252,11 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
   });
 
   afterEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalInnerWidth,
+    });
     vi.restoreAllMocks();
   });
 

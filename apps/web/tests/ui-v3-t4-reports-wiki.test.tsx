@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import {
   api,
   type ProjectKnowledgeListing,
@@ -20,39 +22,43 @@ const mockOpenReportFileDiff = vi.fn();
 const mockOpenKnowledgeDoc = vi.fn();
 const mockOpenProjectView = vi.fn();
 
+const mockStudioState = {
+  selectedTaskReportId: null as string | null,
+  setSelectedTaskReportId: vi.fn(),
+  selectedCreativePlanId: null as string | null,
+  setSelectedCreativePlanId: vi.fn(),
+  creativeReportsNavNonce: 0,
+  reportsMobilePane: "list",
+  setReportsMobilePane: vi.fn(),
+  reportsNavNonce: 0,
+  selectedKnowledgePath: null as string | null,
+  setSelectedKnowledgePath: vi.fn(),
+  knowledgeMobilePane: "list",
+  setKnowledgeMobilePane: vi.fn(),
+  knowledgeNavNonce: 0,
+  setProjectKnowledgeCount: vi.fn(),
+  openKnowledgeDoc: mockOpenKnowledgeDoc,
+  openRightDockPane: mockOpenRightDockPane,
+  openExecutionDrawer: vi.fn(),
+  openReportFileDiff: mockOpenReportFileDiff,
+  executionDrawerOpen: false,
+  selectedExecutionJobId: null,
+  selectedExecutionDiffFilePath: null,
+  openWorkerLiveSession: vi.fn(),
+  openProjectView: mockOpenProjectView,
+  activeTab: "chat",
+  projectViewMode: "reports",
+  dispatchVersionByProject: {},
+  reportProjectSubviewSignals: vi.fn(),
+  reportCompletedJobsSnapshot: vi.fn(),
+  isCompletedJobUnread: () => false,
+  markCompletedJobSeen: vi.fn(),
+  stageQuoteToProjectChat: vi.fn(),
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: vi.fn(),
-    selectedCreativePlanId: null,
-    setSelectedCreativePlanId: vi.fn(),
-    creativeReportsNavNonce: 0,
-    reportsMobilePane: "list",
-    setReportsMobilePane: vi.fn(),
-    reportsNavNonce: 0,
-    selectedKnowledgePath: null,
-    setSelectedKnowledgePath: vi.fn(),
-    knowledgeMobilePane: "list",
-    setKnowledgeMobilePane: vi.fn(),
-    knowledgeNavNonce: 0,
-    setProjectKnowledgeCount: vi.fn(),
-    openKnowledgeDoc: mockOpenKnowledgeDoc,
-    openRightDockPane: mockOpenRightDockPane,
-    openExecutionDrawer: vi.fn(),
-    openReportFileDiff: mockOpenReportFileDiff,
-    executionDrawerOpen: false,
-    selectedExecutionJobId: null,
-    selectedExecutionDiffFilePath: null,
-    openWorkerLiveSession: vi.fn(),
-    openProjectView: mockOpenProjectView,
-    dispatchVersionByProject: {},
-    reportProjectSubviewSignals: vi.fn(),
-    reportCompletedJobsSnapshot: vi.fn(),
-    isCompletedJobUnread: () => false,
-    markCompletedJobSeen: vi.fn(),
-    stageQuoteToProjectChat: vi.fn(),
-  }),
-  useOptionalStudio: () => null,
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -226,7 +232,10 @@ function makeWikiListing(): ProjectKnowledgeListing {
 describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDocsCol2StoreForTest();
     window.localStorage.clear();
+    mockStudioState.activeTab = "chat";
+    mockStudioState.projectViewMode = "reports";
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -311,6 +320,8 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       "src/components/ProjectKnowledgeBaseView.tsx",
       "src/components/ProjectStructureStandardizationPanel.tsx",
       "src/components/WikiFilterPopover.tsx",
+      "src/components/v3/shell/col2/DocsCol2Panel.tsx",
+      "src/lib/v3/docs-col2-store.ts",
     ];
     for (const rel of webFiles) {
       const src = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
@@ -327,7 +338,7 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
-  it("2. renders de-boxed Task Report detail, 268px quiet aside, single metadata line, and conditional convert button", async () => {
+  it("2. renders de-boxed Task Report detail with zero desktop nested aside, unified Col 2, single metadata line, and conditional convert button", async () => {
     const user = userEvent.setup();
     const report = makeUiReport();
     const res: ProjectTaskReportsResponse = {
@@ -376,14 +387,19 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       conversions: [],
     });
 
-    render(<ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />);
+    render(
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-t4" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />
+      </div>,
+    );
 
-    const aside = (await screen.findByTestId("project-task-reports-view")).querySelector("aside")!;
-    expect(aside.className).toContain("lg:w-[268px]");
+    const reportsView = await screen.findByTestId("project-task-reports-view");
+    expect(reportsView.querySelector("aside")).toBeNull();
     expect(screen.queryByTestId("reports-type-chip-ui_ux_craft")).toBeNull();
 
-    // Selecting left row must NOT open RightDock
-    await user.click(await screen.findByTestId("task-report-item"));
+    // Selecting Col 2 row must NOT open RightDock
+    await user.click(await screen.findByTestId("col2-docs-report-item"));
     expect(mockOpenRightDockPane).not.toHaveBeenCalled();
 
     // Header has conditional 转总控 1 CTA and omits double ?
@@ -391,9 +407,9 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 
-    // Default filter trigger label is 筛选 (P2-4, never 全部来源)
-    expect(screen.getByTestId("reports-filter-trigger")).toHaveTextContent("筛选");
-    expect(screen.getByTestId("reports-filter-trigger")).not.toHaveTextContent("全部来源");
+    // Unified Col 2 borderless filter trigger defaults to 全部 (never 全部来源)
+    expect(screen.getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部");
+    expect(screen.getByTestId("col2-docs-filter-toggle")).not.toHaveTextContent("全部来源");
 
     // Meta line contains no standalone · separators that can dangle on mobile wrap (P2-2)
     const metaLine = screen.getByTestId("task-report-meta-line");
@@ -421,8 +437,9 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(await screen.findByTestId("task-report-edit-btn")).toBeInTheDocument();
   });
 
-  it("3. renders 248px Wiki tree with docType filter popover, default-collapsed historical group, inline edit PUT, and safe DELETE guard", async () => {
+  it("3. renders unified Col 2 Wiki tree with zero desktop nested aside, docType filter popover, default-collapsed historical group, inline edit PUT, and safe DELETE guard", async () => {
     const user = userEvent.setup();
+    mockStudioState.projectViewMode = "knowledge";
     const listing = makeWikiListing();
     vi.spyOn(api, "getProjectKnowledge").mockResolvedValue(listing);
     vi.spyOn(api, "getProjectKnowledgeFile").mockImplementation(async (_pid, p) => {
@@ -445,21 +462,25 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       .spyOn(api, "deleteProjectKnowledgeFile")
       .mockResolvedValue({ ok: true, deletedPath: "docs/design/combat-spec.md" });
 
-    render(<ProjectKnowledgeBaseView projectId="proj-t4" projectName="Track4Demo" />);
+    render(
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-t4" project={null} onCollapse={vi.fn()} />
+        <ProjectKnowledgeBaseView projectId="proj-t4" projectName="Track4Demo" />
+      </div>,
+    );
 
-    const aside = (await screen.findByTestId("project-knowledge-base-view")).querySelector("aside")!;
-    expect(aside.className).toContain("lg:w-[248px]");
+    const wikiView = await screen.findByTestId("project-knowledge-base-view");
+    expect(wikiView.querySelector("aside")).toBeNull();
     expect(screen.queryByTestId("wiki-ledgers-sync-chip")).toBeNull();
-    expect(aside.querySelector(".gs-wiki-ledger-bar")).toBeNull();
 
-    // Historical group defaults to collapsed
-    const histToggle = await screen.findByTestId("wiki-section-historical-toggle");
+    // Historical group defaults to collapsed inside Col 2
+    const histToggle = await screen.findByTestId("col2-docs-wiki-historical-toggle");
     expect(histToggle).toHaveAttribute("aria-expanded", "false");
 
     // Select regular doc -> duplicate/contained leading H1 stripped
-    const combatRow = screen
-      .getAllByTestId("kb-doc-item")
-      .find((el) => el.getAttribute("data-path") === "docs/design/combat-spec.md")!;
+    const combatRow = (await screen.findAllByTestId("col2-docs-wiki-item")).find(
+      (el) => el.getAttribute("data-path") === "docs/design/combat-spec.md",
+    )!;
     await user.click(combatRow);
     expect(mockOpenRightDockPane).not.toHaveBeenCalled();
 
@@ -469,12 +490,13 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     });
     expect(viewer.querySelector("h1")).toBeNull();
 
-    // Filter popover filters by docType = architecture
-    await user.click(screen.getByTestId("wiki-filters-toggle"));
+    // Filter popover via Col 2 type menu filters by docType = architecture
+    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
     const pop = await screen.findByTestId("wiki-filter-popover");
     await user.click(within(pop).getByTestId("wiki-doctype-architecture"));
     await waitFor(() => {
-      const visible = screen.getAllByTestId("kb-doc-item");
+      const visible = screen.getAllByTestId("col2-docs-wiki-item");
       expect(visible).toHaveLength(1);
       expect(visible[0]).toHaveAttribute("data-path", "docs/tech/render-arch.md");
     });
@@ -482,9 +504,9 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     await user.keyboard("{Escape}");
 
     // Re-select combat-spec.md after clearing the architecture filter, then inline edit + Cmd+S save triggers PUT
-    const combatRowAfterReset = screen
-      .getAllByTestId("kb-doc-item")
-      .find((el) => el.getAttribute("data-path") === "docs/design/combat-spec.md")!;
+    const combatRowAfterReset = (await screen.findAllByTestId("col2-docs-wiki-item")).find(
+      (el) => el.getAttribute("data-path") === "docs/design/combat-spec.md",
+    )!;
     await user.click(combatRowAfterReset);
     await waitFor(() => {
       expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("1. 基础连击");
@@ -503,9 +525,7 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     });
 
     // Ledger doc disables delete inside overflow menu
-    const ledgerRow = within(screen.getByTestId("kb-ledgers-strip")).getByRole("button", {
-      name: "硬约束",
-    });
+    const ledgerRow = await screen.findByTestId("col2-docs-ledger-CONSTRAINTS.md");
     await user.click(ledgerRow);
     await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
     const ledgerDeleteBtn = await screen.findByTestId("kb-delete-doc-button");
@@ -606,11 +626,17 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       })),
     });
 
-    const { unmount } = render(<ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />);
-    const row = await screen.findByTestId("task-report-item");
-    expect(row).toHaveTextContent("#tkt-polish-8");
+    const { unmount } = render(
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-t4" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />
+      </div>,
+    );
+    const row = await screen.findByTestId("col2-docs-report-item");
+    expect(row).toHaveTextContent("弹幕对象池重构交付");
     expect(row).toHaveTextContent("主程序 Bot");
-    expect(row).toHaveTextContent("2");
+    expect(row).toHaveTextContent("已完成");
+    expect(within(row).getByTestId("col2-docs-report-ann-count")).toHaveTextContent("2");
 
     await user.click(row);
     const detail = await screen.findByTestId("task-report-detail-view");

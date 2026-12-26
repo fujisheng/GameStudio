@@ -11,6 +11,8 @@ import type {
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { TaskReportFileDiffPanel } from "../src/components/TaskReportFileDiffPanel";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import {
   api,
   type ProjectKnowledgeListing,
@@ -25,38 +27,43 @@ const mockOpenKnowledgeDoc = vi.fn();
 const mockSetSelectedTaskReportId = vi.fn();
 const mockSetProjectKnowledgeCount = vi.fn();
 
+const mockStudioState = {
+  selectedTaskReportId: null as string | null,
+  setSelectedTaskReportId: mockSetSelectedTaskReportId,
+  selectedCreativePlanId: null as string | null,
+  setSelectedCreativePlanId: vi.fn(),
+  creativeReportsNavNonce: 0,
+  reportsMobilePane: "list",
+  setReportsMobilePane: vi.fn(),
+  reportsNavNonce: 0,
+  selectedKnowledgePath: null as string | null,
+  setSelectedKnowledgePath: vi.fn(),
+  knowledgeMobilePane: "list",
+  setKnowledgeMobilePane: vi.fn(),
+  knowledgeNavNonce: 0,
+  setProjectKnowledgeCount: mockSetProjectKnowledgeCount,
+  openKnowledgeDoc: mockOpenKnowledgeDoc,
+  openRightDockPane: mockOpenRightDockPane,
+  openExecutionDrawer: vi.fn(),
+  openReportFileDiff: mockOpenReportFileDiff,
+  executionDrawerOpen: false,
+  selectedExecutionJobId: null,
+  selectedExecutionDiffFilePath: null,
+  openWorkerLiveSession: vi.fn(),
+  openProjectView: mockOpenProjectView,
+  activeTab: "chat",
+  projectViewMode: "reports",
+  dispatchVersionByProject: {},
+  reportProjectSubviewSignals: vi.fn(),
+  reportCompletedJobsSnapshot: vi.fn(),
+  isCompletedJobUnread: () => false,
+  markCompletedJobSeen: vi.fn(),
+  stageQuoteToProjectChat: vi.fn(),
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: mockSetSelectedTaskReportId,
-    selectedCreativePlanId: null,
-    setSelectedCreativePlanId: vi.fn(),
-    creativeReportsNavNonce: 0,
-    reportsMobilePane: "list",
-    setReportsMobilePane: vi.fn(),
-    reportsNavNonce: 0,
-    selectedKnowledgePath: null,
-    setSelectedKnowledgePath: vi.fn(),
-    knowledgeMobilePane: "list",
-    setKnowledgeMobilePane: vi.fn(),
-    knowledgeNavNonce: 0,
-    setProjectKnowledgeCount: mockSetProjectKnowledgeCount,
-    openKnowledgeDoc: mockOpenKnowledgeDoc,
-    openRightDockPane: mockOpenRightDockPane,
-    openExecutionDrawer: vi.fn(),
-    openReportFileDiff: mockOpenReportFileDiff,
-    executionDrawerOpen: false,
-    selectedExecutionJobId: null,
-    selectedExecutionDiffFilePath: null,
-    openWorkerLiveSession: vi.fn(),
-    openProjectView: mockOpenProjectView,
-    dispatchVersionByProject: {},
-    reportProjectSubviewSignals: vi.fn(),
-    reportCompletedJobsSnapshot: vi.fn(),
-    isCompletedJobUnread: () => false,
-    markCompletedJobSeen: vi.fn(),
-    stageQuoteToProjectChat: vi.fn(),
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -261,6 +268,9 @@ function makeWikiListing(): ProjectKnowledgeListing {
 describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetDocsCol2StoreForTest();
+    mockStudioState.activeTab = "chat";
+    mockStudioState.projectViewMode = "reports";
     vi.clearAllMocks();
   });
 
@@ -268,7 +278,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     vi.restoreAllMocks();
   });
 
-  it("1. defines zero-hex v3 CSS contract for 48px PageHeader, 268px/248px split bars, and Diff scroll containment", () => {
+  it("1. defines zero-hex v3 CSS contract for 48px PageHeader, desktop hidden nested asides, 12px Col 2 tree indent, and Diff scroll containment", () => {
     const css = fs.readFileSync(
       path.join(WEB_ROOT, "src/styles/v3/reports-wiki-v2.css"),
       "utf8",
@@ -276,8 +286,11 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).toContain(".gs-v2-rw-page-header");
     expect(css).toMatch(/\.gs-v2-rw-page-header\s*\{[^}]*height:\s*48px/s);
-    expect(css).toMatch(/\.gs-v2-reports-aside\s*\{[^}]*width:\s*268px/s);
-    expect(css).toMatch(/\.gs-v2-wiki-aside\s*\{[^}]*width:\s*248px/s);
+    expect(css).not.toMatch(/\.gs-v2-reports-aside\s*\{[^}]*width:\s*268px/s);
+    expect(css).not.toMatch(/\.gs-v2-wiki-aside\s*\{[^}]*width:\s*248px/s);
+    expect(css).toMatch(/@media\s*\(min-width:\s*1024px\)\s*\{[^}]*\.gs-v2-reports-aside[^}]*display:\s*none/s);
+    expect(css).toMatch(/@media\s*\(min-width:\s*1024px\)\s*\{[^}]*\.gs-v2-wiki-aside[^}]*display:\s*none/s);
+    expect(css).toMatch(/\.gs-v5-docs-dir-children\s*\{[^}]*padding-left:\s*12px/s);
     expect(css).toContain(".gs-v2-diff-shell");
     expect(css).toMatch(/\.gs-v2-diff-code-scroll\s*\{[^}]*overflow-x:\s*auto/s);
     expect(css).toMatch(/\.gs-v2-diff-code-scroll\s*\{[^}]*max-width:\s*100%/s);
@@ -304,7 +317,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(wikiSrc).toContain('convertActionLabel="一键转总控"');
   });
 
-  it("2. renders 48px PageHeader on Task Reports with RightDock diff link, filter popover, and 268px aside", async () => {
+  it("2. renders 48px PageHeader on Task Reports with RightDock diff link, unified Col 2 filter popover, and zero desktop nested aside", async () => {
     const user = userEvent.setup();
     const report = makeSampleReport();
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(
@@ -313,19 +326,20 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue(makeDiffManifest());
 
     render(
-      <ProjectTaskReportsView projectId="proj-b2" projectName="星际幸存者" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-b2" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-b2" projectName="星际幸存者" />
+      </div>,
     );
 
     const header = await screen.findByTestId("reports-page-header");
     expect(header.className).toContain("gs-v2-rw-page-header");
     expect(within(header).getByText("任务报告")).toBeInTheDocument();
 
-    const aside = screen.getByTestId("project-task-reports-view").querySelector("aside")!;
-    expect(aside.className).toContain("gs-v2-reports-aside");
-    expect(aside.className).toContain("lg:w-[268px]");
+    expect(screen.getByTestId("project-task-reports-view").querySelector("aside")).toBeNull();
 
     // Clicking task report only switches center pane (never opens RightDock)
-    await user.click(await screen.findByTestId("task-report-item"));
+    await user.click(await screen.findByTestId("col2-docs-report-item"));
     expect(mockOpenRightDockPane).not.toHaveBeenCalled();
 
     // Header Diff icon button opens RightDock file_diff
@@ -338,7 +352,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     );
 
     // Filter popover houses status, source, 8 report types, and sort options
-    await user.click(within(aside).getByTestId("reports-filter-trigger"));
+    await user.click(screen.getByTestId("col2-docs-advanced-filter-btn"));
     const pop = await screen.findByTestId("reports-filter-popover");
     expect(within(pop).getByTestId("reports-filter-status-done")).toBeInTheDocument();
     expect(within(pop).getByTestId("reports-filter-source-structured")).toBeInTheDocument();
@@ -391,44 +405,20 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     );
   });
 
-  it("4. renders 48px Wiki PageHeader, 248px tree aside class, synced ledger chip, governance menu, and 6-doc-type create form", async () => {
+  it("4. renders 48px Wiki PageHeader, unified Col 2 with zero desktop nested aside, omits structure trigger from Wiki menu, and supports 6-doc-type create form", async () => {
     const user = userEvent.setup();
+    mockStudioState.projectViewMode = "knowledge";
     vi.spyOn(api, "getProjectKnowledge").mockResolvedValue(makeWikiListing());
     vi.spyOn(api, "getProjectKnowledgeFile").mockResolvedValue({
       item: makeWikiListing().items[1]!,
       content: "# 核心战斗设计规范\n\n规范正文。",
     });
-    vi.spyOn(api, "getProjectStandardization").mockResolvedValue({
-      audit: {
-        workspaceRoot: "/mock/b2",
-        exists: true,
-        isDirectory: true,
-        isGitRepo: true,
-        detectedEngine: "unity",
-        hasManifest: true,
-        complianceScore: 96,
-        grade: "standard",
-        summary: "已符合标准结构",
-        checks: [],
-        protectedZones: [],
-        legacyDocDirs: [],
-        discoveredSkillsCount: 0,
-        docStats: {
-          total: 2,
-          coreWikiCount: 2,
-          processQuarantineCount: 0,
-          historicalCount: 0,
-          unclassifiedCount: 0,
-          missingFrontmatterCount: 0,
-        },
-        classifiedDocs: [],
-        backups: [],
-        manifest: null,
-      },
-    });
 
     render(
-      <ProjectKnowledgeBaseView projectId="proj-b2" projectName="星际幸存者" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-b2" project={null} onCollapse={vi.fn()} />
+        <ProjectKnowledgeBaseView projectId="proj-b2" projectName="星际幸存者" />
+      </div>,
     );
 
     const header = await screen.findByTestId("wiki-page-header");
@@ -436,13 +426,12 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(within(header).getByText("Wiki 文档")).toBeInTheDocument();
     expect(within(header).queryByTestId("wiki-ledgers-sync-chip")).toBeNull();
 
-    const aside = screen.getByTestId("project-knowledge-base-view").querySelector("aside")!;
-    expect(aside.className).toContain("gs-v2-wiki-aside");
-    expect(aside.className).toContain("lg:w-[248px]");
+    expect(screen.getByTestId("project-knowledge-base-view").querySelector("aside")).toBeNull();
 
-    // Collapsible ledger tree & filter popover with 6 categories + 6 docTypes
-    expect(within(aside).getByTestId("kb-ledgers-strip")).toBeInTheDocument();
-    await user.click(within(aside).getByTestId("wiki-filters-toggle"));
+    // Unified Col 2 ledgers group & filter popover with 6 categories + 6 docTypes
+    expect(await screen.findByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
+    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
     const pop = await screen.findByTestId("wiki-filter-popover");
     for (const cat of ["all", "design", "tech", "art", "qa", "general"]) {
       expect(within(pop).getByTestId(`kb-filter-${cat}`)).toBeInTheDocument();
@@ -452,10 +441,10 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     }
     await user.keyboard("{Escape}");
 
-    // Open governance menu in PageHeader -> structure panel
+    // Misplaced ProjectStructureStandardizationPanel trigger must be absent from Wiki ⋯ menu (hosted by T4 in Team -> Project Settings)
     await user.click(within(header).getByTestId("wiki-governance-menu-trigger"));
-    await user.click(await screen.findByTestId("wiki-structure-health-trigger"));
-    expect(await screen.findByTestId("wiki-structure-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
+    await user.keyboard("{Escape}");
 
     // Open create form from PageHeader -> 6 doc types available
     await user.click(within(header).getByTestId("kb-new-doc-button"));
