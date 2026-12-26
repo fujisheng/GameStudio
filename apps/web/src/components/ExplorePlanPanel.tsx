@@ -71,15 +71,15 @@ const LANE_LABEL_MAP: Readonly<Record<IntentLane, string>> = {
   L3_visual_anchor: "视觉锚点轨道",
 };
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function formatRevisionTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -255,7 +255,7 @@ export function ExplorePlanPanel({
       data-layout={layout}
       data-converted={isConverted ? "true" : "false"}
       className={`gs-stack-section min-w-0 ${
-        layout === "fullpage" ? "mx-auto w-full max-w-[720px] pb-10" : ""
+        layout === "fullpage" ? "mx-auto w-full max-w-[760px] pb-10" : ""
       }`}
     >
       {/* 顶栏：创意报告标识、版本、状态与快捷动作 */}
@@ -635,9 +635,9 @@ export function ExplorePlanPanel({
                               onClick={() => handleSelectQuestionOption(q, opt)}
                               className={`${
                                 picked
-                                  ? "gs-btn-primary"
-                                  : "gs-btn-ghost border-0 bg-[var(--surface-hover,var(--gs-surface-subtle))]"
-                              } inline-flex h-[28px] items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-85 transition`}
+                                  ? "border-0 bg-[var(--surface-selected,var(--brand-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                                  : "gs-btn-ghost border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+                              } inline-flex h-[28px] items-center rounded-[7px] px-2.5 text-[12px] disabled:opacity-85 transition`}
                             >
                               <span>{opt}</span>
                               {!picked && isRec && !/推荐|★/.test(opt) && (
@@ -661,10 +661,10 @@ export function ExplorePlanPanel({
           <section
             data-annotation-section-key="goals"
             data-annotation-section-label="核心目标"
-            className="space-y-1"
+            className="gs-doc-section pt-4 space-y-2"
           >
             <div className="gs-section-label">核心目标（Goals）</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[12px] text-[var(--gs-text)]">
+            <ul className="list-disc pl-4 space-y-1.5 text-[13px] leading-[1.68] text-[var(--gs-text)]">
               {plan.goals.map((g, idx) => (
                 <li key={idx}>{g}</li>
               ))}
@@ -676,10 +676,10 @@ export function ExplorePlanPanel({
           <section
             data-annotation-section-key="nonGoals"
             data-annotation-section-label="非目标与保护边界"
-            className="space-y-1"
+            className="gs-doc-section pt-4 space-y-2"
           >
             <div className="gs-section-label">非目标与保护边界（Non-Goals）</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-1.5 text-[13px] leading-[1.68] gs-text-secondary">
               {plan.nonGoals.map((n, idx) => (
                 <li key={idx}>{n}</li>
               ))}
@@ -691,10 +691,10 @@ export function ExplorePlanPanel({
           <section
             data-annotation-section-key="lockedDecisions"
             data-annotation-section-label="已锁定决策"
-            className="space-y-1"
+            className="gs-doc-section pt-4 space-y-2"
           >
             <div className="gs-section-label">已锁定决策</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-1.5 text-[13px] leading-[1.68] gs-text-secondary">
               {plan.lockedDecisions.map((d, idx) => (
                 <li key={idx}>{d}</li>
               ))}
@@ -706,10 +706,10 @@ export function ExplorePlanPanel({
           <section
             data-annotation-section-key="acceptanceCriteria"
             data-annotation-section-label="验收标准"
-            className="space-y-1"
+            className="gs-doc-section pt-4 space-y-2"
           >
             <div className="gs-section-label">验收标准</div>
-            <ul className="list-disc pl-4 space-y-0.5 text-[12px] gs-text-secondary">
+            <ul className="list-disc pl-4 space-y-1.5 text-[13px] leading-[1.68] gs-text-secondary">
               {plan.acceptanceCriteria.map((c, idx) => (
                 <li key={idx}>{c}</li>
               ))}
@@ -905,7 +905,11 @@ export function ExplorePlanPanel({
               data-testid="creative-report-submit-revision-btn"
               disabled={!canSubmitRevision}
               onClick={() => void handleSubmitRevision()}
-              className="gs-btn-primary inline-flex h-[32px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold disabled:opacity-45 transition"
+              className={`${
+                canSubmitRevision
+                  ? "gs-btn-primary"
+                  : "border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
+              } inline-flex h-[32px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold disabled:opacity-70 transition`}
             >
               <StudioIcon name={isRevising || submittingRevision ? "loader" : "refresh"} size="xs" spin={isRevising || submittingRevision} />
               <span>

@@ -33,6 +33,23 @@ export interface TaskReportFileDiffPanelProps {
   onBackToReport: () => void;
 }
 
+function getStatusTextClass(status: TaskReportFileDiffResponse["status"] | string): string {
+  switch (status) {
+    case "added":
+      return "gs-diff-code-add";
+    case "deleted":
+      return "gs-diff-code-del";
+    case "renamed":
+    case "copied":
+      return "gs-diff-code-ren";
+    case "modified":
+    case "type_changed":
+      return "gs-diff-code-mod";
+    default:
+      return "gs-diff-code-muted";
+  }
+}
+
 export function TaskReportFileDiffPanel({
   projectId,
   taskId,
@@ -288,6 +305,7 @@ export function TaskReportFileDiffPanel({
   return (
     <div
       data-testid="task-report-file-diff-panel"
+      data-compact-dock={compactDock ? "true" : "false"}
       className={`gs-diff-shell gs-v2-diff-shell flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden ${
         compactDock ? "rounded-none border-0 shadow-none" : "gs-ring-hairline gs-squircle"
       }`}
@@ -331,6 +349,23 @@ export function TaskReportFileDiffPanel({
             </span>
           )}
 
+          {compactDock && diffData?.state === "ok" && hunks.length > 0 && (
+            <button
+              type="button"
+              data-testid="diff-toggle-wrap"
+              aria-pressed={wrapLines}
+              title={wrapLines ? "取消自动换行" : "自动换行"}
+              onClick={() => setWrapLines((v) => !v)}
+              className={`inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 px-2 font-sans text-[11px] font-medium transition-colors ${
+                wrapLines
+                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : "bg-transparent gs-text-muted hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              }`}
+            >
+              换行
+            </button>
+          )}
+
           {files.length > 1 && (
             <div className="flex items-center gap-0.5 shrink-0">
               <button
@@ -371,9 +406,9 @@ export function TaskReportFileDiffPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span
-              className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 text-[11px] font-semibold`}
+              className={`${getStatusTextClass(displayStatus)} shrink-0 font-mono text-[11px] font-semibold`}
             >
-              {statusMeta.label}
+              [{statusMeta.code}]
             </span>
             <span
               title={
@@ -393,7 +428,7 @@ export function TaskReportFileDiffPanel({
               aria-label="复制文件路径"
               title="复制文件路径"
               onClick={() => void handleCopyPath()}
-              className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
+              className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
             >
               <StudioIcon name={copiedPath ? "check" : "copy"} size="xs" />
             </button>
@@ -401,7 +436,7 @@ export function TaskReportFileDiffPanel({
 
           <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px]">
             {(displayAdditions > 0 || displayDeletions > 0) && (
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 tabular-nums">
                 <span className="gs-diff-stat-add font-semibold">
                   +{displayAdditions}
                 </span>
@@ -421,10 +456,10 @@ export function TaskReportFileDiffPanel({
                 data-testid="diff-toggle-wrap"
                 aria-pressed={wrapLines}
                 onClick={() => setWrapLines((v) => !v)}
-                className={`rounded-md px-1.5 py-0.5 font-sans text-[11px] font-medium transition ${
+                className={`inline-flex h-[24px] items-center rounded-[5px] border-0 px-2 font-sans text-[11px] font-medium transition-colors ${
                   wrapLines
-                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
-                    : "gs-text-muted hover:text-[var(--gs-text)]"
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent gs-text-muted hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                 }`}
               >
                 换行

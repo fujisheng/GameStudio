@@ -100,9 +100,9 @@ function CodeScriptBlock({
     <div
       data-testid="markdown-code-block"
       data-language={normalizedLang}
-      className="gs-keep-dark gs-terminal gs-md-code my-3 overflow-hidden rounded-xl border"
+      className="gs-keep-dark gs-terminal gs-md-code my-3.5 overflow-hidden rounded-[12px] border border-[var(--gs-terminal-border)]"
     >
-      <div className="gs-terminal-header flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]">
+      <div className="gs-terminal-header flex min-h-[34px] flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-terminal-border)] px-3 py-1 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
           <StudioIcon
             name={isShell ? "terminal" : "file-code"}
@@ -127,7 +127,7 @@ function CodeScriptBlock({
             <button
               type="button"
               onClick={() => setShowLineNumbers((v) => !v)}
-              className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+              className="inline-flex h-[24px] items-center rounded-md border-0 bg-transparent px-1.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
             >
               {showLineNumbers ? "隐藏行号" : "行号"}
             </button>
@@ -135,7 +135,7 @@ function CodeScriptBlock({
           <button
             type="button"
             onClick={() => setWrapLines((v) => !v)}
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="inline-flex h-[24px] items-center rounded-md border-0 bg-transparent px-1.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             {wrapLines ? "单行滚动" : "自动换行"}
           </button>
@@ -143,7 +143,7 @@ function CodeScriptBlock({
             type="button"
             title="导出脚本文件"
             onClick={handleDownload}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="inline-flex h-[24px] items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             <StudioIcon name="download" size="xs" />
             <span>导出</span>
@@ -151,7 +151,7 @@ function CodeScriptBlock({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="inline-flex h-[24px] items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             {copied ? (
               <>
@@ -173,10 +173,10 @@ function CodeScriptBlock({
         maxHeightClassName={expanded ? "max-h-[460px]" : undefined}
         measureKey={`${expanded}-${wrapLines}`}
         ariaLabel="代码块"
-        viewportClassName="p-3.5"
+        viewportClassName="py-3 px-3.5"
       >
         <pre
-          className={`text-[var(--gs-terminal-text)] gs-code-block-pre font-mono overflow-visible ${
+          className={`text-[var(--gs-terminal-text)] gs-code-block-pre font-mono text-[12px] leading-[1.65] overflow-visible ${
             wrapLines ? "w-full whitespace-pre-wrap break-all" : "w-max min-w-full whitespace-pre"
           }`}
         >
@@ -205,7 +205,7 @@ function CodeScriptBlock({
                   <span
                     data-line-number={idx + 1}
                     aria-hidden="true"
-                    className="mr-3.5 inline-block w-7 shrink-0 select-none text-right text-[11px] tabular-nums text-[var(--gs-terminal-muted)] opacity-60"
+                    className="mr-3 inline-block w-8 shrink-0 select-none border-r border-[var(--gs-terminal-border)] pr-2.5 text-right text-[11px] tabular-nums text-[var(--gs-terminal-muted)] opacity-65"
                   >
                     {idx + 1}
                   </span>
@@ -237,7 +237,7 @@ function CodeScriptBlock({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[11px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+            className="inline-flex h-[24px] items-center gap-1.5 rounded-md border-0 bg-transparent px-2.5 text-[11px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
           >
             <StudioIcon
               name={expanded ? "arrow-up" : "arrow-down"}

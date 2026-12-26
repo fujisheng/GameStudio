@@ -701,4 +701,110 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     );
     expect(col2Src).not.toContain("知识库");
   });
+
+  it("6. enforces P3 craft regressions: mobile Wiki ledger dedupe, annotate icon, inline editor toolbar, dashed amber underlines, and MM-DD HH:mm dates", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+    const origSetKbMobilePane = mockStudioState.setKnowledgeMobilePane;
+    const origKbMobilePane = mockStudioState.knowledgeMobilePane;
+    mockStudioState.setKnowledgeMobilePane = undefined as unknown as typeof mockStudioState.setKnowledgeMobilePane;
+    mockStudioState.knowledgeMobilePane = undefined as unknown as typeof mockStudioState.knowledgeMobilePane;
+
+    try {
+      const { unmount } = render(
+        <ProjectKnowledgeBaseView projectId="proj-docs-t3" projectName="MobileDemo" />,
+      );
+      const ledgersStrip = await screen.findByTestId("kb-ledgers-strip");
+      expect(ledgersStrip).toHaveTextContent("硬约束");
+
+      const activeSection = await screen.findByTestId("wiki-section-active");
+      const activeRows = within(activeSection).getAllByTestId("kb-doc-item");
+      expect(
+        activeRows.some((el) => el.getAttribute("data-path") === "docs/_ledger/CONSTRAINTS.md"),
+      ).toBe(false);
+      expect(
+        activeRows.some((el) => el.getAttribute("data-path") === "docs/design/combat-core.md"),
+      ).toBe(true);
+
+      // Filtering explicitly by ledger source re-includes canonical ledgers in the filtered list
+      await user.click(screen.getByTestId("wiki-filters-toggle"));
+      await user.click(await screen.findByTestId("wiki-source-ledger"));
+      await waitFor(() => {
+        const ledgerActiveRows = within(screen.getByTestId("wiki-section-active")).getAllByTestId("kb-doc-item");
+        expect(
+          ledgerActiveRows.some((el) => el.getAttribute("data-path") === "docs/_ledger/CONSTRAINTS.md"),
+        ).toBe(true);
+      });
+      await user.click(screen.getByTestId("wiki-popover-clear-filters"));
+      await user.click(screen.getByTestId("wiki-filters-toggle"));
+
+      // Enter mobile Wiki reader on a non-ledger doc
+      const combatRow = within(screen.getByTestId("wiki-section-active"))
+        .getAllByTestId("kb-doc-item")
+        .find((el) => el.getAttribute("data-path") === "docs/design/combat-core.md")!;
+      await user.click(combatRow);
+      expect(await screen.findByTestId("kb-doc-viewer")).toBeInTheDocument();
+
+      const mobileTopBar = screen.getByTestId("mobile-top-bar");
+      expect(mobileTopBar.className).toContain("gs-v3-mobile-report-bar");
+      expect(mobileTopBar.closest("main")).toBeNull();
+      const annBtn = screen.getByTestId("wiki-mobile-annotations-btn");
+      const annSvg = annBtn.querySelector("svg");
+      expect(annSvg).toHaveAttribute("data-studio-icon", "annotate");
+      unmount();
+    } finally {
+      mockStudioState.setKnowledgeMobilePane = origSetKbMobilePane;
+      mockStudioState.knowledgeMobilePane = origKbMobilePane;
+    }
+
+    // Desktop inline editor renders calm 36px Markdown toolbar
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    mockStudioState.projectViewMode = "knowledge";
+    render(
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-docs-t3" project={null} onCollapse={vi.fn()} />
+        <ProjectKnowledgeBaseView projectId="proj-docs-t3" projectName="DesktopDemo" />
+      </div>,
+    );
+    const desktopCombatRow = (await screen.findAllByTestId("col2-docs-wiki-item")).find(
+      (el) => el.getAttribute("data-path") === "docs/design/combat-core.md",
+    )!;
+    await user.click(desktopCombatRow);
+    await screen.findByTestId("kb-doc-viewer");
+    await user.click(await screen.findByTestId("kb-edit-doc-btn"));
+    const toolbar = await screen.findByTestId("kb-inline-editor-toolbar");
+    expect(toolbar).toBeInTheDocument();
+    expect(toolbar).toHaveTextContent("H2");
+    expect(toolbar).toHaveTextContent("粗体");
+    expect(toolbar).toHaveTextContent("代码块");
+    expect(toolbar.textContent).toMatch(/\d+ 行 · \d+ 字/);
+
+    // Verify dashed amber underlines & deterministic MM-DD HH:mm formatters across P3 files
+    const css = fs.readFileSync(path.join(WEB_ROOT, "src/styles/v3/reports-wiki-v2.css"), "utf8");
+    expect(css).toMatch(/\.gs-annotation-underline-rect\s*\{[^}]*border-bottom:\s*1\.5px dashed/s);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(css).not.toMatch(/(?:text-\[|font-size\s*:\s*)\d+\.\d+px/);
+    expect(css).not.toMatch(/text-\[(?:[0-9]|10)px\]/);
+    expect(css).not.toMatch(/border-left\s*:\s*(?:1\.5|[2-9])px/);
+
+    const dateFiles = [
+      "src/components/v3/shell/col2/DocsCol2Panel.tsx",
+      "src/components/ProjectKnowledgeBaseView.tsx",
+      "src/components/ExplorePlanPanel.tsx",
+      "src/components/ReportAnnotationsPanel.tsx",
+    ];
+    for (const rel of dateFiles) {
+      const src = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
+      expect(src, `${rel} toLocaleString`).not.toContain("toLocaleString");
+      expect(src, `${rel} toLocaleDateString`).not.toContain("toLocaleDateString");
+    }
+  });
 });
