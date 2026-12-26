@@ -307,9 +307,9 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-project`}
         title={projectSeg.tooltip}
         onClick={onNavigateProject}
-        className="inline-flex h-[24px] max-w-[132px] shrink-0 items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] max-w-[132px] shrink-0 items-center overflow-hidden rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
-        {projectSeg.label}
+        <span className="min-w-0 truncate">{projectSeg.label}</span>
       </button>
 
       <StudioIcon
@@ -325,9 +325,9 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-task`}
         title={taskSeg.tooltip}
         onClick={onNavigateTask}
-        className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center overflow-hidden rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
-        {taskSeg.label}
+        <span className="min-w-0 truncate">{taskSeg.label}</span>
       </button>
 
       <StudioIcon
