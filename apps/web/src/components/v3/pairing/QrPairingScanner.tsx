@@ -6,6 +6,7 @@ import {
   validateDecodedPairingText,
 } from "../../../lib/v3/qr-pairing";
 import { StudioIcon } from "../../icons";
+import { Button } from "../../ui/Button";
 
 export interface QrPairingScannerProps {
   onDecodedPairingString: (raw: string) => void;
@@ -222,43 +223,40 @@ export function QrPairingScanner({
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-testid="login-pairing-qr-scan-btn"
+        <Button
+          variant="primary"
+          size="lg"
+          leadingIcon="camera"
+          loading={decodingFile}
           disabled={disabled || decodingFile}
+          testId="login-pairing-qr-scan-btn"
           onClick={() => cameraFileRef.current?.click()}
-          className="gs-btn-primary inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-medium disabled:opacity-50"
         >
-          <StudioIcon
-            name={decodingFile ? "loader" : "camera"}
-            size="xs"
-            spin={decodingFile}
-          />
-          <span>{decodingFile ? "正在识别..." : "拍照 / 扫码"}</span>
-        </button>
+          {decodingFile ? "正在识别..." : "拍照 / 扫码"}
+        </Button>
 
-        <button
-          type="button"
-          data-testid="login-pairing-qr-album-btn"
+        <Button
+          variant="ghost"
+          size="lg"
+          leadingIcon="image"
           disabled={disabled || decodingFile}
+          testId="login-pairing-qr-album-btn"
           onClick={() => albumFileRef.current?.click()}
-          className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-medium disabled:opacity-50"
         >
-          <StudioIcon name="image" size="xs" />
-          <span>从相册选图</span>
-        </button>
+          从相册选图
+        </Button>
 
         {cameraSupported && !cameraActive ? (
-          <button
-            type="button"
-            data-testid="login-pairing-qr-camera-btn"
+          <Button
+            variant="ghost"
+            size="lg"
+            leadingIcon="qr-code"
             disabled={disabled || decodingFile}
+            testId="login-pairing-qr-camera-btn"
             onClick={() => void startLiveCamera()}
-            className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-medium disabled:opacity-50"
           >
-            <StudioIcon name="qr-code" size="xs" />
-            <span>实时相机</span>
-          </button>
+            实时相机
+          </Button>
         ) : null}
       </div>
 
@@ -276,14 +274,14 @@ export function QrPairingScanner({
           />
           <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted">
             <span>请将桌面端配对二维码对准取景框</span>
-            <button
-              type="button"
-              data-testid="login-pairing-qr-camera-stop"
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="login-pairing-qr-camera-stop"
               onClick={stopCamera}
-              className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium"
             >
               关闭相机
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

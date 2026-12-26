@@ -14,6 +14,9 @@ import {
   pickRecommendedStarterModels,
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot } from "../ui/StatusDot";
 
 export interface MatrixEmptyOnboardingProps {
   canManage: boolean;
@@ -153,16 +156,17 @@ export function MatrixEmptyOnboarding({
           </span>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
+          leadingIcon="refresh"
+          loading={refreshing}
           disabled={refreshing || loading}
-          data-testid="matrix-empty-refresh"
+          testId="matrix-empty-refresh"
           onClick={() => void loadCatalog(true)}
-          className="gs-matrix-btn-quiet !h-[26px] !px-2.5 !text-[11px]"
         >
-          <StudioIcon name="refresh" size="xs" spin={refreshing} />
-          <span>刷新探测</span>
-        </button>
+          刷新探测
+        </Button>
       </div>
 
       <div className="p-5 space-y-4">
@@ -177,15 +181,17 @@ export function MatrixEmptyOnboarding({
             </p>
           </div>
           {discovered.length > 0 && canManage && (
-            <button
-              type="button"
-              data-testid="matrix-empty-quick-select"
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="sparkles"
+              testId="matrix-empty-quick-select"
+              title="快速选用推荐模型"
               onClick={handleQuickSelectRecommended}
-              className="gs-matrix-btn-primary shrink-0"
+              className="shrink-0"
             >
-              <StudioIcon name="sparkles" size="xs" />
-              <span>快速选用推荐模型</span>
-            </button>
+              选用推荐
+            </Button>
           )}
         </div>
 
@@ -208,26 +214,19 @@ export function MatrixEmptyOnboarding({
                 className="gs-input h-9 sm:h-8 w-full rounded-lg pl-8 pr-3 text-base sm:text-[12px]"
               />
             </div>
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  ["all", "全部"],
-                  ["gemini", "Gemini"],
-                  ["claude", "Claude"],
-                  ["deepseek", "DeepSeek"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  data-active={familyFilter === id ? "true" : "false"}
-                  onClick={() => setFamilyFilter(id)}
-                  className="gs-matrix-chip"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <QuietTabs
+              ariaLabel="按模型家族筛选"
+              variant="underline"
+              height="compact"
+              value={familyFilter}
+              onChange={setFamilyFilter}
+              items={[
+                { value: "all", label: "全部" },
+                { value: "gemini", label: "Gemini" },
+                { value: "claude", label: "Claude" },
+                { value: "deepseek", label: "DeepSeek" },
+              ]}
+            />
           </div>
         )}
 
@@ -267,7 +266,7 @@ export function MatrixEmptyOnboarding({
                   data-testid={`matrix-empty-row-${m.providerId}::${m.modelId}`}
                   data-selected={checked ? "true" : "false"}
                   onClick={() => toggleKey(m.providerId, m.modelId)}
-                  className="gs-picker-row"
+                  className="gs-picker-row !border-0 !shadow-none"
                 >
                   <span className="gs-picker-check" aria-hidden="true">
                     {checked && <StudioIcon name="check" size="xs" />}
@@ -278,17 +277,26 @@ export function MatrixEmptyOnboarding({
                         {m.displayName || m.modelId}
                       </span>
                       {m.authStatus === "unauthenticated" && (
-                        <span className="gs-matrix-micro-badge" data-tone="warning">
-                          未鉴权
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--warning,var(--gs-warning))]">
+                          <StatusDot tone="warning" size={6} />
+                          <span>未鉴权</span>
                         </span>
                       )}
-                      {m.isFreeTier && (
-                        <span className="gs-matrix-micro-badge">免费</span>
-                      )}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--gs-text-muted)] truncate">
-                      {formatProviderShortLabel(m.providerId, providers)}
-                      {ctxLabel ? ` · ${ctxLabel}` : ""}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--gs-text-muted)]">
+                      <span>{formatProviderShortLabel(m.providerId, providers)}</span>
+                      {ctxLabel && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{ctxLabel}</span>
+                        </>
+                      )}
+                      {m.isFreeTier && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>免费</span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -303,16 +311,17 @@ export function MatrixEmptyOnboarding({
         <span className="text-[12px] text-[var(--gs-text-muted)] tabular-nums">
           已勾选 {selectedKeys.size} 个模型
         </span>
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="md"
+          trailingIcon="arrow-right"
           disabled={!canManage || selectedKeys.size === 0}
-          data-testid="matrix-empty-continue"
+          testId="matrix-empty-continue"
+          title="进入能力矩阵"
           onClick={handleContinue}
-          className="gs-matrix-btn-primary"
         >
-          <span>进入能力矩阵</span>
-          <StudioIcon name="arrow-right" size="xs" />
-        </button>
+          进入矩阵
+        </Button>
       </div>
     </section>
   );

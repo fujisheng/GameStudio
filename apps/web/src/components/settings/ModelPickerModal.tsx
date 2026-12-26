@@ -19,6 +19,9 @@ import {
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
 import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot } from "../ui/StatusDot";
 import { SettingsSwitch } from "./SettingsControls";
 
 export interface ModelPickerModalProps {
@@ -195,14 +198,14 @@ export function ModelPickerModal({
           >
             已选 {modelPool.entries.length} 个模型
           </span>
-          <button
-            type="button"
-            data-testid="model-picker-done"
+          <Button
+            variant="primary"
+            size="md"
+            testId="model-picker-done"
             onClick={onClose}
-            className="gs-matrix-btn-primary"
           >
             完成
-          </button>
+          </Button>
         </div>
       }
     >
@@ -228,7 +231,7 @@ export function ModelPickerModal({
             />
           </div>
 
-          <div className="flex items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 h-9 sm:h-8">
+          <div className="flex items-center gap-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9 sm:h-8">
             <SettingsSwitch
               testId="model-picker-hide-unauth"
               ariaLabel="隐藏未鉴权"
@@ -240,48 +243,46 @@ export function ModelPickerModal({
             </span>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="refresh"
+            loading={refreshing}
             disabled={refreshing || loading}
-            data-testid="model-picker-refresh"
+            testId="model-picker-refresh"
             onClick={() => void loadCatalog(true)}
-            className="gs-matrix-btn-quiet !h-9 sm:!h-8"
+            className="!h-9 sm:!h-8"
           >
-            <StudioIcon name="refresh" size="xs" spin={refreshing} />
-            <span>刷新探测</span>
-          </button>
+            刷新探测
+          </Button>
         </div>
 
         {/* 快捷筛选 */}
-        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
-          {filterChips.map((chip) => {
-            const active = activeFilter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                aria-pressed={active}
-                data-testid={`model-picker-filter-${chip.id}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => setActiveFilter(chip.id)}
-                className="gs-matrix-chip shrink-0"
-              >
-                {chip.label}
-              </button>
-            );
-          })}
+        <div className="overflow-x-auto pb-0.5">
+          <QuietTabs
+            ariaLabel="模型快捷筛选"
+            variant="underline"
+            height="compact"
+            value={activeFilter}
+            onChange={setActiveFilter}
+            items={filterChips.map((chip) => ({
+              value: chip.id,
+              label: chip.label,
+              testId: `model-picker-filter-${chip.id}`,
+            }))}
+          />
         </div>
 
         {error && (
           <div className="gs-callout gs-callout-danger flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs">
             <span>{error}</span>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => void loadCatalog(false)}
-              className="gs-btn-ghost rounded-md px-2 py-0.5 text-[11px] font-medium"
             >
               重试
-            </button>
+            </Button>
           </div>
         )}
 
@@ -300,12 +301,9 @@ export function ModelPickerModal({
               <div key={provider.id} className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`inline-block h-[6px] w-[6px] rounded-full shrink-0 ${
-                        provider.available
-                          ? "bg-[var(--gs-success)]"
-                          : "bg-[var(--gs-text-subtle)]"
-                      }`}
+                    <StatusDot
+                      tone={provider.available ? "success" : "neutral"}
+                      size={6}
                     />
                     <span className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
                       {formatProviderShortLabel(provider.id, providers)}
@@ -316,15 +314,21 @@ export function ModelPickerModal({
                       </span>
                     )}
                     {!provider.available && (
-                      <span className="gs-matrix-micro-badge" data-tone="warning">
-                        未就绪
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--warning,var(--gs-warning))]">
+                        <StatusDot tone="warning" size={6} />
+                        <span>未就绪</span>
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {provider.capabilities.slice(0, 6).map((cap) => (
-                      <span key={cap} className="gs-matrix-micro-badge">
-                        {PROVIDER_CAPABILITY_LABELS[cap] ?? cap}
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {provider.capabilities.slice(0, 6).map((cap, capIdx) => (
+                      <span key={cap} className="inline-flex items-center gap-1.5">
+                        {capIdx > 0 && (
+                          <span aria-hidden="true" className="opacity-50">
+                            ·
+                          </span>
+                        )}
+                        <span>{PROVIDER_CAPABILITY_LABELS[cap] ?? cap}</span>
                       </span>
                     ))}
                   </div>
@@ -353,7 +357,7 @@ export function ModelPickerModal({
                         data-testid={`model-picker-row-${m.providerId}::${m.modelId}`}
                         data-selected={selected ? "true" : "false"}
                         onClick={() => handleToggleModel(m, provider.capabilities)}
-                        className="gs-picker-row"
+                        className="gs-picker-row !border-0 !shadow-none"
                       >
                         <span className="gs-picker-check" aria-hidden="true">
                           {selected && <StudioIcon name="check" size="xs" />}
@@ -364,25 +368,36 @@ export function ModelPickerModal({
                               {m.displayName || m.modelId}
                             </span>
                             {m.isNew && (
-                              <span className="gs-matrix-micro-badge" data-tone="accent">
-                                新发现
+                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--brand,var(--gs-accent-text))]">
+                                <StatusDot tone="accent" size={6} />
+                                <span>新发现</span>
                               </span>
                             )}
                             {m.authStatus === "unauthenticated" && (
-                              <span className="gs-matrix-micro-badge" data-tone="warning">
-                                未鉴权
+                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--warning,var(--gs-warning))]">
+                                <StatusDot tone="warning" size={6} />
+                                <span>未鉴权</span>
                               </span>
                             )}
-                            {m.isFreeTier && (
-                              <span className="gs-matrix-micro-badge">免费</span>
-                            )}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
                             <span className="font-mono text-[11px] truncate max-w-[260px]">
                               {m.modelId}
                             </span>
-                            {ctxLabel && <span>· {ctxLabel}</span>}
-                            <span>· {formatCellPreview(m.defaultCells)}</span>
+                            {ctxLabel && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{ctxLabel}</span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span>{formatCellPreview(m.defaultCells)}</span>
+                            {m.isFreeTier && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>免费</span>
+                              </>
+                            )}
                           </div>
                           {usages.length > 0 && (
                             <div className="mt-1 text-[11px] text-[var(--warning,var(--gs-warning))]">

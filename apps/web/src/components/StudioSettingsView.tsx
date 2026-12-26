@@ -21,7 +21,10 @@ const StudioMembersPanel = lazy(() =>
   })),
 );
 import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
+import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
 import { Skeleton } from "./ui/Skeleton";
+import { StatusDot } from "./ui/StatusDot";
 import {
   STARTUP_PREFERENCE_OPTIONS,
   isStartupPreference,
@@ -1604,19 +1607,19 @@ export function StudioSettingsView({
         {serverAutoSave.status === "error" && (
           <span className="inline-flex items-center gap-2 text-[var(--gs-danger)]">
             <span>保存失败：{serverAutoSave.error}</span>
-            <button
-              type="button"
-              data-testid="settings-autosave-retry-button"
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="settings-autosave-retry-button"
               onClick={() => {
                 const failed = lastFailedServerActionRef.current;
                 if (failed?.kind === "settings") {
                   void commitServerSettingsPayload(failed.payload);
                 }
               }}
-              className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px] font-medium"
             >
               重试
-            </button>
+            </Button>
           </span>
         )}
       </span>
@@ -1662,29 +1665,25 @@ export function StudioSettingsView({
             {section === "models" && (
               <div className="flex items-center gap-1.5">
                 {modelPool.entries.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="settings-matrix-sandbox-toggle"
-                    data-active={matrixSandboxOpen ? "true" : "false"}
-                    aria-pressed={matrixSandboxOpen}
-                    aria-label="试测选模"
-                    title="试测选模"
+                  <IconActionButton
+                    icon="sliders"
+                    label="试测选模"
+                    active={matrixSandboxOpen}
+                    size="md"
+                    testId="settings-matrix-sandbox-toggle"
                     onClick={() => setMatrixSandboxOpen((prev) => !prev)}
-                    className="gs-matrix-btn-quiet"
-                  >
-                    <StudioIcon name="sliders" size="xs" />
-                  </button>
+                  />
                 )}
-                <button
-                  type="button"
-                  data-testid="settings-open-model-picker"
+                <Button
+                  variant="primary"
+                  size="md"
+                  leadingIcon="plus"
                   disabled={!canManage}
+                  testId="settings-open-model-picker"
                   onClick={() => setModelPickerOpen(true)}
-                  className="gs-matrix-btn-primary"
                 >
-                  <StudioIcon name="plus" size="xs" />
-                  <span>选择模型</span>
-                </button>
+                  选择模型
+                </Button>
               </div>
             )}
             <RightDockUtilityCluster showDivider />
@@ -1795,10 +1794,10 @@ export function StudioSettingsView({
                           block: "nearest",
                         });
                       }}
-                      className={`flex min-h-[36px] md:min-h-0 md:w-full min-w-0 items-center gap-2.5 rounded-full md:rounded-md border px-3.5 md:px-2.5 py-2 md:py-1.5 text-left transition shrink-0 ${
+                      className={`flex min-h-[36px] md:min-h-0 md:w-full min-w-0 items-center gap-2.5 rounded-full md:rounded-md border-0 px-3.5 md:px-2.5 py-2 md:py-1.5 text-left transition shrink-0 ${
                         active
-                          ? "gs-nav-item-active border-[var(--gs-accent)] md:border-transparent"
-                          : "gs-nav-item border-[var(--gs-border)] md:border-transparent"
+                          ? "gs-nav-item-active"
+                          : "gs-nav-item"
                       }`}
                     >
                       <StudioIcon
@@ -1846,19 +1845,19 @@ export function StudioSettingsView({
                   保存失败：{serverAutoSave.error}。你的修改已保留在本地。
                 </span>
               </span>
-              <button
-                type="button"
-                data-testid="settings-save-error-retry"
+              <Button
+                variant="ghost"
+                size="sm"
+                testId="settings-save-error-retry"
                 onClick={() => {
                   const failed = lastFailedServerActionRef.current;
                   if (failed?.kind === "settings") {
                     void commitServerSettingsPayload(failed.payload);
                   }
                 }}
-                className="gs-btn-ghost rounded-md border px-2.5 py-1 text-[11px] font-medium"
               >
                 重试保存
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1892,14 +1891,14 @@ export function StudioSettingsView({
                   <div className="text-[11px] gs-text-subtle">
                     没有找到想要的？试试「模型」「中转」「头像」…
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    leadingIcon="close"
                     onClick={() => setSearchQuery("")}
-                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
                   >
-                    <StudioIcon name="close" size="xs" />
-                    <span>清空搜索</span>
-                  </button>
+                    清空搜索
+                  </Button>
                 </div>
               ) : (
                 <div className="gs-settings-list">
@@ -1923,7 +1922,7 @@ export function StudioSettingsView({
                           <span className="text-xs font-medium text-[var(--gs-text-strong)]">
                             {entry.title}
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-2 py-0 text-[11px]">
+                          <span className="text-[11px] gs-text-muted">
                             {entry.groupLabel} · {entry.sectionLabel} ›
                           </span>
                         </div>
@@ -1971,29 +1970,25 @@ export function StudioSettingsView({
                     {section === "models" && (
                       <div className="flex items-center gap-1.5">
                         {modelPool.entries.length > 0 && (
-                          <button
-                            type="button"
-                            data-testid="settings-matrix-sandbox-toggle"
-                            data-active={matrixSandboxOpen ? "true" : "false"}
-                            aria-pressed={matrixSandboxOpen}
-                            aria-label="试测选模"
-                            title="试测选模"
+                          <IconActionButton
+                            icon="sliders"
+                            label="试测选模"
+                            active={matrixSandboxOpen}
+                            size="md"
+                            testId="settings-matrix-sandbox-toggle"
                             onClick={() => setMatrixSandboxOpen((prev) => !prev)}
-                            className="gs-matrix-btn-quiet"
-                          >
-                            <StudioIcon name="sliders" size="xs" />
-                          </button>
+                          />
                         )}
-                        <button
-                          type="button"
-                          data-testid="settings-open-model-picker"
+                        <Button
+                          variant="primary"
+                          size="md"
+                          leadingIcon="plus"
                           disabled={!canManage}
+                          testId="settings-open-model-picker"
                           onClick={() => setModelPickerOpen(true)}
-                          className="gs-matrix-btn-primary"
                         >
-                          <StudioIcon name="plus" size="xs" />
-                          <span>选择模型</span>
-                        </button>
+                          选择模型
+                        </Button>
                       </div>
                     )}
                     <RightDockUtilityCluster showDivider />
@@ -2190,15 +2185,15 @@ export function StudioSettingsView({
                       label="重新运行首次引导"
                       hint="不会清除现有项目与成员，仅重新走 6 步配置（账户 / AI 环境 / 外观 / 首个项目）"
                     >
-                      <button
-                        type="button"
-                        data-testid="settings-rerun-onboarding-button"
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        leadingIcon="sparkles"
+                        testId="settings-rerun-onboarding-button"
                         onClick={() => void reopenOnboarding?.()}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-xs font-medium transition"
                       >
-                        <StudioIcon name="sparkles" size="xs" />
-                        <span>重新运行启动引导</span>
-                      </button>
+                        重新运行启动引导
+                      </Button>
                     </SettingsRow>
                   </SettingsSection>
                 </>
@@ -2224,16 +2219,16 @@ export function StudioSettingsView({
                       highlightedAnchor === "settings-typography-section"
                     }
                     right={
-                      <button
-                        type="button"
-                        data-testid="settings-typography-reset-button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="retry"
+                        testId="settings-typography-reset-button"
                         onClick={resetTypography}
                         disabled={isDefaultStudioTypography(typography)}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-40 transition"
                       >
-                        <StudioIcon name="retry" size="xs" />
-                        <span>恢复默认</span>
-                      </button>
+                        恢复默认
+                      </Button>
                     }
                   >
                     <div
@@ -2411,7 +2406,7 @@ export function StudioSettingsView({
                           <span className="font-semibold text-[var(--gs-text-strong)] truncate">
                             界面控件与导航文案
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
+                          <span className="text-[11px] gs-text-muted">
                             UI · 常规
                           </span>
                         </div>
@@ -2579,15 +2574,15 @@ export function StudioSettingsView({
                       />
                     </SettingsRow>
                     <SettingsRow label="机器人与角色模板库">
-                      <button
-                        type="button"
-                        data-testid="settings-open-member-templates-btn"
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        leadingIcon="users"
+                        testId="settings-open-member-templates-btn"
                         onClick={() => setActiveTab("member_templates")}
-                        className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--gs-border-strong)] px-3 text-xs font-medium transition"
                       >
-                        <StudioIcon name="users" size="xs" />
-                        <span>管理模板库</span>
-                      </button>
+                        管理模板库
+                      </Button>
                     </SettingsRow>
                   </SettingsSection>
 
@@ -3063,18 +3058,18 @@ export function StudioSettingsView({
                       highlightedAnchor === "settings-execution-section"
                     }
                     right={
-                      <button
-                        type="button"
-                        data-testid="dispatch-open-simulator-button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="play"
+                        testId="dispatch-open-simulator-button"
                         onClick={() => {
                           setSimulatorActivity("code_build");
                           setSimulatorOpen(true);
                         }}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium"
                       >
-                        <StudioIcon name="play" size="xs" />
-                        <span>调度模拟器</span>
-                      </button>
+                        调度模拟器
+                      </Button>
                     }
                   >
                     <SettingsRow
@@ -3396,9 +3391,10 @@ export function StudioSettingsView({
                           placeholder="新增一条跨项目审美/工程习惯偏好（上限 15 条）…"
                           className="gs-input flex-1 min-w-[200px] h-8 px-2.5 text-xs"
                         />
-                        <button
-                          type="button"
-                          data-testid="settings-taste-rule-add-btn"
+                        <Button
+                          variant="ghost"
+                          size="lg"
+                          testId="settings-taste-rule-add-btn"
                           disabled={
                             !canManage || savingTasteItem || !newTasteRule.trim()
                           }
@@ -3421,10 +3417,9 @@ export function StudioSettingsView({
                               setSavingTasteItem(false);
                             }
                           }}
-                          className="gs-btn-ghost inline-flex h-8 shrink-0 items-center rounded-lg border px-2.5 text-xs font-medium disabled:opacity-40"
                         >
                           添加
-                        </button>
+                        </Button>
                       </div>
 
                       {(studioTasteProfile?.items ?? []).length === 0 ? (
@@ -3439,17 +3434,21 @@ export function StudioSettingsView({
                               data-testid={`settings-taste-item-${item.id}`}
                               className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
                             >
-                              <div className="min-w-0 flex-1 flex items-center gap-2">
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                              <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                                <span className="shrink-0 text-[11px] font-medium gs-text-muted">
                                   {item.category}
+                                </span>
+                                <span aria-hidden="true" className="shrink-0 text-[11px] gs-text-subtle">
+                                  ·
                                 </span>
                                 <span className="truncate text-[var(--gs-text)]">
                                   {item.rule}
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                data-testid={`settings-taste-delete-${item.id}`}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                testId={`settings-taste-delete-${item.id}`}
                                 disabled={!canManage || savingTasteItem}
                                 onClick={async () => {
                                   if (
@@ -3467,10 +3466,10 @@ export function StudioSettingsView({
                                     setSavingTasteItem(false);
                                   }
                                 }}
-                                className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-40"
+                                className="hover:text-[var(--destructive,var(--gs-danger))]"
                               >
                                 移除
-                              </button>
+                              </Button>
                             </div>
                           ))}
                         </div>
@@ -3565,20 +3564,20 @@ export function StudioSettingsView({
                                   {getQuotaSourceLabel(item.quota.source)}
                                 </span>
                                 {isAutoMetered && (
-                                  <button
-                                    type="button"
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     onClick={() =>
                                       setExpandedQuotaOverrides((prev) => ({
                                         ...prev,
                                         [item.providerId]: !showOverrideControls,
                                       }))
                                     }
-                                    className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px] font-medium"
                                   >
                                     {showOverrideControls
                                       ? "收起"
                                       : "自定义上限"}
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
                             </div>
@@ -3725,9 +3724,10 @@ export function StudioSettingsView({
                                               `保存失败：${quotaState.error}`}
                                           </span>
                                           {!quotaValidationErr && (
-                                            <button
-                                              type="button"
-                                              data-testid={`settings-quota-retry-${item.providerId}`}
+                                            <Button
+                                              variant="ghost"
+                                              size="sm"
+                                              testId={`settings-quota-retry-${item.providerId}`}
                                               onClick={() =>
                                                 void commitProviderQuota(
                                                   item.providerId,
@@ -3737,16 +3737,16 @@ export function StudioSettingsView({
                                                   false,
                                                 )
                                               }
-                                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                                             >
                                               重试
-                                            </button>
+                                            </Button>
                                           )}
                                         </span>
                                       )}
                                     </span>
-                                    <button
-                                      type="button"
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
                                       disabled={
                                         isClearingThis ||
                                         quotaState.status === "saving"
@@ -3758,10 +3758,9 @@ export function StudioSettingsView({
                                           true,
                                         )
                                       }
-                                      className="gs-btn-ghost rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
                                     >
                                       清除
-                                    </button>
+                                    </Button>
                                   </div>
                                 )}
                               </div>
@@ -3802,8 +3801,9 @@ export function StudioSettingsView({
                                 <span className="font-mono font-medium text-[var(--gs-text-strong)] truncate">
                                   {cd.quotaPoolKey}
                                 </span>
-                                <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px]">
-                                  约 {remainMin} 分钟
+                                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--warning,var(--gs-warning))]">
+                                  <StatusDot tone="warning" size={6} />
+                                  <span>约 {remainMin} 分钟</span>
                                 </span>
                                 {cd.resetHint && (
                                   <span className="text-[11px] gs-text-muted">
@@ -3818,9 +3818,10 @@ export function StudioSettingsView({
                               )}
                             </div>
                             {canManage && (
-                              <button
-                                type="button"
-                                data-testid={`settings-quota-cooldown-reset-${cd.quotaPoolKey}`}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                testId={`settings-quota-cooldown-reset-${cd.quotaPoolKey}`}
                                 disabled={clearingCooldownPool === cd.quotaPoolKey}
                                 onClick={async () => {
                                   if (typeof api.clearQuotaCooldown !== "function") return;
@@ -3845,12 +3846,11 @@ export function StudioSettingsView({
                                     setClearingCooldownPool(null);
                                   }
                                 }}
-                                className="gs-btn-ghost shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                               >
                                 {clearingCooldownPool === cd.quotaPoolKey
                                   ? "解除中…"
                                   : "解除冷却"}
-                              </button>
+                              </Button>
                             )}
                           </div>
                         );
@@ -3936,15 +3936,15 @@ export function StudioSettingsView({
                       title="多机器人协调预算护栏"
                     >
                       <SettingsRow label="机器人每日 Token / 预算护栏已统一收口至「工作室 · 成员模板」">
-                        <button
-                          type="button"
-                          data-testid="settings-quotas-go-members-btn"
+                        <Button
+                          variant="ghost"
+                          size="md"
+                          trailingIcon="chevron-right"
+                          testId="settings-quotas-go-members-btn"
                           onClick={() => setSection("templates")}
-                          className="gs-btn-ghost inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--gs-border)] px-3 text-xs font-medium"
                         >
-                          <span>前往成员模板</span>
-                          <StudioIcon name="chevron-right" size="xs" />
-                        </button>
+                          前往成员模板
+                        </Button>
                       </SettingsRow>
                     </SettingsSection>
 
@@ -4011,18 +4011,18 @@ export function StudioSettingsView({
                         label="能力矩阵与调度偏好"
                         hint="难度底线、向上借档、同款跨 CLI 接力、连续 429 冷却及固定总控已收口至「CLI 与模型」"
                       >
-                        <button
-                          type="button"
-                          data-testid="settings-goto-capability-matrix"
+                        <Button
+                          variant="ghost"
+                          size="md"
+                          trailingIcon="arrow-right"
+                          testId="settings-goto-capability-matrix"
                           onClick={() => {
                             setSection("models");
                             setLocalAnchorId("settings-capability-matrix-section");
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-medium"
                         >
-                          <span>前往能力矩阵与调度偏好</span>
-                          <StudioIcon name="arrow-right" size="xs" />
-                        </button>
+                          前往能力矩阵与调度偏好
+                        </Button>
                       </SettingsRow>
                     </SettingsSection>
                   </div>
@@ -4048,17 +4048,17 @@ export function StudioSettingsView({
                       highlightedAnchor === "settings-markdown-plugins-section"
                     }
                     right={
-                      <button
-                        type="button"
-                        data-testid="settings-markdown-plugins-reset"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="retry"
+                        testId="settings-markdown-plugins-reset"
                         onClick={() =>
                           defaultMarkdownPluginRegistry.resetEnabledState()
                         }
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
                       >
-                        <StudioIcon name="retry" size="xs" />
-                        <span>恢复默认</span>
-                      </button>
+                        恢复默认
+                      </Button>
                     }
                   >
                     {markdownPlugins.map(({ plugin, enabled }) => (
@@ -4107,23 +4107,24 @@ export function StudioSettingsView({
                       <>
                         <span
                           data-testid="lan-discovery-badge"
-                          className="gs-badge gs-badge-neutral inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                          className="inline-flex items-center gap-1.5 text-[11px] font-medium gs-text-muted"
                         >
-                          <StudioIcon name="radio" size="xs" tone="muted" />
+                          <StatusDot
+                            tone={lanDiscoveryStatus?.udpPort ? "success" : "neutral"}
+                            size={6}
+                          />
                           <span>
                             {lanDiscoveryStatus?.udpPort
                               ? `UDP ${lanDiscoveryStatus.udpPort}${lanDiscoveryStatus.mdnsActive ? " · mDNS" : ""}`
                               : "已就绪"}
                           </span>
                         </span>
-                        <button
-                          type="button"
-                          aria-label="刷新局域网设备状态"
+                        <IconActionButton
+                          icon="refresh"
+                          label="刷新局域网设备状态"
+                          size="sm"
                           onClick={() => void refreshLanDiscoveryStatus()}
-                          className="gs-icon-btn gs-btn-ghost rounded-lg border p-1"
-                        >
-                          <StudioIcon name="refresh" size="xs" />
-                        </button>
+                        />
                       </>
                     }
                   >
@@ -4144,9 +4145,11 @@ export function StudioSettingsView({
                         </span>
                       }
                     >
-                      <button
-                        type="button"
-                        data-testid="settings-prefer-lan-button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="radio"
+                        testId="settings-prefer-lan-button"
                         disabled={connectionSwitching}
                         onClick={() => {
                           void switchConnectionChannel("lan").then((res) => {
@@ -4162,15 +4165,15 @@ export function StudioSettingsView({
                             );
                           });
                         }}
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                       >
-                        <StudioIcon name="radio" size="xs" />
-                        <span>优先内网</span>
-                      </button>
+                        优先内网
+                      </Button>
                       {getSavedRelayBackup() && (
-                        <button
-                          type="button"
-                          data-testid="settings-switch-relay-button"
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon="globe"
+                          testId="settings-switch-relay-button"
                           disabled={connectionSwitching}
                           onClick={() => {
                             void switchConnectionChannel("relay").then(
@@ -4188,11 +4191,9 @@ export function StudioSettingsView({
                               },
                             );
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                         >
-                          <StudioIcon name="globe" size="xs" />
-                          <span>切换中转</span>
-                        </button>
+                          切换中转
+                        </Button>
                       )}
                     </SettingsRow>
 
@@ -4219,8 +4220,9 @@ export function StudioSettingsView({
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
+                            <Button
+                              variant="primary"
+                              size="sm"
                               disabled={lanActionBusyId === req.id}
                               onClick={async () => {
                                 setLanActionBusyId(req.id);
@@ -4237,12 +4239,12 @@ export function StudioSettingsView({
                                   setLanActionBusyId(null);
                                 }
                               }}
-                              className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                             >
                               允许
-                            </button>
-                            <button
-                              type="button"
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
                               disabled={lanActionBusyId === req.id}
                               onClick={async () => {
                                 setLanActionBusyId(req.id);
@@ -4259,10 +4261,9 @@ export function StudioSettingsView({
                                   setLanActionBusyId(null);
                                 }
                               }}
-                              className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
                             >
                               拒绝
-                            </button>
+                            </Button>
                           </div>
                         </div>
                       ))}
@@ -4290,9 +4291,11 @@ export function StudioSettingsView({
                                 {dev.lastIp ? ` · ${dev.lastIp}` : ""}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              data-testid={`revoke-paired-device-${dev.id}`}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              leadingIcon="trash"
+                              testId={`revoke-paired-device-${dev.id}`}
                               disabled={lanActionBusyId === dev.id}
                               onClick={async () => {
                                 setLanActionBusyId(dev.id);
@@ -4309,11 +4312,10 @@ export function StudioSettingsView({
                                   setLanActionBusyId(null);
                                 }
                               }}
-                              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium hover:text-[var(--gs-danger)] disabled:opacity-50"
+                              className="hover:text-[var(--destructive,var(--gs-danger))]"
                             >
-                              <StudioIcon name="trash" size="xs" />
-                              <span>撤销</span>
-                            </button>
+                              撤销
+                            </Button>
                           </div>
                         ))
                       ))}
@@ -4351,9 +4353,10 @@ export function StudioSettingsView({
                               {relayAutoSave.status === "error" && (
                                 <span className="inline-flex items-center gap-1.5 text-[var(--gs-danger)]">
                                   <span>保存失败</span>
-                                  <button
-                                    type="button"
-                                    data-testid="relay-autosave-retry-button"
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    testId="relay-autosave-retry-button"
                                     onClick={() => {
                                       if (relayFailedPayloadRef.current) {
                                         void commitRelayPayload(
@@ -4361,17 +4364,16 @@ export function StudioSettingsView({
                                         );
                                       }
                                     }}
-                                    className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                                   >
                                     重试
-                                  </button>
+                                  </Button>
                                 </span>
                               )}
                             </span>
                           )}
                           <span
                             data-testid="relay-status-badge"
-                            className={`${relayStatusSignal.badgeClass} inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-medium`}
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${relayStatusSignal.textClass}`}
                           >
                             <StatusSignalIndicator
                               signal={relayStatusSignal}
@@ -4385,14 +4387,12 @@ export function StudioSettingsView({
                                 </span>
                               )}
                           </span>
-                          <button
-                            type="button"
-                            aria-label="刷新中转状态"
+                          <IconActionButton
+                            icon="refresh"
+                            label="刷新中转状态"
+                            size="sm"
                             onClick={() => void loadRelayConfig()}
-                            className="gs-icon-btn gs-btn-ghost rounded-lg border p-1"
-                          >
-                            <StudioIcon name="refresh" size="xs" />
-                          </button>
+                          />
                         </>
                       }
                     >
@@ -4560,39 +4560,33 @@ export function StudioSettingsView({
 
                       {canManage && (
                         <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs">
-                          <button
-                            type="button"
-                            data-testid="relay-reconnect-button"
+                          <Button
+                            variant="ghost"
+                            size="md"
+                            leadingIcon="refresh"
+                            loading={reconnectingRelay}
                             disabled={
                               reconnectingRelay || !relayConfig?.enabled
                             }
+                            testId="relay-reconnect-button"
                             onClick={() => void handleReconnectRelay()}
-                            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-50"
                           >
-                            <StudioIcon
-                              name="refresh"
-                              size="xs"
-                              spin={reconnectingRelay}
-                            />
-                            <span>重连</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="relay-generate-pairing-button"
+                            重连
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="md"
+                            leadingIcon="key"
+                            loading={generatingPairing}
                             disabled={
                               generatingPairing ||
                               relayConfig?.status.state !== "connected"
                             }
+                            testId="relay-generate-pairing-button"
                             onClick={() => void handleGeneratePairingCode()}
-                            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-50"
                           >
-                            {generatingPairing ? (
-                              <StudioIcon name="loader" size="xs" spin />
-                            ) : (
-                              <StudioIcon name="key" size="xs" />
-                            )}
-                            <span>生成配对码</span>
-                          </button>
+                            生成配对码
+                          </Button>
                         </div>
                       )}
 
@@ -4605,32 +4599,22 @@ export function StudioSettingsView({
                             >
                               {relayConfig.endpointUrl}
                             </span>
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              leadingIcon={
+                                copiedUrl === relayConfig.endpointUrl
+                                  ? "check"
+                                  : "copy"
+                              }
                               onClick={() =>
                                 copyText(relayConfig.endpointUrl!)
                               }
-                              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
                             >
-                              <StudioIcon
-                                name={
-                                  copiedUrl === relayConfig.endpointUrl
-                                    ? "check"
-                                    : "copy"
-                                }
-                                size="xs"
-                                tone={
-                                  copiedUrl === relayConfig.endpointUrl
-                                    ? "primary"
-                                    : "muted"
-                                }
-                              />
-                              <span>
-                                {copiedUrl === relayConfig.endpointUrl
-                                  ? "已复制"
-                                  : "复制"}
-                              </span>
-                            </button>
+                              {copiedUrl === relayConfig.endpointUrl
+                                ? "已复制"
+                                : "复制"}
+                            </Button>
                           </SettingsRow>
 
                           {relayConfig.clientAccessToken && (
@@ -4641,42 +4625,32 @@ export function StudioSettingsView({
                               >
                                 {relayConfig.clientAccessToken}
                               </span>
-                              <button
-                                type="button"
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                leadingIcon={
+                                  copiedUrl === relayConfig.clientAccessToken
+                                    ? "check"
+                                    : "copy"
+                                }
                                 onClick={() =>
                                   copyText(relayConfig.clientAccessToken!)
                                 }
-                                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
                               >
-                                <StudioIcon
-                                  name={
-                                    copiedUrl === relayConfig.clientAccessToken
-                                      ? "check"
-                                      : "copy"
-                                  }
-                                  size="xs"
-                                  tone={
-                                    copiedUrl === relayConfig.clientAccessToken
-                                      ? "primary"
-                                      : "muted"
-                                  }
-                                />
-                                <span>
-                                  {copiedUrl === relayConfig.clientAccessToken
-                                    ? "已复制"
-                                    : "复制"}
-                                </span>
-                              </button>
+                                {copiedUrl === relayConfig.clientAccessToken
+                                  ? "已复制"
+                                  : "复制"}
+                              </Button>
                               {canManage && (
-                                <button
-                                  type="button"
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  leadingIcon="retry"
                                   disabled={rotatingRelayToken}
                                   onClick={() => void handleRotateRelayToken()}
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] disabled:opacity-50"
                                 >
-                                  <StudioIcon name="retry" size="xs" />
-                                  <span>轮换</span>
-                                </button>
+                                  轮换
+                                </Button>
                               )}
                             </SettingsRow>
                           )}
@@ -4699,24 +4673,24 @@ export function StudioSettingsView({
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    leadingIcon="copy"
                                     onClick={() => copyText(pairingResult.code)}
-                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
                                   >
-                                    <StudioIcon name="copy" size="xs" />
-                                    <span>复制码</span>
-                                  </button>
-                                  <button
-                                    type="button"
+                                    复制码
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    leadingIcon="link"
                                     onClick={() =>
                                       copyText(pairingResult.pairingString)
                                     }
-                                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
                                   >
-                                    <StudioIcon name="link" size="xs" />
-                                    <span>复制串</span>
-                                  </button>
+                                    复制串
+                                  </Button>
                                 </div>
                               </div>
                               <div className="w-full border-t border-[var(--gs-border)] pt-2">
@@ -4794,18 +4768,14 @@ export function StudioSettingsView({
                             <span className="font-mono truncate text-[var(--gs-text-secondary)]">
                               {url}
                             </span>
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              leadingIcon={copiedUrl === url ? "check" : "copy"}
                               onClick={() => copyText(url)}
-                              className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
                             >
-                              <StudioIcon
-                                name={copiedUrl === url ? "check" : "copy"}
-                                size="xs"
-                                tone={copiedUrl === url ? "primary" : "muted"}
-                              />
-                              <span>{copiedUrl === url ? "已复制" : "复制"}</span>
-                            </button>
+                              {copiedUrl === url ? "已复制" : "复制"}
+                            </Button>
                           </div>
                         ))}
 
@@ -4826,8 +4796,9 @@ export function StudioSettingsView({
                         placeholder="http://192.168.1.8:3900"
                         className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
                       />
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="lg"
                         onClick={() => {
                           clearRelayConnectionConfig();
                           setClientRelayMeta(null);
@@ -4840,10 +4811,9 @@ export function StudioSettingsView({
                               : "已恢复默认服务端地址",
                           );
                         }}
-                        className="gs-btn-ghost h-8 rounded-lg border px-2.5 text-[11px] font-medium"
                       >
                         应用
-                      </button>
+                      </Button>
                     </SettingsRow>
 
                     <SettingsRow
@@ -4861,8 +4831,9 @@ export function StudioSettingsView({
                         placeholder="gsrelay://pair?..."
                         className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
                       />
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="lg"
                         onClick={() => {
                           const parsed = parseRelayPairingString(
                             clientRelayPairingInput,
@@ -4896,10 +4867,9 @@ export function StudioSettingsView({
                             `已切换至中转节点 ${parsed.bundle.nodeName || parsed.bundle.nodeId}`,
                           );
                         }}
-                        className="gs-btn-ghost h-8 rounded-lg border px-2.5 text-[11px] font-medium"
                       >
                         应用
-                      </button>
+                      </Button>
                     </SettingsRow>
                   </SettingsSection>
                 </>
@@ -4917,15 +4887,15 @@ export function StudioSettingsView({
                     }
                     right={
                       can("user_manage") ? (
-                        <button
-                          type="button"
-                          data-testid="settings-open-users-rbac"
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon="shield"
+                          testId="settings-open-users-rbac"
                           onClick={() => setActiveTab("users")}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium"
                         >
-                          <StudioIcon name="shield" size="xs" />
-                          <span>用户与权限</span>
-                        </button>
+                          用户与权限
+                        </Button>
                       ) : undefined
                     }
                   >
@@ -5010,11 +4980,14 @@ export function StudioSettingsView({
                           testId="settings-account-avatar"
                         />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <span className="text-sm font-semibold truncate">
                               {user?.displayName ?? "创作者"}
                             </span>
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
+                            <span aria-hidden="true" className="text-[11px] gs-text-subtle">
+                              ·
+                            </span>
+                            <span className="text-[11px] gs-text-muted shrink-0">
                               {roleLabel}
                             </span>
                           </div>
@@ -5024,15 +4997,15 @@ export function StudioSettingsView({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        data-testid="settings-open-account-modal-button"
+                      <Button
+                        variant="primary"
+                        size="md"
+                        leadingIcon="key"
+                        testId="settings-open-account-modal-button"
                         onClick={() => setAccountModalOpen(true)}
-                        className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                       >
-                        <StudioIcon name="key" size="xs" />
-                        <span>修改口令</span>
-                      </button>
+                        修改口令
+                      </Button>
                     </div>
 
                     {user?.mustChangePassword && (
@@ -5045,13 +5018,13 @@ export function StudioSettingsView({
                           />
                           <span>当前使用默认口令，建议修改</span>
                         </div>
-                        <button
-                          type="button"
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setAccountModalOpen(true)}
-                          className="gs-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium"
                         >
                           立即修改
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </SettingsSection>
@@ -5094,32 +5067,30 @@ export function StudioSettingsView({
                       label="同步工作区数据"
                       hint="重新拉取项目列表、任务状态与订阅额度数据"
                     >
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        leadingIcon="refresh"
+                        loading={loadingData}
                         onClick={() => void refreshAll()}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition"
                       >
-                        <StudioIcon
-                          name="refresh"
-                          size="xs"
-                          spin={loadingData}
-                        />
-                        <span>刷新数据</span>
-                      </button>
+                        刷新数据
+                      </Button>
                     </SettingsRow>
 
                     <SettingsRow
                       label="退出当前登录"
                       hint="清除本地会话状态并返回登录界面"
                     >
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        leadingIcon="logout"
                         onClick={() => void logout()}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:text-[var(--gs-danger)] transition"
+                        className="hover:text-[var(--destructive,var(--gs-danger))]"
                       >
-                        <StudioIcon name="logout" size="xs" />
-                        <span>退出登录</span>
-                      </button>
+                        退出登录
+                      </Button>
                     </SettingsRow>
                   </SettingsSection>
                 </>

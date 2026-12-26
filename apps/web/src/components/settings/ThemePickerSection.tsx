@@ -31,6 +31,8 @@ import {
   type ThemeModePreference,
 } from "../../lib/v3/theme-mode";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { StatusDot } from "../ui/StatusDot";
 import { SettingsSection } from "./SettingsControls";
 
 /** 外观主区精选调色板（Quiet 默认 + 5 套），其余预设收在「更多主题」下拉。 */
@@ -578,32 +580,25 @@ export function ThemePickerSection({
       bare
       right={
         <>
-          <button
-            type="button"
-            data-testid="theme-toggle-button"
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon={activeTheme.mode === "light" ? "moon" : "sun"}
+            testId="theme-toggle-button"
             onClick={() => {
               if (modePreference) {
                 setModePreference(activeTheme.mode === "light" ? "dark" : "light");
               }
               onToggleMode();
             }}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
           >
-            {activeTheme.mode === "light" ? (
-              <>
-                <StudioIcon name="moon" size="xs" />
-                <span>深色</span>
-              </>
-            ) : (
-              <>
-                <StudioIcon name="sun" size="xs" />
-                <span>浅色</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            data-testid="settings-theme-reset-button"
+            {activeTheme.mode === "light" ? "深色" : "浅色"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon="retry"
+            testId="settings-theme-reset-button"
             disabled={
               studioThemeId === DEFAULT_STUDIO_THEME_ID &&
               modePreference !== "system"
@@ -614,11 +609,9 @@ export function ThemePickerSection({
               }
               onResetTheme();
             }}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-40 transition"
           >
-            <StudioIcon name="retry" size="xs" />
-            <span>重置</span>
-          </button>
+            重置
+          </Button>
         </>
       }
     >
@@ -800,9 +793,10 @@ export function ThemePickerSection({
               </span>
               <span
                 data-testid="settings-theme-preview-status"
-                className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
+                className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
               >
-                {isHoverPreviewing ? "预览中 · 点击应用" : "当前已应用"}
+                <StatusDot tone={isHoverPreviewing ? "accent" : "success"} size={6} />
+                <span>{isHoverPreviewing ? "预览中 · 点击应用" : "当前已应用"}</span>
               </span>
             </div>
 
@@ -882,14 +876,9 @@ export function ThemePickerSection({
                         主管汇报
                       </span>
                     </div>
-                    <span
-                      className="rounded-full px-1.5 py-0.5 text-[11px] font-medium shrink-0"
-                      style={{
-                        backgroundColor: "var(--gs-success-soft)",
-                        color: "var(--gs-success)",
-                      }}
-                    >
-                      进行中
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--gs-success)]">
+                      <StatusDot tone="success" size={5} />
+                      <span>进行中</span>
                     </span>
                   </div>
 
@@ -911,17 +900,15 @@ export function ThemePickerSection({
                       </code>{" "}
                       平面令牌与低对比度分割。
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span
-                        className="rounded-full px-1.5 py-0.5 text-[11px] font-medium"
-                        style={{
-                          backgroundColor: "var(--gs-warning-soft)",
-                          color: "var(--gs-warning)",
-                        }}
-                      >
-                        待确认 1
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-medium text-[var(--gs-warning)]">
+                        <StatusDot tone="warning" size={5} />
+                        <span>待确认 1</span>
                       </span>
-                      <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
+                      <span aria-hidden="true" className="text-[var(--gs-text-subtle)]">
+                        ·
+                      </span>
+                      <span className="text-[var(--gs-text-secondary)]">
                         {previewTheme.family}
                       </span>
                     </div>
