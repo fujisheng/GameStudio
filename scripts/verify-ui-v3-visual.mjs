@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 /**
- * GameStudio Multica UI v2 · 视觉对照 QA 工具
+ * GameStudio UI v7.0 (`3+1` 空间架构 · Multica OKLCH 令牌) · 视觉对照 QA 工具
  *
  * 真实 Chromium（复用 verify-web-real 的 CDP 直连模式与 ms-playwright 缓存中的 Chromium /
  * headless-shell，零新增依赖、零 CDN）按屏截图并执行自动断言：
  *   1. console：0 console.error / 0 未捕获异常；
  *   2. no-horizontal-scroll：document.scrollingElement.scrollWidth <= innerWidth；
- *   3. geometry（Multica UI v2）：
+ *   3. geometry（兼容 pre-3+1 Multica UI v2 与 v7.0 3+1 全出血壳层）：
  *      桌面：desktop-sidebar(V1Sidebar) 246 / 折叠 52 · app-shell-card ≥78%（1440 下 ≥1120）·
  *      legacy-chrome-absent（旧五件套缺席）· v1-sidebar-footer 44 · page-header 48 ·
- *      右栏 340..680 且不遮挡主区；
+ *      右栏 320..680（Win 无框下限 340）且不遮挡主区；
+ *      3+1 扩展门禁（pre-3+1/bare 优雅 SKIP，3+1 壳层严格执行）：
+ *        - col1:rail-width（52px 默认/自动折叠或 180px 展开；1280×800 零垂直溢出）
+ *        - col2:unified-no-nested-sidebar（Col 3 内零假嵌套内层侧栏；Col 2 可见时 220..320px）
+ *        - col3:canvas-ratio（1440 默认 ≥78% / ≥1120px；Col 4 开启时 ≥520px）
+ *        - dock:left-click-tool-launcher（[+] 普通左键无论 Tab 数必开工具启动器菜单）
+ *        - win:dynamic-138px-inset（非 macOS Electron 138px 安全内收唯一路由至最右可见列）
  *      移动：mobile-header 44 · mobile-legacy-mode-switcher-absent（旧分段条缺席）·
  *      mobile-tab-bar 贴底 · mobile-tab-bar-items（4 直达 Tab + 更多，5 等分 ≥44px 零溢出）。
  *      元素或作用域不存在 → SKIP（计数，不误报失败）；
@@ -53,8 +59,17 @@ const TEMP_BASE = process.env.TMPDIR?.trim() || os.tmpdir();
 
 export const VIEWPORTS = Object.freeze({
   desktop: { width: 1440, height: 900, mobile: false },
+  desktopCompact: { width: 1280, height: 800, mobile: false },
   mobile: { width: 390, height: 844, mobile: true },
 });
+
+export const THREE_PLUS_ONE_GATE_IDS = Object.freeze([
+  "col1:rail-width",
+  "col2:unified-no-nested-sidebar",
+  "col3:canvas-ratio",
+  "dock:left-click-tool-launcher",
+  "win:dynamic-138px-inset",
+]);
 
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
@@ -74,7 +89,7 @@ export const TITLE_ROW_SELECTOR =
 export const ALLOWED_HEADER_BUTTON_HEIGHTS = Object.freeze([24, 28, 32, 48]);
 export const HEADER_CENTER_Y_MAX_SPREAD = 4;
 export const HEADER_CONTAINER_SELECTOR =
-  '[data-testid="board-page-header"], [data-testid="right-dock-tab-bar"], [data-testid="settings-section-header"], [data-testid="team-page-header"], [data-testid="inbox-page-header"], [data-testid="global-page-header"], [data-testid="reports-page-header"], [data-testid="wiki-page-header"], [data-testid="worker-canvas-header"], [data-v2-page-header="true"], .gs-v2-page-header, [data-testid="mobile-project-header"], [data-testid="mobile-hyperlink-sheet-header"]';
+  '[data-testid="board-page-header"], [data-testid="right-dock-tab-bar"], [data-testid="settings-section-header"], [data-testid="team-page-header"], [data-testid="inbox-page-header"], [data-testid="global-page-header"], [data-testid="reports-page-header"], [data-testid="wiki-page-header"], [data-testid="worker-canvas-header"], [data-testid="col3-header"], [data-testid="col4-header"], .gs-col3-header, .gs-col4-header, .gs-v5-col3-header, .gs-v5-col4-header, [data-v2-page-header="true"], .gs-v2-page-header, [data-testid="mobile-project-header"], [data-testid="mobile-hyperlink-sheet-header"]';
 
 export const STATIC_GATE_PATTERNS = Object.freeze({
   fractionalFontSize: /(?:text-\[|font-size\s*:\s*)\d+\.\d+px/g,
@@ -142,7 +157,7 @@ export const GEOMETRY_SPEC = Object.freeze({
   desktop: [
     {
       id: "geometry:desktop-sidebar",
-      selector: '[data-testid="desktop-sidebar"]',
+      selector: '[data-testid="desktop-sidebar"]:not([data-3plus1-rail="true"])',
       kind: "sidebar-v2",
       expectExpanded: 246,
       expectCollapsed: 52,
@@ -158,7 +173,7 @@ export const GEOMETRY_SPEC = Object.freeze({
     },
     {
       id: "geometry:legacy-chrome-absent",
-      scopeSelector: '[data-testid="desktop-sidebar"], [data-testid="app-shell-card"]',
+      scopeSelector: '[data-testid="desktop-sidebar"], [data-testid="app-shell-card"], [data-testid="col1-rail"], [data-testid="gs-shell"], [data-3plus1-shell="true"]',
       selector:
         '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"]',
       kind: "absent",
@@ -171,16 +186,16 @@ export const GEOMETRY_SPEC = Object.freeze({
     },
     {
       id: "geometry:page-header",
-      selector: '[data-testid="board-page-header"], [data-v2-page-header="true"], .gs-v2-page-header',
+      selector: '[data-testid="board-page-header"], [data-testid="col3-header"], .gs-col3-header, .gs-v5-col3-header, [data-v2-page-header="true"], .gs-v2-page-header',
       prop: "height",
       expect: 48,
     },
     {
       id: "geometry:right-dock",
-      selector: '[data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="right-dock"], [data-right-dock="true"]',
+      selector: '[data-testid="col4-dock"], [data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="right-dock"], [data-right-dock="true"]',
       kind: "dock",
-      mainSelector: '[data-testid="workspace-outlet"], main',
-      min: 340,
+      mainSelector: '[data-testid="col3-canvas"], [data-testid="workspace-outlet"], main',
+      min: 320,
       max: 680,
     },
   ],
@@ -2539,7 +2554,7 @@ export function matchesTokenSet(rgba, tokenRgbs, tolerance = COLOR_TOLERANCE) {
 // In-page audit（序列化后在页面内执行）
 // ---------------------------------------------------------------------------
 
-function pageAudit(cfg) {
+async function pageAudit(cfg) {
   const visible = (el) => {
     if (!el || !(el instanceof Element)) return false;
     const cs = getComputedStyle(el);
@@ -2587,6 +2602,13 @@ function pageAudit(cfg) {
     numericBadges: [],
     rightDockVisible: false,
     composerMetrics: null,
+    threePlusOne: {
+      col1: null,
+      col2: null,
+      col3: null,
+      dockLauncher: null,
+      winInset: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -2944,7 +2966,7 @@ function pageAudit(cfg) {
   // Gate 6a: unique numeric badge in navigation chrome
   const badgeScopes = Array.from(
     document.querySelectorAll(
-      '[data-testid="desktop-sidebar"], [data-v2-page-header="true"], [data-testid="board-page-header"], [data-testid="mobile-tab-bar"], [data-testid="mobile-more-popover"], [data-testid="mobile-project-header"]',
+      '[data-testid="desktop-sidebar"], [data-testid="col1-rail"], [data-testid="col3-header"], [data-v2-page-header="true"], [data-testid="board-page-header"], [data-testid="mobile-tab-bar"], [data-testid="mobile-more-popover"], [data-testid="mobile-project-header"]',
     ),
   ).filter(visible);
   const seenBadges = new Set();
@@ -2974,7 +2996,7 @@ function pageAudit(cfg) {
 
   // Gate 6b: cold-start right-dock open state
   const dockEl = firstVisible(
-    '[data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="mobile-hyperlink-sheet"][data-mobile-hyperlink-sheet="true"], [data-testid="right-dock"]',
+    '[data-testid="col4-dock"], [data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="mobile-hyperlink-sheet"][data-mobile-hyperlink-sheet="true"], [data-testid="right-dock"]',
   ).el;
   out.rightDockVisible = Boolean(dockEl);
 
@@ -2995,6 +3017,230 @@ function pageAudit(cfg) {
       sendButtonSize: sendBtn ? Math.round(sendBtn.getBoundingClientRect().height) : null,
       textareaFontSize: ta ? Math.round(parseFloat(getComputedStyle(ta).fontSize) || 0) : null,
     };
+  }
+
+  // ---- v7.0 3+1 static DOM audits (before interactive [+] launcher probe) ----
+  const shellEl = firstVisible('[data-testid="gs-shell"], [data-3plus1-shell="true"]').el;
+  const col1El = firstVisible(
+    '[data-testid="col1-rail"], [data-3plus1-col="1"], [data-testid="desktop-sidebar"][data-3plus1-rail="true"]',
+  ).el;
+  const col2El = firstVisible('[data-testid="col2-list"], [data-3plus1-col="2"]').el;
+  const col3CanvasEl = firstVisible('[data-testid="col3-canvas"], [data-3plus1-col="3"]').el;
+  const col3ScopeEl =
+    col3CanvasEl ??
+    firstVisible('[data-testid="gs-shell"] [data-testid="workspace-outlet"], [data-3plus1-shell="true"] [data-testid="workspace-outlet"]').el;
+  const col4El = firstVisible(
+    '[data-testid="col4-dock"], [data-testid="execution-inspector-drawer"][data-right-dock="true"], [data-testid="right-dock"], [data-right-dock="true"]',
+  ).el;
+  const col4OpenAttr = shellEl ? shellEl.getAttribute("data-col4-open") : null;
+  const col4Open = col4OpenAttr === "true" || (col4OpenAttr === null && Boolean(col4El));
+  const col1Expanded = Boolean(
+    col1El &&
+      (col1El.getAttribute("data-expanded") === "true" ||
+        col1El.getAttribute("data-col1-mode") === "expanded"),
+  );
+
+  if (col1El) {
+    const r = rectOf(col1El);
+    const mode = col1El.getAttribute("data-col1-mode") || (col1Expanded ? "expanded" : "rail");
+    const scrollHeight = col1El.scrollHeight;
+    const clientHeight = col1El.clientHeight;
+    out.threePlusOne.col1 = {
+      present: true,
+      rect: r,
+      expanded: col1Expanded,
+      mode,
+      scrollHeight,
+      clientHeight,
+      overflowY: scrollHeight > clientHeight + 1,
+      col4Open,
+    };
+  } else {
+    out.threePlusOne.col1 = { present: false };
+  }
+
+  if (col3ScopeEl) {
+    const col3Rect = rectOf(col3ScopeEl);
+    const nestedEls = new Set();
+    const explicitNestedSelector = [
+      ".gs-wiki-sidebar",
+      ".gs-v2-reports-aside",
+      ".gs-v2-wiki-aside",
+      ".gs-split-aside",
+      ".gs-split-aside-wide",
+      '[data-testid="v1-settings-sidebar"]',
+      '[data-nested-sidebar="true"]',
+      '[data-testid="nested-sidebar"]',
+      '[data-testid="reports-inner-sidebar"]',
+      '[data-testid="wiki-inner-sidebar"]',
+      '[data-testid="capabilities-inner-sidebar"]',
+      '[data-testid="discussions-inner-sidebar"]',
+      ".gs-split-grid > aside",
+      ".gs-discussions-grid > aside",
+      ".gs-chats-grid > aside",
+    ].join(", ");
+    const allowedAsideSelector =
+      '[data-testid="task-report-annotations-sidebar"], [data-testid="wiki-annotations-sidebar"], [data-col3-allowed-aside="true"]';
+    for (const el of Array.from(col3ScopeEl.querySelectorAll(explicitNestedSelector))) {
+      if (!visible(el)) continue;
+      if (el.closest('[role="dialog"], [role="menu"]')) continue;
+      if (el.closest('[data-testid="col4-dock"], [data-right-dock="true"]')) continue;
+      nestedEls.add(el);
+    }
+    for (const el of Array.from(col3ScopeEl.querySelectorAll("aside, nav"))) {
+      if (nestedEls.has(el) || !visible(el)) continue;
+      if (el.closest('[role="dialog"], [role="menu"]')) continue;
+      if (el.closest('[data-testid="col4-dock"], [data-right-dock="true"]')) continue;
+      if (el.matches(allowedAsideSelector) || el.closest(allowedAsideSelector)) continue;
+      const r = el.getBoundingClientRect();
+      if (
+        r.left <= col3Rect.left + 40 &&
+        r.width >= 160 &&
+        r.width <= 380 &&
+        r.height >= 260 &&
+        r.width < col3Rect.width * 0.55
+      ) {
+        nestedEls.add(el);
+      }
+    }
+    const col2Rect = col2El ? rectOf(col2El) : null;
+    out.threePlusOne.col2 = {
+      shellPresent: true,
+      col2Visible: Boolean(col2El),
+      col2Width: col2Rect ? col2Rect.width : null,
+      nestedSidebars: Array.from(nestedEls).map(describe),
+    };
+  } else {
+    out.threePlusOne.col2 = { shellPresent: false, col2Visible: false, col2Width: null, nestedSidebars: [] };
+  }
+
+  if (col3CanvasEl) {
+    out.threePlusOne.col3 = {
+      present: true,
+      rect: rectOf(col3CanvasEl),
+      col4Open,
+      col1Expanded,
+    };
+  } else {
+    out.threePlusOne.col3 = { present: false };
+  }
+
+  const desktopShell = document.documentElement.getAttribute("data-desktop-shell") || "";
+  const desktopPlatform = document.documentElement.getAttribute("data-desktop-platform") || "";
+  const isNonMacElectron = desktopShell === "electron" && desktopPlatform !== "darwin";
+  const col3HeaderEl = firstVisible(
+    '[data-testid="col3-header"], .gs-col3-header, .gs-v5-col3-header, [data-testid="board-page-header"], [data-v2-page-header="true"], .gs-v2-page-header',
+  ).el;
+  const col4HeaderEl = firstVisible(
+    '[data-testid="col4-header"], .gs-col4-header, .gs-v5-col4-header, [data-testid="right-dock-tab-bar"], .gs-v3-dock-header',
+  ).el;
+  if (isNonMacElectron && (col3HeaderEl || col4HeaderEl)) {
+    const rawInset = rootCs.getPropertyValue("--gs-nonmac-electron-inset-r").trim();
+    let insetVarPx = parseFloat(rawInset);
+    if (!Number.isFinite(insetVarPx)) {
+      probe.style.width = "";
+      probe.style.width = rawInset;
+      insetVarPx = parseFloat(getComputedStyle(probe).width) || 0;
+    }
+    const maxBtnRight = (hdr) => {
+      if (!hdr) return null;
+      const btns = Array.from(hdr.querySelectorAll('button, [role="button"]')).filter(
+        (b) => visible(b) && !b.closest('[role="menu"], [role="dialog"]'),
+      );
+      if (btns.length === 0) return null;
+      return Math.max(...btns.map((b) => b.getBoundingClientRect().right));
+    };
+    out.threePlusOne.winInset = {
+      applicable: true,
+      desktopShell,
+      desktopPlatform,
+      insetVarPx,
+      col4Open,
+      col3PaddingRight: col3HeaderEl ? parseFloat(getComputedStyle(col3HeaderEl).paddingRight) || 0 : null,
+      col3MaxBtnRight: maxBtnRight(col3HeaderEl),
+      col4PaddingRight: col4HeaderEl ? parseFloat(getComputedStyle(col4HeaderEl).paddingRight) || 0 : null,
+      col4MaxBtnRight: maxBtnRight(col4HeaderEl),
+      col4Width: col4El ? col4El.getBoundingClientRect().width : null,
+    };
+  } else {
+    out.threePlusOne.winInset = { applicable: false };
+  }
+
+  // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
+  const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
+  if (isThreePlusOneShell) {
+    const tabEls = Array.from(
+      document.querySelectorAll(
+        '[data-testid="col4-dock"] [role="tab"], [data-testid="col4-dock"] .gs-dock-tab, [data-testid="right-dock-tab-bar"] [role="tab"], [data-testid^="right-dock-tab-"]',
+      ),
+    ).filter(visible);
+    const launcherBtn = firstVisible('[data-testid="header-tool-launcher"], [data-testid="right-dock-tool-launcher"]').el;
+    if (!launcherBtn) {
+      const hasLegacyCluster = Boolean(
+        firstVisible('[data-testid="right-dock-utility-cluster"], [data-testid="header-tool-dock-menu"]').el,
+      );
+      out.threePlusOne.dockLauncher = hasLegacyCluster
+        ? { present: true, missingLauncherButton: true, opened: false, menuItemCount: 0, tabsCount: tabEls.length }
+        : { present: false };
+    } else {
+      const attrTabs = Number(launcherBtn.getAttribute("data-dock-tabs-count") || 0);
+      const tabsCount = tabEls.length > 0 ? tabEls.length : Number.isFinite(attrTabs) ? attrTabs : 0;
+      const MENU_SEL =
+        '[data-testid="tool-launcher-menu"], [data-testid="right-dock-utility-popover"], [data-testid="right-dock-tool-launcher-menu"]';
+      const waitFrames = async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => setTimeout(r, 30));
+      };
+      let menuEl = firstVisible(MENU_SEL).el;
+      let triggeredClick = false;
+      if (!menuEl) {
+        triggeredClick = true;
+        launcherBtn.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            altKey: false,
+            ctrlKey: false,
+            metaKey: false,
+            shiftKey: false,
+          }),
+        );
+        await waitFrames();
+        menuEl = firstVisible(MENU_SEL).el;
+      }
+      const opened = Boolean(menuEl);
+      const menuItemCount = menuEl
+        ? Array.from(menuEl.querySelectorAll('button, [role="menuitem"], a')).filter(visible).length
+        : 0;
+      if (triggeredClick && menuEl) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        await new Promise((r) => requestAnimationFrame(r));
+        if (firstVisible(MENU_SEL).el) {
+          launcherBtn.dispatchEvent(
+            new MouseEvent("click", {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              altKey: false,
+              ctrlKey: false,
+              metaKey: false,
+              shiftKey: false,
+            }),
+          );
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+      }
+      out.threePlusOne.dockLauncher = {
+        present: true,
+        missingLauncherButton: false,
+        opened,
+        menuItemCount,
+        tabsCount,
+      };
+    }
+  } else {
+    out.threePlusOne.dockLauncher = { present: false };
   }
 
   probe.remove();
@@ -3437,6 +3683,114 @@ export function evaluateAudit(
     );
   }
 
+  // ---- v7.0 3+1 spatial & dock gates (desktop only; graceful SKIP on bare/pre-3+1) ----
+  if (platform === "desktop") {
+    const tpo = audit.threePlusOne ?? {};
+
+    // 1. col1:rail-width
+    if (!geometry || !tpo.col1?.present) {
+      push("col1:rail-width", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 col1 rail not present");
+    } else {
+      const autoCollapseRequired = Boolean(tpo.col1.col4Open && audit.innerWidth <= 1680);
+      const expectWidth = autoCollapseRequired ? 52 : tpo.col1.expanded ? 180 : 52;
+      const actualWidth = tpo.col1.rect?.width ?? 0;
+      const okWidth = within(actualWidth, expectWidth, 1);
+      const okOverflow = !tpo.col1.overflowY;
+      const autoCollapseViolation = autoCollapseRequired && tpo.col1.expanded;
+      push(
+        "col1:rail-width",
+        okWidth && okOverflow && !autoCollapseViolation ? "PASS" : "FAIL",
+        `width=${actualWidth.toFixed(1)} (expect ${expectWidth}, mode=${tpo.col1.mode}, scrollH=${tpo.col1.scrollHeight}/${tpo.col1.clientHeight}, overflow=${Boolean(tpo.col1.overflowY)}, col4Open=${Boolean(tpo.col1.col4Open)}, vw=${audit.innerWidth}${autoCollapseViolation ? ", autoCollapseRequired=true" : ""})`,
+      );
+    }
+
+    // 2. col2:unified-no-nested-sidebar
+    if (!geometry || !tpo.col2?.shellPresent) {
+      push("col2:unified-no-nested-sidebar", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 shell not present");
+    } else {
+      const nested = tpo.col2.nestedSidebars ?? [];
+      const w = tpo.col2.col2Width;
+      const okCol2Width = !tpo.col2.col2Visible || (typeof w === "number" && w >= 219 && w <= 321);
+      const ok = nested.length === 0 && okCol2Width;
+      push(
+        "col2:unified-no-nested-sidebar",
+        ok ? "PASS" : "FAIL",
+        ok
+          ? `0 nested sidebars${tpo.col2.col2Visible ? `, col2=${w.toFixed(1)}px` : ", col2 collapsed"}`
+          : `${nested.length ? `nested=[${nested.slice(0, 4).join(" | ")}]` : "0 nested"}${!okCol2Width ? ` col2Width=${w} (expect 220..320)` : ""}`,
+      );
+    }
+
+    // 3. col3:canvas-ratio
+    if (!geometry || !tpo.col3?.present) {
+      push("col3:canvas-ratio", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 col3 canvas not present");
+    } else {
+      const w = tpo.col3.rect?.width ?? 0;
+      const ratio = audit.innerWidth > 0 ? w / audit.innerWidth : 0;
+      let ok;
+      let ruleDetail;
+      if (tpo.col3.col4Open) {
+        ok = w >= 519;
+        ruleDetail = "min=520px with col4 open";
+      } else if (audit.innerWidth >= 1440 && !tpo.col3.col1Expanded) {
+        ok = ratio >= 0.7795 && w >= 1119;
+        ruleDetail = "min=78% / 1120px default";
+      } else {
+        ok = w >= 519;
+        ruleDetail = "min=520px";
+      }
+      push(
+        "col3:canvas-ratio",
+        ok ? "PASS" : "FAIL",
+        `width=${w.toFixed(1)} (${(ratio * 100).toFixed(1)}%, ${ruleDetail}, col4Open=${Boolean(tpo.col3.col4Open)}, col1Expanded=${Boolean(tpo.col3.col1Expanded)})`,
+      );
+    }
+
+    // 4. dock:left-click-tool-launcher
+    if (!geometry || !tpo.dockLauncher?.present) {
+      push("dock:left-click-tool-launcher", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 tool launcher not present");
+    } else if (tpo.dockLauncher.missingLauncherButton) {
+      push("dock:left-click-tool-launcher", "FAIL", `missing [data-testid="header-tool-launcher"] (tabs=${tpo.dockLauncher.tabsCount})`);
+    } else {
+      const ok = Boolean(tpo.dockLauncher.opened && (tpo.dockLauncher.menuItemCount ?? 0) >= 1);
+      push(
+        "dock:left-click-tool-launcher",
+        ok ? "PASS" : "FAIL",
+        `opened=${Boolean(tpo.dockLauncher.opened)} items=${tpo.dockLauncher.menuItemCount ?? 0} tabs=${tpo.dockLauncher.tabsCount ?? 0}`,
+      );
+    }
+
+    // 5. win:dynamic-138px-inset
+    if (!geometry || !tpo.winInset?.applicable) {
+      push("win:dynamic-138px-inset", "SKIP", !geometry ? "geometry disabled by recipe" : "non-macOS Electron frameless shell inactive");
+    } else {
+      const wi = tpo.winInset;
+      const varOk = (wi.insetVarPx ?? 0) >= 136;
+      const rightLimit = audit.innerWidth - 138 + 2;
+      if (!wi.col4Open) {
+        const col3HasInset = wi.col3PaddingRight !== null && wi.col3PaddingRight >= 138;
+        const col3Clear = wi.col3MaxBtnRight === null || wi.col3MaxBtnRight <= rightLimit;
+        const ok = varOk && col3HasInset && col3Clear;
+        push(
+          "win:dynamic-138px-inset",
+          ok ? "PASS" : "FAIL",
+          `col4Open=false var=${wi.insetVarPx}px col3Pr=${wi.col3PaddingRight ?? "n/a"}px col3BtnMaxR=${wi.col3MaxBtnRight?.toFixed(1) ?? "n/a"}/${rightLimit.toFixed(1)}`,
+        );
+      } else {
+        const col3Dropped = wi.col3PaddingRight !== null && wi.col3PaddingRight < 80;
+        const col4HasInset = wi.col4PaddingRight !== null && wi.col4PaddingRight >= 138;
+        const col4Clear = wi.col4MaxBtnRight === null || wi.col4MaxBtnRight <= rightLimit;
+        const col4MinW = wi.col4Width === null || wi.col4Width >= 339;
+        const ok = varOk && col3Dropped && col4HasInset && col4Clear && col4MinW;
+        push(
+          "win:dynamic-138px-inset",
+          ok ? "PASS" : "FAIL",
+          `col4Open=true var=${wi.insetVarPx}px col3Pr=${wi.col3PaddingRight ?? "n/a"}px col4Pr=${wi.col4PaddingRight ?? "n/a"}px col4W=${wi.col4Width?.toFixed(1) ?? "n/a"} col4BtnMaxR=${wi.col4MaxBtnRight?.toFixed(1) ?? "n/a"}/${rightLimit.toFixed(1)}`,
+        );
+      }
+    }
+  }
+
   return checks;
 }
 
@@ -3739,7 +4093,7 @@ export async function capturePage(browser, {
       fs.writeFileSync(screenshotPath, Buffer.from(shot.data, "base64"));
     }
     const cfg = buildAuditConfig(platform);
-    const audit = await evaluate(browser, `(${pageAudit.toString()})(${JSON.stringify(cfg)})`);
+    const audit = await evaluate(browser, `(${pageAudit.toString()})(${JSON.stringify(cfg)})`, { awaitPromise: true });
     return { audit, consoleErrors: [...consoleErrors], exceptions: [...exceptions], screenshotPath };
   } finally {
     off();
@@ -3914,6 +4268,196 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("3plus1-")) {
+    const isOpen =
+      variant === "3plus1-good-dock-open" ||
+      variant === "3plus1-good-win-open" ||
+      variant === "3plus1-bad-open";
+    const isWin =
+      variant === "3plus1-good-win-closed" ||
+      variant === "3plus1-good-win-open" ||
+      variant === "3plus1-bad-closed" ||
+      variant === "3plus1-bad-open";
+    const isBadClosed = variant === "3plus1-bad-closed";
+    const isBadOpen = variant === "3plus1-bad-open";
+    const isBadOverflow = variant === "3plus1-bad-overflow";
+    const isExpanded180 = variant === "3plus1-good-rail-180" || isBadOpen;
+    const col1Width = isBadClosed ? 96 : isExpanded180 ? 180 : 52;
+    const col2Width = 260;
+    const col4Width = isBadOpen ? 560 : 400;
+    const htmlAttrs = isWin
+      ? ` data-desktop-shell="electron" data-desktop-platform="win32"`
+      : ` data-desktop-shell="web" data-desktop-platform="darwin"`;
+    const col3PrCss = isBadClosed
+      ? "padding-right:12px !important;"
+      : isBadOpen
+        ? "padding-right:calc(12px + var(--gs-nonmac-electron-inset-r)) !important;"
+        : "";
+    const col4PrCss = isBadOpen ? "padding-right:10px !important;" : "";
+    const launcherMode = isBadClosed ? "broken" : isBadOpen ? "alt-only" : "ok";
+    const tpoCss = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]){--gs-nonmac-electron-inset-r:var(--gs-win-caption-w)}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{width:${col1Width}px;flex:none;height:100%;display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};padding:${isExpanded180 ? "8px 8px 12px" : "8px 0 12px"};gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border);overflow-y:auto}
+.gs-rail-btn{width:${isExpanded180 ? "100%" : "36px"};height:${isExpanded180 ? "32px" : "36px"};flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);font-family:inherit;font-size:13px;display:flex;align-items:center;justify-content:${isExpanded180 ? "flex-start" : "center"};gap:8px;padding:${isExpanded180 ? "0 8px" : "0"}}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);font-weight:600}
+.gs-rail-div{width:${isExpanded180 ? "100%" : "24px"};height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1;min-height:8px}
+.inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1;${isExpanded180 ? "margin-left:auto" : "position:absolute;top:2px;right:2px"}}
+.gs-col2{width:${col2Width}px;flex:none;height:100%;display:flex;flex-direction:column;background:var(--sidebar);border-right:1px solid var(--sidebar-border)}
+.gs-col2-head{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border);font-weight:600;font-size:14px}
+.gs-col2-body{flex:1;padding:8px;display:flex;flex-direction:column;gap:4px}
+.gs-list-row{padding:8px 10px;border-radius:8px;color:var(--muted-foreground)}
+.gs-list-row[data-active="true"]{background:var(--surface-selected);color:var(--foreground);font-weight:600}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);background:var(--page-canvas)}
+.gs-shell[data-col4-open="false"] .gs-col3-header{padding-right:calc(12px + var(--gs-nonmac-electron-inset-r))}
+.gs-shell[data-col4-open="true"] .gs-col3-header{padding-right:12px}
+.gs-col3-header-override{${col3PrCss}}
+.gs-c3-right{display:flex;align-items:center;gap:4px;flex:none}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.gs-cta{height:28px;border:0;border-radius:8px;padding:0 10px;background:var(--primary);color:var(--primary-foreground);font-size:12px;font-weight:600;cursor:pointer}
+.gs-col3-body{flex:1;min-height:0;display:flex;overflow:hidden}
+.gs-col3-main{flex:1;min-width:0;padding:16px;overflow-y:auto}
+.gs-wiki-sidebar{width:268px;flex:none;height:100%;padding:12px;background:var(--sidebar);border-right:1px solid var(--border)}
+.gs-col4{width:${col4Width}px;flex:none;height:100%;display:${isOpen ? "flex" : "none"};flex-direction:column;background:var(--page-canvas);border-left:1px solid var(--border)}
+.gs-col4-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 10px;border-bottom:1px solid var(--border)}
+.gs-shell[data-col4-open="true"] .gs-col4-header{padding-right:calc(10px + var(--gs-nonmac-electron-inset-r))}
+.gs-col4-header-override{${col4PrCss}}
+.gs-dock-tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:1;overflow:hidden}
+.gs-dock-tab{height:28px;padding:0 8px;border:0;border-radius:6px;background:var(--surface-selected);color:var(--foreground);font-size:12px;white-space:nowrap}
+.gs-col4-body{flex:1;padding:12px;font-size:13px;color:var(--muted-foreground)}
+.gs-popover{position:fixed;top:52px;right:16px;width:200px;background:var(--surface-raised);border:1px solid var(--surface-border);border-radius:12px;padding:6px;display:flex;flex-direction:column;gap:2px;z-index:50}
+.gs-popover button{height:30px;border:0;border-radius:6px;background:transparent;color:var(--foreground);font-size:13px;text-align:left;padding:0 10px}
+.mob{display:none}
+@media (max-width:1023px){
+  .gs-shell{display:none}
+  .mob{display:flex;flex-direction:column;height:100vh}
+  [data-testid=mobile-project-header]{height:44px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+  .mob-pill{height:32px;border:0;border-radius:9999px;background:var(--muted-fill);color:var(--foreground);padding:0 10px;font-size:13px}
+  .mob-icon{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+  .mob .content{flex:1;background:var(--page-canvas);padding:16px}
+  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+  [data-testid=mobile-tab-bar] button{position:relative;border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
+}
+`;
+    const railIcon = (label, active, badge) =>
+      `<button type="button" class="gs-rail-btn" data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${isExpanded180 ? `<span>${label}</span>` : ""}${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const extraOverflowItems = isBadOverflow
+      ? Array.from({ length: 14 }, (_, i) => railIcon(`扩展${i + 1}`, false)).join("")
+      : "";
+    const launcherScript = `<script>
+(function(){
+  var btn = document.querySelector('[data-testid="header-tool-launcher"]');
+  var layer = document.getElementById('tool-menu-layer');
+  if (!btn || !layer) return;
+  var mode = ${JSON.stringify(launcherMode)};
+  var open = false;
+  function render(){
+    layer.innerHTML = open
+      ? '<div class="gs-popover" role="menu" data-testid="tool-launcher-menu">'
+        + '<button type="button" role="menuitem">连接器</button>'
+        + '<button type="button" role="menuitem">协作轨迹</button>'
+        + '<button type="button" role="menuitem">运行中控台</button>'
+        + '<button type="button" role="menuitem">全局队列</button>'
+        + '<button type="button" role="menuitem">待我拍板队列</button>'
+        + '<button type="button" role="menuitem">扩展插件</button>'
+        + '</div>'
+      : '';
+  }
+  btn.addEventListener('click', function(e){
+    if (mode === 'broken') return;
+    if (mode === 'alt-only' && !e.altKey) return;
+    open = !open;
+    render();
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && open) { open = false; render(); }
+  });
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN"${htmlAttrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>3plus1 self-test ${variant}</title><style>${tpoCss}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="${isOpen ? "true" : "false"}">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="${isExpanded180 ? "true" : "false"}" data-col1-mode="${isExpanded180 ? "expanded" : "rail"}">
+    ${railIcon("切换项目", false)}
+    ${railIcon("全局搜索", false)}
+    <div class="gs-rail-div"></div>
+    ${railIcon("收件箱", false, "3")}
+    ${railIcon("会话", false)}
+    ${railIcon("工作", true)}
+    ${railIcon("文档", false)}
+    ${railIcon("团队与能力", false)}
+    ${railIcon("游戏预览", false)}
+    ${extraOverflowItems}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-rail-div"></div>
+    ${railIcon("内置浏览器", false)}
+    ${railIcon("执行轨迹", false)}
+    ${railIcon("工作室中心", false)}
+    ${railIcon("通知中心", false)}
+    ${railIcon("设置", false)}
+    ${railIcon("展开文字轨", false)}
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div class="gs-col2-head"><span>工作项 18</span><button type="button" class="gs-icon-btn" aria-label="收起列表栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button></div>
+    <div class="gs-col2-body">
+      <div class="gs-list-row" data-active="true">气泡弹射物理轨迹回放校准</div>
+      <div class="gs-list-row">气泡连消连锁结算性能优化</div>
+    </div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header gs-col3-header-override" data-testid="col3-header" data-v2-page-header="true">
+      <span>#1215 / 气泡弹射物理轨迹回放校准</span>
+      <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
+        <button type="button" class="gs-cta" data-variant="primary">审阅</button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-browser" aria-label="内置浏览器"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-preview" aria-label="伴随预览"><svg width="14" height="14" viewBox="0 0 14 14"><polygon points="4,3 11,7 4,11" fill="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板" data-dock-tabs-count="${isOpen ? "2" : "0"}"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="展开或收起右侧栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+    <div class="gs-col3-body">
+      ${isBadClosed ? `<aside class="gs-wiki-sidebar" data-testid="wiki-inner-sidebar">假嵌套内层侧栏</aside>` : ""}
+      <div class="gs-col3-main"><div data-v3-title-row><h1 style="font-size:16px;margin:0">3D 弹射反射线方案</h1></div><p style="color:var(--muted-foreground)">正文阅读区域</p></div>
+    </div>
+  </main>
+  <aside class="gs-col4" data-testid="col4-dock" data-right-dock="true" data-open="${isOpen ? "true" : "false"}">
+    <div class="gs-col4-header gs-col4-header-override" data-testid="col4-header">
+      <div class="gs-dock-tabs">
+        <button type="button" role="tab" class="gs-dock-tab" data-testid="right-dock-tab-diff">Physics.cs</button>
+        <button type="button" role="tab" class="gs-dock-tab" data-testid="right-dock-tab-doc">spec.md</button>
+      </div>
+      <button type="button" class="gs-icon-btn" aria-label="在主画布打开"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M4 10l6-6M6 4h4v4" fill="none" stroke="currentColor"/></svg></button>
+      <button type="button" class="gs-icon-btn" aria-label="关闭右侧栏"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor"/></svg></button>
+    </div>
+    <div class="gs-col4-body">RightDock 伴随面板（运行中控台 / Diff / 文档）</div>
+  </aside>
+</div>
+<div id="tool-menu-layer"></div>
+<div class="mob">
+  <header data-testid="mobile-project-header">
+    <button type="button" class="mob-pill" data-testid="mobile-project-pill">3DBubbleShoter ▾</button>
+    <div class="gs-c3-right">
+      <button type="button" class="mob-icon" aria-label="搜索"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor"/></svg></button>
+      <button type="button" class="mob-icon" aria-label="新建"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+    </div>
+  </header>
+  <div class="content">收件箱 · 轮到你</div>
+  <nav data-testid="mobile-tab-bar">
+    <button type="button" data-testid="mobile-tab-inbox">收件箱<span class="inbox-badge" data-testid="mobile-tab-inbox-badge" style="position:static;margin-left:4px">3</span></button>
+    <button type="button" data-testid="mobile-tab-work">工作</button>
+    <button type="button" data-testid="mobile-tab-comm">会话</button>
+    <button type="button" data-testid="mobile-tab-preview">预览</button>
+    <button type="button" data-testid="mobile-tab-more">更多</button>
+  </nav>
+</div>
+${launcherScript}
+</body></html>`;
+  }
   const css = `
 :root{${vars}color-scheme:${theme}}
 *{box-sizing:border-box} html,body{margin:0;height:100%}
@@ -4028,7 +4572,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -4085,38 +4629,171 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", noSkip: true },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: THREE_PLUS_ONE_GATE_IDS },
       { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", noSkip: true },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", noSkip: true },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: THREE_PLUS_ONE_GATE_IDS },
       { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", noSkip: true },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
-      { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect" },
+      { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
+      {
+        id: "selftest-3plus1-good-dark-desktop",
+        variant: "3plus1-good",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        expectColdStartDockClosed: true,
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "dock:cold-start-closed"],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-3plus1-good-light-compact-1280",
+        variant: "3plus1-good",
+        theme: "light",
+        viewport: "desktopCompact",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher"],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-3plus1-good-mobile",
+        variant: "3plus1-good",
+        theme: "dark",
+        viewport: "mobile",
+        platform: "mobile",
+        expect: "pass",
+        noSkip: true,
+      },
+      {
+        id: "selftest-3plus1-good-dock-open",
+        variant: "3plus1-good-dock-open",
+        theme: "light",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "geometry:right-dock"],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-3plus1-good-rail-180",
+        variant: "3plus1-good-rail-180",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher"],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-3plus1-good-win-closed",
+        variant: "3plus1-good-win-closed",
+        theme: "light",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "win:dynamic-138px-inset"],
+        mustSkip: [],
+      },
+      {
+        id: "selftest-3plus1-good-win-open",
+        variant: "3plus1-good-win-open",
+        theme: "light",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "win:dynamic-138px-inset"],
+        mustSkip: [],
+      },
+      {
+        id: "selftest-3plus1-bad-closed",
+        variant: "3plus1-bad-closed",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [
+          "col1:rail-width",
+          "col2:unified-no-nested-sidebar",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "win:dynamic-138px-inset",
+        ],
+      },
+      {
+        id: "selftest-3plus1-bad-open",
+        variant: "3plus1-bad-open",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "win:dynamic-138px-inset",
+        ],
+      },
+      {
+        id: "selftest-3plus1-bad-overflow",
+        variant: "3plus1-bad-overflow",
+        theme: "dark",
+        viewport: "desktopCompact",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: ["col1:rail-width"],
+      },
     ];
     for (const c of cases) {
+      const platform = c.platform ?? c.viewport;
       const shot = path.join(phaseDir, `${c.id}.png`);
       const r = await capturePage(browser, {
         url: `${local.base}/selftest/${c.variant}?theme=${c.theme}`,
         viewport: c.viewport,
-        platform: c.viewport,
+        platform,
         screenshotPath: shot,
         settleMs: 150,
       });
-      const checks = evaluateAudit(r.audit, { platform: c.viewport, consoleErrors: r.consoleErrors, exceptions: r.exceptions });
+      const checks = evaluateAudit(r.audit, {
+        platform,
+        consoleErrors: r.consoleErrors,
+        exceptions: r.exceptions,
+        expectColdStartDockClosed: Boolean(c.expectColdStartDockClosed),
+      });
       printChecks(c.id, checks);
       entries.push({ id: c.id, title: `${c.variant} · ${c.theme} · ${c.viewport}`, checks, screenshotPath: shot, svgPath: null, width: VIEWPORTS[c.viewport].width });
       const s = summarizeChecks(checks);
+      const byId = new Map(checks.map((x) => [x.id, x]));
       if (c.expect === "pass") {
         if (s.FAIL > 0) failures.push(`${c.id}: expected all PASS, got ${s.FAIL} FAIL`);
         if (c.noSkip && s.SKIP > 0) failures.push(`${c.id}: expected 0 SKIP, got ${s.SKIP}`);
+        if (c.skipIds) {
+          const unexpectedSkips = checks.filter((x) => x.status === "SKIP" && !c.skipIds.includes(x.id));
+          if (unexpectedSkips.length) failures.push(`${c.id}: unexpected SKIP: ${unexpectedSkips.map((x) => x.id).join(", ")}`);
+          const missingSkips = c.skipIds.filter((id) => byId.get(id)?.status !== "SKIP");
+          if (missingSkips.length) failures.push(`${c.id}: expected 3+1 SKIP: ${missingSkips.join(", ")}`);
+        }
+      } else if (c.expect === "3plus1-pass") {
+        if (s.FAIL > 0) failures.push(`${c.id}: expected 0 FAIL, got ${s.FAIL} FAIL`);
+        for (const id of c.mustPass ?? []) {
+          if (byId.get(id)?.status !== "PASS") failures.push(`${c.id}: expected ${id} PASS, got ${byId.get(id)?.status ?? "MISSING"}`);
+        }
+        for (const id of c.mustSkip ?? []) {
+          if (byId.get(id)?.status !== "SKIP") failures.push(`${c.id}: expected ${id} SKIP, got ${byId.get(id)?.status ?? "MISSING"}`);
+        }
       } else if (c.expect === "skip-geometry") {
         const geo = checks.filter((x) => x.id.startsWith("geometry:"));
+        const tpo = checks.filter((x) => THREE_PLUS_ONE_GATE_IDS.includes(x.id));
         if (s.FAIL > 0) failures.push(`${c.id}: missing elements must not FAIL (${s.FAIL} FAIL)`);
         if (geo.length !== GEOMETRY_SPEC.desktop.length || geo.some((x) => x.status !== "SKIP")) {
           failures.push(`${c.id}: all ${GEOMETRY_SPEC.desktop.length} geometry checks should SKIP`);
         }
+        if (tpo.length !== THREE_PLUS_ONE_GATE_IDS.length || tpo.some((x) => x.status !== "SKIP")) {
+          failures.push(`${c.id}: all ${THREE_PLUS_ONE_GATE_IDS.length} 3+1 checks should SKIP`);
+        }
       } else if (c.expect === "detect") {
         const failed = new Set(checks.filter((x) => x.status === "FAIL").map((x) => x.id));
-        const missed = EXPECTED_BAD_FAILURES.filter((id) => !failed.has(id));
+        const missed = (c.expectedFailures ?? EXPECTED_BAD_FAILURES).filter((id) => !failed.has(id));
         if (missed.length) failures.push(`${c.id}: assertions failed to detect: ${missed.join(", ")}`);
       }
     }
