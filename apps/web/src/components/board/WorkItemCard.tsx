@@ -492,7 +492,7 @@ export function WorkItemCard({
                       e.stopPropagation();
                       onOpenJob?.(job);
                     }}
-                    className="gs-ring-hairline flex w-full items-center justify-between gap-2 rounded-[6px] bg-[var(--page-canvas,var(--gs-surface-subtle))] px-2 py-1 text-left text-[11px] leading-[15px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       {isRunning ? (

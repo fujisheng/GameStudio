@@ -10,6 +10,7 @@ import { useOptionalStudio } from "../../lib/store";
 import { StudioSelect } from "../ui/StudioSelect";
 import { ProgressBar } from "../ui/ProgressBar";
 import { HighlightedText } from "../ui/HighlightedText";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
 import { MemberMicroBadge, PriorityMicroText } from "./WorkItemCard";
 
@@ -32,6 +33,16 @@ const STATUS_OPTIONS = [
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
 ];
+
+const STATUS_TONE: Record<WorkItemStatus, StatusDotTone> = {
+  planned: "neutral",
+  in_progress: "accent",
+  waiting: "neutral",
+  needs_you: "warning",
+  blocked: "danger",
+  done: "success",
+  canceled: "neutral",
+};
 
 function fmtDate(ts: number | null): string {
   if (!ts) return "—";
@@ -73,7 +84,7 @@ export function ProjectBoardListView({
   );
   if (items.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-10 text-center text-xs text-[var(--gs-text-muted)]">
+      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-10 text-center text-[12px] leading-4 text-[var(--gs-text-muted)]">
         当前筛选条件下暂无任务。
       </div>
     );
@@ -123,8 +134,13 @@ export function ProjectBoardListView({
                     <HighlightedText text={item.title} query={searchQuery} />
                   </div>
                 </div>
-                <span className="gs-ring-hairline shrink-0 rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  {statusLabel}
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  <StatusDot
+                    tone={STATUS_TONE[item.status] ?? "neutral"}
+                    size={6}
+                    pulse={item.status === "in_progress"}
+                  />
+                  <span>{statusLabel}</span>
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">

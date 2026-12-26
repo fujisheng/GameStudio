@@ -11,6 +11,7 @@ import {
   type BoardSidebarQuickFilter,
 } from "../../../lib/v3/use-project-overview-data";
 import type { ActivityEntry } from "../../../lib/v3/project-activity";
+import { StudioIcon } from "../../icons";
 import { MemberAvatar } from "../../MemberAvatar";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -253,15 +254,15 @@ export function ProjectOverviewHome({
       >
         刷新
       </Button>
-      <Button
-        variant="secondary"
-        size="md"
-        leadingIcon="kanban"
+      <button
+        type="button"
+        data-testid="board-overview-open-kanban-btn"
         onClick={() => openBoardView("kanban")}
-        testId="board-overview-open-kanban-btn"
+        className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
       >
-        进入看板
-      </Button>
+        <StudioIcon name="kanban" size="xs" strokeWidth={1.6} aria-hidden />
+        <span>进入看板</span>
+      </button>
     </>
   );
 
@@ -330,7 +331,7 @@ export function ProjectOverviewHome({
             secondaryAction={{
               label: askingDirector ? "正在通知主管…" : "让主管拆解 M1",
               icon: "sparkles",
-              variant: "secondary",
+              variant: "ghost",
               disabled: askingDirector,
               onClick: () => void handleAskDirector(),
               testId: "board-empty-ask-director-btn",

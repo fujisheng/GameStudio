@@ -108,7 +108,7 @@ export function DecisionCardReplyControls({
               type="button"
               disabled={submitting}
               onClick={() => handleOptionClick(opt)}
-              className="gs-card gs-card-interactive rounded-xl border border-[var(--gs-warning-border)] px-3.5 py-2 text-xs font-semibold text-[var(--gs-text)] disabled:opacity-50 disabled:cursor-not-allowed transition text-left"
+              className="rounded-[8px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3 py-1.5 text-left text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <div>{opt.label}</div>
               {opt.description && (
@@ -142,17 +142,18 @@ export function DecisionCardReplyControls({
           }}
           onKeyDown={handleInputKeyDown}
           placeholder={placeholder}
-          className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-xs disabled:opacity-60"
+          className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-[12px] disabled:opacity-60"
         />
         <button
           type="submit"
+          data-variant={canSubmitFreeText ? "primary" : "ghost"}
           data-testid={`decision-submit-${cardId}`}
           disabled={!canSubmitFreeText}
           title={canSubmitFreeText ? "发送回复 (Enter)" : "请输入内容后再发送"}
-          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+          className={`shrink-0 inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[7px] border-0 px-3.5 text-[12px] font-semibold leading-4 transition-colors ${
             canSubmitFreeText
-              ? "gs-btn-primary cursor-pointer"
-              : "gs-surface-subtle gs-text-muted border border-[var(--gs-border)] cursor-not-allowed opacity-70"
+              ? "bg-[var(--primary,var(--gs-accent))] text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90 cursor-pointer"
+              : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] cursor-not-allowed opacity-70"
           }`}
         >
           {submitting ? (
@@ -187,7 +188,7 @@ export function DecisionCardReplyControls({
         <div
           data-testid={`decision-error-${cardId}`}
           role="alert"
-          className="gs-callout gs-callout-danger flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs"
+          className="gs-callout gs-callout-danger flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-[12px] leading-4"
         >
           <div className="flex min-w-0 flex-1 items-start gap-2">
             <StudioIcon name="alert-triangle" size="sm" className="mt-0.5" />
@@ -199,7 +200,7 @@ export function DecisionCardReplyControls({
               data-testid={`decision-retry-${cardId}`}
               disabled={submitting}
               onClick={() => void onRetry()}
-              className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              className="shrink-0 inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
             >
               <StudioIcon name="retry" size="xs" />
               <span>重试</span>

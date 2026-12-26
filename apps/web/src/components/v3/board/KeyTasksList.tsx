@@ -1,7 +1,7 @@
 import type { WorkItem } from "@gamestudio/protocol";
 import { formatWorkItemKey, isFocusWorkItem } from "../../../lib/v3/key-tasks";
+import { PriorityMicroText } from "../../board/WorkItemCard";
 import { StudioIcon } from "../../icons";
-import { Badge } from "../../ui/Badge";
 import { Card } from "../../ui/Card";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -21,13 +21,6 @@ const STATUS_META: Record<string, { label: string; tone: StatusDotTone }> = {
   blocked: { label: "受阻", tone: "danger" },
   done: { label: "已完成", tone: "success" },
   canceled: { label: "已取消", tone: "neutral" },
-};
-
-const PRIORITY_TONE: Record<string, "danger" | "warning" | "neutral"> = {
-  p0: "danger",
-  p1: "warning",
-  p2: "neutral",
-  p3: "neutral",
 };
 
 function formatShortMonthDay(ts: number | null): string | null {
@@ -103,10 +96,12 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                     <span className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                       {item.title}
                     </span>
-                    {focus ? <Badge tone="accent">重点</Badge> : null}
-                    <Badge tone={PRIORITY_TONE[item.priority] ?? "neutral"}>
-                      {item.priority.toUpperCase()}
-                    </Badge>
+                    <PriorityMicroText priority={item.priority} />
+                    {focus ? (
+                      <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+                        · 重点
+                      </span>
+                    ) : null}
                   </div>
                 </div>
                 <div className="hidden w-24 shrink-0 sm:block">
