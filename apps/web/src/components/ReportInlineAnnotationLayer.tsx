@@ -373,10 +373,12 @@ export function ReportInlineAnnotationLayer({
     const safeRightEdge = effectiveWidth - (effectiveOuterMargin ? 6 : 48);
 
     const recovered = baseLayouts.map((layout) => {
-      if (layout.rects.length > 0) {
-        const lastRect = layout.rects[layout.rects.length - 1]!;
-        if (lastRect.left + lastRect.width + 38 <= safeRightEdge) {
-          nextHintIds.add(layout.annotation.id);
+      if (layout.hasRangeMatch || layout.rects.length > 0) {
+        if (layout.rects.length > 0) {
+          const lastRect = layout.rects[layout.rects.length - 1]!;
+          if (lastRect.left + lastRect.width + 38 <= safeRightEdge) {
+            nextHintIds.add(layout.annotation.id);
+          }
         }
         return layout;
       }

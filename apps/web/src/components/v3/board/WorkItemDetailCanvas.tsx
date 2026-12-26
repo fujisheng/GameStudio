@@ -1517,7 +1517,11 @@ export function WorkItemDetailCanvas({
                     variant="ghost"
                     size="md"
                     disabled={!checklistInput.trim()}
-                    className={`gs-work-detail-inline-submit ${checklistInput.trim() ? "gs-work-detail-send-active" : ""}`.trim()}
+                    className={
+                      checklistInput.trim()
+                        ? "gs-work-detail-inline-submit gs-work-detail-send-active"
+                        : "gs-work-detail-inline-submit"
+                    }
                     onClick={() =>
                       void api
                         .addWorkItemChecklist(project.id, itemId, checklistInput.trim())
@@ -1672,7 +1676,11 @@ export function WorkItemDetailCanvas({
                     leadingIcon="send"
                     testId="work-detail-comment-submit"
                     disabled={!commentInput.trim()}
-                    className={`gs-work-detail-inline-submit ${commentInput.trim() ? "gs-work-detail-send-active" : ""}`.trim()}
+                    className={
+                      commentInput.trim()
+                        ? "gs-work-detail-inline-submit gs-work-detail-send-active"
+                        : "gs-work-detail-inline-submit"
+                    }
                     onClick={() =>
                       void api
                         .addWorkItemComment(project.id, itemId, commentInput.trim())
