@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -11,7 +12,14 @@ import type {
 import { api } from "../src/lib/api";
 import { MemberMemoryPanel } from "../src/components/team/MemberMemoryPanel";
 import { MemberProfileRightDockPane } from "../src/components/right-dock/MemberProfileRightDockPane";
-import type { MemberProfilePanePayload, RightDockPaneRenderContext } from "../src/lib/right-dock";
+import { MobileHyperlinkSheet } from "../src/components/v3/mobile/MobileHyperlinkSheet";
+import {
+  createRightDockPaneRegistry,
+  resolveRightDockTabIcon,
+  type MemberProfilePanePayload,
+  type RightDockPaneRenderContext,
+  type RightDockTab,
+} from "../src/lib/right-dock";
 
 const NOW = Date.UTC(2026, 11, 23, 8, 0, 0);
 
@@ -358,5 +366,113 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     await waitFor(() => {
       expect(rollbackSpy).toHaveBeenCalledWith("p-1", "bot-dir", 1, "回滚至 v1");
     });
+  });
+
+  it("avoids infinite /profile fetch storm inside MobileHyperlinkSheet and hides bot tabs for human members (HF-R2-1, P1-R2-3)", async () => {
+    const humanMember: Member = {
+      ...BASE_MEMBER,
+      id: "m-owner",
+      kind: "human",
+      displayName: "制作人",
+      avatar: { icon: "user" },
+    };
+    const profileSpy = vi.spyOn(api, "getMemberProfile").mockResolvedValue({
+      member: humanMember,
+      projectMember: {
+        projectId: "p-1",
+        memberId: "m-owner",
+        orgRole: "owner",
+        title: "项目制作人",
+        reportsToMemberId: null,
+        permissions: {},
+        enabled: true,
+        joinedAt: NOW,
+        displayName: "制作人",
+        kind: "human",
+        avatar: { icon: "user" },
+      },
+      profile: null,
+      isDirector: false,
+      defaultReadScope: { tier: "R2" },
+    } as never);
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members: [],
+      orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
+      effectivePermissions: {},
+    } as never);
+    vi.spyOn(api, "listMemberProfileRevisions").mockResolvedValue({ revisions: [] });
+    vi.spyOn(api, "listMemberBotTurns").mockResolvedValue({ turns: [] });
+    vi.spyOn(api, "listMemberMemoryAudit").mockResolvedValue({ entries: [] });
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [] } as never);
+
+    const registry = createRightDockPaneRegistry();
+    registry.register<MemberProfilePanePayload>({
+      kind: "member_profile",
+      scope: "project",
+      defaultTitle: "成员档案",
+      icon: "bot",
+      ariaLabel: "成员档案与人设",
+      resolveIcon: (tab) => (tab.payload.memberKind === "human" ? "user" : "bot"),
+      render: (ctx) => <MemberProfileRightDockPane {...ctx} />,
+    });
+
+    function StatefulMobileSheetHarness() {
+      const [tabs, setTabs] = useState<RightDockTab[]>([
+        {
+          id: "tab-human",
+          kind: "member_profile",
+          singletonKey: "member:p-1:m-owner",
+          title: "成员档案",
+          payload: { projectId: "p-1", memberId: "m-owner", initialTab: "turns" },
+          openedAt: NOW,
+        },
+      ]);
+      const activeTab = tabs[0]!;
+      const resolvedIcon = resolveRightDockTabIcon(activeTab, registry.get("member_profile"));
+      return (
+        <>
+          <span data-testid="resolved-member-icon">{resolvedIcon}</span>
+          <MobileHyperlinkSheet
+            open={true}
+            tabs={tabs}
+            activeTabId={activeTab.id}
+            registry={registry}
+            onUpdateTab={(tabId, patch) => {
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === tabId
+                    ? {
+                        ...t,
+                        ...(patch.title !== undefined ? { title: patch.title } : {}),
+                        ...(patch.payloadPatch
+                          ? { payload: { ...(t.payload as object), ...patch.payloadPatch } }
+                          : {}),
+                      }
+                    : t,
+                ),
+              );
+            }}
+          />
+        </>
+      );
+    }
+
+    render(<StatefulMobileSheetHarness />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("profile-header-display-name")).toHaveTextContent("制作人");
+      expect(screen.getByTestId("resolved-member-icon")).toHaveTextContent("user");
+    });
+
+    // Wait multiple frames to guarantee zero re-fetch loop after tab title/memberKind updates
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(profileSpy.mock.calls.length).toBeLessThanOrEqual(2);
+
+    // Human member hides all bot-only tabs
+    expect(screen.getByTestId("profile-tab-profile")).toHaveTextContent("资料");
+    expect(screen.queryByTestId("profile-tab-config")).toBeNull();
+    expect(screen.queryByTestId("profile-tab-memory")).toBeNull();
+    expect(screen.queryByTestId("profile-tab-turns")).toBeNull();
+    expect(screen.queryByTestId("profile-tab-revisions")).toBeNull();
   });
 });

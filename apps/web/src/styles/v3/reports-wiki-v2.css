@@ -204,6 +204,10 @@
 }
 
 /* Unified Docs Col 2 directory indentation (zero vertical tree lines) */
+[data-testid="col2-docs-panel"] .gs-v5-master-group-head {
+  height: 24px;
+}
+
 .gs-v5-docs-dir-children {
   padding-left: 12px;
 }

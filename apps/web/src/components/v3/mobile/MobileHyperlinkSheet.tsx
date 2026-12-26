@@ -133,8 +133,8 @@ function MobileHyperlinkPaneSlot({
   isActive,
   refreshNonce,
   openPane,
-  updateTab,
-  closeTab,
+  onUpdateTab,
+  onCloseTab,
   closeDock,
 }: {
   tab: RightDockTab;
@@ -144,13 +144,34 @@ function MobileHyperlinkPaneSlot({
   openPane: <TNext = Record<string, unknown>>(
     input: OpenRightDockPaneInput<TNext>,
   ) => string;
-  updateTab: (patch: {
-    title?: string;
-    payloadPatch?: Record<string, unknown>;
-  }) => void;
-  closeTab: () => void;
+  onUpdateTab: (
+    tabId: string,
+    patch: {
+      title?: string;
+      payloadPatch?: Record<string, unknown>;
+    },
+  ) => void;
+  onCloseTab: (tabId: string) => void;
   closeDock: () => void;
 }) {
+  const updateTab = useCallback(
+    (patch: {
+      title?: string;
+      payloadPatch?: Record<string, unknown>;
+    }) => onUpdateTab(tab.id, patch),
+    [onUpdateTab, tab.id],
+  );
+  const closeTab = useCallback(() => onCloseTab(tab.id), [onCloseTab, tab.id]);
+  const slotOpenPane = useCallback(
+    <TNext = Record<string, unknown>>(next: OpenRightDockPaneInput<TNext>) =>
+      openPane({
+        ...next,
+        fromRightDock: true,
+        parentTabId: next.parentTabId ?? tab.id,
+      }),
+    [openPane, tab.id],
+  );
+
   const ctx: RightDockPaneRenderContext = useMemo(
     () => ({
       tab,
@@ -158,18 +179,13 @@ function MobileHyperlinkPaneSlot({
       active: isActive,
       wide: false,
       isMobileViewport: true,
-      openPane: (next) =>
-        openPane({
-          ...next,
-          fromRightDock: true,
-          parentTabId: next.parentTabId ?? tab.id,
-        }),
+      openPane: slotOpenPane,
       updateTab,
       closeTab,
       closeDock,
       toggleWide: () => {},
     }),
-    [closeDock, closeTab, isActive, openPane, tab, updateTab],
+    [closeDock, closeTab, isActive, slotOpenPane, tab, updateTab],
   );
 
   return (
@@ -295,15 +311,22 @@ export function MobileHyperlinkSheet({
     };
   }, [isOpen, shouldYield]);
 
+  const studioCloseTab = studio?.closeRightDockTab;
+  const studioActivateTab = studio?.activateRightDockTab;
+  const studioCloseAll = studio?.closeAllRightDockTabs;
+  const studioCloseDock = studio?.closeRightDock;
+  const studioOpenPane = studio?.openRightDockPane;
+  const studioUpdateTab = studio?.updateRightDockTab;
+
   const handleCloseTab = useCallback(
     (tabId: string) => {
       if (onPopTab) {
         onPopTab(tabId);
         return;
       }
-      studio?.closeRightDockTab(tabId);
+      studioCloseTab?.(tabId);
     },
-    [onPopTab, studio],
+    [onPopTab, studioCloseTab],
   );
 
   const handleActivateTab = useCallback(
@@ -312,9 +335,9 @@ export function MobileHyperlinkSheet({
         onActivateTab(tabId);
         return;
       }
-      studio?.activateRightDockTab(tabId);
+      studioActivateTab?.(tabId);
     },
-    [onActivateTab, studio],
+    [onActivateTab, studioActivateTab],
   );
 
   const handleCloseAll = useCallback(() => {
@@ -324,8 +347,8 @@ export function MobileHyperlinkSheet({
       onCloseAll();
       return;
     }
-    studio?.closeAllRightDockTabs();
-  }, [onCloseAll, studio]);
+    studioCloseAll?.();
+  }, [onCloseAll, studioCloseAll]);
 
   const handleCollapse = useCallback(() => {
     setStackMenuOpen(false);
@@ -334,17 +357,17 @@ export function MobileHyperlinkSheet({
       onCollapse();
       return;
     }
-    studio?.closeRightDock();
-  }, [onCollapse, studio]);
+    studioCloseDock?.();
+  }, [onCollapse, studioCloseDock]);
 
   const handleOpenPane = useCallback(
     <TNext = Record<string, unknown>>(input: OpenRightDockPaneInput<TNext>) => {
       if (onOpenPane) {
         return onOpenPane(input as OpenRightDockPaneInput);
       }
-      return studio?.openRightDockPane(input) ?? "";
+      return studioOpenPane?.(input) ?? "";
     },
-    [onOpenPane, studio],
+    [onOpenPane, studioOpenPane],
   );
 
   const handleUpdateTab = useCallback(
@@ -356,9 +379,9 @@ export function MobileHyperlinkSheet({
         onUpdateTab(tabId, patch);
         return;
       }
-      studio?.updateRightDockTab(tabId, patch);
+      studioUpdateTab?.(tabId, patch);
     },
-    [onUpdateTab, studio],
+    [onUpdateTab, studioUpdateTab],
   );
 
   const handleBack = useCallback(() => {
@@ -1092,8 +1115,8 @@ export function MobileHyperlinkSheet({
                 isActive={isCurrent && isOpen}
                 refreshNonce={refreshNonces[tab.id] ?? 0}
                 openPane={handleOpenPane}
-                updateTab={(patch) => handleUpdateTab(tab.id, patch)}
-                closeTab={() => handleCloseTab(tab.id)}
+                onUpdateTab={handleUpdateTab}
+                onCloseTab={handleCloseTab}
                 closeDock={handleCollapse}
               />
             </div>
@@ -1113,8 +1136,8 @@ export function MobileHyperlinkSheet({
                 isActive={true}
                 refreshNonce={refreshNonces[activeTab.id] ?? 0}
                 openPane={handleOpenPane}
-                updateTab={(patch) => handleUpdateTab(activeTab.id, patch)}
-                closeTab={() => handleCloseTab(activeTab.id)}
+                onUpdateTab={handleUpdateTab}
+                onCloseTab={handleCloseTab}
                 closeDock={handleCollapse}
               />
             ) : knowledgePayload?.path ? (

@@ -421,38 +421,38 @@ export function OrgGraphPanel({
           ) : null}
         </div>
         {graph && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <span className="tabular-nums">
-              层级 {graph.limits.currentDepth}/
-              {graph.limits.maxOrgDepth != null && Number.isFinite(graph.limits.maxOrgDepth)
-                ? graph.limits.maxOrgDepth
-                : "不限"}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="tabular-nums">
+                层级 {graph.limits.currentDepth}/
+                {graph.limits.maxOrgDepth != null && Number.isFinite(graph.limits.maxOrgDepth)
+                  ? graph.limits.maxOrgDepth
+                  : "不限"}
+              </span>
+              {canManageOrg && (
+                <div className="w-auto min-w-[78px] shrink-0">
+                  <StudioSelect
+                    ariaLabel="项目最大组织深度"
+                    testId="org-graph-max-depth-select"
+                    size="sm"
+                    value={String(graph.limits.maxOrgDepth)}
+                    onChange={(val) => void handleMaxDepthChange(val)}
+                    options={[
+                      { value: "1", label: "上限 1 层" },
+                      { value: "2", label: "上限 2 层" },
+                      { value: "3", label: "上限 3 层" },
+                      { value: "4", label: "上限 4 层" },
+                    ]}
+                  />
+                </div>
+              )}
             </span>
-            {canManageOrg && (
-              <div className="w-auto min-w-[78px] shrink-0">
-                <StudioSelect
-                  ariaLabel="项目最大组织深度"
-                  testId="org-graph-max-depth-select"
-                  size="sm"
-                  value={String(graph.limits.maxOrgDepth)}
-                  onChange={(val) => void handleMaxDepthChange(val)}
-                  options={[
-                    { value: "1", label: "上限 1 层" },
-                    { value: "2", label: "上限 2 层" },
-                    { value: "3", label: "上限 3 层" },
-                    { value: "4", label: "上限 4 层" },
-                  ]}
-                />
-              </div>
-            )}
-            <span aria-hidden="true" className="opacity-45">·</span>
             <span className="tabular-nums">
               Bot {graph.limits.currentBots}/
               {graph.limits.maxBots != null && Number.isFinite(graph.limits.maxBots)
                 ? graph.limits.maxBots
                 : "不限"}
             </span>
-            <span aria-hidden="true" className="opacity-45">·</span>
             <span className="inline-flex items-center gap-1.5">
               <StatusDot
                 tone={graph.multiBotEnabled ? "success" : "neutral"}

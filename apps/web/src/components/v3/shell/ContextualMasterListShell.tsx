@@ -42,6 +42,9 @@ export interface ContextualMasterListShellProps {
   sortSlot?: ReactNode;
   /** Optional slim sub-strip right under Slot 3 (e.g. Docs segment switcher). */
   subStripSlot?: ReactNode;
+  subStripClassName?: string;
+  /** Optional override classes for Slot 4 scrollable list container. */
+  listClassName?: string;
   /** Slot 4 scrollable grouped list content. */
   children: ReactNode;
   testId?: string;
@@ -71,6 +74,8 @@ export function ContextualMasterListShell({
   filterSlot,
   sortSlot,
   subStripSlot,
+  subStripClassName = "",
+  listClassName = "",
   children,
   testId,
   ariaLabel,
@@ -230,11 +235,11 @@ export function ContextualMasterListShell({
       )}
 
       {subStripSlot ? (
-        <div className="shrink-0 px-2.5 py-1.5 gs-hairline-b">{subStripSlot}</div>
+        <div className={`shrink-0 px-2.5 gs-hairline-b ${subStripClassName || "py-1.5"}`}>{subStripSlot}</div>
       ) : null}
 
       {/* Slot 4: Scrollable Grouped List */}
-      <div className="gs-v2-sb-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-2 py-2">
+      <div className={`gs-v2-sb-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-2 ${listClassName || "gap-2 py-2"}`}>
         {children}
       </div>
     </div>

@@ -2190,6 +2190,37 @@ export function ProjectTaskReportsView({
         }`}
       >
         <div className="gs-wiki-header gs-v2-rw-aside-header shrink-0 px-3 pt-2.5 pb-2 lg:px-3 lg:pt-3 lg:pb-2 flex flex-col gap-2 min-w-0">
+          {/* 移动端文档视图切换（任务报告 | 项目 Wiki） */}
+          <div
+            role="tablist"
+            aria-label="文档视图切换"
+            data-testid="mobile-docs-domain-switcher"
+            className="flex items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5 lg:hidden"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              data-testid="mobile-docs-switch-reports"
+              data-active="true"
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface-selected,var(--page-canvas))] px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+            >
+              <StudioIcon name="file-text" size="xs" aria-hidden />
+              <span>任务报告</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              data-testid="mobile-docs-switch-wiki"
+              data-active="false"
+              onClick={() => openProjectView?.(projectId, "knowledge", { navigationMode: "peer" })}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="book-open" size="xs" aria-hidden />
+              <span>项目 Wiki</span>
+            </button>
+          </div>
           {/* 第 1 行：单行带 / 键帽提示搜索框 + 行内刷新 */}
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
@@ -2205,7 +2236,7 @@ export function ProjectTaskReportsView({
                 data-testid="task-reports-search-input"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索报告、决策或技术选型…"
+                placeholder="搜索任务报告、文档或决策…"
                 className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
               />
               {query ? (

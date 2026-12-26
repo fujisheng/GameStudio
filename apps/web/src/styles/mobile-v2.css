@@ -169,6 +169,7 @@
 /* Bottom 4-Tab + More Bar */
 .gs-mob-tabbar {
   position: relative;
+  z-index: 46;
   background-color: var(--page-canvas, var(--gs-surface));
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
   padding-bottom: env(safe-area-inset-bottom, 0px);

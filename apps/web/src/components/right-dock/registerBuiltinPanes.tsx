@@ -607,7 +607,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
         : null,
     resolveTitle: (tab) => tab.title || "成员档案",
     resolveShortTitle: (tab) => truncateShortTitle(tab.title || "成员"),
-    resolveIcon: () => "bot",
+    resolveIcon: (tab) => (tab.payload.memberKind === "human" ? "user" : "bot"),
     resolveOpenInMain: makeOpenInMainHook("发起 1v1 私聊", (ctx) => ({
       target: "comm_member",
       projectId: ctx.payload.projectId,

@@ -733,6 +733,15 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     await user.click(within(pop).getByTestId("mobile-more-item-docs"));
     expect(await screen.findByTestId("project-task-reports-view")).toBeInTheDocument();
 
+    // HF-R2-2: 1-tap segmented switch between 任务报告 and 项目 Wiki on mobile
+    expect(screen.getByTestId("mobile-docs-domain-switcher")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-docs-switch-reports")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByTestId("mobile-docs-switch-wiki"));
+    expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-docs-switch-wiki")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByTestId("mobile-docs-switch-reports"));
+    expect(await screen.findByTestId("project-task-reports-view")).toBeInTheDocument();
+
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     pop = await screen.findByTestId("mobile-more-popover");
     await user.click(within(pop).getByTestId("mobile-more-item-team"));

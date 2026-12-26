@@ -27,6 +27,7 @@ interface ProjectStructureStandardizationPanelProps {
   onApplied: (audit: ProjectStructureAudit) => Promise<void>;
   onClose?: () => void;
   closeLabel?: string | null;
+  embedded?: boolean;
 }
 
 const GRADE_META: Readonly<
@@ -75,6 +76,7 @@ export function ProjectStructureStandardizationPanel({
   onApplied,
   onClose,
   closeLabel = "返回文档",
+  embedded = false,
 }: ProjectStructureStandardizationPanelProps) {
   const [mode, setMode] = useState<StandardizationMode>("non_destructive");
   const [ensureLedgers, setEnsureLedgers] = useState(true);
@@ -177,9 +179,13 @@ export function ProjectStructureStandardizationPanel({
     <div
       ref={outerScrollRef}
       data-testid="wiki-structure-panel"
-      className="flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-5 py-5 sm:px-8 sm:py-6"
+      className={
+        embedded
+          ? "flex flex-1 min-w-0 min-h-0 flex-col p-4 sm:p-5"
+          : "flex flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-5 py-5 sm:px-8 sm:py-6"
+      }
     >
-      <div className="mx-auto w-full max-w-3xl flex flex-col gap-5">
+      <div className={embedded ? "w-full flex flex-col gap-4" : "mx-auto w-full max-w-3xl flex flex-col gap-5"}>
         {/* 顶栏 */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border,var(--gs-border))] pb-4">
           <div className="flex flex-col gap-1 min-w-0 flex-1">
@@ -206,7 +212,7 @@ export function ProjectStructureStandardizationPanel({
               </p>
             )}
             {audit && (
-              <div className="pt-1.5 max-w-xs">
+              <div className={embedded ? "pt-1.5 w-full" : "pt-1.5 max-w-xs"}>
                 <ProgressBar
                   value={audit.complianceScore}
                   max={100}

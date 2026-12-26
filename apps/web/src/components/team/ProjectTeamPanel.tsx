@@ -755,6 +755,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               onApplied={async (nextAudit) => {
                 setStructureAudit(nextAudit);
               }}
+              embedded
               closeLabel={null}
             />
           </section>

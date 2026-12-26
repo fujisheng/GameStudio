@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_V3_BOT_AVATAR_PRESET_ID,
   DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
@@ -91,6 +91,13 @@ export function MemberProfileRightDockPane({
   const { projectId, memberId } = payload;
   const studio = useOptionalStudio();
   const bumpOrgMembersVersion = studio?.bumpOrgMembersVersion;
+
+  const updateTabRef = useRef(updateTab);
+  updateTabRef.current = updateTab;
+  const dockTabTitleRef = useRef(dockTab.title);
+  dockTabTitleRef.current = dockTab.title;
+  const dockTabMemberKindRef = useRef(payload.memberKind);
+  dockTabMemberKindRef.current = payload.memberKind;
 
   const [tab, setTab] = useState<ProfileTab>(payload.initialTab ?? "profile");
   const [loading, setLoading] = useState(true);
@@ -218,15 +225,32 @@ export function MemberProfileRightDockPane({
       setCanManageOrg(Boolean(eff?.manage_org));
       setCanMemoryReview(Boolean(eff?.memory_review));
       setCanMemoryAdmin(Boolean(eff?.memory_admin));
-      if (profRes.member?.displayName) {
-        updateTab({ title: `${profRes.member.displayName} · 档案与设置` });
+      const nextTitle = profRes.member?.displayName
+        ? `${profRes.member.displayName} · 档案与设置`
+        : undefined;
+      const nextMemberKind: "bot" | "human" | undefined = profRes.member
+        ? isBotMemberKind(profRes.member.kind)
+          ? "bot"
+          : "human"
+        : undefined;
+      const titleChanged = Boolean(nextTitle && nextTitle !== dockTabTitleRef.current);
+      const kindChanged = Boolean(
+        nextMemberKind && nextMemberKind !== dockTabMemberKindRef.current,
+      );
+      if (titleChanged || kindChanged) {
+        if (nextTitle) dockTabTitleRef.current = nextTitle;
+        if (nextMemberKind) dockTabMemberKindRef.current = nextMemberKind;
+        updateTabRef.current({
+          ...(titleChanged ? { title: nextTitle } : {}),
+          ...(kindChanged ? { payloadPatch: { memberKind: nextMemberKind } } : {}),
+        });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载成员档案失败");
     } finally {
       setLoading(false);
     }
-  }, [projectId, memberId, updateTab]);
+  }, [projectId, memberId]);
 
   useEffect(() => {
     setTab(payload.initialTab ?? "profile");
@@ -237,7 +261,13 @@ export function MemberProfileRightDockPane({
     void loadAll();
   }, [loadAll]);
 
-  const isBot = member ? isBotMemberKind(member.kind) : true;
+  const isBot = member ? isBotMemberKind(member.kind) : payload.memberKind !== "human";
+
+  useEffect(() => {
+    if (!isBot && tab !== "profile") {
+      setTab("profile");
+    }
+  }, [isBot, tab]);
   const activeDirectors = useMemo(
     () => allMembers.filter((m) => m.enabled && m.orgRole === "director" && isBotMemberKind(m.kind)),
     [allMembers],
@@ -721,13 +751,17 @@ export function MemberProfileRightDockPane({
           value={tab}
           onChange={setTab}
           className="overflow-x-auto"
-          items={[
-            { value: "profile", label: "人设", testId: "profile-tab-profile" },
-            { value: "config", label: "模型与权限", testId: "profile-tab-config" },
-            { value: "memory", label: "偏好", testId: "profile-tab-memory" },
-            { value: "turns", label: "回合", testId: "profile-tab-turns" },
-            { value: "revisions", label: "版本", testId: "profile-tab-revisions" },
-          ]}
+          items={
+            isBot
+              ? [
+                  { value: "profile", label: "人设", testId: "profile-tab-profile" },
+                  { value: "config", label: "模型与权限", testId: "profile-tab-config" },
+                  { value: "memory", label: "偏好", testId: "profile-tab-memory" },
+                  { value: "turns", label: "回合", testId: "profile-tab-turns" },
+                  { value: "revisions", label: "版本", testId: "profile-tab-revisions" },
+                ]
+              : [{ value: "profile", label: "资料", testId: "profile-tab-profile" }]
+          }
         />
       </div>
 

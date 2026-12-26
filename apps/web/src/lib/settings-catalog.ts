@@ -558,8 +558,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "member-templates-library",
-    title: "成员模板库（卡片 / 编辑器）",
-    description: "浏览内置与自定义成员模板，新建、编辑或删除机器人角色模板",
+    title: "角色模板库（卡片 / 编辑器）",
+    description: "浏览内置与自定义角色模板，新建、编辑或删除机器人角色模板",
     sectionId: "templates",
     anchorId: "settings-member-templates-section",
     keywords: ["成员模板", "模板库", "角色", "人设", "template", "archetype", "编辑模板", "新建模板"],

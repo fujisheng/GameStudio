@@ -137,6 +137,7 @@ export interface WorkItemPanePayload {
 export interface MemberProfilePanePayload {
   projectId: string;
   memberId: string;
+  memberKind?: "bot" | "human" | "agent";
   initialTab?: "profile" | "config" | "memory" | "turns" | "revisions";
 }
 

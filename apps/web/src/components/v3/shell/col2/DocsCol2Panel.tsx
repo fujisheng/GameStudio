@@ -1056,6 +1056,8 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
       testId="col2-docs-panel"
       title="文档"
       onCollapse={onCollapse}
+      subStripClassName="py-1"
+      listClassName="gap-1 py-1"
       searchPlaceholder="搜索报告、Wiki 或账本..."
       searchValue={docsState.searchQuery}
       onSearchChange={(next) => {
@@ -1195,12 +1197,13 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
               <div
                 key={ledger.path}
                 data-path={ledger.path}
+                title={ledger.desc}
                 className="min-w-0"
               >
                 <MasterListRow
                   testId={`col2-docs-ledger-${ledger.fileName}`}
                   active={selected}
-                  className="py-1.5"
+                  className="py-1"
                   leading={
                     <StudioIcon
                       name="lock"
@@ -1209,7 +1212,6 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                     />
                   }
                   title={ledger.fileName}
-                  meta={ledger.desc}
                   onClick={() => handleSelectWikiDoc(ledger.path)}
                 />
               </div>
@@ -1259,7 +1261,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   title={rep.title}
                   onClick={() => handleSelectReport(rep)}
                   onContextMenu={(e) => openReportRowContextMenu(e, rep)}
-                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1 text-left transition-colors"
                 >
                   <span className="flex w-full min-w-0 items-start gap-2">
                     <StudioIcon
@@ -1318,6 +1320,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
               testId="project-view-tab-reports"
               active={inReports && docsState.reportsTarget.kind === "rollup"}
               unread={reportsUnread}
+              className="py-1"
               leading={
                 <StudioIcon
                   name="layers"
@@ -1416,6 +1419,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
             testId="project-view-tab-kb"
             active={inWiki && !docsState.wikiActivePath}
             unread={knowledgeUnread}
+            className="py-1"
             leading={
               <StudioIcon
                 name="book-open"
