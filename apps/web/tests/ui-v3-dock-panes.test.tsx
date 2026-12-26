@@ -9,9 +9,9 @@ import { ImageViewerPane } from "../src/components/right-dock/ImageViewerPane";
 import { BotTurnReplayRightDockPane } from "../src/components/right-dock/BotTurnReplayRightDockPane";
 import { PreviewDeviceOverlay } from "../src/components/PreviewDeviceOverlay";
 import { ToastProvider } from "../src/components/ui/Toast";
-import { StudioProvider } from "../src/lib/store";
+import { StudioProvider, useStudio } from "../src/lib/store";
 import { WorkspaceV3Provider } from "../src/lib/v3/workspace-context";
-import { RightDockHost, RightDockUtilityRail } from "../src/components/right-dock";
+import { RightDockHost } from "../src/components/right-dock";
 import { api } from "../src/lib/api";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -208,25 +208,38 @@ describe("UI v3 P6-A right-dock host & panes", () => {
   });
 
   it("shows multi-tab +N overflow menu when opening more than visible tab budget and activates hidden tab", async () => {
+    function DockOpenerHarness() {
+      const { openRightDockPane } = useStudio();
+      return (
+        <div data-testid="dock-opener-harness" className="hidden">
+          <button type="button" data-testid="open-needs-you" onClick={() => openRightDockPane({ kind: "needs_you_queue", singletonKey: "needs_you_queue", payload: {} })} />
+          <button type="button" data-testid="open-files" onClick={() => openRightDockPane({ kind: "project_overview", singletonKey: "overview:current", payload: { projectId: TEST_PROJECT.id } })} />
+          <button type="button" data-testid="open-trace" onClick={() => openRightDockPane({ kind: "trace", singletonKey: "trace:latest", payload: { projectId: TEST_PROJECT.id } })} />
+          <button type="button" data-testid="open-connectors" onClick={() => openRightDockPane({ kind: "connectors", singletonKey: "connectors", payload: {} })} />
+          <button type="button" data-testid="open-preview" onClick={() => openRightDockPane({ kind: "game_preview", singletonKey: "game_preview", payload: { projectId: TEST_PROJECT.id, mode: null } })} />
+        </div>
+      );
+    }
+
     render(
       <ToastProvider>
         <StudioProvider>
           <WorkspaceV3Provider>
             <div className="flex h-[800px] w-[1440px]">
               <RightDockHost inShellCard />
-              <RightDockUtilityRail />
+              <DockOpenerHarness />
             </div>
           </WorkspaceV3Provider>
         </StudioProvider>
       </ToastProvider>,
     );
 
-    await screen.findByTestId("right-dock-utility-rail");
-    fireEvent.click(screen.getByTestId("right-dock-rail-needs-you"));
-    fireEvent.click(screen.getByTestId("right-dock-rail-files"));
-    fireEvent.click(screen.getByTestId("right-dock-rail-trace"));
-    fireEvent.click(screen.getByTestId("right-dock-rail-connectors"));
-    fireEvent.click(screen.getByTestId("right-dock-rail-preview"));
+    await screen.findByTestId("dock-opener-harness");
+    fireEvent.click(screen.getByTestId("open-needs-you"));
+    fireEvent.click(screen.getByTestId("open-files"));
+    fireEvent.click(screen.getByTestId("open-trace"));
+    fireEvent.click(screen.getByTestId("open-connectors"));
+    fireEvent.click(screen.getByTestId("open-preview"));
 
     const overflowTrigger = await screen.findByTestId("right-dock-tab-overflow-trigger");
     expect(overflowTrigger.textContent).toMatch(/^\+\d+$/);
@@ -265,6 +278,7 @@ describe("UI v3 P6-A right-dock host & panes", () => {
       "utf8",
     );
     expect(source).not.toContain("gs-badge-success");
+    expect(source).not.toContain("gs-badge");
   });
 
   it("renders ImageViewerPane thumbnail strip and optional send-to-chat action", async () => {

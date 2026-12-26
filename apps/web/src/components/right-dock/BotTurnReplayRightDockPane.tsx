@@ -12,16 +12,17 @@ import type {
 } from "../../lib/right-dock";
 import { StudioIcon } from "../icons";
 import { IconActionButton } from "../ui/IconActionButton";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
-const STATUS_STYLE: Record<string, string> = {
-  completed: "bg-[var(--gs-success-soft)] text-[var(--gs-success)] border-[var(--gs-success)]",
-  held: "bg-[var(--gs-warning-soft)] text-[var(--gs-warning)] border-[var(--gs-warning)]",
-  failed: "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)] border-[var(--gs-danger)]",
-  canceled: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] border-[var(--gs-border)]",
-  running: "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)] border-[var(--gs-accent)]",
-  queued: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)] border-[var(--gs-border)]",
-  noop: "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] border-[var(--gs-border)]",
+const TURN_STATUS_META: Record<string, { tone: StatusDotTone; textClass: string }> = {
+  completed: { tone: "success", textClass: "text-[var(--success,var(--gs-success))]" },
+  held: { tone: "warning", textClass: "text-[var(--warning,var(--gs-warning))]" },
+  failed: { tone: "danger", textClass: "text-[var(--destructive,var(--gs-danger))]" },
+  canceled: { tone: "neutral", textClass: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
+  running: { tone: "accent", textClass: "text-[var(--brand,var(--gs-accent-text))]" },
+  queued: { tone: "neutral", textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]" },
+  noop: { tone: "neutral", textClass: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
 };
 
 const LIVE_SOURCE_LABELS: Record<string, string> = {
@@ -241,16 +242,18 @@ export function BotTurnReplayRightDockPane({
               Bot 回合回放
             </span>
           )}
-          {turn && (
-            <span
-              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
-                STATUS_STYLE[turn.status] ??
-                "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
-              }`}
-            >
-              {turn.status} · {turn.outcome}
-            </span>
-          )}
+          {turn && (() => {
+            const st = TURN_STATUS_META[turn.status] ?? {
+              tone: "neutral" as const,
+              textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
+            };
+            return (
+              <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium ${st.textClass}`}>
+                <StatusDot tone={st.tone} size={6} />
+                <span>{turn.status} · {turn.outcome}</span>
+              </span>
+            );
+          })()}
         </div>
         {turn && (
           <IconActionButton
@@ -349,15 +352,8 @@ export function BotTurnReplayRightDockPane({
                 2. 按需实时读取的权威上下文（{turn.readScopeTier}）
               </div>
               {liveContextSources.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {liveContextSources.map((src) => (
-                    <span
-                      key={src}
-                      className="rounded bg-[var(--brand-soft,var(--gs-accent-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent))]"
-                    >
-                      {LIVE_SOURCE_LABELS[src] ?? src}
-                    </span>
-                  ))}
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {liveContextSources.map((src) => LIVE_SOURCE_LABELS[src] ?? src).join(" · ")}
                 </div>
               )}
               {typeof snap.triggerSummary === "string" && snap.triggerSummary.trim() && (
@@ -426,10 +422,10 @@ export function BotTurnReplayRightDockPane({
                         onClick={() =>
                           setSelectedStepSeq((prev) => (prev === act.seq ? null : act.seq))
                         }
-                        className={`w-full text-left rounded-xl gs-ring-hairline p-2.5 space-y-1 transition ${
+                        className={`w-full text-left rounded-[8px] border-0 p-2.5 space-y-1 transition ${
                           isSelected
                             ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
-                            : "bg-[var(--surface,var(--gs-surface))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                            : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -441,10 +437,10 @@ export function BotTurnReplayRightDockPane({
                               {act.toolName}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                              className={`text-[11px] font-medium ${
                                 act.ok
-                                  ? "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]"
-                                  : "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
+                                  ? "text-[var(--success,var(--gs-success))]"
+                                  : "text-[var(--destructive,var(--gs-danger))]"
                               }`}
                             >
                               {act.ok ? "ok" : act.errorCode || "error"}

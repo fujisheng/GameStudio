@@ -9,10 +9,10 @@ import type {
   RightDockPaneRenderContext,
 } from "../../lib/right-dock";
 import { useStudio } from "../../lib/store";
-import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { StudioIcon } from "../icons";
 import { FilterTrigger } from "../ui/FilterTrigger";
+import { StatusDot } from "../ui/StatusDot";
 import { InlineMenu } from "../v3/pages/PageHeader";
 import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
 
@@ -134,11 +134,11 @@ export function GlobalQueueRightDockPane({
       )}
 
       {loading && !board ? (
-        <div className="gs-card rounded-xl p-4 text-xs gs-text-muted text-center">
+        <div className="py-8 text-xs gs-text-muted text-center">
           正在加载全工作室执行队列…
         </div>
       ) : filteredTasks.length === 0 && filteredReports.length === 0 ? (
-        <div className="gs-card rounded-xl p-5 text-center space-y-1.5">
+        <div className="py-10 text-center space-y-1.5">
           <div className="text-xs font-medium text-[var(--gs-text)]">
             全工作室当前暂无运行或待处理工单
           </div>
@@ -149,10 +149,11 @@ export function GlobalQueueRightDockPane({
       ) : (
         <>
           {filteredTasks.length > 0 && (
-            <div className="space-y-2">
-              <div className="gs-section-label px-0.5">
+            <div className="space-y-1">
+              <div className="gs-section-label px-1 pb-1">
                 跨项目工单 ({filteredTasks.length})
               </div>
+              <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
               {filteredTasks.map((task) => {
                 const tone = getWorkerStatusTone(task.status);
                 const openReport = () =>
@@ -179,7 +180,7 @@ export function GlobalQueueRightDockPane({
                         openReport();
                       }
                     }}
-                    className="gs-list-item w-full min-w-0 cursor-pointer overflow-hidden rounded-xl gs-ring-hairline p-3 text-left space-y-1.5 transition hover:bg-[var(--gs-surface-hover)]"
+                    className="w-full min-w-0 cursor-pointer overflow-hidden rounded-[6px] px-2 py-2.5 text-left space-y-1 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <button
@@ -193,15 +194,14 @@ export function GlobalQueueRightDockPane({
                             payload: { projectId: task.projectId },
                           });
                         }}
-                        className="rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium truncate max-w-[140px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--gs-text)]"
+                        className="border-0 bg-transparent p-0 text-[11px] font-medium truncate max-w-[140px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))] hover:underline"
                       >
                         {task.projectName}
                       </button>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span
-                          className={`${getStatusBadgeClass(tone)} shrink-0 px-1.5 py-0 text-[11px]`}
-                        >
-                          {getWorkerStatusLabel(task.status)}
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          <StatusDot tone={tone} size={6} />
+                          <span>{getWorkerStatusLabel(task.status)}</span>
                         </span>
                         <button
                           type="button"
@@ -220,7 +220,7 @@ export function GlobalQueueRightDockPane({
                               },
                             });
                           }}
-                          className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition hover:text-[var(--gs-text)]"
+                          className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md border-0 gs-text-muted transition hover:text-[var(--gs-text)]"
                         >
                           <StudioIcon name="message" size="xs" />
                         </button>
@@ -243,14 +243,16 @@ export function GlobalQueueRightDockPane({
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
 
           {filteredReports.length > 0 && (
-            <div className="space-y-2 pt-1">
-              <div className="gs-section-label px-0.5">
+            <div className="space-y-1 pt-2 border-t border-[var(--border,var(--gs-hairline))]">
+              <div className="gs-section-label px-1 pb-1">
                 最新任务报告 ({filteredReports.length})
               </div>
+              <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
               {filteredReports.slice(0, 6).map((r) => (
                 <button
                   key={`${r.projectId}:${r.taskId}`}
@@ -263,10 +265,10 @@ export function GlobalQueueRightDockPane({
                       payload: { projectId: r.projectId, taskId: r.taskId },
                     })
                   }
-                  className="gs-list-item w-full min-w-0 overflow-hidden rounded-xl gs-ring-hairline p-3 text-left space-y-1 transition hover:bg-[var(--gs-surface-hover)]"
+                  className="w-full min-w-0 overflow-hidden rounded-[6px] border-0 bg-transparent px-2 py-2.5 text-left space-y-1 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-medium truncate max-w-[140px]">
+                    <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] truncate max-w-[140px]">
                       {r.projectName}
                     </span>
                     <span className="text-[11px] gs-text-muted font-medium tabular-nums shrink-0">
@@ -281,6 +283,7 @@ export function GlobalQueueRightDockPane({
                   </div>
                 </button>
               ))}
+              </div>
             </div>
           )}
         </>

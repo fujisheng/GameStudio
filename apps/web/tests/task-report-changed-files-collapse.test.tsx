@@ -5,6 +5,7 @@ import type { TaskReportDiffFileSummary } from "@gamestudio/protocol";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
+import { formatReportShortRef } from "../src/lib/task-report-presentation";
 import {
   api,
   type ProjectTaskReportsResponse,
@@ -333,27 +334,22 @@ describe("TaskReportChangedFilesList quiet compact behavior", () => {
     expect(mainToggle).toHaveAttribute("aria-expanded", "true");
     expect(within(section2B).getAllByTestId("report-changed-file-item")).toHaveLength(5);
 
-    // Implementation dimension auto-opens as first populated dimension, yet its changedFiles remain collapsed
+    // Section 2B renders TaskReportChangedFilesList; duplicate impl toggle must stay hidden when diffFiles is non-empty (P2-5)
     const dims = screen.getByTestId("drawer-structured-report-dimensions");
     expect(dims).toHaveTextContent("检查栏任务 A 实施说明");
-    const implToggle = within(dims).getByTestId("inspector-impl-changed-files-toggle");
-    expect(implToggle).toHaveAttribute("aria-expanded", "false");
-    expect(implToggle).toHaveTextContent("5");
+    expect(within(dims).queryByTestId("inspector-impl-changed-files-toggle")).toBeNull();
     expect(within(dims).queryByTestId("inspector-impl-changed-files-panel")).toBeNull();
 
     // Preserves drawer single-click collapse invariant: no button named 关闭 or 收起
     expect(within(container).queryByRole("button", { name: /关闭|收起/ })).toBeNull();
 
-    // Expand implementation dimension and click a file inside it
-    await user.click(implToggle);
-    expect(implToggle).toHaveAttribute("aria-expanded", "true");
-    const implPanel = within(dims).getByTestId("inspector-impl-changed-files-panel");
-    const implFileButtons = within(implPanel).getAllByRole("button");
-    expect(implFileButtons).toHaveLength(5);
-    await user.click(implFileButtons[0]!);
+    // Clicking a file in Section 2B invokes onOpenFileDiff
+    const mainFiles = within(section2B).getAllByTestId("report-changed-file-item");
+    expect(mainFiles).toHaveLength(5);
+    await user.click(mainFiles[0]!);
     expect(onOpenFileDiff).toHaveBeenCalledTimes(1);
 
-    // Collapse 2B manually, then switch taskId -> 2B resets to expanded and implToggle resets to false
+    // Collapse 2B manually, then switch taskId -> 2B resets to expanded and duplicate impl toggle stays absent
     await user.click(mainToggle);
     expect(mainToggle).toHaveAttribute("aria-expanded", "false");
     rerender(
@@ -376,10 +372,17 @@ describe("TaskReportChangedFilesList quiet compact behavior", () => {
       ),
     ).toHaveAttribute("aria-expanded", "true");
     expect(
-      within(screen.getByTestId("drawer-structured-report-dimensions")).getByTestId(
+      within(screen.getByTestId("drawer-structured-report-dimensions")).queryByTestId(
         "inspector-impl-changed-files-toggle",
       ),
-    ).toHaveAttribute("aria-expanded", "false");
+    ).toBeNull();
     expect(screen.queryByTestId("inspector-impl-changed-files-panel")).toBeNull();
+  });
+
+  it("formatReportShortRef preserves full tail segments instead of mid-word slicing (P2-1)", () => {
+    expect(formatReportShortRef("uiv3-rep-delivery-8files")).toBe("#delivery-8files");
+    expect(formatReportShortRef("uiv3-rep-proj-alpha-delivery-8files")).toBe("#delivery-8files");
+    expect(formatReportShortRef("tkt-001")).toBe("#tkt-001");
+    expect(formatReportShortRef("12345678-1234-5678-9abc-def012345678")).toBe("#12345678");
   });
 });

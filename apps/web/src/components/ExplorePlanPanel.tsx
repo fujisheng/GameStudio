@@ -446,7 +446,7 @@ export function ExplorePlanPanel({
       {isConverted && (
         <section
           data-testid="explore-plan-converted-banner"
-          className="gs-v3-compare-bar space-y-2 py-1"
+          className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 space-y-2 py-1"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--gs-text-strong)]">
@@ -506,7 +506,7 @@ export function ExplorePlanPanel({
       {isRevising && (
         <div
           data-testid="creative-report-revising-banner"
-          className="gs-v3-compare-bar-accent flex items-center gap-2 py-1 text-[13px] text-[var(--gs-text-secondary)]"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 flex items-center gap-2 text-[13px] text-[var(--gs-text-secondary)]"
         >
           <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--success,var(--gs-success))] gs-dot-breathe" />
           <span>
@@ -554,7 +554,7 @@ export function ExplorePlanPanel({
           <section
             data-annotation-section-key="latestNote"
             data-annotation-section-label="本轮修订说明"
-            className="gs-v3-compare-bar py-1 space-y-1"
+            className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 py-1 space-y-1"
           >
             <div className="gs-section-label">本轮修订说明</div>
             <p className="text-[13px] leading-[1.65] gs-text-secondary whitespace-pre-wrap">

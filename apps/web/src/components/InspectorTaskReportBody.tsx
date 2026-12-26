@@ -25,7 +25,6 @@ import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
 import { mergeTaskDeliverables } from "../lib/inspector-focus";
 import {
   getClientTypedData,
-  getQaVerdictBorderColor,
   getQaVerdictMeta,
   getQaVerdictTextClass,
   getReportDimensionLabel,
@@ -71,19 +70,16 @@ type DimensionKey =
   | "implementation";
 
 const SOURCE_META: Readonly<
-  Record<TaskReportSource, { label: string; badgeClass: string }>
+  Record<TaskReportSource, { label: string }>
 > = {
   structured: {
     label: "结构化提交",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   manual: {
     label: "人工修订",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   synthesized: {
     label: "自动合成",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
 };
 
@@ -671,13 +667,13 @@ export function InspectorTaskReportBody({
         </div>
 
         {job?.lastError && (
-          <div className="gs-v3-compare-bar py-1 text-[12px] leading-[1.6] text-[var(--destructive,var(--gs-danger))]">
+          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 py-1 text-[12px] leading-[1.6] text-[var(--destructive,var(--gs-danger))]">
             {job.lastError}
           </div>
         )}
 
         {isRunning && (
-          <div className="gs-doc-entry space-y-2 py-1">
+          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 space-y-2">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text)]">
                 <StudioIcon name="loader" size="xs" spin />
@@ -709,7 +705,7 @@ export function InspectorTaskReportBody({
         )}
 
         {effectiveSummary ? (
-          <div className="gs-report-lead">
+          <div className="border-b border-[var(--border,var(--gs-border))] pb-3 pt-0.5">
             <MarkdownContent
               content={sanitizeReportMarkdown(
                 effectiveSummary,
@@ -777,7 +773,7 @@ export function InspectorTaskReportBody({
             )}
 
             {outcome.verification?.trim() && (
-              <div className="gs-doc-entry space-y-1 py-0.5">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 space-y-1">
                 <div className="inline-flex items-center gap-1 text-[11px] font-medium gs-text-muted">
                   <StudioIcon name="shield-check" size="xs" tone="muted" />
                   <span>验收证据</span>
@@ -794,7 +790,7 @@ export function InspectorTaskReportBody({
             )}
 
             {outcome.risksOrFollowups.length > 0 && (
-              <div className="gs-v3-compare-bar py-1 space-y-1 text-[12px]">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 space-y-1 text-[12px]">
                 <div className="font-semibold text-[var(--warning,var(--gs-warning))]">
                   遗留风险 / 后续关注
                 </div>
@@ -813,12 +809,7 @@ export function InspectorTaskReportBody({
       {hasTypedHighlight && (
           <section
             data-testid="drawer-typed-highlight"
-            style={
-              activeReportType === "qa_verification" && typedData.qa
-                ? { borderLeftColor: getQaVerdictBorderColor(typedData.qa.verdict) }
-                : undefined
-            }
-            className="gs-v3-compare-bar-accent space-y-2 py-0.5"
+            className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 space-y-2"
           >
             {(activeReportType === "art_asset" || activeReportType === "ui_ux_craft") && (
               <>
@@ -1106,7 +1097,7 @@ export function InspectorTaskReportBody({
               </span>
               <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
             </summary>
-            <div className="gs-report-disclosure-body divide-y divide-[var(--border,var(--gs-hairline))]">
+            <div className="mt-2 pl-4 divide-y divide-[var(--border,var(--gs-hairline))]">
               {gateChecks.map((chk) => (
                 <div
                   key={chk.name}
@@ -1192,9 +1183,9 @@ export function InspectorTaskReportBody({
                 data-open={expandedDims.decisions ? "true" : "false"}
               >
                 <div className="gs-collapse-inner">
-                  <div className="gs-doc-entry-list px-2 pb-3 space-y-2.5">
+                  <div className="px-2 pb-3 divide-y divide-[var(--border,var(--gs-hairline))]">
                     {structuredReport.decisions.map((d, idx) => (
-                      <div key={idx} className="gs-doc-entry py-0.5 space-y-1 min-w-0">
+                      <div key={idx} className="py-2 first:pt-1 last:pb-1 space-y-1 min-w-0">
                         <div className="flex flex-wrap items-baseline justify-between gap-1.5 min-w-0">
                           <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                             {d.title}
@@ -1253,9 +1244,9 @@ export function InspectorTaskReportBody({
                 data-open={expandedDims.technicalChoices ? "true" : "false"}
               >
                 <div className="gs-collapse-inner">
-                  <div className="gs-doc-entry-list px-2 pb-3 space-y-2.5">
+                  <div className="px-2 pb-3 divide-y divide-[var(--border,var(--gs-hairline))]">
                     {structuredReport.technicalChoices.map((tc, idx) => (
-                      <div key={idx} className="gs-doc-entry py-0.5 space-y-1 min-w-0">
+                      <div key={idx} className="py-2 first:pt-1 last:pb-1 space-y-1 min-w-0">
                         <div className="flex flex-wrap items-baseline justify-between gap-1.5 min-w-0">
                           <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                             {tc.topic}
@@ -1330,7 +1321,7 @@ export function InspectorTaskReportBody({
                       />
                     )}
                     {structuredReport.architecture.dataFlow && (
-                      <div className="gs-doc-entry py-0.5 font-mono text-[11px] text-[var(--gs-text-secondary)] break-words">
+                      <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 font-mono text-[11px] text-[var(--gs-text-secondary)] break-words">
                         数据流：{structuredReport.architecture.dataFlow}
                       </div>
                     )}
@@ -1339,7 +1330,7 @@ export function InspectorTaskReportBody({
                         {structuredReport.architecture.modules.map((mod, idx) => (
                           <div
                             key={idx}
-                            className="gs-doc-entry py-0.5 space-y-0.5"
+                            className="border-t border-[var(--border,var(--gs-hairline))] pt-2 space-y-0.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
                               <span className="min-w-0 max-w-full font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
@@ -1424,7 +1415,8 @@ export function InspectorTaskReportBody({
                         )}
                       </ol>
                     )}
-                    {structuredReport.implementation.changedFiles.length > 0 && (
+                    {effectiveDiffFiles.length === 0 &&
+                      structuredReport.implementation.changedFiles.length > 0 && (
                       <div className="flex flex-col gap-1.5 pt-0.5">
                         <button
                           type="button"
@@ -1716,7 +1708,7 @@ export function InspectorTaskReportBody({
                 />
                 <span>派单任务书</span>
                 {hasAnchoredVerbatim && (
-                  <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] font-normal text-[var(--gs-text-muted)]">
+                  <span className="text-[11px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
                     原话已锚定
                   </span>
                 )}
@@ -1732,7 +1724,7 @@ export function InspectorTaskReportBody({
                       axes="vertical"
                       maxHeightClassName="max-h-72"
                       ariaLabel="派单任务书"
-                      className="gs-doc-entry mt-2"
+                      className="mt-2"
                     >
                       <FidelityMandateView
                         rawText={job.specMd}
@@ -1796,7 +1788,7 @@ export function InspectorTaskReportBody({
                 setLightboxIdx(null);
                 onOpenKnowledgeDoc(targetPath);
               }}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-2 text-[11px] font-medium"
             >
               <StudioIcon name="external-link" size="xs" />
               <span>在 Wiki 中查看</span>

@@ -1101,7 +1101,6 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
       "drawer-focused-task-header",
     );
     expect(focusedHeader).toHaveTextContent("核心战斗 HUD 重构与动效打磨");
-    expect(focusedHeader).toHaveTextContent("gs/ticket/hud-refactor");
 
     // 2. Report tab renders structured five-dimension task report from tkt-460655cc
     const reportView = await within(drawer).findByTestId("drawer-task-report-view");
@@ -1135,6 +1134,9 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     const focusedWorker = await within(drawer).findByTestId(
       "drawer-focused-worker-view",
     );
+    expect(
+      within(focusedWorker).getByTestId("drawer-focused-task-header"),
+    ).toHaveTextContent("核心战斗 HUD 重构与动效打磨");
     // P1-01: embedded RightDock suppresses the duplicate inner "Worker 实时输出" bar
     expect(focusedWorker).not.toHaveTextContent(
       "Worker 实时输出 (核心战斗 HUD 重构与动效打磨)",

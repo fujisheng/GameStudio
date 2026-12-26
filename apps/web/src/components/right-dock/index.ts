@@ -1,5 +1,5 @@
 export { ensureBuiltinRightDockPanesRegistered } from "./registerBuiltinPanes";
-export { RightDockHost, RightDockUtilityRail } from "./RightDockHost";
+export { RightDockHost } from "./RightDockHost";
 export { KnowledgeDocRightDockPane } from "./KnowledgeDocRightDockPane";
 export {
   HeaderUtilityClusterProvider,

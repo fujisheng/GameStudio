@@ -22,7 +22,6 @@ import {
   getQaDefectSeverityMeta,
   getQaDefectSeverityTextClass,
   getQaDefectStatusLabel,
-  getQaVerdictBorderColor,
   getQaVerdictMeta,
   getQaVerdictTextClass,
   getReportTypeIcon,
@@ -257,11 +256,11 @@ export function TaskReportTypedBody({
             暂无记录，可点击右上「更多 → 编辑」补充。
           </p>
         ) : (
-          <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+          <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
             {report.decisions.map((d, idx) => (
               <div
                 key={idx}
-                className="gs-doc-entry py-0.5 flex flex-col gap-1 min-w-0"
+                className="py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
                   <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -314,11 +313,11 @@ export function TaskReportTypedBody({
         {report.technicalChoices.length === 0 ? (
           <p className="text-[13px] gs-text-muted">暂未记录技术选型。</p>
         ) : (
-          <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+          <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
             {report.technicalChoices.map((tc, idx) => (
               <div
                 key={idx}
-                className="gs-doc-entry py-0.5 flex flex-col gap-1 min-w-0"
+                className="py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0"
               >
                 <div className="min-w-0 max-w-full text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))] break-words [overflow-wrap:anywhere]">
                   {tc.topic}
@@ -391,7 +390,7 @@ export function TaskReportTypedBody({
                 {report.architecture.modules.map((mod, idx) => (
                   <div
                     key={idx}
-                    className="gs-doc-entry py-0.5 flex flex-col gap-1 min-w-0"
+                    className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1 min-w-0"
                   >
                     <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                       {mod.name}
@@ -416,7 +415,7 @@ export function TaskReportTypedBody({
               </div>
             )}
             {report.architecture.dataFlow && (
-              <div className="gs-doc-entry py-0.5 text-[12px] min-w-0 break-words">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 text-[12px] min-w-0 break-words">
                 <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   数据流：
                 </span>
@@ -431,7 +430,7 @@ export function TaskReportTypedBody({
                   <span>架构边界与约束（{report.architecture.boundaries.length}）</span>
                   <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
                 </summary>
-                <div className="gs-report-disclosure-body">
+                <div className="mt-2 pl-4">
                   <ul className="list-disc pl-5 text-[13px] gs-text-secondary space-y-1">
                     {report.architecture.boundaries.map((b, i) => (
                       <li key={i}>{b}</li>
@@ -857,7 +856,7 @@ export function TaskReportTypedBody({
               </span>
               <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
             </summary>
-            <div className="gs-report-disclosure-body flex flex-col divide-y divide-[var(--border,var(--gs-hairline))]">
+            <div className="mt-2 pl-4 flex flex-col divide-y divide-[var(--border,var(--gs-hairline))]">
               {gateChecks.map((chk) => (
                 <div
                   key={chk.name}
@@ -882,7 +881,7 @@ export function TaskReportTypedBody({
         )}
 
         {report.outcome.verification && (
-          <div className="gs-doc-entry py-0.5 min-w-0">
+          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 min-w-0">
             <div className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] mb-1">
               验证与自测证据
             </div>
@@ -895,7 +894,7 @@ export function TaskReportTypedBody({
         )}
 
         {report.outcome.risksOrFollowups.length > 0 && (
-          <div className="gs-v3-compare-bar flex flex-col gap-1.5 py-0.5">
+          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5">
             <div className="text-[12px] font-semibold text-[var(--warning,var(--gs-warning))]">
               风险与后续事项
             </div>
@@ -913,7 +912,7 @@ export function TaskReportTypedBody({
   const renderExecutiveSummaryBlock = () => (
     <section
       {...sectionAnnotationAttrs("executiveSummary", "执行摘要")}
-      className={`gs-report-lead flex flex-col gap-1.5 min-w-0 ${flashClass("executiveSummary")}`}
+      className={`border-b border-[var(--border,var(--gs-border))] pb-3.5 pt-1 flex flex-col gap-1.5 min-w-0 ${flashClass("executiveSummary")}`}
     >
       <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
         <StudioIcon name={getReportTypeIcon(reportType)} size="xs" tone="muted" />
@@ -1060,7 +1059,7 @@ export function TaskReportTypedBody({
               />
             )}
             {art.engineIntegrationNotes && (
-              <div className="gs-doc-entry py-1 text-[13px] leading-[1.65] gs-text-secondary break-words [overflow-wrap:anywhere]">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 text-[13px] leading-[1.65] gs-text-secondary break-words [overflow-wrap:anywhere]">
                 <span className="font-semibold text-[var(--gs-text-strong)]">引擎集成说明：</span>
                 {art.engineIntegrationNotes}
               </div>
@@ -1090,7 +1089,7 @@ export function TaskReportTypedBody({
                 </span>
                 <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
               </summary>
-              <div className="gs-report-disclosure-body">
+              <div className="mt-2 pl-4">
                 <ul className="list-disc pl-5 text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] space-y-1">
                   {art!.reviewChecklist.map((chk, idx) => (
                     <li key={idx}>{chk}</li>
@@ -1131,19 +1130,19 @@ export function TaskReportTypedBody({
             </h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 min-w-0">
-            <div className="gs-v3-compare-bar flex flex-col gap-1.5 min-w-0">
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-medium gs-text-muted">问题现象</div>
               <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
                 {bug?.symptom || "暂无现象描述"}
               </p>
             </div>
-            <div className="gs-v3-compare-bar-accent flex flex-col gap-1.5 min-w-0">
+            <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">根因定位</div>
               <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
                 {bug?.rootCause || "待补充根因分析"}
               </p>
             </div>
-            <div className="gs-v3-compare-bar flex flex-col gap-1.5 min-w-0">
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-medium gs-text-muted">修复策略</div>
               <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
                 {bug?.fixStrategy || report.implementation.approach || "见下方代码改动"}
@@ -1192,7 +1191,7 @@ export function TaskReportTypedBody({
                 </span>
                 <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
               </summary>
-              <div className="gs-report-disclosure-body">
+              <div className="mt-2 pl-4">
                 <ul className="list-disc pl-5 text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] space-y-1">
                   {bug!.regressionChecks.map((chk, idx) => (
                     <li key={idx}>{chk}</li>
@@ -1250,23 +1249,29 @@ export function TaskReportTypedBody({
               </div>
             )}
             {(ui?.interactionChanges.length ?? 0) > 0 && (
-              <div className="gs-doc-entry-list flex flex-col gap-4 min-w-0">
+              <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                 {ui!.interactionChanges.map((chg, idx) => (
                   <div
                     key={idx}
-                    className="gs-doc-entry flex flex-col gap-2 min-w-0 py-1"
+                    className="flex flex-col gap-2 min-w-0 py-3 first:pt-1 last:pb-1"
                   >
                     <div className="text-[14px] font-semibold text-[var(--gs-text-strong)] break-words">
                       {chg.area}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px] leading-[1.6] min-w-0">
                       {chg.before && (
-                        <div className="gs-v3-compare-bar min-w-0">
+                        <div
+                          data-compare-role="before"
+                          className="border-t border-[var(--border,var(--gs-hairline))] pt-2 min-w-0"
+                        >
                           <div className="text-[11px] font-medium gs-text-muted mb-1">改前</div>
                           <div className="gs-text-secondary break-words [overflow-wrap:anywhere]">{chg.before}</div>
                         </div>
                       )}
-                      <div className="gs-v3-compare-bar-accent min-w-0">
+                      <div
+                        data-compare-role="after"
+                        className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 min-w-0"
+                      >
                         <div className="text-[11px] font-semibold text-[var(--gs-text-strong)] mb-1">改后</div>
                         <div className="text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">{chg.after}</div>
                       </div>
@@ -1317,7 +1322,7 @@ export function TaskReportTypedBody({
                 </span>
                 <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
               </summary>
-              <div className="gs-report-disclosure-body">
+              <div className="mt-2 pl-4">
                 <ul className="list-disc pl-5 text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] space-y-1">
                   {ui!.responsiveAndThemeChecks.map((chk, idx) => (
                     <li key={idx}>{chk}</li>
@@ -1382,7 +1387,7 @@ export function TaskReportTypedBody({
           )}
 
           {des?.coreMechanics && (
-            <div className="gs-doc-entry py-1">
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
               <div className="text-[12px] font-medium gs-text-muted mb-1">核心机制规则</div>
               <MarkdownContent
                 content={cleanMd(des.coreMechanics)}
@@ -1393,7 +1398,7 @@ export function TaskReportTypedBody({
           )}
 
           {des?.balanceAndFormulas && (
-            <div className="gs-doc-entry py-1">
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
               <div className="text-[12px] font-medium gs-text-muted mb-1">数值平衡与公式边界</div>
               <MarkdownContent
                 content={cleanMd(des.balanceAndFormulas)}
@@ -1471,7 +1476,7 @@ export function TaskReportTypedBody({
         {(des?.openQuestions.length ?? 0) > 0 && (
           <section
             {...sectionAnnotationAttrs("designOpenQuestions", "待拍板 / 开放问题")}
-            className={`gs-v3-compare-bar-accent flex flex-col gap-1.5 min-w-0 py-1 ${flashClass("designOpenQuestions")}`}
+            className={`rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 flex flex-col gap-1.5 min-w-0 ${flashClass("designOpenQuestions")}`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold">待拍板 / 开放问题</div>
@@ -1514,7 +1519,7 @@ export function TaskReportTypedBody({
               </h2>
             </div>
             {res?.recommendation && (
-              <div className="gs-v3-compare-bar-accent py-1">
+              <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5">
                 <MarkdownContent
                   content={cleanMd(res.recommendation)}
                   className="gs-report-prose"
@@ -1559,8 +1564,8 @@ export function TaskReportTypedBody({
                     key={idx}
                     className={`${
                       opt.verdict === "recommended"
-                        ? "gs-v3-compare-bar-accent"
-                        : "gs-v3-compare-bar"
+                        ? "rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5"
+                        : "border-t border-[var(--border,var(--gs-hairline))] pt-2"
                     } flex flex-col gap-1.5 min-w-0 py-0.5`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -1605,7 +1610,7 @@ export function TaskReportTypedBody({
                 </span>
               </h2>
             </div>
-            <div className="gs-doc-entry-list flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
+            <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
               {res!.findings.map((f, idx) => {
                 const cMeta = getResearchConfidenceMeta(f.confidence);
                 return (
@@ -1650,7 +1655,7 @@ export function TaskReportTypedBody({
                 </span>
                 <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
               </summary>
-              <div className="gs-report-disclosure-body flex flex-col gap-2">
+              <div className="mt-2 pl-4 flex flex-col gap-2">
                 {res?.methodology && (
                   <p className="text-[13px] gs-text-secondary leading-[1.65] break-words [overflow-wrap:anywhere]">
                     {res.methodology}
@@ -1694,8 +1699,7 @@ export function TaskReportTypedBody({
         <section
           data-testid="typed-qa-verdict-banner"
           {...sectionAnnotationAttrs("qaVerdict", "验收结论与测试范围")}
-          style={{ borderLeftColor: getQaVerdictBorderColor(qa?.verdict) }}
-          className={`gs-report-lead py-2 flex flex-col gap-1.5 min-w-0 ${flashClass("qaVerdict")}`}
+          className={`border-b border-[var(--border,var(--gs-border))] pb-3.5 pt-1 flex flex-col gap-1.5 min-w-0 ${flashClass("qaVerdict")}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <span className={`inline-flex items-center gap-2 text-[15px] font-semibold ${getQaVerdictTextClass(qa?.verdict)}`}>
@@ -1754,7 +1758,7 @@ export function TaskReportTypedBody({
                 </span>
               </h2>
             </div>
-            <div className="gs-doc-entry-list flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
+            <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
               {defects.map((def, idx) => {
                 const sMeta = getQaDefectSeverityMeta(def.severity);
                 return (
@@ -1898,7 +1902,7 @@ export function TaskReportTypedBody({
                 </span>
               </h2>
             </div>
-            <div className="gs-doc-entry-list flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
+            <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
               {rel!.artifacts.map((art, idx) => (
                 <div
                   key={idx}
@@ -1944,7 +1948,7 @@ export function TaskReportTypedBody({
                 </span>
                 <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
               </summary>
-              <div className="gs-report-disclosure-body">
+              <div className="mt-2 pl-4">
                 <ol className="list-decimal pl-5 text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] space-y-1">
                   {rel!.operationsSteps.map((s, i) => (
                     <li key={i}>{s}</li>
@@ -1959,7 +1963,7 @@ export function TaskReportTypedBody({
           <section
             data-testid="typed-release-rollback"
             {...sectionAnnotationAttrs("releaseRollback", "回滚预案与应急策略")}
-            className={`gs-v3-compare-bar flex flex-col gap-1.5 py-0.5 min-w-0 ${flashClass("releaseRollback")}`}
+            className={`border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5 min-w-0 ${flashClass("releaseRollback")}`}
           >
             <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StudioIcon name="retry" size="xs" tone="muted" />
@@ -1992,7 +1996,7 @@ export function TaskReportTypedBody({
       !hasArchContent &&
       !report.implementation.approach &&
       !report.outcome.achieved ? (
-        <div className="gs-doc-entry py-2 text-[13px] gs-text-muted flex items-center justify-between gap-2">
+        <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 text-[13px] gs-text-muted flex items-center justify-between gap-2">
           <span>该任务暂未填写详细工程维度的结构化信息。</span>
           <button
             type="button"

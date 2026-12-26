@@ -391,10 +391,22 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 
-    // Before/after comparison uses left vertical bar classes without 3-layer boxes
+    // Default filter trigger label is 筛选 (P2-4, never 全部来源)
+    expect(screen.getByTestId("reports-filter-trigger")).toHaveTextContent("筛选");
+    expect(screen.getByTestId("reports-filter-trigger")).not.toHaveTextContent("全部来源");
+
+    // Meta line contains no standalone · separators that can dangle on mobile wrap (P2-2)
+    const metaLine = screen.getByTestId("task-report-meta-line");
+    const standaloneDots = Array.from(metaLine.children).filter(
+      (el) => (el.textContent ?? "").trim() === "·",
+    );
+    expect(standaloneDots).toHaveLength(0);
+
+    // Before/after comparison uses clean de-barred surfaces (P2-3, no gs-v3-compare-bar*)
     const uiComp = screen.getByTestId("typed-ui-comparison");
-    expect(uiComp.querySelector(".gs-v3-compare-bar")).not.toBeNull();
-    expect(uiComp.querySelector(".gs-v3-compare-bar-accent")).not.toBeNull();
+    expect(uiComp.querySelector('[data-compare-role="before"]')).not.toBeNull();
+    expect(uiComp.querySelector('[data-compare-role="after"]')).not.toBeNull();
+    expect(uiComp.querySelector(".gs-v3-compare-bar, .gs-v3-compare-bar-accent")).toBeNull();
 
     // Wiki doc link requests target: "right_dock"
     await user.click(screen.getByTestId("report-wiki-doc-docs/art/ui-design-system.md"));

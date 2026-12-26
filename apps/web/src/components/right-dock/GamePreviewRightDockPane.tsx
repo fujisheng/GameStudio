@@ -209,7 +209,7 @@ export function GamePreviewRightDockPane({
                       payloadPatch: { projectId: p.id, mode: null },
                     });
                   }}
-                  className="gs-v2-btn-ghost max-w-full px-2.5 text-[12px]"
+                  className="gs-v2-btn-ghost border-0 max-w-full px-2.5 text-[12px]"
                 >
                   <StudioIcon name="gamepad" size="xs" tone="muted" />
                   <span className="truncate">{p.name}</span>

@@ -970,7 +970,7 @@ export function ReportInlineAnnotationLayer({
               left: `${selectionBar.toolbarLeft}px`,
               zIndex: 85,
             }}
-            className="gs-annotation-selection-bar pointer-events-auto rounded-full border p-1 flex items-center gap-1"
+            className="gs-annotation-selection-bar gs-ring-hairline-menu pointer-events-auto rounded-full border-0 p-1 flex items-center gap-1"
           >
             {onQuoteSelection && (
               <button
@@ -983,7 +983,7 @@ export function ReportInlineAnnotationLayer({
                   clearNativeSelection();
                   onQuoteSelection(picked);
                 }}
-                className="gs-btn-primary inline-flex h-[24px] items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold"
+                className="gs-btn-primary inline-flex h-[24px] items-center gap-1.5 rounded-full border-0 px-3 text-[11px] font-semibold"
               >
                 <StudioIcon name="quote" size="xs" />
                 <span>{quoteActionLabel}</span>
@@ -995,7 +995,7 @@ export function ReportInlineAnnotationLayer({
               title="对选中文字添加划词批注"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => openDraftFromSelection(selectionBar)}
-              className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[var(--gs-text)]"
+              className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-full border-0 px-2.5 text-[11px] font-medium text-[var(--gs-text)]"
             >
               <StudioIcon name="annotate" size="xs" />
               <span>批注</span>
@@ -1024,7 +1024,7 @@ export function ReportInlineAnnotationLayer({
           }}
           className="gs-annotation-inline-composer gs-ring-hairline-menu gs-squircle bg-[var(--surface-raised,var(--gs-surface-elevated))] pointer-events-auto absolute z-30 rounded-xl border-0 p-3 flex flex-col gap-2.5"
         >
-          <div className="gs-annotation-quote rounded-lg px-2.5 py-1.5 text-[11px] flex items-start justify-between gap-2 min-w-0">
+          <div className="rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] flex items-start justify-between gap-2 min-w-0">
             <div className="flex flex-col gap-0.5 min-w-0">
               {draft.anchor.sectionLabel && (
                 <span className="font-semibold text-[var(--gs-text-strong)] truncate">
@@ -1209,7 +1209,7 @@ export function ReportInlineAnnotationLayer({
             )}
 
             {(ann.anchor.sectionLabel || ann.anchor.quoteText) && (
-              <div className="gs-v3-compare-bar text-[11px] flex flex-col gap-0.5 min-w-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <div className="rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] flex flex-col gap-0.5 min-w-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {ann.anchor.sectionLabel && (
                   <span className="font-medium text-[var(--foreground,var(--gs-text))] truncate">
                     {ann.anchor.sectionLabel}

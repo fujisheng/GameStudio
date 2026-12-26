@@ -19,9 +19,9 @@ import type {
 } from "../../lib/right-dock";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { useStudio } from "../../lib/store";
-import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { upsertWorkerStreamEntry } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 import { WorkerLiveChatPanel } from "../WorkerLiveChatPanel";
 import {
   FocusedTaskHeaderBanner,
@@ -425,10 +425,10 @@ export function WorkerSessionRightDockPane({
                 key={ws.assignmentId}
                 data-testid={`drawer-session-card-${ws.assignmentId}`}
                 data-session-active={ws.isActive ? "true" : "false"}
-                className={`gs-card min-w-0 overflow-hidden rounded-xl border p-2.5 space-y-2 transition ${
+                className={`min-w-0 overflow-hidden rounded-lg p-2.5 space-y-2 transition ${
                   isExpanded
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)]"
-                    : "hover:border-[var(--gs-border-strong)]"
+                    ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                    : "bg-[var(--surface,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 }`}
               >
                 <button
@@ -454,10 +454,9 @@ export function WorkerSessionRightDockPane({
                       {ws.providerId}
                     </span>
                   </div>
-                  <span
-                    className={`${getStatusBadgeClass(wsTone)} px-1.5 py-0.5 text-[11px] shrink-0`}
-                  >
-                    {getWorkerStatusLabel(ws.status)}
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <StatusDot tone={wsTone} size={6} />
+                    <span>{getWorkerStatusLabel(ws.status)}</span>
                   </span>
                 </button>
 
