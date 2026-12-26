@@ -57,11 +57,11 @@ export function VideoMediaCard({
           <span className="truncate font-medium text-[var(--gs-text)]">
             {displayTitle}
           </span>
-          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] font-mono shrink-0">
+          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono shrink-0">
             {extLabel}
           </span>
           {loadedMeta?.width && loadedMeta?.height ? (
-            <span className="gs-text-muted text-[10px] font-mono tabular-nums shrink-0">
+            <span className="gs-text-muted text-[11px] font-mono tabular-nums shrink-0">
               {loadedMeta.width}×{loadedMeta.height}
             </span>
           ) : null}
@@ -70,7 +70,7 @@ export function VideoMediaCard({
           <a
             href={src}
             download={fileName}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px]"
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px]"
           >
             <StudioIcon name="download" size="xs" />
             <span>下载</span>
@@ -167,14 +167,14 @@ export function AudioMediaCard({
           <span className="truncate font-medium text-[var(--gs-text)]">
             {displayTitle}
           </span>
-          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] font-mono shrink-0">
+          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono shrink-0">
             {extLabel}
           </span>
         </div>
         <a
           href={src}
           download={fileName}
-          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] shrink-0"
+          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] shrink-0"
         >
           <StudioIcon name="download" size="xs" />
           <span>下载</span>
@@ -225,7 +225,7 @@ export function ImageMediaCard({
   rawSrc,
   alt,
   title,
-  surface,
+  surface: _surface,
 }: {
   src: string;
   rawSrc?: string;
@@ -267,10 +267,9 @@ export function ImageMediaCard({
         errorTestId="markdown-image-fallback"
         onDimensionsLoaded={(w, h) => gallery?.updateItemDimensions(regId, w, h)}
         onOpen={() => {
-          if (surface === "chat" && rightDockActions) {
+          if (rightDockActions) {
             rightDockActions.openRightDockPane({
               kind: "image_viewer",
-              singletonKey: `img:${src}`,
               title: caption,
               payload: {
                 src,

@@ -15,8 +15,10 @@ import {
 } from "../lib/format";
 import { useStudio } from "../lib/store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
+import { IconActionButton } from "./ui/IconActionButton";
+import { QuietTabs } from "./ui/QuietTabs";
 import { StudioSelect } from "./ui/StudioSelect";
-import { PageHeader } from "./v3/pages";
+import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 
 export function LaunchWorkflowModal() {
   const {
@@ -94,7 +96,7 @@ export function LaunchWorkflowModal() {
           : Promise.resolve(),
       ]);
       setSelectedProjectId(projectId);
-      setActiveTab("board");
+      setActiveTab("chat");
       setLaunchWorkflowModalState({ open: false });
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "启动工作流失败");
@@ -268,6 +270,7 @@ export function WorkflowsView() {
     openTaskInspector,
   } = useStudio();
 
+  const [workflowTab, setWorkflowTab] = useState<"templates" | "runs">("templates");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTpl, setEditingTpl] = useState<WorkflowTemplate | null>(null);
   const [tplName, setTplName] = useState("");
@@ -425,18 +428,30 @@ export function WorkflowsView() {
   return (
     <div data-testid="workflows-view" className="gs-v3-page-shell">
       <PageHeader
-        title="工作流编排与流水线"
-        subtitle="将高频游戏开发套路固化为可复用流水线，自动并行推进并在关键节点人工拍板"
+        title="工作流编排"
+        tabs={
+          <QuietTabs<"templates" | "runs">
+            variant="underline"
+            height="header"
+            ariaLabel="工作流视图"
+            value={workflowTab}
+            onChange={setWorkflowTab}
+            items={[
+              { value: "templates", label: "模板", count: workflowTemplates.length },
+              { value: "runs", label: "运行历史", count: visibleRuns.length },
+            ]}
+          />
+        }
         actions={
           canManage ? (
             <button
               type="button"
               data-testid="new-workflow-template-button"
               onClick={() => openNewTemplate()}
-              className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-3 py-1.5 text-xs font-semibold"
+              className="inline-flex h-[28px] items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
             >
-              <StudioIcon name="plus" size="sm" />
-              <span>编排新工作流</span>
+              <StudioIcon name="plus" size="xs" />
+              <span>新建模板</span>
             </button>
           ) : undefined
         }
@@ -455,6 +470,7 @@ export function WorkflowsView() {
       )}
 
       {/* 工作流模板列表 */}
+      {workflowTab === "templates" && (
       <div className="grid gap-3 lg:grid-cols-2">
         {workflowTemplates.map((tpl) => (
           <div
@@ -470,7 +486,7 @@ export function WorkflowsView() {
                       {tpl.name}
                     </span>
                     {tpl.isBuiltin && (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                         内置推荐
                       </span>
                     )}
@@ -493,7 +509,7 @@ export function WorkflowsView() {
                         {st.name}
                       </span>
                       {st.dependsOn.length > 0 && (
-                        <span className="text-[10px] gs-text-muted">
+                        <span className="text-[11px] gs-text-muted">
                           ← 依赖 {st.dependsOn.join(", ")}
                         </span>
                       )}
@@ -508,13 +524,13 @@ export function WorkflowsView() {
                       ).map((label) => (
                         <span
                           key={label}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                         >
                           {label}
                         </span>
                       ))}
                       {st.requireGate && (
-                        <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
+                        <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]">
                           <StudioIcon name="shield-check" size="xs" />
                           拍板点
                         </span>
@@ -525,43 +541,11 @@ export function WorkflowsView() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2.5 text-[11px]">
-              <div className="flex items-center gap-1.5">
-                {canManage && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openNewTemplate(tpl)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
-                    >
-                      <StudioIcon name="copy" size="xs" />
-                      <span>复制另存</span>
-                    </button>
-                    {!tpl.isBuiltin && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditTemplate(tpl)}
-                          className="rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[var(--gs-text)] hover:border-[var(--gs-accent)]"
-                        >
-                          编辑
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTemplate(tpl)}
-                          className="gs-btn-danger rounded-lg p-1"
-                        >
-                          <StudioIcon name="trash" size="xs" />
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-
+            <div className="flex items-center justify-end gap-1 border-t border-[var(--gs-hairline)] pt-2">
               {canRun && (
-                <button
-                  type="button"
+                <IconActionButton
+                  icon="play"
+                  label="启动工作流"
                   onClick={() =>
                     setLaunchWorkflowModalState({
                       open: true,
@@ -572,18 +556,54 @@ export function WorkflowsView() {
                       templateId: tpl.id,
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg gs-btn-primary px-3 py-1.5 font-semibold "
-                >
-                  <StudioIcon name="play" size="xs" />
-                  <span>一键启动</span>
-                </button>
+                />
+              )}
+              {canManage && (
+                <InlineMenu
+                  align="end"
+                  trigger={(tp) => (
+                    <IconActionButton
+                      {...tp}
+                      icon="more-horizontal"
+                      label={`更多模板操作 ${tpl.name}`}
+                    />
+                  )}
+                  items={[
+                    {
+                      id: "clone",
+                      label: "复制另存",
+                      icon: "copy",
+                      onSelect: () => openNewTemplate(tpl),
+                    },
+                    ...(!tpl.isBuiltin
+                      ? [
+                          {
+                            id: "edit",
+                            label: "编辑模板",
+                            icon: "edit" as const,
+                            onSelect: () => openEditTemplate(tpl),
+                          },
+                          {
+                            id: "delete",
+                            label: "删除模板",
+                            icon: "trash" as const,
+                            tone: "danger" as const,
+                            dividerBefore: true,
+                            onSelect: () => void handleDeleteTemplate(tpl),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               )}
             </div>
           </div>
         ))}
       </div>
+      )}
 
       {/* 流水线实例列表 */}
+      {workflowTab === "runs" && (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
@@ -611,12 +631,12 @@ export function WorkflowsView() {
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span
                         title={projName}
-                        className="gs-badge-clamp max-w-[160px] rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                        className="gs-badge-clamp max-w-[160px] rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                       >
                         {projName}
                       </span>
                       <span
-                        className={`px-1.5 py-0.5 text-[10px] ${
+                        className={`px-1.5 py-0.5 text-[11px] ${
                           run.status === "active"
                             ? "gs-badge gs-badge-success"
                             : run.status === "failed"
@@ -626,7 +646,7 @@ export function WorkflowsView() {
                       >
                         {WORKFLOW_RUN_STATUS_LABELS[run.status]}
                       </span>
-                      <span className="text-[10px] gs-text-muted">
+                      <span className="text-[11px] gs-text-muted">
                         {formatTimeShort(run.createdAt)}
                       </span>
                     </div>
@@ -649,11 +669,11 @@ export function WorkflowsView() {
                       type="button"
                       onClick={() => {
                         setSelectedProjectId(run.projectId);
-                        setActiveTab("board");
+                        setActiveTab("chat");
                       }}
                       className="rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-accent)] hover:bg-[var(--gs-surface-hover)]"
                     >
-                      看看板 DAG
+                      打开项目
                     </button>
                   </div>
                 </div>
@@ -662,6 +682,7 @@ export function WorkflowsView() {
           </div>
         )}
       </div>
+      )}
 
       {/* 可视化工作流编辑器弹窗 */}
       {editorOpen && (
@@ -807,7 +828,7 @@ export function WorkflowsView() {
                     />
 
                     <div>
-                      <div className="text-[10px] gs-text-muted mb-1">
+                      <div className="text-[11px] gs-text-muted mb-1">
                         组合能力包（可多选，自动合成锁与规范）
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -833,7 +854,7 @@ export function WorkflowsView() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] gs-text-muted">
+                        <span className="text-[11px] gs-text-muted">
                           前置依赖:
                         </span>
                         {stages
@@ -845,7 +866,7 @@ export function WorkflowsView() {
                                 key={other.key}
                                 type="button"
                                 onClick={() => toggleStageDep(idx, other.key)}
-                                className={`rounded px-2 py-0.5 text-[10px] border ${
+                                className={`rounded px-2 py-0.5 text-[11px] border ${
                                   dep
                                     ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
                                     : "border-[var(--gs-border)] gs-text-muted"

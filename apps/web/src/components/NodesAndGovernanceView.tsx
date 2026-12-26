@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { StudioIcon, type StudioIconName } from "./icons";
-import { PageHeader } from "./v3/pages";
+import { StudioIcon } from "./icons";
+import { Dialog } from "./ui/Dialog";
+import { IconActionButton } from "./ui/IconActionButton";
+import { QuietTabs } from "./ui/QuietTabs";
+import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 import type {
   MemberKind,
   Project,
@@ -38,12 +41,15 @@ export function NodesAndGovernanceView() {
     refreshNodesAndLocks,
     refreshAll,
     refreshCatalog,
+    setActiveTab,
   } = useStudio();
 
   const [banner, setBanner] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // --- Runners & Tokens & Locks ---
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [tokenName, setTokenName] = useState("");
   const [createdToken, setCreatedToken] = useState<{
     name: string;
@@ -155,6 +161,7 @@ export function NodesAndGovernanceView() {
       setCreatedToken({ name: created.name, plainToken: created.plainToken });
       setTokenName("");
       setCopiedCmd(false);
+      setTokenModalOpen(false);
       await refreshNodesAndLocks();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "生成令牌失败");
@@ -205,6 +212,7 @@ export function NodesAndGovernanceView() {
       setProjSlug("");
       setProjName("");
       setProjDesc("");
+      setProjectModalOpen(false);
       setBanner("项目创建成功");
       await refreshAll();
     } catch (err) {
@@ -476,42 +484,74 @@ export function NodesAndGovernanceView() {
     }
   };
 
-  const subTabs: ReadonlyArray<{
-    id: GovernanceSection;
-    label: string;
-    icon: StudioIconName;
-  }> = [
-    { id: "runners", label: "Runner 与锁监控", icon: "cpu" },
-    { id: "projects", label: "项目管理", icon: "folder-git" },
-    { id: "skills", label: "Skill 共享仓库", icon: "book-open" },
-    { id: "roles", label: "角色与成员编制", icon: "users" },
-  ];
+  const activeGovTab: Exclude<GovernanceSection, "skills" | "roles"> =
+    governanceSection === "projects" ? "projects" : "runners";
 
   return (
     <div data-testid="nodes-governance-view" className="gs-v3-page-shell">
       <PageHeader
         title="节点与治理"
-        subtitle="管理计算节点、互斥锁与令牌、项目登记安全移除及工作室共享资产"
         tabs={
-          <div className="gs-v3-page-tabs" role="tablist" aria-label="治理分区">
-            {subTabs.map(({ id, label, icon }) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={governanceSection === id}
-                data-active={governanceSection === id ? "true" : undefined}
-                onClick={() => setGovernanceSection(id)}
-                className="gs-v3-page-tab"
-              >
-                <StudioIcon
-                  name={icon}
-                  size="sm"
-                  weight={governanceSection === id ? "duotone" : "regular"}
+          <QuietTabs<"runners" | "projects">
+            variant="underline"
+            height="header"
+            ariaLabel="治理分区"
+            value={activeGovTab}
+            onChange={(next) => setGovernanceSection(next)}
+            items={[
+              { value: "runners", label: "执行节点", count: runners.length || undefined },
+              { value: "projects", label: "项目与配额", count: projects.length || undefined },
+            ]}
+          />
+        }
+        actions={
+          <div className="flex items-center gap-1">
+            <InlineMenu
+              align="end"
+              trigger={(tp) => (
+                <IconActionButton
+                  {...tp}
+                  icon="more-horizontal"
+                  label="更多治理入口"
+                  testId="nodes-more-menu-trigger"
                 />
-                <span>{label}</span>
+              )}
+              items={[
+                {
+                  id: "open-capabilities",
+                  label: "通用能力库",
+                  icon: "blocks",
+                  onSelect: () => setActiveTab("capabilities", { navigationMode: "drill" }),
+                },
+                {
+                  id: "open-templates",
+                  label: "角色模板库",
+                  icon: "users",
+                  onSelect: () => setActiveTab("member_templates", { navigationMode: "drill" }),
+                },
+              ]}
+            />
+            {activeGovTab === "runners" ? (
+              <button
+                type="button"
+                data-testid="nodes-open-token-modal-btn"
+                onClick={() => setTokenModalOpen(true)}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>配对令牌</span>
               </button>
-            ))}
+            ) : (
+              <button
+                type="button"
+                data-testid="nodes-open-project-modal-btn"
+                onClick={() => setProjectModalOpen(true)}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建项目</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -533,17 +573,16 @@ export function NodesAndGovernanceView() {
 
       {governanceSection === "runners" && (
         <div className="space-y-4">
-          {/* Pairing Token Creator */}
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <StudioIcon name="key" size="md" className="text-[var(--gs-accent)]" />
-              <h3 className="text-sm font-semibold text-[var(--gs-text)]">
-                Runner 配对令牌
-              </h3>
-            </div>
+          {/* Pairing Token Creator Modal */}
+          <Dialog
+            open={tokenModalOpen}
+            onClose={() => setTokenModalOpen(false)}
+            title="生成 Runner 配对令牌"
+            size="sm"
+          >
             <form
               onSubmit={handleCreateToken}
-              className="flex flex-col sm:flex-row gap-2"
+              className="space-y-3 text-xs"
             >
               <input
                 type="text"
@@ -551,16 +590,44 @@ export function NodesAndGovernanceView() {
                 value={tokenName}
                 onChange={(e) => setTokenName(e.target.value)}
                 placeholder="例如：MacBook-M3 或 Win-BuildNode"
-                className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none"
+                className="gs-input w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none"
               />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg gs-btn-primary px-3.5 py-1.5 text-xs font-semibold "
-              >
-                <StudioIcon name="plus" size="sm" />
-                <span>生成配对令牌</span>
-              </button>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTokenModalOpen(false)}
+                  className="gs-btn-ghost h-8 rounded-lg px-3 text-xs"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg gs-btn-primary px-3.5 text-xs font-medium"
+                >
+                  <StudioIcon name="plus" size="xs" />
+                  <span>生成令牌</span>
+                </button>
+              </div>
             </form>
+          </Dialog>
+
+          {/* Pairing Tokens List */}
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <StudioIcon name="key" size="md" className="text-[var(--gs-accent)]" />
+                <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+                  Runner 配对令牌
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTokenModalOpen(true)}
+                className="gs-btn-ghost h-7 rounded-md px-2 text-[12px]"
+              >
+                生成令牌
+              </button>
+            </div>
 
             {createdToken && (
               <div
@@ -612,20 +679,33 @@ export function NodesAndGovernanceView() {
                           : "未配对"}
                       </span>
                       {tok.revokedAt && (
-                        <span className="ml-2 rounded bg-[var(--gs-danger-soft)] px-1.5 py-0.5 text-[10px] gs-status-text-danger">
+                        <span className="ml-2 rounded bg-[var(--gs-danger-soft)] px-1.5 py-0.5 text-[11px] gs-status-text-danger">
                           已吊销
                         </span>
                       )}
                     </div>
                     {!tok.revokedAt && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeToken(tok.id)}
-                        className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px]"
-                      >
-                        <StudioIcon name="trash" size="xs" />
-                        <span>吊销令牌</span>
-                      </button>
+                      <InlineMenu
+                        align="end"
+                        trigger={
+                          (tp) => (
+                            <IconActionButton
+                              {...tp}
+                              icon="more-horizontal"
+                              label={`管理令牌 ${tok.name}`}
+                            />
+                          )
+                        }
+                        items={[
+                          {
+                            id: "revoke",
+                            label: "吊销令牌",
+                            icon: "trash",
+                            tone: "danger",
+                            onSelect: () => void handleRevokeToken(tok.id),
+                          },
+                        ]}
+                      />
                     )}
                   </div>
                 ))}
@@ -673,7 +753,7 @@ export function NodesAndGovernanceView() {
                       {r.installedAgents.map((ag) => (
                         <span
                           key={ag}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                         >
                           {ag}
                         </span>
@@ -681,7 +761,7 @@ export function NodesAndGovernanceView() {
                       {r.capabilities.map((cap) => (
                         <span
                           key={cap}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
+                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
                         >
                           {cap}
                         </span>
@@ -689,7 +769,7 @@ export function NodesAndGovernanceView() {
                     </div>
                     {Object.keys(r.resourcePools).length > 0 && (
                       <div className="space-y-1.5 pt-1">
-                        <div className="text-[10px] gs-text-muted">
+                        <div className="text-[11px] gs-text-muted">
                           机器资源槽位占用
                         </div>
                         <div className="flex flex-wrap gap-1.5">
@@ -749,7 +829,7 @@ export function NodesAndGovernanceView() {
                         <span className="font-mono font-semibold text-[var(--gs-text)] truncate">
                           {lock.lockKey}
                         </span>
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
+                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                           {lock.scope}
                         </span>
                       </div>
@@ -759,14 +839,25 @@ export function NodesAndGovernanceView() {
                         {formatTimeShort(lock.leaseExpiresAt)}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleForceReleaseLock(lock.lockKey)}
-                      className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium"
-                    >
-                      <StudioIcon name="unlock" size="sm" />
-                      <span>强制释放锁</span>
-                    </button>
+                    <InlineMenu
+                      align="end"
+                      trigger={(tp) => (
+                        <IconActionButton
+                          {...tp}
+                          icon="more-horizontal"
+                          label={`管理锁 ${lock.lockKey}`}
+                        />
+                      )}
+                      items={[
+                        {
+                          id: "release",
+                          label: "强制释放锁",
+                          icon: "unlock",
+                          tone: "danger",
+                          onSelect: () => void handleForceReleaseLock(lock.lockKey),
+                        },
+                      ]}
+                    />
                   </div>
                 ))}
               </div>
@@ -797,12 +888,17 @@ export function NodesAndGovernanceView() {
 
       {governanceSection === "projects" && (
         <div className="space-y-4">
-          <form
-            onSubmit={handleCreateProject}
-            className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
+          <Dialog
+            open={projectModalOpen}
+            onClose={() => setProjectModalOpen(false)}
+            title="新建项目"
+            size="md"
           >
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建项目</h3>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <form
+              onSubmit={handleCreateProject}
+              className="space-y-3 text-xs"
+            >
+              <div className="grid gap-3 sm:grid-cols-3">
               <input
                 type="text"
                 required
@@ -864,15 +960,23 @@ export function NodesAndGovernanceView() {
                 className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
             </div>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setProjectModalOpen(false)}
+                className="gs-btn-ghost h-8 rounded-lg px-3 text-xs"
+              >
+                取消
+              </button>
               <button
                 type="submit"
-                className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
+                className="rounded-lg gs-btn-primary h-8 px-4 font-medium"
               >
                 创建项目
               </button>
             </div>
           </form>
+          </Dialog>
 
           <div className="space-y-3">
             {projects.map((p) => {
@@ -1205,7 +1309,7 @@ export function NodesAndGovernanceView() {
                     <span className="font-semibold text-[var(--gs-text)]">
                       {s.name}
                     </span>
-                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
+                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                       {s.scope === "studio" ? "Studio 共享" : "项目专属"} · v
                       {s.version}
                     </span>
@@ -1418,7 +1522,7 @@ export function NodesAndGovernanceView() {
                       <span className="font-semibold text-[var(--gs-text)]">
                         {m.displayName}
                       </span>
-                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
+                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                         {m.kind}
                       </span>
                     </div>
@@ -1449,7 +1553,7 @@ export function NodesAndGovernanceView() {
                     <button
                       type="button"
                       onClick={() => startEditRole(r)}
-                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--gs-text)]"
+                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]"
                     >
                       编辑
                     </button>

@@ -58,6 +58,7 @@ html[data-theme="light"] {
   --radius-nav-item: 8px;
   --radius-board-card: 8px;
   --radius-button: 8px;
+  --radius-cta: 7px;
   --radius-input: 8px;
   --radius-button-sm: 6px;
   --gs-ring-w: 1px;
@@ -255,4 +256,160 @@ html[data-theme="dark"] body {
   font-size: var(--gs-type-display-size);
   line-height: var(--gs-type-display-line);
   letter-spacing: -0.025em;
+}
+
+/* Unified UI v3 · L1–L4 icon-first control primitives & header utility divider */
+.gs-icon-action-btn {
+  position: relative;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-icon-action-btn:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-icon-action-btn[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-icon-action-btn[data-tone="accent"] {
+  color: var(--brand, var(--gs-accent));
+}
+
+.gs-icon-action-btn[data-tone="accent"]:hover:not(:disabled) {
+  background-color: var(--brand-soft, var(--gs-accent-soft));
+  color: var(--brand, var(--gs-accent));
+}
+
+.gs-icon-action-btn[data-tone="danger"]:hover:not(:disabled) {
+  background-color: var(--destructive-soft, var(--gs-danger-soft));
+  color: var(--destructive, var(--gs-danger));
+}
+
+@media (max-width: 1023px) {
+  .gs-icon-action-btn::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    min-width: 44px;
+    min-height: 44px;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.gs-filter-trigger {
+  height: 28px;
+  padding: 0 8px;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-filter-trigger:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-filter-trigger[data-active="true"] {
+  background-color: var(--brand-soft, var(--surface-selected));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-quiet-tabs-underline {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 14px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+}
+
+.gs-quiet-tab-underline {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 110ms ease;
+}
+
+.gs-quiet-tab-underline:hover:not(:disabled) {
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-quiet-tab-underline[data-active="true"] {
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-quiet-tabs-subtle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+}
+
+.gs-quiet-tab-subtle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-quiet-tab-subtle:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-quiet-tab-subtle[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-tooltip-popover {
+  border-radius: 7px;
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.gs-header-utility-divider {
+  width: var(--gs-ring-w, 1px);
+  height: 14px;
+  background-color: var(--border, var(--gs-border));
+  flex-shrink: 0;
 }

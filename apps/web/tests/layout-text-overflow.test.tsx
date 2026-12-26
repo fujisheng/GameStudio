@@ -78,6 +78,7 @@ const SAMPLE_SKILLS: Skill[] = [
 ];
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     skills: SAMPLE_SKILLS,
     projects: [SAMPLE_PROJECT],
@@ -413,12 +414,10 @@ describe("Site-wide layout text overflow & container containment", () => {
     expect(docBtn.className).toContain("max-w-full");
 
     const titleEl = docBtn.querySelector(`[title="${LONG_DOC_TITLE}"]`);
-    const pathEl = docBtn.querySelector(`[title="${LONG_DOC_PATH}"]`);
     const roleEl = docBtn.querySelector(`[title*="${LONG_ROLE_LABEL}"]`);
+    expect(docBtn.getAttribute("data-path")).toBe(LONG_DOC_PATH);
     expect(titleEl).not.toBeNull();
     expect(titleEl?.className).toContain("truncate");
-    expect(pathEl).not.toBeNull();
-    expect(pathEl?.className).toContain("truncate");
     expect(roleEl).not.toBeNull();
     expect(roleEl?.className).toContain("truncate");
 
@@ -453,7 +452,6 @@ describe("Site-wide layout text overflow & container containment", () => {
     expect(repBtn.className).toContain("min-w-0");
     expect(repBtn.className).toContain("max-w-full");
     expect(repBtn.querySelector(`[title="${LONG_TASK_TITLE}"]`)).not.toBeNull();
-    expect(repBtn.querySelector(`[title="${LONG_ROLE_LABEL}"]`)).not.toBeNull();
 
     // Rollup overview KPI grid uses container-query responsive grid
     expect(main?.querySelector(".gs-report-kpi-grid")).not.toBeNull();

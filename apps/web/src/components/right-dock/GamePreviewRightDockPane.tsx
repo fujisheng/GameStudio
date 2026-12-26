@@ -9,6 +9,7 @@ import type {
 import { useStudio, type StudioTab } from "../../lib/store";
 import { StudioIcon } from "../icons";
 import { useProjectTaskData } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 import "../../styles/v3/preview-team-v2.css";
 
 const LazyProjectPreviewView = lazyWithRetry(() =>
@@ -48,6 +49,7 @@ export function resolveActiveScopeProject(state: {
 }
 
 export function GamePreviewRightDockPane({
+  tab,
   payload,
   active,
   wide,
@@ -150,6 +152,29 @@ export function GamePreviewRightDockPane({
     }
   }, [displayedProject?.name, updateTab]);
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: displayedProject
+      ? {
+          label: "主区全宽预览",
+          testId: "preview-layout-mode-toggle",
+          onClick: () => {
+            openProjectView(displayedProject.id, "preview", { navigationMode: "peer" });
+            closeTab();
+          },
+        }
+      : null,
+    onRefresh: displayedProject ? () => void loadState() : null,
+    refreshing: loading,
+    overflowItems: [
+      {
+        id: "open-plugin-store",
+        label: "预览插件设置",
+        icon: "blocks",
+        onSelect: () => openSettings("plugins", "plugin-store"),
+      },
+    ],
+  });
+
   if (!displayedProject) {
     return (
       <div
@@ -179,7 +204,6 @@ export function GamePreviewRightDockPane({
                   type="button"
                   data-testid={`game-preview-pick-project-${p.slug}`}
                   onClick={() => {
-                    openProjectView(p.id, "chat");
                     updateTab({
                       title: `预览 · ${p.name}`,
                       payloadPatch: { projectId: p.id, mode: null },
@@ -225,15 +249,12 @@ export function GamePreviewRightDockPane({
             if (!jobId) return;
             openPane({
               kind: "task_report",
-              singletonKey: `report:${jobId}`,
               payload: { projectId: displayedProject.id, taskId: jobId },
+              fromRightDock: true,
             });
           }}
           onBackToChat={() => closeTab()}
-          onSwitchToFullWidth={() => {
-            openProjectView(displayedProject.id, "preview", { navigationMode: "peer" });
-            closeTab();
-          }}
+          onSwitchToFullWidth={undefined}
           studioPlugins={studioPlugins}
           onOpenPluginStore={() => openSettings("plugins", "plugin-store")}
           onLiveActiveChange={handleLiveActiveChange}

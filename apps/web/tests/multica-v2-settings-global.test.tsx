@@ -417,12 +417,15 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(kpis).toHaveAttribute("data-kpi-count", "4");
     expect(kpis.querySelectorAll(".gs-v3-global-kpi-card")).toHaveLength(4);
 
-    // Clear studio tools bar
-    const toolsBar = within(overview).getByTestId("global-studio-tools-bar");
-    expect(within(toolsBar).getByText("全局调度")).toBeInTheDocument();
-    expect(within(toolsBar).getByText("方案讨论室")).toBeInTheDocument();
-    expect(within(toolsBar).getByText("工作流编排")).toBeInTheDocument();
-    expect(within(toolsBar).getByText("创作工作室")).toBeInTheDocument();
+    // Studio tools menu trigger replaces bottom 7-pill bar
+    const toolsTrigger = within(overview).getByTestId("global-studio-tools-trigger");
+    fireEvent.click(toolsTrigger);
+    const toolsMenu = await screen.findByTestId("global-studio-tools-menu");
+    expect(within(toolsMenu).getByText("全局调度")).toBeInTheDocument();
+    expect(within(toolsMenu).getByText("方案讨论室")).toBeInTheDocument();
+    expect(within(toolsMenu).getByText("工作流编排")).toBeInTheDocument();
+    expect(within(toolsMenu).getByText("创作工作室")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
 
     // Zero cold-start RightDock popup
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -440,7 +443,7 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     fireEvent.click(cardA);
     await waitFor(() => {
       expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("星际幸存者");
-      expect(screen.getByTestId("board-page-header")).toHaveTextContent("星际幸存者");
+      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
   });
 
@@ -622,19 +625,20 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(controlsSrc).toMatch(/sr-only top-0 left-0/);
   });
 
-  it("splits isPreviewActive from isPreviewDockOpen to avoid dual sidebar highlights (P1-05)", async () => {
+  it("routes v1-nav-preview strictly to center view without opening right dock (V-01)", async () => {
     const user = userEvent.setup();
     installTrackCMockFetch();
     renderApp();
 
     const previewBtn = await screen.findByTestId("v1-nav-preview");
     expect(previewBtn).toHaveAttribute("data-active", "false");
-    expect(previewBtn).toHaveAttribute("data-dock-open", "false");
+    expect(previewBtn).not.toHaveAttribute("data-dock-open", "true");
 
     await user.click(previewBtn);
     await waitFor(() => {
-      expect(screen.getByTestId("v1-nav-preview")).toHaveAttribute("data-dock-open", "true");
+      expect(screen.getByTestId("v1-nav-preview")).toHaveAttribute("data-active", "true");
     });
-    expect(screen.getByTestId("v1-nav-preview")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("v1-nav-preview")).not.toHaveAttribute("data-dock-open", "true");
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 });

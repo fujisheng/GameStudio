@@ -87,9 +87,13 @@ export interface WorkspaceV3ContextValue {
   projectAttentionById: Record<string, ProjectAttentionSummary>;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
+  notificationCenterOpen: boolean;
+  setNotificationCenterOpen: (open: boolean) => void;
+  openNotificationCenter: () => void;
+  switchProjectPreservingView: (projectId: string) => void;
   enterProjectBoard: (
     projectId: string,
-    options?: { navigationMode?: "peer" | "drill"; view?: BoardView },
+    options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
   ) => void;
   enterProjectComm: (
     projectId: string,
@@ -163,6 +167,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [orgInbox, setOrgInbox] = useState<OrgInboxLike | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
+  const openNotificationCenter = useCallback(() => {
+    setNotificationCenterOpen(true);
+  }, []);
 
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
@@ -354,7 +362,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const enterProjectBoard = useCallback(
     (
       projectId: string,
-      options?: { navigationMode?: "peer" | "drill"; view?: BoardView },
+      options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
     ) => {
       if (!studio) return;
       if (options?.view) {
@@ -408,6 +416,41 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       studio?.setActiveTab?.("global_board");
     },
     [setGlobalFilter, studio],
+  );
+
+  const switchProjectPreservingView = useCallback(
+    (projectId: string) => {
+      if (!studio || !projectId) return;
+      if (projectViewMode === "comm" || projectViewMode === "chat") {
+        enterProjectComm(projectId, {
+          navigationMode: "peer",
+          selection: { kind: "supervisor" },
+        });
+        return;
+      }
+      if (
+        projectViewMode === "reports" ||
+        projectViewMode === "knowledge" ||
+        projectViewMode === "team" ||
+        projectViewMode === "skills" ||
+        projectViewMode === "preview" ||
+        projectViewMode === "board" ||
+        projectViewMode === "overview"
+      ) {
+        if (typeof studio.switchProjectPreservingView === "function") {
+          studio.switchProjectPreservingView(projectId, {
+            navigationMode: "peer",
+          });
+        } else {
+          studio.openProjectView?.(projectId, projectViewMode, {
+            navigationMode: "peer",
+          });
+        }
+        return;
+      }
+      enterProjectBoard(projectId, { navigationMode: "peer" });
+    },
+    [enterProjectBoard, enterProjectComm, projectViewMode, studio],
   );
 
   const needsYouItems = useMemo<NeedsYouItem[]>(() => {
@@ -512,9 +555,24 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           ]);
         },
         openBlocker: (projectId, blockerId) => {
-          if (projectId) {
-            enterProjectBoard(projectId, { navigationMode: "drill" });
-          } else {
+          if (studio?.openRightDockPane) {
+            if (blockerId) {
+              studio.openRightDockPane({
+                kind: "work_item",
+                payload: {
+                  projectId: projectId ?? currentProjectId,
+                  itemId: blockerId,
+                },
+                fromRightDock: studio.rightDockOpen,
+              });
+            } else {
+              studio.openRightDockPane({
+                kind: "project_overview",
+                payload: { projectId: projectId ?? currentProjectId },
+                fromRightDock: studio.rightDockOpen,
+              });
+            }
+          } else if (blockerId) {
             studio?.openTaskInspector?.(blockerId);
           }
         },
@@ -597,6 +655,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       projectAttentionById,
       commandPaletteOpen,
       setCommandPaletteOpen,
+      notificationCenterOpen,
+      setNotificationCenterOpen,
+      openNotificationCenter,
+      switchProjectPreservingView,
       enterProjectBoard,
       enterProjectComm,
       openGlobalOverview,
@@ -609,6 +671,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       commMemberPrefs,
       commSelection,
       commandPaletteOpen,
+      notificationCenterOpen,
+      openNotificationCenter,
+      switchProjectPreservingView,
       enterProjectBoard,
       enterProjectComm,
       globalFilter,

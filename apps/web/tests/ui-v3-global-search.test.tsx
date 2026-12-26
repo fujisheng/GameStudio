@@ -405,7 +405,8 @@ describe("UI v3 G-13 cross-project global search in CommandPalette", () => {
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(spies.openProjectView).toHaveBeenCalledWith("p-star", "overview", { navigationMode: "drill" });
+    // V-24: Enter on a work_item hit opens RightDock without hijacking the center workspace
+    expect(spies.openProjectView).not.toHaveBeenCalled();
     expect(spies.openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "work_item",
@@ -439,9 +440,8 @@ describe("UI v3 G-13 cross-project global search in CommandPalette", () => {
     expect(spies.openProjectView).toHaveBeenLastCalledWith("p-mist", "overview", { navigationMode: "peer" });
     expect(window.localStorage.getItem("gamestudio_v3_board_view:p-mist")).toBe("overview");
 
-    // 2. work_item -> board kanban + work_item dock pane
+    // 2. work_item -> V-24: click opens work_item dock pane without leaving current center view
     fireEvent.click(screen.getByTestId("palette-item-search-work_item-wi-204"));
-    expect(window.localStorage.getItem("gamestudio_v3_board_view:p-star")).toBe("kanban");
     expect(spies.openRightDockPane).toHaveBeenLastCalledWith(
       expect.objectContaining({
         kind: "work_item",
@@ -449,21 +449,32 @@ describe("UI v3 G-13 cross-project global search in CommandPalette", () => {
       }),
     );
 
-    // 3. report -> openTaskReport
+    // 3. report -> V-24: click opens task_report in RightDock without hijacking center
     fireEvent.click(screen.getByTestId("palette-item-search-report-rep-combat-m2"));
-    expect(spies.openTaskReport).toHaveBeenLastCalledWith("rep-combat-m2", "p-star", { navigationMode: "drill" });
+    expect(spies.openRightDockPane).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: "task_report",
+        payload: { projectId: "p-star", taskId: "rep-combat-m2" },
+      }),
+    );
 
-    // 4. wiki_doc -> openKnowledgeDoc
+    // 4. wiki_doc -> V-24: click opens knowledge_doc in RightDock without hijacking center
     fireEvent.click(screen.getByTestId("palette-item-search-wiki_doc-p-star-docs-qa-m2-checklist-md"));
-    expect(spies.openKnowledgeDoc).toHaveBeenLastCalledWith("docs/qa/m2-checklist.md", "p-star", { navigationMode: "drill" });
+    expect(spies.openRightDockPane).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: "knowledge_doc",
+        payload: expect.objectContaining({ projectId: "p-star", path: "docs/qa/m2-checklist.md" }),
+      }),
+    );
 
-    // 5. member -> comm member selection
+    // 5. member -> V-24: click opens member_profile in RightDock without hijacking center
     fireEvent.click(screen.getByTestId("palette-item-search-member-p-mist-m-art"));
-    expect(spies.openProjectView).toHaveBeenLastCalledWith("p-mist", "comm", { navigationMode: "drill" });
-    expect(JSON.parse(window.localStorage.getItem("gamestudio_v3_comm_sel:p-mist") || "{}")).toEqual({
-      kind: "member",
-      memberId: "m-art",
-    });
+    expect(spies.openRightDockPane).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: "member_profile",
+        payload: expect.objectContaining({ projectId: "p-mist", memberId: "m-art" }),
+      }),
+    );
 
     // 6a. thread (channel) -> comm group selection
     fireEvent.click(screen.getByTestId("palette-item-search-thread-th-grp-m2"));

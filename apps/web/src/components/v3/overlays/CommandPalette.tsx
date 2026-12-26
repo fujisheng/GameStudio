@@ -9,11 +9,12 @@ import { api } from "../../../lib/api";
 import { isAbortError, searchStudio } from "../../../lib/api-v3/search";
 import { useOptionalStudio } from "../../../lib/store";
 import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
-import { formatModKey } from "../../../lib/platform-shortcuts";
+import { formatBrowserShortcut, formatModKey } from "../../../lib/platform-shortcuts";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { CommSelection } from "../../../lib/v3/workspace-state";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { Dialog } from "../../ui/Dialog";
+import { HighlightedText } from "../../ui/HighlightedText";
 
 const SEARCH_DEBOUNCE_MS = 180;
 
@@ -78,19 +79,12 @@ function sanitizeTestIdPart(raw: string): string {
 }
 
 function renderHighlighted(text: string, query: string) {
-  const q = query.trim();
-  if (!q) return text;
-  const idx = text.toLowerCase().indexOf(q.toLowerCase());
-  if (idx < 0) return text;
-  const before = text.slice(0, idx);
-  const match = text.slice(idx, idx + q.length);
-  const after = text.slice(idx + q.length);
   return (
-    <>
-      {before}
-      <mark className="gs-v3-palette-mark">{match}</mark>
-      {after}
-    </>
+    <HighlightedText
+      text={text}
+      query={query}
+      markClassName="gs-v3-palette-mark"
+    />
   );
 }
 
@@ -362,20 +356,31 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       }
 
       for (const doc of dynamicEntries.docs) {
+        const docTitle = doc.title || doc.name || doc.path;
+        const openDocDock = () => {
+          studio.openRightDockPane({
+            kind: "knowledge_doc",
+            title: docTitle,
+            payload: { projectId: activeProjectId, path: doc.path, title: docTitle },
+          });
+          onClose();
+        };
+        const openDocCenter = () => {
+          if (typeof studio.openKnowledgeDoc === "function") {
+            studio.openKnowledgeDoc(doc.path, activeProjectId, { navigationMode: "drill" });
+          } else {
+            studio.openProjectView(activeProjectId, "knowledge", { navigationMode: "drill" });
+          }
+          onClose();
+        };
         list.push({
           id: `doc-${sanitizeTestIdPart(doc.path)}`,
           group: "文档与报告",
-          label: doc.title || doc.name || doc.path,
+          label: docTitle,
           hint: doc.category || "Wiki",
           icon: "book-open",
-          onSelect: () => {
-            if (typeof studio.openKnowledgeDoc === "function") {
-              studio.openKnowledgeDoc(doc.path, activeProjectId, { navigationMode: "drill" });
-            } else {
-              studio.openProjectView(activeProjectId, "knowledge", { navigationMode: "drill" });
-            }
-            onClose();
-          },
+          onSelect: openDocDock,
+          onOpenInDock: openDocCenter,
         });
       }
 
@@ -383,10 +388,17 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         const openRep = () => {
           studio.openRightDockPane({
             kind: "task_report",
-            singletonKey: `report:${rep.taskId}`,
             title: rep.title ? `报告 · ${rep.title}` : `报告 · ${rep.taskId}`,
             payload: { projectId: activeProjectId, taskId: rep.taskId },
           });
+          onClose();
+        };
+        const openRepCenter = () => {
+          if (typeof studio.openTaskReport === "function") {
+            studio.openTaskReport(rep.taskId, activeProjectId, { navigationMode: "drill" });
+          } else {
+            studio.openProjectView(activeProjectId, "reports", { navigationMode: "drill" });
+          }
           onClose();
         };
         list.push({
@@ -396,7 +408,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           hint: rep.status || "任务报告",
           icon: "file-text",
           onSelect: openRep,
-          onOpenInDock: openRep,
+          onOpenInDock: openRepCenter,
         });
       }
     }
@@ -414,65 +426,58 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         },
       },
       {
-        id: "board",
+        id: "action-notifications",
         group: "工作室工具",
-        label: "研发看板",
-        hint: "全局任务与依赖图",
-        icon: "kanban",
+        label: "通知中心",
+        hint: "系统通知与提及",
+        icon: "bell",
         onSelect: () => {
-          studio.setActiveTab("board");
-          onClose();
-        },
-      },
-      {
-        id: "chats",
-        group: "工作室工具",
-        label: "AI 会话",
-        hint: "执行会话历史",
-        icon: "message",
-        onSelect: () => {
-          studio.setActiveTab("chats");
-          onClose();
-        },
-      },
-      {
-        id: "dashboard",
-        group: "工作室工具",
-        label: "游戏大厅",
-        hint: "项目总览",
-        icon: "gamepad",
-        onSelect: () => {
-          studio.setActiveTab("dashboard");
+          v3?.setNotificationCenterOpen(true);
           onClose();
         },
       },
       {
         id: "dock-browser",
         group: "右侧查看器",
-        label: "打开内置浏览器",
+        label: "内置浏览器",
+        hint: formatBrowserShortcut(),
         icon: "globe",
         onSelect: () => {
-          studio.openRightDockPane({ kind: "browser", singletonKey: "browser", payload: {} });
+          studio.openRightDockPane({ kind: "browser", payload: { tabSlot: "default" } });
+          onClose();
+        },
+      },
+      {
+        id: "dock-preview",
+        group: "右侧查看器",
+        label: "游戏预览",
+        hint: "在右侧栏打开",
+        icon: "play",
+        onSelect: () => {
+          studio.openRightDockPane({
+            kind: "game_preview",
+            payload: { projectId: activeProjectId, mode: null },
+          });
           onClose();
         },
       },
       {
         id: "dock-connectors",
         group: "右侧查看器",
-        label: "打开连接器面板",
+        label: "连接器",
         icon: "link",
         onSelect: () => {
-          studio.openRightDockPane({ kind: "connectors", singletonKey: "connectors", payload: {} });
+          studio.openRightDockPane({ kind: "connectors", payload: {} });
           onClose();
         },
       },
       {
         id: "dock-trace",
         group: "右侧查看器",
-        label: "打开协作轨迹",
+        label: "协作轨迹",
         icon: "network",
         onSelect: () => {
-          studio.openRightDockPane({ kind: "trace", singletonKey: "trace:latest", payload: {} });
+          studio.openRightDockPane({ kind: "trace", payload: { projectId: activeProjectId } });
           onClose();
         },
       },
@@ -576,6 +581,43 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           onClose();
         },
       },
+      ...(studio.proMode
+        ? [
+            {
+              id: "board",
+              group: "工作室",
+              label: "研发看板",
+              hint: "全局任务与依赖图",
+              icon: "kanban" as StudioIconName,
+              onSelect: () => {
+                studio.setActiveTab("board");
+                onClose();
+              },
+            },
+            {
+              id: "chats",
+              group: "工作室",
+              label: "AI 会话",
+              hint: "执行会话历史",
+              icon: "message" as StudioIconName,
+              onSelect: () => {
+                studio.setActiveTab("chats");
+                onClose();
+              },
+            },
+            {
+              id: "dashboard",
+              group: "工作室",
+              label: "游戏大厅",
+              hint: "项目总览",
+              icon: "gamepad" as StudioIconName,
+              onSelect: () => {
+                studio.setActiveTab("dashboard");
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-settings",
         group: "快捷操作",
@@ -649,12 +691,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           const openWiDock = () => {
             studio.openRightDockPane({
               kind: "work_item",
-              singletonKey: `wi:${hit.id}`,
               title: keyBadge ? `${keyBadge} · ${hit.title}` : hit.title,
               payload: { projectId: targetProjectId, itemId: hit.id },
             });
           };
           onSelect = () => {
+            openWiDock();
+            onClose();
+          };
+          onOpenInDock = () => {
             if (v3?.enterProjectBoard) {
               v3.enterProjectBoard(targetProjectId, {
                 view: "kanban",
@@ -665,16 +710,19 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                 navigationMode: "drill",
               });
             }
-            openWiDock();
-            onClose();
-          };
-          onOpenInDock = () => {
-            openWiDock();
             onClose();
           };
         } else if (kind === "report" && targetProjectId) {
           const taskId = typeof meta.taskId === "string" && meta.taskId ? meta.taskId : hit.id;
           onSelect = () => {
+            studio.openRightDockPane({
+              kind: "task_report",
+              title: `报告 · ${hit.title}`,
+              payload: { projectId: targetProjectId, taskId },
+            });
+            onClose();
+          };
+          onOpenInDock = () => {
             if (typeof studio.openTaskReport === "function") {
               studio.openTaskReport(taskId, targetProjectId, { navigationMode: "drill" });
             } else {
@@ -682,18 +730,21 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             }
             onClose();
           };
-          onOpenInDock = () => {
-            studio.openRightDockPane({
-              kind: "task_report",
-              singletonKey: `report:${taskId}`,
-              title: `报告 · ${hit.title}`,
-              payload: { projectId: targetProjectId, taskId },
-            });
-            onClose();
-          };
         } else if (kind === "wiki_doc" && targetProjectId) {
           const docPath = typeof meta.path === "string" && meta.path ? meta.path : "";
           onSelect = () => {
+            if (docPath) {
+              studio.openRightDockPane({
+                kind: "knowledge_doc",
+                title: hit.title,
+                payload: { projectId: targetProjectId, path: docPath, title: hit.title },
+              });
+            } else {
+              studio.openProjectView(targetProjectId, "knowledge", { navigationMode: "drill" });
+            }
+            onClose();
+          };
+          onOpenInDock = () => {
             if (docPath && typeof studio.openKnowledgeDoc === "function") {
               studio.openKnowledgeDoc(docPath, targetProjectId, { navigationMode: "drill" });
             } else {
@@ -705,6 +756,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           const memberId =
             typeof meta.memberId === "string" && meta.memberId ? meta.memberId : hit.id;
           onSelect = () => {
+            studio.openRightDockPane({
+              kind: "member_profile",
+              title: hit.title,
+              payload: { projectId: targetProjectId, memberId, initialTab: "profile" },
+            });
+            onClose();
+          };
+          onOpenInDock = () => {
             if (v3?.enterProjectComm) {
               v3.enterProjectComm(targetProjectId, {
                 navigationMode: "drill",
@@ -712,22 +771,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               });
             } else {
               studio.openProjectView(targetProjectId, "comm", { navigationMode: "drill" });
-              studio.openRightDockPane({
-                kind: "member_profile",
-                singletonKey: `mprof:${targetProjectId}:${memberId}`,
-                title: hit.title,
-                payload: { projectId: targetProjectId, memberId, initialTab: "profile" },
-              });
             }
-            onClose();
-          };
-          onOpenInDock = () => {
-            studio.openRightDockPane({
-              kind: "member_profile",
-              singletonKey: `mprof:${targetProjectId}:${memberId}`,
-              title: hit.title,
-              payload: { projectId: targetProjectId, memberId, initialTab: "profile" },
-            });
             onClose();
           };
         } else if (kind === "thread" && targetProjectId) {
@@ -875,7 +919,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               <StudioIcon name="close" size="xs" />
             </button>
           ) : null}
-          <kbd className="hidden sm:inline rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--gs-text-muted)]">
+          <kbd className="hidden sm:inline rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--gs-text-muted)]">
             Esc
           </kbd>
           <button
@@ -922,7 +966,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             <div role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-2">
               {grouped.map(([groupName, entries]) => (
                 <div key={groupName} className="flex flex-col gap-0.5 min-w-0">
-                  <div className="px-2.5 pt-1 text-[10px] font-medium text-[var(--gs-text-subtle)]">
+                  <div className="px-2.5 pt-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
                     {groupName}
                   </div>
                   {entries.map(({ item, flatIndex }) => {
@@ -990,9 +1034,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2 text-[10.5px] text-[var(--gs-text-subtle)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2 text-[11px] text-[var(--gs-text-subtle)]">
           <span className="hidden sm:inline font-mono">
-            {`↑↓ 选择 · ↵ 打开 · ${formatModKey("Enter")} 右侧栏打开 · Esc 关闭`}
+            {`↑↓ 选择 · ↵ 打开 · ${formatModKey("Enter")} 右侧栏打开/主区打开 · Esc 关闭`}
           </span>
           <span className="sm:hidden truncate">
             {isUsingRemote && remoteResult?.hasMore

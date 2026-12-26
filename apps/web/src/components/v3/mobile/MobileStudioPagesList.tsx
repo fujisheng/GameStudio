@@ -63,6 +63,20 @@ const STUDIO_PAGE_ENTRIES: ReadonlyArray<StudioPageEntry> = [
     icon: "server",
     group: "生产",
   },
+  {
+    id: "users",
+    label: "用户与权限",
+    description: "账号、角色与访问控制管理",
+    icon: "shield-check",
+    group: "生产",
+  },
+  {
+    id: "member_templates",
+    label: "角色模板库",
+    description: "可复用的 Bot 与成员人设模板",
+    icon: "bot",
+    group: "生产",
+  },
 ];
 
 /**
@@ -112,32 +126,31 @@ export function MobileStudioPagesList({
   return (
     <div
       data-testid="mobile-studio-pages-list"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="gs-mob-control-bar shrink-0">
+        <div className="flex min-w-0 items-center gap-1.5">
           {onBack ? (
             <button
               type="button"
               data-testid="mobile-studio-pages-back"
-              aria-label="返回我的"
+              aria-label="返回"
               onClick={onBack}
-              className="gs-icon-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+              className="gs-mob-icon-btn"
             >
-              <StudioIcon name="chevron-left" size="sm" />
+              <StudioIcon name="arrow-left" size="sm" strokeWidth={1.6} />
             </button>
           ) : null}
-          <div className="min-w-0">
-            <h1 className="truncate text-[16px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-              工作室页面
-            </h1>
-            <p className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              跨项目协作、自动化与运行治理入口
-            </p>
-          </div>
+          <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+            工作室工具
+          </h1>
         </div>
+        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+          {STUDIO_PAGE_ENTRIES.length} 项
+        </span>
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-4 py-3">
       {groups.map((group) => (
         <section key={group} className="space-y-1.5 min-w-0">
           <div className="px-1 text-[11px] font-semibold text-[var(--gs-text-muted)]">
@@ -156,7 +169,7 @@ export function MobileStudioPagesList({
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
-                      <StudioIcon name={entry.icon} size="sm" />
+                      <StudioIcon name={entry.icon} size="sm" strokeWidth={1.6} />
                     </span>
                     <div className="min-w-0">
                       <div className="truncate text-[14px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
@@ -168,7 +181,13 @@ export function MobileStudioPagesList({
                     </div>
                   </div>
                   <span className="flex shrink-0 items-center gap-2">
-                    {badge ? (
+                    {entry.id === "triage" && resolvedNeedsYou > 0 ? (
+                      <span
+                        data-testid="mobile-studio-page-triage-dot"
+                        aria-label="有待拍板事项"
+                        className="gs-mob-other-dot"
+                      />
+                    ) : badge ? (
                       <Badge tone={badge.tone} size="sm">
                         {badge.text}
                       </Badge>
@@ -181,6 +200,7 @@ export function MobileStudioPagesList({
           </Card>
         </section>
       ))}
+      </div>
     </div>
   );
 }

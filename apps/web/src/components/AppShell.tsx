@@ -39,16 +39,19 @@ import {
 import { syncElectronBrowserBridge } from "../lib/plugins/browser/electron-bridge";
 import { compareSemver, isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import {
-  buildGamePreviewHref,
-} from "../lib/plugins";
+  formatBackShortcut,
+  matchesBrowserShortcut,
+  matchesRightDockShortcut,
+} from "../lib/platform-shortcuts";
 import {
-  useOptionalRightDockActions,
+  handleRightDockEscape,
 } from "../lib/right-dock";
 import {
   ensureBuiltinRightDockPanesRegistered,
+  HeaderUtilityClusterProvider,
   RightDockHost,
+  RightDockUtilityCluster,
 } from "./right-dock";
-import { formatBackShortcut } from "../lib/platform-shortcuts";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   useStudio,
@@ -266,6 +269,8 @@ export function AppShell() {
     activeRightDockTab = null,
     rightDockTabs = [],
     openRightDockPane,
+    closeRightDock,
+    popRightDockEscape,
     executionDrawerOpen,
     selectedExecutionDiffFilePath,
     clearReportFileDiff,
@@ -298,15 +303,27 @@ export function AppShell() {
     logout,
     setLeftSidebarCollapsed,
   } = useStudio();
-  const rightDockActions = useOptionalRightDockActions();
-  const openExternalLink = rightDockActions?.openExternalLink;
 
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
   const [isLeftResizing, setIsLeftResizing] = useState(false);
   const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [quotaPopoverOpen, setQuotaPopoverOpen] = useState(false);
-  const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
+  const [localNotificationCenterOpen, setLocalNotificationCenterOpen] = useState(false);
+  const notificationCenterOpen = v3
+    ? v3.notificationCenterOpen
+    : localNotificationCenterOpen;
+  const setNotificationCenterOpen = useCallback(
+    (next: boolean) => {
+      if (v3) {
+        v3.setNotificationCenterOpen(next);
+      } else {
+        setLocalNotificationCenterOpen(next);
+      }
+    },
+    [v3],
+  );
+  const notificationAnchorRef = useRef<HTMLButtonElement | null>(null);
   const notificationsStore = useNotificationsStore();
   const nativeNotificationsEnabled = useNativeNotificationsEnabled();
   const [recoveryDialogOpen, setRecoveryDialogOpen] = useState(false);
@@ -560,6 +577,33 @@ export function AppShell() {
     projectViewMode,
   };
 
+  const shortcutStateRef = useRef({
+    rightDockOpen,
+    activeRightDockTab,
+    rightDockTabs,
+    closeRightDock,
+    openRightDockPane,
+    notificationCenterOpen,
+    popRightDockEscape,
+  });
+  shortcutStateRef.current = {
+    rightDockOpen,
+    activeRightDockTab,
+    rightDockTabs,
+    closeRightDock,
+    openRightDockPane,
+    notificationCenterOpen,
+    popRightDockEscape,
+  };
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.dataset.rightDockOpen = rightDockOpen ? "true" : "false";
+    return () => {
+      delete document.body.dataset.rightDockOpen;
+    };
+  }, [rightDockOpen]);
+
   useEffect(() => {
     return () => {
       if (mobileExitTimerRef.current) {
@@ -631,7 +675,7 @@ export function AppShell() {
         }
         break;
       case "return_chat_view":
-        setProjectViewMode("chat");
+        setProjectViewMode("overview");
         break;
       case "close_mobile_me":
         setMobileMeOpen(false);
@@ -640,7 +684,7 @@ export function AppShell() {
       case "return_global_home":
         setMobileMeOpen(false);
         setMobileStudioPagesOpen(false);
-        setActiveTab("global_home", { navigationMode: "peer" });
+        setActiveTab("global_board", { navigationMode: "peer" });
         clearNavigationBackTarget();
         break;
       case "none": {
@@ -729,19 +773,29 @@ export function AppShell() {
         setCommandPaletteOpen(true);
         return;
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key === "."
-      ) {
+      if (matchesBrowserShortcut(event)) {
+        event.preventDefault();
+        const sc = shortcutStateRef.current;
+        const curRight = sc.rightDockOpen && sc.activeRightDockTab?.kind === "browser";
+        if (curRight && sc.closeRightDock) {
+          sc.closeRightDock();
+        } else {
+          sc.openRightDockPane?.({
+            kind: "browser",
+            payload: { tabSlot: "default" },
+          });
+        }
+        return;
+      }
+      if (matchesRightDockShortcut(event)) {
         const cur = backStateRef.current;
+        const sc = shortcutStateRef.current;
         const inGlobalNav =
           cur.activeTab === "global_board" || cur.activeTab === "global_chat";
         if (
           inGlobalNav ||
           cur.executionDrawerOpen ||
-          (rightDockTabs?.length ?? 0) > 0 ||
+          (sc.rightDockTabs?.length ?? 0) > 0 ||
           (effectiveProjectId && cur.activeTab === "chat")
         ) {
           event.preventDefault();
@@ -793,19 +847,38 @@ export function AppShell() {
         !event.isComposing
       ) {
         const cur = backStateRef.current;
-        if (
-          cur.executionDrawerOpen &&
-          !cur.mobileDrawerOpen &&
-          !cur.mobileTopAccountMenuOpen &&
-          !cur.mobileDrawerAccountMenuOpen &&
-          !cur.accountMenuOpen &&
-          !cur.quotaPopoverOpen &&
-          !cur.mobileQuotaPopoverOpen &&
-          !cur.createProjectModalOpen &&
-          !cur.accountModalOpen
-        ) {
-          event.preventDefault();
-          closeExecutionDrawer();
+        const sc = shortcutStateRef.current;
+        const localChromeOpen =
+          cur.mobileDrawerOpen ||
+          cur.mobileTopAccountMenuOpen ||
+          cur.mobileDrawerAccountMenuOpen ||
+          cur.accountMenuOpen ||
+          cur.quotaPopoverOpen ||
+          cur.mobileQuotaPopoverOpen ||
+          cur.createProjectModalOpen ||
+          cur.accountModalOpen ||
+          sc.notificationCenterOpen ||
+          commandPaletteOpen;
+        if (!localChromeOpen) {
+          const outcome = handleRightDockEscape({
+            hasActiveOverlay: hasActiveBackOverlay(),
+            consumeOverlay: consumeTopBackOverlay,
+            activeElement:
+              typeof document !== "undefined"
+                ? (document.activeElement as HTMLElement | null)
+                : null,
+            dockOpen: cur.executionDrawerOpen,
+            popDockEscape: () => {
+              if (sc.popRightDockEscape) {
+                return sc.popRightDockEscape();
+              }
+              closeExecutionDrawer();
+              return "collapse_dock";
+            },
+          });
+          if (outcome !== "none") {
+            event.preventDefault();
+          }
         }
       }
     };
@@ -957,7 +1030,7 @@ export function AppShell() {
         if (projectViewMode === "overview" || projectViewMode === "board") {
           return <ProjectBoardHome />;
         }
-        if (projectViewMode === "comm") {
+        if (projectViewMode === "comm" || projectViewMode === "chat") {
           return <CommunicationHome />;
         }
         return <ProjectDispatcherChatView />;
@@ -974,7 +1047,7 @@ export function AppShell() {
             externalSidebarNav={!isMobileViewport}
             searchQuery={settingsSearchQuery}
             onSearchQueryChange={setSettingsSearchQuery}
-            onBackToSettingsHome={undefined}
+            onBackToSettingsHome={isMobileViewport ? () => setMobileMeOpen(true) : undefined}
           />
         );
       case "dashboard":
@@ -1166,7 +1239,8 @@ export function AppShell() {
     activeTab === "global_chat" ||
     activeTab === "triage" ||
     activeTab === "inbox" ||
-    activeTab === "capabilities";
+    activeTab === "capabilities" ||
+    (!isMobileViewport && activeTab === "settings");
 
   const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(activeTab, mobileMeOpen);
   const handleSelectMobileRootTab = (next: MobileRootTab) => {
@@ -1223,6 +1297,11 @@ export function AppShell() {
       enabled: nativeNotificationsEnabled,
     });
   }, [authStatus, mergedNotifications, nativeNotificationsEnabled]);
+
+  const unreadNotificationsCount = useMemo(
+    () => mergedNotifications.reduce((count, entry) => count + (entry.read ? 0 : 1), 0),
+    [mergedNotifications],
+  );
 
   const nativeTapRouteRef = useRef<(payload: NativeNotificationTapPayload) => void>(
     () => undefined,
@@ -1285,7 +1364,7 @@ export function AppShell() {
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
   const hideOutletHeader = (() => {
-    if (inWorkerLiveSession) return false;
+    if (inWorkerLiveSession) return true;
     if (activeTab === "global_board" || activeTab === "global_home") {
       return !isMobileViewport;
     }
@@ -1310,11 +1389,25 @@ export function AppShell() {
       activeTab === "capabilities" ||
       activeTab === "member_templates" ||
       activeTab === "users" ||
+      activeTab === "studio" ||
+      activeTab === "board" ||
       activeTab === "dashboard"
     );
   })();
 
-  const desktopBackButton = navigationBackTarget && activeTab !== "settings" ? (
+  const legacyToolTabWithOwnHeader =
+    activeTab === "workflows" ||
+    activeTab === "member_templates" ||
+    activeTab === "studio" ||
+    activeTab === "users" ||
+    activeTab === "nodes" ||
+    activeTab === "board";
+
+  const desktopBackButton =
+    navigationBackTarget &&
+    activeTab !== "settings" &&
+    !legacyToolTabWithOwnHeader &&
+    !inWorkerLiveSession ? (
     <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
       <button
         type="button"
@@ -1334,6 +1427,7 @@ export function AppShell() {
   return (
     <div
       data-testid="app-shell-root"
+      data-dock-open={rightDockOpen ? "true" : "false"}
       onTouchStart={(e) => {
         if (typeof window !== "undefined" && window.innerWidth >= 1024) return;
         const t = e.touches[0];
@@ -1384,7 +1478,7 @@ export function AppShell() {
         <div
           data-testid="windows-titlebar"
           data-tauri-drag-region
-          className="gs-v2-win-titlebar flex h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)] w-full shrink-0 items-center gap-1.5 px-3 text-[11.5px] font-medium text-[var(--muted-foreground)]"
+          className="gs-v2-win-titlebar flex h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)] w-full shrink-0 items-center gap-1.5 px-3 text-[12px] font-medium text-[var(--muted-foreground)]"
         >
           <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
           <span className="truncate">GameStudio</span>
@@ -1395,6 +1489,13 @@ export function AppShell() {
         {!isMobileViewport ? (
           <V1Sidebar
             onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            onOpenNotifications={() => {
+              setAccountMenuOpen(false);
+              setQuotaPopoverOpen(false);
+              setNotificationCenterOpen(!notificationCenterOpen);
+            }}
+            unreadNotificationsCount={unreadNotificationsCount}
+            notificationAnchorRef={notificationAnchorRef}
             accountMenuOpen={accountMenuOpen}
             setAccountMenuOpen={setAccountMenuOpen}
             accountMenuRef={accountMenuRef}
@@ -1687,7 +1788,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onStop?.()
                       }
-                      className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                      className="gs-btn-danger inline-flex h-[28px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
                     >
                       <StudioIcon name="stop" size="xs" />
                       <span>停止</span>
@@ -1703,7 +1804,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
                       }
-                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                      className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
                     >
                       <StudioIcon name="retry" size="xs" />
                       <span>增量续跑</span>
@@ -1729,9 +1830,9 @@ export function AppShell() {
                       }
                     }}
                     title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
                       executionDrawerOpen
-                        ? "w-7 justify-center px-0"
+                        ? "w-[28px] justify-center px-0"
                         : "px-2"
                     }`}
                   >
@@ -1744,7 +1845,7 @@ export function AppShell() {
                   type="button"
                   data-testid="workspace-header-new-project"
                   onClick={() => openCreateProjectModal("idea")}
-                  className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
                 >
                   <StudioIcon name="plus" size="xs" />
                   <span>新建项目</span>
@@ -1779,10 +1880,12 @@ export function AppShell() {
         <RightDockHost />
         </>
         ) : (
+        <HeaderUtilityClusterProvider>
         <AppShellCard
           isWindowsElectron={isWindowsElectron}
           rightDock={<RightDockHost inShellCard />}
         >
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {desktopBackButton}
 
           <ConnectionBanner
@@ -1873,7 +1976,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onStop?.()
                       }
-                      className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                      className="gs-btn-danger inline-flex h-[28px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
                     >
                       <StudioIcon name="stop" size="xs" />
                       <span>停止</span>
@@ -1889,7 +1992,7 @@ export function AppShell() {
                       onClick={() =>
                         void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
                       }
-                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                      className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
                     >
                       <StudioIcon name="retry" size="xs" />
                       <span>增量续跑</span>
@@ -1915,9 +2018,9 @@ export function AppShell() {
                       }
                     }}
                     title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
                       executionDrawerOpen
-                        ? "w-7 justify-center px-0"
+                        ? "w-[28px] justify-center px-0"
                         : "px-2"
                     }`}
                   >
@@ -1930,7 +2033,7 @@ export function AppShell() {
                   type="button"
                   data-testid="workspace-header-new-project"
                   onClick={() => openCreateProjectModal("idea")}
-                  className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 text-xs font-medium transition"
                 >
                   <StudioIcon name="plus" size="xs" />
                   <span>新建项目</span>
@@ -1961,7 +2064,15 @@ export function AppShell() {
               </div>
             </main>
           </WorkspaceOutlet>
+          <div className="pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
+            <RightDockUtilityCluster
+              slotMode="shell-fallback"
+              className="pointer-events-auto"
+            />
+          </div>
+          </div>
         </AppShellCard>
+        </HeaderUtilityClusterProvider>
         )}
       </div>
 
@@ -2013,6 +2124,7 @@ export function AppShell() {
         <Suspense fallback={null}>
           <NotificationCenter
             open={notificationCenterOpen}
+            anchorRef={notificationAnchorRef}
             onClose={() => setNotificationCenterOpen(false)}
             onOpenNeedsYouDock={() => {
               openRightDockPane?.({
@@ -2141,7 +2253,7 @@ export function AppShell() {
           markProjectSubviewSeen,
           onOpenGlobalHome: () => {
             setMobileMeOpen(false);
-            setActiveTab("global_home", { navigationMode: "peer" });
+            setActiveTab("global_board", { navigationMode: "peer" });
             clearNavigationBackTarget();
           },
           onSelectGlobalTab: (tab) => {
@@ -2169,19 +2281,6 @@ export function AppShell() {
           },
           onOpenProjectView: (projectId, mode) => {
             setMobileMeOpen(false);
-            if (mode === "preview") {
-              const targetProject = projects.find((item) => item.id === projectId);
-              const href = buildGamePreviewHref(projectId);
-              if (!openExternalLink?.(href, "chat")) {
-                openRightDockPane?.({
-                  kind: "game_preview",
-                  singletonKey: "game_preview",
-                  title: targetProject?.name ? `预览 · ${targetProject.name}` : undefined,
-                  payload: { projectId },
-                });
-              }
-              return;
-            }
             openProjectView(projectId, mode);
           },
           onRefreshRuntime: () => void handleRefreshRuntime(),

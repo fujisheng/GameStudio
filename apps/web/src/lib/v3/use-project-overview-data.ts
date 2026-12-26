@@ -5,14 +5,17 @@ import {
   resolveProjectMilestoneSummary,
   type BotTurn,
   type DirectorDailyDigest,
+  type GanttZoomLevel,
   type OrgProjectCostSummary,
   type ProjectOrgMember,
   type WorkItem,
+  type WorkItemPriority,
 } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState, type TaskReportRecord } from "../api";
 import { useOptionalStudio } from "../store";
 import { selectKeyTasks } from "./key-tasks";
 import { buildProjectActivity, type ActivityEntry } from "./project-activity";
+import type { BoardView } from "./workspace-state";
 
 export type BoardSidebarQuickFilter =
   | "none"
@@ -21,16 +24,53 @@ export type BoardSidebarQuickFilter =
   | "running"
   | "unassigned";
 
+export type BoardLifecycleFilter = "all" | "active" | "stale";
+export type BoardGanttGroupMode = "none" | "phase" | "member";
+
 export interface BoardFilterState {
   quickFilter: BoardSidebarQuickFilter;
+  lifecycleFilter: BoardLifecycleFilter;
+  searchQuery: string;
+  memberFilter: string;
+  priorityFilter: "all" | WorkItemPriority;
   phaseFilter: string;
+  milestoneOnly: boolean;
+  expandLinkedTickets: boolean;
+  ganttZoom: GanttZoomLevel;
+  ganttGroupBy: BoardGanttGroupMode;
+  ganttShowDeps: boolean;
+  ganttCascadeDownstream: boolean;
+  depHighlightCritical: boolean;
+  depBlockedOnly: boolean;
   createRequestSeq: number;
+  batchCleanupRequestSeq: number;
+  archivedToggleRequestSeq: number;
+  ganttJumpTodayRequestSeq: number;
+  ganttToggleUnscheduledRequestSeq: number;
+  depToggleAddRequestSeq: number;
 }
 
 const DEFAULT_FILTER_STATE: BoardFilterState = {
   quickFilter: "none",
+  lifecycleFilter: "all",
+  searchQuery: "",
+  memberFilter: "all",
+  priorityFilter: "all",
   phaseFilter: "all",
+  milestoneOnly: false,
+  expandLinkedTickets: false,
+  ganttZoom: "week",
+  ganttGroupBy: "none",
+  ganttShowDeps: true,
+  ganttCascadeDownstream: false,
+  depHighlightCritical: true,
+  depBlockedOnly: false,
   createRequestSeq: 0,
+  batchCleanupRequestSeq: 0,
+  archivedToggleRequestSeq: 0,
+  ganttJumpTodayRequestSeq: 0,
+  ganttToggleUnscheduledRequestSeq: 0,
+  depToggleAddRequestSeq: 0,
 };
 
 const filterStoreByProject = new Map<string, BoardFilterState>();
@@ -45,45 +85,209 @@ function getProjectFilterState(projectId: string): BoardFilterState {
   return filterStoreByProject.get(projectId) ?? DEFAULT_FILTER_STATE;
 }
 
+function patchProjectFilterState(
+  projectId: string,
+  updater: (prev: BoardFilterState) => BoardFilterState,
+): void {
+  if (!projectId) return;
+  const prev = getProjectFilterState(projectId);
+  filterStoreByProject.set(projectId, updater(prev));
+  emitFilterChange();
+}
+
 export function setBoardQuickFilter(
   projectId: string,
   quickFilter: BoardSidebarQuickFilter,
 ): void {
-  if (!projectId) return;
-  const prev = getProjectFilterState(projectId);
-  filterStoreByProject.set(projectId, {
+  patchProjectFilterState(projectId, (prev) => ({
     ...prev,
     quickFilter: prev.quickFilter === quickFilter ? "none" : quickFilter,
-  });
-  emitFilterChange();
+  }));
+}
+
+export function setBoardQuickFilterExact(
+  projectId: string,
+  quickFilter: BoardSidebarQuickFilter,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    quickFilter,
+  }));
+}
+
+export function setBoardLifecycleFilter(
+  projectId: string,
+  lifecycleFilter: BoardLifecycleFilter,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    lifecycleFilter,
+  }));
+}
+
+export function setBoardSearchQuery(projectId: string, searchQuery: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    searchQuery,
+  }));
+}
+
+export function setBoardMemberFilter(projectId: string, memberFilter: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    memberFilter,
+  }));
+}
+
+export function setBoardPriorityFilter(
+  projectId: string,
+  priorityFilter: "all" | WorkItemPriority,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    priorityFilter,
+  }));
 }
 
 export function setBoardPhaseFilter(projectId: string, phaseFilter: string): void {
-  if (!projectId) return;
-  const prev = getProjectFilterState(projectId);
-  filterStoreByProject.set(projectId, { ...prev, phaseFilter });
-  emitFilterChange();
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    phaseFilter,
+  }));
+}
+
+export function setBoardMilestoneOnly(projectId: string, milestoneOnly: boolean): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    milestoneOnly,
+  }));
+}
+
+export function setBoardExpandLinkedTickets(
+  projectId: string,
+  expandLinkedTickets: boolean,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    expandLinkedTickets,
+  }));
+}
+
+export function setBoardGanttOptions(
+  projectId: string,
+  patch: Partial<
+    Pick<
+      BoardFilterState,
+      "ganttZoom" | "ganttGroupBy" | "ganttShowDeps" | "ganttCascadeDownstream"
+    >
+  >,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    ...patch,
+  }));
+}
+
+export function setBoardDependencyOptions(
+  projectId: string,
+  patch: Partial<Pick<BoardFilterState, "depHighlightCritical" | "depBlockedOnly">>,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    ...patch,
+  }));
 }
 
 export function clearBoardSidebarFilters(projectId: string): void {
-  if (!projectId) return;
-  const prev = getProjectFilterState(projectId);
-  filterStoreByProject.set(projectId, {
+  patchProjectFilterState(projectId, (prev) => ({
     ...prev,
     quickFilter: "none",
     phaseFilter: "all",
-  });
-  emitFilterChange();
+  }));
+}
+
+export function clearAllBoardFilters(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    quickFilter: "none",
+    lifecycleFilter: "all",
+    searchQuery: "",
+    memberFilter: "all",
+    priorityFilter: "all",
+    phaseFilter: "all",
+    milestoneOnly: false,
+    expandLinkedTickets: false,
+    depHighlightCritical: true,
+    depBlockedOnly: false,
+  }));
+}
+
+export function countActiveBoardFilters(
+  state: BoardFilterState,
+  boardView: BoardView,
+): number {
+  let count = 0;
+  if (state.quickFilter !== "none") count += 1;
+  if (state.lifecycleFilter !== "all") count += 1;
+  if (state.priorityFilter !== "all") count += 1;
+  if (state.memberFilter !== "all") count += 1;
+  if (state.phaseFilter !== "all") count += 1;
+  if (state.milestoneOnly) count += 1;
+  if ((boardView === "kanban" || boardView === "list") && state.expandLinkedTickets) {
+    count += 1;
+  }
+  if (boardView === "dependency") {
+    if (state.depBlockedOnly) count += 1;
+    if (!state.depHighlightCritical) count += 1;
+  }
+  if (boardView === "gantt") {
+    if (state.ganttGroupBy !== "none") count += 1;
+    if (state.ganttCascadeDownstream) count += 1;
+    if (!state.ganttShowDeps) count += 1;
+  }
+  return count;
 }
 
 export function requestBoardCreateWorkItem(projectId: string): void {
-  if (!projectId) return;
-  const prev = getProjectFilterState(projectId);
-  filterStoreByProject.set(projectId, {
+  patchProjectFilterState(projectId, (prev) => ({
     ...prev,
     createRequestSeq: prev.createRequestSeq + 1,
-  });
-  emitFilterChange();
+  }));
+}
+
+export function requestBoardBatchCleanup(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    batchCleanupRequestSeq: prev.batchCleanupRequestSeq + 1,
+  }));
+}
+
+export function requestBoardArchivedToggle(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    archivedToggleRequestSeq: prev.archivedToggleRequestSeq + 1,
+  }));
+}
+
+export function requestBoardGanttJumpToday(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    ganttJumpTodayRequestSeq: prev.ganttJumpTodayRequestSeq + 1,
+  }));
+}
+
+export function requestBoardGanttToggleUnscheduled(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    ganttToggleUnscheduledRequestSeq: prev.ganttToggleUnscheduledRequestSeq + 1,
+  }));
+}
+
+export function requestBoardDepToggleAdd(projectId: string): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    depToggleAddRequestSeq: prev.depToggleAddRequestSeq + 1,
+  }));
 }
 
 export function resetBoardUiState(): void {

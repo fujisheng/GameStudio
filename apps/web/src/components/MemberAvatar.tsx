@@ -106,7 +106,11 @@ export function MemberAvatar({
       {dotClass ? (
         <span
           aria-hidden="true"
-          className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--gs-surface)] ${dotClass}`}
+          className={`absolute rounded-full ring-[var(--gs-surface)] ${
+            size === "xs" || size === "sm"
+              ? "right-0 bottom-0 h-2 w-2 ring-[1.5px]"
+              : "-right-0.5 -bottom-0.5 h-2.5 w-2.5 ring-2"
+          } ${dotClass}`}
         />
       ) : null}
     </span>

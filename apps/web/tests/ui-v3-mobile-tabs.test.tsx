@@ -359,9 +359,11 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     await user.click(within(tabBar).getByTestId("mobile-tab-board"));
     expect(await screen.findByTestId("mobile-project-header")).toBeInTheDocument();
 
-    // Open quota bottom sheet from settings via More popover
+    // Open settings home -> general settings via More popover
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     await user.click(await screen.findByTestId("mobile-more-item-settings"));
+    expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
   });
 

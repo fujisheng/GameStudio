@@ -147,9 +147,11 @@ import {
 import {
   defaultRightDockPaneRegistry,
   INITIAL_RIGHT_DOCK_STATE,
+  resolveRightDockPaneScope,
   resolveSingletonKeyForOpen,
   RightDockActionsContext,
   rightDockReducer,
+  type ExternalLinkSurface,
   type OpenRightDockPaneInput,
   type RightDockActionsContextValue,
   type RightDockTab,
@@ -643,6 +645,15 @@ export interface StudioContextValue {
   ) => void;
   setRightDockWide: (wide: boolean) => void;
   toggleRightDockWide: () => void;
+  popRightDockEscape: () => "pop_child_tab" | "collapse_dock" | "none";
+  reconcileRightDockProjectScope: (
+    projectId: string | null,
+    projectName?: string | null,
+  ) => void;
+  switchProjectPreservingView: (
+    projectId: string,
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
   updateRightDockTab: (
     tabId: string,
     patch: { title?: string; payloadPatch?: Record<string, unknown> },
@@ -699,7 +710,7 @@ export interface StudioContextValue {
   openKnowledgeDoc: (
     filePath: string,
     projectId?: string,
-    options?: { navigationMode?: NavigationTrigger },
+    options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
   ) => void;
   selectedTaskReportId: string | null;
   setSelectedTaskReportId: (taskId: string | null) => void;
@@ -722,7 +733,7 @@ export interface StudioContextValue {
   openTaskReport: (
     taskId: string | null,
     projectId?: string,
-    options?: { navigationMode?: NavigationTrigger },
+    options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
   ) => void;
   selectedCapabilityId: string | null;
   setSelectedCapabilityId: (id: string | null) => void;
@@ -1201,10 +1212,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return "global_board";
     }
   });
+  const rightDockWasOpenBeforeSettingsRef = useRef(false);
   const setActiveTabState = useCallback(
     (next: StudioTab | ((prev: StudioTab) => StudioTab)) => {
       setActiveTabRaw((prev) => {
         const resolved = typeof next === "function" ? next(prev) : next;
+        if (prev === "settings" && resolved !== "settings") {
+          const shouldRestore = rightDockWasOpenBeforeSettingsRef.current;
+          rightDockWasOpenBeforeSettingsRef.current = false;
+          if (shouldRestore && rightDockRef.current.tabs.length > 0) {
+            queueMicrotask(() => {
+              dispatchRightDock({ type: "set_open", open: true });
+            });
+          }
+        }
         if (
           resolved === "global_home" ||
           resolved === "chat" ||
@@ -1402,6 +1423,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setKnowledgeMobilePane("list");
         setReportsMobilePane("list");
         setCapabilitiesMobilePane("list");
+        if (resolved && resolved !== "all") {
+          const nextProj = projectsRef.current.find((p) => p.id === resolved);
+          dispatchRightDock({
+            type: "reconcile_project_scope",
+            projectId: resolved,
+            projectName: nextProj?.name ?? null,
+          });
+        }
       }
     },
     [setCapabilitiesMobilePane, setKnowledgeMobilePane, setReportsMobilePane],
@@ -1499,6 +1528,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         genericInput,
         defaultRightDockPaneRegistry,
       );
+      const resolvedScope = resolveRightDockPaneScope(
+        genericInput.kind,
+        genericInput.scope ?? defaultRightDockPaneRegistry.get(genericInput.kind)?.scope,
+      );
       if (resolvedKey !== null) {
         const existing = rightDockRef.current.tabs.find(
           (t) => t.kind === genericInput.kind && t.singletonKey === resolvedKey,
@@ -1509,6 +1542,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             id: existing.id,
             input: genericInput,
             resolvedSingletonKey: resolvedKey,
+            resolvedScope,
           });
           return existing.id;
         }
@@ -1519,6 +1553,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         id,
         input: genericInput,
         resolvedSingletonKey: resolvedKey,
+        resolvedScope,
       });
       return id;
     },
@@ -1573,6 +1608,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const toggleRightDockWide = useCallback(() => {
     dispatchRightDock({ type: "toggle_wide" });
   }, []);
+
+  const popRightDockEscape = useCallback(():
+    | "pop_child_tab"
+    | "collapse_dock"
+    | "none" => {
+    const cur = rightDockRef.current;
+    if (!cur.open) return "none";
+    const active = cur.activeTabId
+      ? cur.tabs.find((t) => t.id === cur.activeTabId)
+      : undefined;
+    const outcome = active?.parentTabId ? "pop_child_tab" : "collapse_dock";
+    dispatchRightDock({ type: "pop_escape" });
+    return outcome;
+  }, []);
+
+  const reconcileRightDockProjectScope = useCallback(
+    (projectId: string | null, projectName?: string | null) => {
+      dispatchRightDock({
+        type: "reconcile_project_scope",
+        projectId,
+        projectName,
+      });
+    },
+    [],
+  );
 
   const updateRightDockTab = useCallback(
     (
@@ -1714,11 +1774,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const setProjectViewMode = useCallback(
     (mode: ProjectViewMode) => {
+      const normalized: ProjectViewMode = mode === "chat" ? "comm" : mode;
       userNavigatedRef.current = true;
       clearWorkerSessionFocus();
-      setProjectViewModeState(mode);
+      setProjectViewModeState(normalized);
       try {
-        window.localStorage.setItem("gamestudio_project_view", mode);
+        window.localStorage.setItem("gamestudio_project_view", normalized);
       } catch {
         // ignore storage errors
       }
@@ -1765,19 +1826,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           : projectsRef.current[0] ?? null;
       const resolvedProjId =
         curTab === "chat" ? (curProject?.id ?? curProjId) : curProjId;
-      const drawer = executionDrawerRef.current;
-      const drawerSnapshot: NavigationDrawerSnapshot | null =
-        opts?.preserveDrawerSnapshot && drawer.open
-          ? {
-              open: true,
-              tab: drawer.tab,
-              selectedJobId: drawer.selectedJobId,
-              selectedCapsuleId: drawer.selectedCapsuleId,
-              selectedProjectId: drawer.selectedProjectId ?? null,
-              scope: drawer.scope ?? "project",
-              selectedDiffFilePath: drawer.selectedDiffFilePath ?? null,
-            }
-          : null;
+      // RightDock multi-tab stack is decoupled from center navigation history (C5/C6)
+      const drawerSnapshot: NavigationDrawerSnapshot | null = null;
       return {
         id: createNavigationSnapshotId(),
         activeTab: curTab,
@@ -1794,18 +1844,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         settingsSection: settingsSectionRef.current,
         governanceSection: governanceSectionRef.current,
         drawerSnapshot,
-        ...(drawerSnapshot
-          ? {
-              executionDrawerOpen: true,
-              executionDrawerTab: drawerSnapshot.tab,
-              selectedExecutionJobId: drawerSnapshot.selectedJobId ?? null,
-              selectedExecutionCapsuleId: drawerSnapshot.selectedCapsuleId ?? null,
-              selectedExecutionProjectId: drawerSnapshot.selectedProjectId ?? null,
-              executionDrawerScope: drawerSnapshot.scope ?? "project",
-              selectedExecutionDiffFilePath:
-                drawerSnapshot.selectedDiffFilePath ?? null,
-            }
-          : {}),
         trigger: opts?.trigger ?? "peer",
         label: formatNavigationLocationLabel({
           activeTab: curTab,
@@ -1858,133 +1896,36 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setGovernanceSection(target.governanceSection as GovernanceSection);
       }
 
-      setProjectViewModeState(target.projectViewMode);
+      const normalizedView: ProjectViewMode =
+        target.projectViewMode === "chat" ? "comm" : target.projectViewMode;
+      setProjectViewModeState(normalizedView);
       try {
         window.localStorage.setItem(
           "gamestudio_project_view",
-          target.projectViewMode,
+          normalizedView,
         );
       } catch {
         // ignore storage errors
       }
       setActiveTabState(target.activeTab);
 
-      if (target.projectViewMode === "knowledge" && target.selectedKnowledgePath) {
+      if (normalizedView === "knowledge" && target.selectedKnowledgePath) {
         setKnowledgeNavNonce((n) => n + 1);
       }
-      if (target.projectViewMode === "reports") {
+      if (normalizedView === "reports") {
         setReportsNavNonce((n) => n + 1);
       }
       if (
-        target.projectViewMode === "skills" ||
+        normalizedView === "skills" ||
         target.activeTab === "capabilities"
       ) {
         setCapabilitiesNavNonce((n) => n + 1);
       }
-
-      const drawerSnap = target.drawerSnapshot;
-      if (drawerSnap?.open) {
-        if (drawerSnap.scope === "global_queue" && !drawerSnap.selectedJobId) {
-          openRightDockPane({
-            kind: "global_queue",
-            singletonKey: "global_queue",
-            payload: {},
-          });
-        } else if (drawerSnap.selectedDiffFilePath && drawerSnap.selectedJobId) {
-          openRightDockPane({
-            kind: "file_diff",
-            singletonKey: `diff:${drawerSnap.selectedJobId}`,
-            payload: {
-              projectId: drawerSnap.selectedProjectId ?? null,
-              taskId: drawerSnap.selectedJobId,
-              filePath: drawerSnap.selectedDiffFilePath,
-            },
-          });
-        } else if (drawerSnap.tab === "trace") {
-          openRightDockPane({
-            kind: "trace",
-            payload: {
-              projectId: drawerSnap.selectedProjectId ?? null,
-              jobId: drawerSnap.selectedJobId ?? null,
-              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
-            },
-          });
-        } else if (drawerSnap.tab === "report" && drawerSnap.selectedJobId) {
-          openRightDockPane({
-            kind: "task_report",
-            payload: {
-              projectId: drawerSnap.selectedProjectId ?? null,
-              taskId: drawerSnap.selectedJobId,
-              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
-            },
-          });
-        } else if (drawerSnap.tab === "workers" && drawerSnap.selectedJobId) {
-          openRightDockPane({
-            kind: "worker_session",
-            payload: {
-              projectId: drawerSnap.selectedProjectId ?? null,
-              jobId: drawerSnap.selectedJobId,
-            },
-          });
-        } else {
-          openRightDockPane({
-            kind: "project_overview",
-            payload: {
-              projectId: drawerSnap.selectedProjectId ?? null,
-              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
-            },
-          });
-        }
-      } else if (target.executionDrawerOpen) {
-        if (
-          target.executionDrawerScope === "global_queue" &&
-          !target.selectedExecutionJobId
-        ) {
-          openRightDockPane({
-            kind: "global_queue",
-            singletonKey: "global_queue",
-            payload: {},
-          });
-        } else if (target.executionDrawerTab === "trace") {
-          openRightDockPane({
-            kind: "trace",
-            payload: {
-              projectId: target.selectedExecutionProjectId ?? null,
-              jobId: target.selectedExecutionJobId ?? null,
-              capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
-            },
-          });
-        } else if (target.selectedExecutionJobId) {
-          openRightDockPane({
-            kind:
-              target.executionDrawerTab === "workers"
-                ? "worker_session"
-                : "task_report",
-            payload: {
-              projectId: target.selectedExecutionProjectId ?? null,
-              ...(target.executionDrawerTab === "workers"
-                ? { jobId: target.selectedExecutionJobId }
-                : {
-                    taskId: target.selectedExecutionJobId,
-                    capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
-                  }),
-            },
-          });
-        } else {
-          openRightDockPane({
-            kind: "project_overview",
-            payload: {
-              projectId: target.selectedExecutionProjectId ?? null,
-              capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
-            },
-          });
-        }
-      }
-      // Note: Do NOT close or destroy open right-dock tabs on normal history navigation.
+      // Note: RightDock multi-tab stack is decoupled from center history snapshots (C5/C6).
+      // Cross-project navigation reconciles project-scoped tabs via applySelectedProjectIdOnly().
     },
     [
       applySelectedProjectIdOnly,
-      openRightDockPane,
       setActiveTabState,
       setCapabilitiesMobilePane,
       setFocusedWorkerSessionJobId,
@@ -2202,9 +2143,27 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     (
       filePath: string,
       projectId?: string,
-      options?: { navigationMode?: NavigationTrigger },
+      options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
     ) => {
       const targetPid = projectId ?? selectedProjectIdRef.current;
+      if (options?.target === "right_dock") {
+        const resolvedPid =
+          targetPid && targetPid !== "all"
+            ? targetPid
+            : (projectsRef.current[0]?.id ?? "");
+        const fileName = filePath.split("/").pop() || filePath;
+        openRightDockPane({
+          kind: "knowledge_doc",
+          title: fileName,
+          payload: {
+            projectId: resolvedPid,
+            path: filePath,
+            title: fileName,
+          },
+          fromRightDock: rightDockRef.current.open,
+        });
+        return;
+      }
       recordNavigationBeforeJump(
         {
           activeTab: "chat",
@@ -2215,7 +2174,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         },
         {
           navigationMode: options?.navigationMode ?? "drill",
-          preserveDrawerSnapshot: true,
         },
       );
       clearWorkerSessionFocus();
@@ -2227,11 +2185,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setKnowledgeNavNonce((n) => n + 1);
       setProjectViewMode("knowledge");
       setActiveTabState("chat");
-      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
+      openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
       setKnowledgeMobilePane,
@@ -2244,9 +2202,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     (
       taskId: string | null,
       projectId?: string,
-      options?: { navigationMode?: NavigationTrigger },
+      options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
     ) => {
       const targetPid = projectId ?? selectedProjectIdRef.current;
+      if (options?.target === "right_dock" && taskId) {
+        const resolvedPid =
+          targetPid && targetPid !== "all"
+            ? targetPid
+            : (projectsRef.current[0]?.id ?? null);
+        openRightDockPane({
+          kind: "task_report",
+          payload: {
+            projectId: resolvedPid,
+            taskId,
+          },
+          fromRightDock: rightDockRef.current.open,
+        });
+        return;
+      }
       recordNavigationBeforeJump(
         {
           activeTab: "chat",
@@ -2257,7 +2230,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         },
         {
           navigationMode: options?.navigationMode ?? "drill",
-          preserveDrawerSnapshot: true,
         },
       );
       clearWorkerSessionFocus();
@@ -2273,11 +2245,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setReportsNavNonce((n) => n + 1);
       setProjectViewMode("reports");
       setActiveTabState("chat");
-      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
+      openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
       setProjectViewMode,
@@ -2323,7 +2295,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setReportsNavNonce((n) => n + 1);
         setProjectViewMode("reports");
         setActiveTabState("chat");
-        dispatchRightDock({ type: "set_open", open: false });
         return;
       }
 
@@ -2500,42 +2471,32 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       mode: ProjectViewMode,
       options?: { navigationMode?: NavigationTrigger },
     ) => {
-      const fromDrawer =
-        executionDrawerRef.current.open &&
-        mode !== "chat" &&
-        mode !== "comm" &&
-        mode !== "overview" &&
-        mode !== "board";
-      const navMode =
-        options?.navigationMode ?? (fromDrawer ? "drill" : "peer");
+      const normalizedMode: ProjectViewMode = mode === "chat" ? "comm" : mode;
+      const navMode = options?.navigationMode ?? "peer";
       recordNavigationBeforeJump(
-        { activeTab: "chat", projectId, projectViewMode: mode },
-        { navigationMode: navMode, preserveDrawerSnapshot: fromDrawer },
+        { activeTab: "chat", projectId, projectViewMode: normalizedMode },
+        { navigationMode: navMode },
       );
       userNavigatedRef.current = true;
       clearWorkerSessionFocus();
       if (
-        mode === "overview" ||
-        mode === "comm" ||
-        mode === "chat" ||
-        mode === "board" ||
-        mode === "reports"
+        normalizedMode === "overview" ||
+        normalizedMode === "comm" ||
+        normalizedMode === "board" ||
+        normalizedMode === "reports"
       ) {
         markOutcomeKeySeenRef.current(projectId);
       }
       applySelectedProjectIdOnly(projectId);
-      if (mode === "knowledge") {
+      if (normalizedMode === "knowledge") {
         setKnowledgeMobilePane("list");
-      } else if (mode === "reports") {
+      } else if (normalizedMode === "reports") {
         setReportsMobilePane("list");
-      } else if (mode === "skills") {
+      } else if (normalizedMode === "skills") {
         setCapabilitiesMobilePane("list");
       }
-      setProjectViewMode(mode);
+      setProjectViewMode(normalizedMode);
       setActiveTabState("chat");
-      if (fromDrawer) {
-        dispatchRightDock({ type: "set_open", open: false });
-      }
     },
     [
       applySelectedProjectIdOnly,
@@ -2546,6 +2507,37 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setKnowledgeMobilePane,
       setProjectViewMode,
       setReportsMobilePane,
+    ],
+  );
+
+  const switchProjectPreservingView = useCallback(
+    (projectId: string, options?: { navigationMode?: NavigationTrigger }) => {
+      const curView = projectViewModeRef.current;
+      const preserved: ProjectViewMode =
+        curView === "chat" || curView === "comm"
+          ? "comm"
+          : curView === "reports" ||
+              curView === "knowledge" ||
+              curView === "team" ||
+              curView === "skills" ||
+              curView === "preview" ||
+              curView === "board" ||
+              curView === "overview"
+            ? curView
+            : "overview";
+      setSelectedKnowledgePath(null);
+      setSelectedTaskReportId(null);
+      setSelectedCreativePlanId(null);
+      setSelectedCapabilityId(null);
+      openProjectView(projectId, preserved, {
+        navigationMode: options?.navigationMode ?? "peer",
+      });
+    },
+    [
+      openProjectView,
+      setSelectedCapabilityId,
+      setSelectedKnowledgePath,
+      setSelectedTaskReportId,
     ],
   );
 
@@ -2899,9 +2891,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const openSettings = useCallback(
     (section?: SettingsSection, anchorId?: string | null) => {
       if (activeTabRef.current !== "settings") {
+        rightDockWasOpenBeforeSettingsRef.current = rightDockRef.current.open;
         recordNavigationBeforeJump(
           { activeTab: "settings" },
-          { navigationMode: "drill", preserveDrawerSnapshot: true },
+          { navigationMode: "drill" },
         );
       }
       clearWorkerSessionFocus();
@@ -5554,27 +5547,50 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [openRightDockPane],
   );
 
+  const normalizeLinkSurface = (
+    surface?: ExternalLinkSurface,
+  ): PluginLinkSurface | undefined => {
+    if (
+      surface === "chat" ||
+      surface === "report" ||
+      surface === "wiki" ||
+      surface === "composer"
+    ) {
+      return surface;
+    }
+    return undefined;
+  };
+
   const canHandleExternalLink = useCallback(
-    (url: string, surface?: PluginLinkSurface): boolean =>
+    (url: string, surface?: ExternalLinkSurface): boolean =>
       resolveActiveLinkHandler(
         defaultStudioToolPluginRegistry,
         studioPlugins,
         url,
-        surface,
+        normalizeLinkSurface(surface),
       ) !== null,
     [studioPlugins],
   );
 
   const openExternalLink = useCallback(
-    (url: string, surface?: PluginLinkSurface): boolean => {
+    (url: string, surface?: ExternalLinkSurface): boolean => {
       const matched = resolveActiveLinkHandler(
         defaultStudioToolPluginRegistry,
         studioPlugins,
         url,
-        surface,
+        normalizeLinkSurface(surface),
       );
       if (!matched) return false;
-      openRightDockPane(matched.openInput);
+      const openInput = matched.openInput;
+      const nextPayload =
+        openInput.kind === "browser"
+          ? { ...(openInput.payload ?? {}), openInNewTab: true }
+          : openInput.payload;
+      openRightDockPane({
+        ...openInput,
+        payload: nextPayload,
+        fromRightDock: rightDockRef.current.open,
+      });
       return true;
     },
     [openRightDockPane, studioPlugins],
@@ -5648,14 +5664,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         {
           activeTab: "chat",
           projectId,
-          projectViewMode: "chat",
+          projectViewMode: "comm",
         },
         { navigationMode: options?.navigationMode ?? "peer" },
       );
       clearWorkerSessionFocus();
       markOutcomeKeySeenRef.current(projectId);
       applySelectedProjectIdOnly(projectId);
-      setProjectViewMode("chat");
+      setProjectViewMode("comm");
       setActiveTabState("chat");
     },
     [
@@ -5689,7 +5705,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const alreadyOnProjectChat =
           activeTabRef.current === "chat" &&
           selectedProjectIdRef.current === projectId &&
-          projectViewModeRef.current === "chat";
+          (projectViewModeRef.current === "comm" ||
+            projectViewModeRef.current === "chat");
         if (!alreadyOnProjectChat) {
           openProjectChat(projectId, { navigationMode: "drill" });
         }
@@ -5791,16 +5808,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           },
         );
       }
+      const promotedTabs = rightDockRef.current.tabs.filter(
+        (t) =>
+          t.kind === "worker_session" &&
+          (t.payload as { jobId?: string } | null)?.jobId === jobId,
+      );
+      for (const tab of promotedTabs) {
+        closeRightDockTab(tab.id);
+      }
       if (options?.projectId) {
         applySelectedProjectIdOnly(options.projectId);
       }
       setWorkerSessionReturnView(nextReturn);
       setFocusedWorkerSessionJobId(jobId);
       setActiveTabState("chat");
-      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
+      closeRightDockTab,
       openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
@@ -6554,6 +6579,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toggleRightDock,
       setRightDockWide,
       toggleRightDockWide,
+      popRightDockEscape,
+      reconcileRightDockProjectScope,
+      switchProjectPreservingView,
       updateRightDockTab,
       executionDrawerOpen,
       executionDrawerTab,
@@ -6804,6 +6832,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toggleRightDock,
       setRightDockWide,
       toggleRightDockWide,
+      popRightDockEscape,
+      reconcileRightDockProjectScope,
+      switchProjectPreservingView,
       updateRightDockTab,
       executionDrawerOpen,
       setActiveInspectorTaskId,

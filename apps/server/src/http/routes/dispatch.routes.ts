@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { sendRangeAwareFile } from "../range-stream.js";
 import { z } from "zod";
@@ -56,6 +57,15 @@ import {
   UpsertTaskReportSchema,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../services/json-helpers.js";
+import {
+  isGamestudioRuntimeRelPath,
+  isLedgerRelPath,
+} from "../../services/gamestudio-paths.js";
+import {
+  invalidateKnowledgeFileCache,
+  readKnowledgeTextFile,
+  resolveProjectWorkspaceRoot,
+} from "../../services/project-knowledge-service.js";
 import {
   assertProjectVisible,
   assertUserPermission,
@@ -306,6 +316,136 @@ const ListDispatchMessagesQuerySchema = z.object({
   afterCursor: z.string().trim().min(1).max(200).optional(),
   aroundMessageId: z.string().trim().min(1).max(200).optional(),
 });
+
+const PutKnowledgeFileSchema = z.object({
+  path: z.string().trim().min(1).max(400),
+  content: z.string(),
+});
+
+const DeleteKnowledgeFileQuerySchema = z.object({
+  path: z.string().trim().min(1).max(400).optional(),
+});
+
+const DeleteKnowledgeFileBodySchema = z
+  .object({
+    path: z.string().trim().min(1).max(400).optional(),
+  })
+  .optional();
+
+const KNOWLEDGE_EDITABLE_EXTS = new Set([
+  ".md",
+  ".json",
+  ".txt",
+  ".yaml",
+  ".yml",
+  ".csv",
+]);
+
+const KNOWLEDGE_DELETABLE_EXTS = new Set([
+  ...KNOWLEDGE_EDITABLE_EXTS,
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".svg",
+  ".avif",
+  ".bmp",
+  ".mp4",
+  ".webm",
+  ".mov",
+  ".m4v",
+  ".ogv",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".aac",
+  ".flac",
+  ".opus",
+]);
+
+const MAX_KNOWLEDGE_PUT_BYTES = 512 * 1024;
+
+function isPathContainedInRoot(rootReal: string, targetAbs: string): boolean {
+  const rel = path.relative(rootReal, targetAbs);
+  return (
+    rel.length > 0 &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
+}
+
+function resolveExistingKnowledgeTarget(
+  ctx: AppContext,
+  projectId: string,
+  rawRelPath: string,
+): {
+  workspaceRoot: string;
+  rootReal: string;
+  fileReal: string;
+  canonicalRel: string;
+} {
+  const project = ctx.projectService.requireProjectById(projectId);
+  const thread = ctx.dispatcherService.getThreadState(projectId, {
+    messageLimit: 1,
+  }).thread;
+  const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+  if (!workspaceRoot || !fs.existsSync(workspaceRoot) || !fs.statSync(workspaceRoot).isDirectory()) {
+    throw new ServiceError("当前项目未配置有效的本地 Wiki 目录", 400, "WORKSPACE_NOT_FOUND");
+  }
+
+  const normalized = rawRelPath.replace(/\\/g, "/").trim();
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized)
+  ) {
+    throw new ServiceError("非法的文档相对路径", 400, "INVALID_KNOWLEDGE_PATH");
+  }
+  const segments = normalized.split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw new ServiceError("非法的文档相对路径", 400, "INVALID_KNOWLEDGE_PATH");
+  }
+
+  const rootReal = fs.realpathSync(workspaceRoot);
+  const candidateAbs = path.resolve(rootReal, normalized);
+  if (!isPathContainedInRoot(rootReal, candidateAbs)) {
+    throw new ServiceError("目标文档路径越界", 403, "FORBIDDEN_KNOWLEDGE_PATH");
+  }
+  if (!fs.existsSync(candidateAbs)) {
+    throw new ServiceError("目标 Wiki 文档不存在", 404, "KNOWLEDGE_FILE_NOT_FOUND");
+  }
+
+  const lstat = fs.lstatSync(candidateAbs);
+  if (lstat.isSymbolicLink()) {
+    throw new ServiceError("禁止修改或删除符号链接文件", 403, "FORBIDDEN_KNOWLEDGE_PATH");
+  }
+  if (!lstat.isFile()) {
+    throw new ServiceError("目标路径不是普通文件", 400, "INVALID_KNOWLEDGE_PATH");
+  }
+
+  const fileReal = fs.realpathSync(candidateAbs);
+  if (!isPathContainedInRoot(rootReal, fileReal)) {
+    throw new ServiceError("目标文档路径越界", 403, "FORBIDDEN_KNOWLEDGE_PATH");
+  }
+
+  const canonicalRel = path.relative(rootReal, fileReal).replace(/\\/g, "/");
+  const lower = canonicalRel.toLowerCase();
+  if (
+    lower === ".git" ||
+    lower.startsWith(".git/") ||
+    lower === "node_modules" ||
+    lower.startsWith("node_modules/") ||
+    isGamestudioRuntimeRelPath(canonicalRel)
+  ) {
+    throw new ServiceError("禁止修改或删除系统/运行态目录文件", 403, "FORBIDDEN_KNOWLEDGE_PATH");
+  }
+
+  return { workspaceRoot, rootReal, fileReal, canonicalRel };
+}
 
 /** 注册自研 ACP 运行时、工作台设置与「一项目一纯净调度会话」路由 */
 export async function registerDispatchRoutes(
@@ -1416,6 +1556,72 @@ export async function registerDispatchRoutes(
         body,
       );
       return reply.status(201).send(saved);
+    },
+  );
+
+  app.put(
+    "/api/projects/:projectId/knowledge/file",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(PutKnowledgeFileSchema, req.body);
+      const target = resolveExistingKnowledgeTarget(ctx, projectId, body.path);
+      const ext = path.extname(target.canonicalRel).toLowerCase();
+      if (!KNOWLEDGE_EDITABLE_EXTS.has(ext)) {
+        throw new ServiceError(
+          "仅支持就地编辑 Markdown、JSON、TXT、YAML 或 CSV 文本类文档",
+          400,
+          "UNSUPPORTED_KNOWLEDGE_FILE",
+        );
+      }
+      if (Buffer.byteLength(body.content, "utf8") > MAX_KNOWLEDGE_PUT_BYTES) {
+        throw new ServiceError("文档内容超过 512KB 上限", 413, "KNOWLEDGE_FILE_TOO_LARGE");
+      }
+      fs.writeFileSync(target.fileReal, body.content, "utf8");
+      invalidateKnowledgeFileCache(target.fileReal);
+      return readKnowledgeTextFile(projectId, target.workspaceRoot, target.canonicalRel);
+    },
+  );
+
+  app.delete(
+    "/api/projects/:projectId/knowledge/file",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const query = validateInput(DeleteKnowledgeFileQuerySchema, req.query ?? {});
+      const body = validateInput(DeleteKnowledgeFileBodySchema, req.body);
+      const rawPath = query.path ?? body?.path ?? "";
+      if (!rawPath) {
+        throw new ServiceError("请提供要删除的文档路径", 400, "INVALID_KNOWLEDGE_PATH");
+      }
+      const target = resolveExistingKnowledgeTarget(ctx, projectId, rawPath);
+      if (
+        isLedgerRelPath(target.canonicalRel) ||
+        /^(?:docs\/_ledger|\.gamestudio\/_?ledger)\/(?:CONSTRAINTS|REPO_MAP|STATE_DIGEST)\.md$/i.test(
+          target.canonicalRel,
+        )
+      ) {
+        throw new ServiceError(
+          "核心三账本（硬约束 / 活地图 / 状态摘要）受系统保护，禁止删除",
+          403,
+          "PROTECTED_LEDGER_FILE",
+        );
+      }
+      const ext = path.extname(target.canonicalRel).toLowerCase();
+      if (!KNOWLEDGE_DELETABLE_EXTS.has(ext)) {
+        throw new ServiceError(
+          "仅允许通过 Wiki 接口删除受支持的文档或媒体资产文件",
+          400,
+          "UNSUPPORTED_KNOWLEDGE_FILE",
+        );
+      }
+      fs.unlinkSync(target.fileReal);
+      invalidateKnowledgeFileCache(target.fileReal);
+      return { ok: true, deletedPath: target.canonicalRel };
     },
   );
 

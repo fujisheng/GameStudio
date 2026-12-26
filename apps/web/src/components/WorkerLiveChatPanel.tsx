@@ -14,14 +14,12 @@ import {
   type Skill,
 } from "@gamestudio/protocol";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
-import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
+import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import {
-  ComposerModelSelector,
   type ComposerModelSelectorProps,
 } from "./composer/ComposerModelSelector";
-import { ComposerPendingImagesBar } from "./composer/ComposerPendingImagesBar";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
-import { ComposerSendButton } from "./composer/ComposerSendButton";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
@@ -38,14 +36,11 @@ import {
   useQuoteContextMenu,
   type QuoteContextMenuItem,
 } from "./quotes";
-import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
-  COMPOSER_TEXTAREA_MIN_HEIGHT_PX,
   composeMessageTextWithLinks,
-  useAutoResizeTextarea,
   type PendingLinkAttachment,
 } from "../lib/composer-controls";
 import type { MediaLightboxItem } from "../lib/media-viewer";
@@ -110,6 +105,7 @@ export interface WorkerLiveChatPanelProps {
   onInterruptModeChange?: (next: boolean) => void;
   sending: boolean;
   onSend: () => void;
+  onStop?: () => void;
   fallbackEmptySummary?: string | null;
   compact?: boolean;
   embedded?: boolean;
@@ -317,7 +313,7 @@ function BorderlessToolRow({
           </span>
         </span>
 
-        <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] tabular-nums">
+        <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums">
           {desc.durationLabel && (
             <span className="gs-text-muted font-mono">{desc.durationLabel}</span>
           )}
@@ -345,7 +341,7 @@ function BorderlessToolRow({
           data-quote-source-label="工具执行输出"
           data-quote-title={desc.target}
         >
-          <div className="flex items-center justify-between text-[10px] gs-text-muted">
+          <div className="flex items-center justify-between text-[11px] gs-text-muted">
             <span>输出摘要</span>
             <button
               type="button"
@@ -389,7 +385,7 @@ function BorderlessThinkingRow({
         type="button"
         onClick={onToggle}
         className={`flex w-full items-center justify-between gap-2 text-left gs-text-muted hover:text-[var(--gs-text-secondary)] transition ${
-          isCanvas ? "text-[11.5px]" : "text-[11px]"
+          isCanvas ? "text-[12px]" : "text-[11px]"
         }`}
       >
         <span className="inline-flex items-center gap-2 min-w-0">
@@ -444,6 +440,7 @@ export function WorkerLiveChatPanel({
   onDraftChange,
   sending,
   onSend,
+  onStop,
   fallbackEmptySummary,
   compact = false,
   embedded = false,
@@ -481,7 +478,6 @@ export function WorkerLiveChatPanel({
     Record<string, boolean>
   >({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [composing, setComposing] = useState(false);
   const [justSentPulse, setJustSentPulse] = useState(false);
   const [uncontrolledQuotes, setUncontrolledQuotes] = useState<ChatQuote[]>([]);
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
@@ -561,11 +557,6 @@ export function WorkerLiveChatPanel({
     setPendingLinks([]);
     setCuiPaletteOpen(false);
   }, [projectId]);
-
-  useAutoResizeTextarea(inputRef, draftText, {
-    minHeight: isCanvas ? COMPOSER_TEXTAREA_MIN_HEIGHT_PX : 32,
-    maxHeight: isCanvas ? undefined : 140,
-  });
 
   const composedDraftText = useMemo(
     () => composeMessageTextWithLinks(draftText, pendingLinks),
@@ -906,11 +897,11 @@ export function WorkerLiveChatPanel({
     }, 1500);
   };
 
-  const streamHeightClass = compact
-    ? embedded
-      ? "max-h-[300px] min-h-[140px]"
-      : "max-h-[260px] min-h-[150px]"
-    : "flex-1 min-h-0";
+  const streamHeightClass = embedded
+    ? "flex-1 min-h-0"
+    : compact
+      ? "max-h-[260px] min-h-[150px]"
+      : "flex-1 min-h-0";
 
   const innerColumnClass = isCanvas
     ? "mx-auto w-full max-w-[760px] space-y-4"
@@ -923,102 +914,105 @@ export function WorkerLiveChatPanel({
         (lastBlock.type === "process_run" && lastBlock.summary.isLive)),
   );
 
-  const metaItems: Array<{ key: string; node: ReactNode }> = [];
-  if (modelSwitcher) {
-    metaItems.push({
-      key: "model-switcher",
-      node: (
-        <ComposerModelSelector
-          {...modelSwitcher}
-          compact={!isCanvas}
-        />
-      ),
-    });
-  } else if (runtimeMetaLabel) {
-    metaItems.push({
-      key: "runtime",
-      node: (
+  const singleLineMetaNode = useMemo(() => {
+    const parts: ReactNode[] = [];
+    if (runtimeMetaLabel) {
+      parts.push(
         <span
+          key="runtime"
           title={runtimeMetaLabel}
-          className="font-mono truncate max-w-[200px] sm:max-w-[240px]"
+          className="truncate font-mono max-w-[180px]"
         >
           {runtimeMetaLabel}
-        </span>
-      ),
-    });
-  }
-  const showExtendedMeta = isCanvas || !modelSwitcher;
-  if (showExtendedMeta && elapsedLabel) {
-    metaItems.push({
-      key: "elapsed",
-      node: <span className="whitespace-nowrap">已用 {elapsedLabel}</span>,
-    });
-  }
-  if (showExtendedMeta && (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0)) {
-    metaItems.push({
-      key: "tools",
-      node: (
-        <span className="whitespace-nowrap">
+        </span>,
+      );
+    }
+    const showExtendedMeta = isCanvas || !modelSwitcher;
+    if (showExtendedMeta && elapsedLabel) {
+      parts.push(
+        <span key="elapsed" className="hidden md:inline shrink-0 whitespace-nowrap">
+          已用 {elapsedLabel}
+        </span>,
+      );
+    }
+    if (
+      showExtendedMeta &&
+      (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0)
+    ) {
+      parts.push(
+        <span key="tools" className="shrink-0 whitespace-nowrap">
           {metrics.totalToolCalls > 0
             ? `${metrics.totalToolCalls} 步工具`
             : `${metrics.totalThoughts} 段思考`}
-        </span>
-      ),
-    });
-  }
-  if (showExtendedMeta && metrics.planProgress) {
-    metaItems.push({
-      key: "plan",
-      node: (
-        <span className="whitespace-nowrap">
+        </span>,
+      );
+    }
+    if (showExtendedMeta && metrics.planProgress) {
+      parts.push(
+        <span key="plan" className="shrink-0 whitespace-nowrap">
           进度 {metrics.planProgress.done}/{metrics.planProgress.total}
-        </span>
-      ),
-    });
-  }
-  if (showExtendedMeta && metrics.failedToolCalls > 0) {
-    metaItems.push({
-      key: "failed",
-      node: (
-        <span className="gs-text-muted whitespace-nowrap">
+        </span>,
+      );
+    }
+    if (showExtendedMeta && metrics.failedToolCalls > 0) {
+      parts.push(
+        <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
           {metrics.failedToolCalls} 项失败
-        </span>
-      ),
-    });
-  }
-  if (selectedRoundLabel) {
-    metaItems.push({
-      key: "round",
-      node: (
+        </span>,
+      );
+    }
+    if (selectedRoundLabel) {
+      parts.push(
         <button
+          key="round"
           type="button"
           onClick={onClearRoundFilter}
           title="点击清除轮次过滤，查看全部轮次"
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0 text-[10.5px] font-medium text-[var(--gs-text-secondary)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)] transition whitespace-nowrap"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-[var(--muted-fill)] px-1.5 py-0 text-[11px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)] whitespace-nowrap"
         >
           <span>仅看 {selectedRoundLabel}</span>
           <StudioIcon name="close" size="xs" />
-        </button>
-      ),
-    });
-  }
-
-  const sessionMetaNode =
-    metaItems.length > 0 ? (
-      <div
+        </button>,
+      );
+    }
+    if (!canSendMessage && cannotSendReason) {
+      parts.push(
+        <span
+          key="readonly"
+          data-testid="worker-composer-readonly-hint"
+          className="truncate"
+        >
+          {cannotSendReason}
+        </span>,
+      );
+    }
+    if (parts.length === 0) return null;
+    return (
+      <span
         data-testid="worker-session-meta-footer"
-        className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] leading-[1.45] gs-text-muted tabular-nums min-w-0"
+        className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] leading-[15px] text-[var(--muted-foreground)] tabular-nums"
       >
-        {metaItems.map((item) => (
-          <span
-            key={item.key}
-            className="inline-flex items-center min-w-0"
-          >
-            {item.node}
-          </span>
-        ))}
-      </div>
-    ) : null;
+        {parts}
+      </span>
+    );
+  }, [
+    canSendMessage,
+    cannotSendReason,
+    elapsedLabel,
+    isCanvas,
+    metrics.failedToolCalls,
+    metrics.planProgress,
+    metrics.totalThoughts,
+    metrics.totalToolCalls,
+    modelSwitcher,
+    onClearRoundFilter,
+    runtimeMetaLabel,
+    selectedRoundLabel,
+  ]);
+
+  const roundFilterBanner = null;
+
+  const sessionMetaNode = singleLineMetaNode;
 
   return (
     <div
@@ -1028,16 +1022,14 @@ export function WorkerLiveChatPanel({
         isCanvas
           ? "flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
           : embedded
-            ? `overflow-hidden rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-bg)] flex flex-col ${
-                compact ? "" : "flex-1 min-h-0"
-              }`
+            ? "flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
             : `gs-card overflow-hidden rounded-2xl border flex flex-col ${
                 compact ? "" : "flex-1 min-h-0"
               }`
       }
     >
-      {/* 画布模式保持顶部纯净（元信息收敛至底部左下角）；抽屉模式仅保留紧凑标题与展开导航 */}
-      {!isCanvas && (
+      {/* 画布与嵌入式 RightDock/MobileSheet 模式保持顶部纯净（壳层 [↗] 独占展开入口，杜绝双头/三头） */}
+      {!isCanvas && !embedded && (
         <div className="flex flex-wrap items-center justify-between gap-2 gap-y-1.5 min-w-0 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-3.5 py-2 text-[11px]">
           <div className="flex items-center gap-2 min-w-[116px] max-w-full flex-1">
             <StudioIcon
@@ -1065,7 +1057,7 @@ export function WorkerLiveChatPanel({
             {!hideHeaderContext && liveActivity && isRunning && liveHeadline && (
               <span
                 data-testid="worker-chat-live-phase"
-                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0 text-[10px] font-medium text-[var(--gs-text-secondary)] shrink-0 max-w-[160px]"
+                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0 text-[11px] font-medium text-[var(--gs-text-secondary)] shrink-0 max-w-[160px]"
               >
                 <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
                 <span className="min-w-0 truncate">{liveHeadline}</span>
@@ -1080,7 +1072,7 @@ export function WorkerLiveChatPanel({
                   type="button"
                   data-testid="worker-chat-expand-focused"
                   onClick={onExpandFocused}
-                  className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
                 >
                   聚焦对话
                 </button>
@@ -1091,7 +1083,7 @@ export function WorkerLiveChatPanel({
                   data-testid="worker-chat-open-canvas"
                   onClick={onOpenInCanvas}
                   title="在宽阔主画布中查看实时会话与步骤详情"
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
                 >
                   <StudioIcon name="maximize" size="xs" />
                   <span>主画布展开</span>
@@ -1103,7 +1095,7 @@ export function WorkerLiveChatPanel({
       )}
 
       {/* 主对话流 */}
-      <div className={`relative flex flex-col ${compact ? "" : "flex-1 min-h-0"}`}>
+      <div className={`relative flex flex-col ${compact && !embedded ? "" : "flex-1 min-h-0"}`}>
         <div
           ref={featherScrollRef}
             onScroll={handleScroll}
@@ -1113,7 +1105,7 @@ export function WorkerLiveChatPanel({
               }
             }}
             data-testid="worker-chat-stream"
-            className={`bg-[var(--gs-bg)] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
+            className={`bg-[var(--page-canvas,var(--gs-bg))] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
               isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
             }`}
           >
@@ -1133,7 +1125,7 @@ export function WorkerLiveChatPanel({
                         : "暂无实时对话记录"}
                   </div>
                   {fallbackEmptySummary && (
-                    <p className="text-[11.5px] gs-text-muted leading-relaxed max-w-[520px] mx-auto">
+                    <p className="text-[12px] gs-text-muted leading-relaxed max-w-[520px] mx-auto">
                       {fallbackEmptySummary}
                     </p>
                   )}
@@ -1173,7 +1165,7 @@ export function WorkerLiveChatPanel({
                         </button>
                         {expanded && (
                           <div
-                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words ${
+                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable pl-3 border-l border-[var(--gs-hairline)] text-[13px] text-[var(--gs-text-secondary)] break-words ${
                               selectedCardId === entry.id ? "gs-quote-card-selected" : ""
                             }`}
                             data-quote-target-id={entry.id}
@@ -1231,10 +1223,10 @@ export function WorkerLiveChatPanel({
                         } ${entryQuoteStateClass}`}
                       >
                         <div
-                          className={`gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
+                          className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
                             isCanvas
-                              ? "gs-chat-prose max-w-[86%] sm:max-w-[76%] rounded-[18px] rounded-br-[5px] px-4 py-2.5"
-                              : "gs-chat-prose-compact max-w-[88%] rounded-[16px] rounded-br-[4px] px-3.5 py-2"
+                              ? "gs-chat-prose max-w-[86%] sm:max-w-[78%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                              : "gs-chat-prose-compact max-w-[88%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
                           }`}
                         >
                           {entry.quotes && entry.quotes.length > 0 && (
@@ -1302,7 +1294,7 @@ export function WorkerLiveChatPanel({
                             ))
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[10px] tabular-nums">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[11px] tabular-nums">
                           <QuoteSourceBadge
                             targetId={entry.id}
                             summary={entryQuoteSummary}
@@ -1476,7 +1468,7 @@ export function WorkerLiveChatPanel({
                           aria-expanded={expanded}
                           title={block.summary.detailLine || block.summary.headline}
                           onClick={() => toggleExpanded(block.id)}
-                          className="gs-process-toggle gs-worker-disclosure group inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 -mx-1.5 text-left text-[12.5px]"
+                          className="gs-process-toggle gs-worker-disclosure group inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 -mx-1.5 text-left text-[13px]"
                         >
                           {block.summary.isLive && !expanded ? (
                             <StudioIcon
@@ -1490,13 +1482,13 @@ export function WorkerLiveChatPanel({
                             {block.summary.headline}
                           </span>
                           {block.summary.durationLabel && (
-                            <span className="shrink-0 font-mono text-[11.5px] opacity-80 tabular-nums">
+                            <span className="shrink-0 font-mono text-[12px] opacity-80 tabular-nums">
                               · {block.summary.durationLabel}
                             </span>
                           )}
                           {(expanded || block.summary.hasIssues) &&
                             block.summary.detailLine && (
-                              <span className="truncate text-[11.5px] opacity-80">
+                              <span className="truncate text-[12px] opacity-80">
                                 · {block.summary.detailLine}
                               </span>
                             )}
@@ -1520,7 +1512,7 @@ export function WorkerLiveChatPanel({
                                     [block.id]: true,
                                   }))
                                 }
-                                className="gs-process-toggle inline-flex items-center gap-1.5 px-2 py-1 -mx-2 text-[11.5px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                                className="gs-process-toggle inline-flex items-center gap-1.5 px-2 py-1 -mx-2 text-[12px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
                               >
                                 <StudioIcon name="arrow-up" size="xs" />
                                 <span>展开更早的 {hiddenEarlierCount} 步</span>
@@ -1659,7 +1651,7 @@ export function WorkerLiveChatPanel({
                           selectedCardId === entry.id ? "gs-quote-card-selected" : ""
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-secondary)]">
                             <StudioIcon
                               name={
@@ -1706,7 +1698,7 @@ export function WorkerLiveChatPanel({
                               }}
                             />
                             {formatEntryClock(entry.createdAt) && (
-                              <span className="gs-text-muted tabular-nums text-[10.5px]">
+                              <span className="gs-text-muted tabular-nums text-[11px]">
                                 {formatEntryClock(entry.createdAt)}
                               </span>
                             )}
@@ -1767,7 +1759,7 @@ export function WorkerLiveChatPanel({
                         <div
                           key={entry.id}
                           data-testid={`worker-${entry.subject}-event-${entry.id}`}
-                          className="border-y border-[var(--gs-hairline)] py-2 text-[11.5px] flex items-center justify-between gap-2"
+                          className="border-y border-[var(--gs-hairline)] py-2 text-[12px] flex items-center justify-between gap-2"
                         >
                           <span className="inline-flex items-center gap-2 min-w-0 text-[var(--gs-text-secondary)]">
                             <StudioIcon
@@ -1787,7 +1779,7 @@ export function WorkerLiveChatPanel({
                             </span>
                           </span>
                           {formatEntryClock(entry.createdAt) && (
-                            <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
+                            <span className="text-[11px] gs-text-muted tabular-nums shrink-0">
                               {formatEntryClock(entry.createdAt)}
                             </span>
                           )}
@@ -1797,7 +1789,7 @@ export function WorkerLiveChatPanel({
                     return (
                       <div
                         key={entry.id}
-                        className="flex items-center justify-center gap-2 py-0.5 text-[10.5px] gs-text-muted"
+                        className="flex items-center justify-center gap-2 py-0.5 text-[11px] gs-text-muted"
                       >
                         <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
                         <span className="truncate max-w-[85%]">{entry.body}</span>
@@ -1843,7 +1835,7 @@ export function WorkerLiveChatPanel({
                       } ${entryQuoteStateClass}`}
                     >
                       {entry.streaming && !isTerminalJob && (
-                        <div className="flex items-center gap-2 text-[11.5px] gs-text-muted">
+                        <div className="flex items-center gap-2 text-[12px] gs-text-muted">
                           <span className="inline-flex items-center gap-1.5 text-[var(--gs-text-secondary)]">
                             <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
                             <span>实时输出中</span>
@@ -1903,7 +1895,7 @@ export function WorkerLiveChatPanel({
                 <div
                   role="alert"
                   data-testid="worker-job-error-banner"
-                  className="gs-callout gs-callout-danger rounded-xl px-4 py-3 text-[12.5px] leading-relaxed flex items-start gap-2.5"
+                  className="gs-callout gs-callout-danger rounded-xl px-4 py-3 text-[13px] leading-relaxed flex items-start gap-2.5"
                 >
                   <StudioIcon
                     name="alert-triangle"
@@ -1963,205 +1955,163 @@ export function WorkerLiveChatPanel({
         />
       </div>
 
-      {/* 直接向 Worker 发送双向消息输入框（与总控 100% 同一套设计语言与控件） */}
+      {/* 直接向 Worker 发送双向消息输入框（全站唯一 UnifiedChatComposer） */}
       {showComposer && (
-        <ChatComposerShell
+        <UnifiedChatComposer
           variant={isCanvas ? "canvas" : "drawer"}
+          testIdPrefix="worker"
           wrapperTestId="worker-chat-composer"
           shellTestId="worker-chat-composer-shell"
-          shellClassName={`${!canSendMessage ? "opacity-85" : ""} ${
-            isDraggingImages ? "border-[var(--gs-accent)]" : ""
-          }`.trim()}
+          textareaTestId="drawer-steer-input"
+          sendButtonTestId="drawer-steer-send"
+          textareaRef={inputRef}
+          value={draftText}
+          onChange={onDraftChange}
+          placeholder={
+            canSendMessage
+              ? jobStatus === "merge_blocked"
+                ? "输入冲突解决指引，发送后将自动唤醒任务解决并重新合入…"
+                : hasSlashSkills
+                  ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
+                  : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
+              : cannotSendReason
+                ? "当前会话为只读状态"
+                : "该 Worker 会话已结束，当前为只读回看"
+          }
+          sendAriaLabel={`发送给 ${roleLabel}`}
+          tone={isDraggingImages ? "drag-active" : "default"}
+          action={{
+            sending,
+            disabled: !canSendMessage || sending,
+            disabledReason: cannotSendReason,
+            isGenerating: isRunning && !isTerminalJob,
+            canSendWhileGenerating: canSendMessage,
+            canSubmit: canSendMessage && !hasUploadingAttachments && canSubmitCurrentDraft,
+            justSentPulse,
+            sendShortcut,
+          }}
+          onSend={() => triggerSend()}
+          onStop={onStop}
+          onPaste={canSendMessage ? handleComposerPaste : undefined}
           onDragOver={canSendMessage ? handleComposerDragOver : undefined}
           onDragLeave={canSendMessage ? handleComposerDragLeave : undefined}
           onDrop={canSendMessage ? handleComposerDrop : undefined}
-        >
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept={DISPATCH_IMAGE_ACCEPT}
-            multiple
-            data-testid="worker-image-input"
-            className="hidden"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = "";
-              enqueueImageFiles(files);
-            }}
-          />
-
-          <ComposerPendingImagesBar
-            projectId={projectId}
-            items={pendingAttachments}
-            error={attachmentError}
-            onDismissError={() => setAttachmentError(null)}
-            onRemove={handleRemovePendingAttachment}
-            onRetry={handleRetryPendingAttachment}
-            onPreview={(items, index) => setLightboxState({ items, index })}
-            testIdPrefix="worker"
-          />
-
-          <ComposerPendingLinksBar
-            testId="worker-pending-links"
-            links={pendingLinks}
-            onRemove={(linkId) =>
-              setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
-            }
-          />
-
-          <ComposerPendingQuotesBar
-            testId="worker-pending-quotes"
-            quotes={pendingQuotes}
-            onUpdateQuote={(quoteId, patch) =>
-              setPendingQuotes((prev) =>
-                prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
-              )
-            }
-            onRemoveQuote={(quoteId) =>
-              setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
-            }
-            onClearAll={() => setPendingQuotes([])}
-            onLocateSource={(q) => jumpToWorkerTarget(q.targetId)}
-          />
-
-          {shouldShowCuiPalette && skills && (
-            <CapabilityCuiPalette
-              skills={skills}
-              query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
-              projectId={projectId}
-              projectEngine={projectEngine}
-              onClose={() => setCuiPaletteOpen(false)}
-              onInsertPrompt={(text) => {
-                onDraftChange(text);
-                setCuiPaletteOpen(false);
-                inputRef.current?.focus();
-              }}
-              onRunResult={(result) => {
-                if (onRunCapabilityResult) {
-                  onRunCapabilityResult(result);
-                } else {
-                  onDraftChange(
-                    draftText.trim()
-                      ? `${draftText}\n${result.summary}`
-                      : result.summary,
-                  );
-                }
-                setCuiPaletteOpen(false);
+          inputNode={
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept={DISPATCH_IMAGE_ACCEPT}
+              multiple
+              data-testid="worker-image-input"
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                enqueueImageFiles(files);
               }}
             />
-          )}
-
-          <textarea
-            ref={inputRef}
-            data-testid="drawer-steer-input"
-            rows={1}
-            value={draftText}
-            disabled={!canSendMessage || sending}
-            onChange={(e) => onDraftChange(e.target.value)}
-            onPaste={canSendMessage ? handleComposerPaste : undefined}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onKeyDown={(e) => {
-              if (
-                composing ||
-                e.nativeEvent.isComposing ||
-                !canSendMessage ||
-                sending ||
-                hasUploadingAttachments ||
-                !canSubmitCurrentDraft
-              ) {
-                return;
-              }
-              if (sendShortcut === "mod_enter") {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  triggerSend();
+          }
+          slots={{
+            aboveShell: roundFilterBanner,
+            attachments: {
+              enabled: true,
+              allowLinks: true,
+              imageCount: pendingAttachments.length,
+              maxImages,
+              linkCount: pendingLinks.length,
+              maxLinks: COMPOSER_MAX_LINK_ATTACHMENTS,
+              triggerTestId: "worker-attach-trigger-btn",
+              menuTestId: "worker-attach-menu",
+              imageItemTestId: "worker-attach-image-item",
+              linkItemTestId: "worker-attach-link-item",
+              linkFormTestId: "worker-link-form",
+              onPickFiles: () => imageInputRef.current?.click(),
+              onAddLink: (link) =>
+                setPendingLinks((prev) =>
+                  [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+                ),
+              pendingNode: (
+                <>
+                  <ComposerAttachmentBar
+                    projectId={projectId}
+                    images={pendingAttachments}
+                    error={attachmentError}
+                    onDismissError={() => setAttachmentError(null)}
+                    onRemoveImage={handleRemovePendingAttachment}
+                    onRetryImage={handleRetryPendingAttachment}
+                    onPreview={(items, index) => setLightboxState({ items, index })}
+                    testIdPrefix="worker"
+                  />
+                  <ComposerPendingLinksBar
+                    testId="worker-pending-links"
+                    links={pendingLinks}
+                    onRemove={(linkId) =>
+                      setPendingLinks((prev) =>
+                        prev.filter((item) => item.id !== linkId),
+                      )
+                    }
+                  />
+                  <ComposerPendingQuotesBar
+                    testId="worker-pending-quotes"
+                    quotes={pendingQuotes}
+                    onUpdateQuote={(quoteId, patch) =>
+                      setPendingQuotes((prev) =>
+                        prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+                      )
+                    }
+                    onRemoveQuote={(quoteId) =>
+                      setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+                    }
+                    onClearAll={() => setPendingQuotes([])}
+                    onLocateSource={(q) => jumpToWorkerTarget(q.targetId)}
+                  />
+                </>
+              ),
+            },
+            commands: hasSlashSkills
+              ? {
+                  label: "能力指令",
+                  open: cuiPaletteOpen,
+                  triggerTestId: "worker-slash-trigger-btn",
+                  onToggle: () => setCuiPaletteOpen((prev) => !prev),
+                  popoverNode:
+                    shouldShowCuiPalette && skills ? (
+                      <CapabilityCuiPalette
+                        skills={skills}
+                        query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
+                        projectId={projectId}
+                        projectEngine={projectEngine}
+                        onClose={() => setCuiPaletteOpen(false)}
+                        onInsertPrompt={(text) => {
+                          onDraftChange(text);
+                          setCuiPaletteOpen(false);
+                          inputRef.current?.focus();
+                        }}
+                        onRunResult={(result) => {
+                          if (onRunCapabilityResult) {
+                            onRunCapabilityResult(result);
+                          } else {
+                            onDraftChange(
+                              draftText.trim()
+                                ? `${draftText}\n${result.summary}`
+                                : result.summary,
+                            );
+                          }
+                          setCuiPaletteOpen(false);
+                        }}
+                      />
+                    ) : null,
                 }
-              } else if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                triggerSend();
-              }
-            }}
-            placeholder={
-              canSendMessage
-                ? jobStatus === "merge_blocked"
-                  ? "输入冲突解决指引，发送后将自动唤醒任务解决并重新合入…"
-                  : hasSlashSkills
-                    ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
-                    : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
-                : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
-            }
-            className={`gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)] disabled:opacity-60 disabled:cursor-not-allowed ${
-              isCanvas ? "" : "gs-chat-prose-compact"
-            }`}
-          />
-
-          <div
-            className={
-              isCanvas
-                ? "mt-1.5 flex items-center justify-between gap-2 pt-1"
-                : "mt-1 flex items-center justify-between gap-1.5 pt-1"
-            }
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <ComposerAttachMenu
-                disabled={!canSendMessage || sending}
-                imageCount={pendingAttachments.length}
-                maxImages={maxImages}
-                linkCount={pendingLinks.length}
-                maxLinks={COMPOSER_MAX_LINK_ATTACHMENTS}
-                slashOpen={cuiPaletteOpen}
-                portal={true}
-                triggerTestId="worker-attach-trigger-btn"
-                menuTestId="worker-attach-menu"
-                imageItemTestId="worker-attach-image-item"
-                linkItemTestId="worker-attach-link-item"
-                slashItemTestId="worker-slash-trigger-btn"
-                linkFormTestId="worker-link-form"
-                onPickImages={() => imageInputRef.current?.click()}
-                onAddLink={(link) =>
-                  setPendingLinks((prev) =>
-                    [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
-                  )
+              : undefined,
+            modelSelector: modelSwitcher
+              ? {
+                  ...modelSwitcher,
+                  compact: !isCanvas,
                 }
-                onOpenSlashCommands={
-                  hasSlashSkills
-                    ? () => setCuiPaletteOpen((prev) => !prev)
-                    : undefined
-                }
-              />
-
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {sessionMetaNode}
-                {!canSendMessage && (
-                  <span
-                    data-testid="worker-composer-readonly-hint"
-                    className="text-[11px] gs-text-muted truncate"
-                  >
-                    {cannotSendReason ?? "会话已结束"}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <ComposerSendButton
-                testId="drawer-steer-send"
-                disabled={
-                  !canSendMessage ||
-                  sending ||
-                  hasUploadingAttachments ||
-                  !canSubmitCurrentDraft
-                }
-                sending={sending}
-                justSentPulse={justSentPulse}
-                sendShortcut={sendShortcut}
-                ariaLabel={`发送给 ${roleLabel}`}
-                onClick={() => triggerSend()}
-              />
-            </div>
-          </div>
-        </ChatComposerShell>
+              : null,
+            statusHint: singleLineMetaNode,
+          }}
+        />
       )}
 
       {!showComposer && sessionMetaNode && (

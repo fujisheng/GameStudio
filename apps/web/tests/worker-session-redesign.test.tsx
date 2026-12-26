@@ -539,10 +539,9 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     expect(within(breadcrumb).getByTestId("worker-breadcrumb-task")).toHaveTextContent("Worker 会话详情页重设计");
     expect(within(breadcrumb).getByTestId("worker-breadcrumb-worker")).toHaveTextContent("Session Detail Designer");
 
-    // Topbar drill back button uses icon-only affordance (no verbose text capsule) pointing to source view
-    const backBtn = screen.getByTestId("topbar-back-button");
-    expect(backBtn.textContent).toContain("项目概览");
-    expect(backBtn).toHaveAttribute("aria-label", expect.stringMatching(/看板|项目概览/));
+    // Single unified canvas header — no stacked duplicate desktop back bar (P1-01)
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    expect(screen.getByTestId("worker-canvas-header")).toBeInTheDocument();
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
     // Open worker breadcrumb switcher menu to switch sibling Worker cleanly
@@ -564,7 +563,7 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     expect(drawer).toHaveAttribute("data-docked", "true");
 
     // Reopen canvas & verify clickable task/project breadcrumb navigation
-    await user.click(await within(drawer).findByTestId("worker-chat-open-canvas"));
+    await user.click(await within(drawer).findByTestId("worker-pane-open-center"));
     await screen.findByTestId("worker-live-session-canvas");
     await user.click(screen.getByTestId("worker-breadcrumb-task"));
     expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();

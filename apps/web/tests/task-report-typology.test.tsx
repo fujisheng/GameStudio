@@ -543,10 +543,10 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     expect(rollup).toHaveTextContent("Web Audio 合成器");
     expect(rollup).toHaveTextContent("有条件放行");
 
-    // 点击汇总页上的类型分布胶囊，自动筛选出美术视听报告
-    const artChip = within(rollup).getByTestId("reports-type-chip-art_asset");
-    expect(artChip).not.toHaveClass("gs-badge-neutral");
-    await user.click(artChip);
+    // 通过左侧单入口 ReportsFilterPopover 筛选出美术视听报告
+    await user.click(screen.getByTestId("reports-filter-trigger"));
+    const pop = await screen.findByTestId("reports-filter-popover");
+    await user.click(within(pop).getByTestId("reports-filter-type-art_asset"));
 
     await waitFor(() => {
       const items = screen.getAllByTestId("task-report-item");
@@ -554,11 +554,9 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
       expect(items[0]).toHaveTextContent("Boss 蓄力斩击粒子与打击音效");
     });
 
-    // 通过左侧 StudioSelect 重置回全部类型
-    const typeFilter = screen.getByTestId("task-reports-type-filter");
-    await user.click(typeFilter);
-    const listbox = await screen.findByRole("listbox");
-    await user.click(within(listbox).getByRole("option", { name: /全部类型/ }));
+    // 重置回全部类型
+    await user.click(within(pop).getByTestId("reports-filter-type-all"));
+    await user.keyboard("{Escape}");
     await waitFor(() => {
       expect(screen.getAllByTestId("task-report-item")).toHaveLength(9);
     });
@@ -648,7 +646,8 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     );
 
     await user.click(await screen.findByText("老版本未带类型字段的任务汇报"));
-    await user.click(screen.getByTestId("task-report-edit-btn"));
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    await user.click(await screen.findByTestId("task-report-edit-btn"));
     const form = await screen.findByTestId("task-report-editor-form");
 
     const typeSelect = within(form).getByTestId("task-report-edit-type-select");

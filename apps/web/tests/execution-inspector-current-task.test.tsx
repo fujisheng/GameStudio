@@ -1016,23 +1016,14 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
       "drawer-worker-card-job-queued",
       "drawer-worker-card-job-done",
     ]);
-    expect(cards[0]).toHaveTextContent("当前活动");
     expect(cards[0]).toHaveAttribute("data-worker-active", "true");
 
     // 2. NO standalone detached WorkerLiveChatPanel stacked at the bottom initially
     expect(within(drawer).queryByTestId("worker-live-chat-panel")).toBeNull();
 
-    // 3. Every card has a "查看 Worker 详情" button (collapsed initially)
-    const runToggle = within(cards[0]!).getByTestId(
-      "drawer-worker-detail-toggle-job-running",
-    );
-    expect(runToggle).toHaveTextContent("查看 Worker 详情");
-    expect(runToggle).toHaveAttribute("aria-expanded", "false");
-
-    // 4. Expanding job-running renders WorkerLiveChatPanel INSIDE job-running's card
-    await user.click(runToggle);
-    expect(runToggle).toHaveTextContent("收起 Worker 详情");
-    expect(runToggle).toHaveAttribute("aria-expanded", "true");
+    // 3. Inline logs toggle lives in card ⋯ menu (starts collapsed)
+    await user.click(within(cards[0]!).getByTestId("drawer-worker-more-job-running"));
+    await user.click(await screen.findByRole("menuitem", { name: "展开内联日志" }));
 
     const runDetail = await within(cards[0]!).findByTestId(
       "drawer-worker-detail-job-running",
@@ -1046,7 +1037,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     expect(within(runDetail).getByTestId("worker-live-chat-panel")).toBeInTheDocument();
     expect(within(runDetail).getByTestId("worker-chat-stream")).toBeInTheDocument();
     expect(within(runDetail).queryByTestId("drawer-raw-logs-toggle")).toBeNull();
-    expect(within(runDetail).getByTestId("worker-chat-open-canvas")).toBeInTheDocument();
+    expect(within(runDetail).queryByTestId("worker-chat-open-canvas")).toBeNull();
     expect(logsCalls.some((c) => c.jobId === "job-running")).toBe(true);
 
     // Only 1 WorkerLiveChatPanel is mounted in the entire drawer (inline inside card 0)
@@ -1054,11 +1045,9 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
       1,
     );
 
-    // 5. Expanding job-done collapses job-running and renders job-done's output inside cards[2] without leaking job-running text
-    const doneToggle = within(cards[2]!).getByTestId(
-      "drawer-worker-detail-toggle-job-done",
-    );
-    await user.click(doneToggle);
+    // 5. Expanding job-done via ⋯ menu collapses job-running and renders job-done's output inside cards[2] without leaking job-running text
+    await user.click(within(cards[2]!).getByTestId("drawer-worker-more-job-done"));
+    await user.click(await screen.findByRole("menuitem", { name: "展开内联日志" }));
     expect(
       within(cards[0]!).queryByTestId("drawer-worker-detail-job-running"),
     ).toBeNull();
@@ -1073,8 +1062,9 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     ).toBeInTheDocument();
     expect(doneDetail).not.toHaveTextContent("正在将 Worker 输出改为条目内就地展开。");
 
-    // 6. Clicking job-done toggle again collapses it cleanly
-    await user.click(doneToggle);
+    // 6. Collapsing job-done via ⋯ menu closes inline logs cleanly
+    await user.click(within(cards[2]!).getByTestId("drawer-worker-more-job-done"));
+    await user.click(await screen.findByRole("menuitem", { name: "收起内联日志" }));
     expect(within(drawer).queryByTestId("worker-live-chat-panel")).toBeNull();
   });
 
@@ -1235,7 +1225,8 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const currCard = await within(drawer).findByTestId(
       "drawer-worker-card-job-curr-report",
     );
-    await user.click(within(currCard).getByRole("button", { name: "报告" }));
+    await user.click(within(currCard).getByTestId("drawer-worker-more-job-curr-report"));
+    await user.click(await screen.findByRole("menuitem", { name: "查看任务报告" }));
     const reportPane = await within(drawer).findByTestId(
       "right-dock-task-report-pane",
     );
@@ -1258,9 +1249,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const diffPanel = await within(drawer).findByTestId(
       "task-report-file-diff-panel",
     );
-    expect(diffPanel).toHaveTextContent(
-      "apps/web/src/components/ExecutionInspectorDrawer.tsx",
-    );
+    expect(diffPanel).toHaveTextContent("ExecutionInspectorDrawer.tsx");
     expect(diffPanel).toHaveTextContent("newInspectorCode();");
   });
 });

@@ -1699,7 +1699,7 @@ export function UnityLiveStreamStage({
               "工程已更新，点击重新构建"
             }
             onClick={() => void handleStartLive(true)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 sm:px-2 text-[10.5px] font-medium text-[var(--gs-warning)] hover:opacity-90 transition disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 sm:px-2 text-[11px] font-medium text-[var(--gs-warning)] hover:opacity-90 transition disabled:opacity-50 whitespace-nowrap"
           >
             <StudioIcon
               name={busyAction === "rebuild" ? "loader" : "wrench"}
@@ -1725,7 +1725,7 @@ export function UnityLiveStreamStage({
         {!compactToolbar && <span>日志</span>}
         {consoleEntries.length > 0 && (
           <span
-            className={`rounded px-1 text-[9.5px] leading-tight tabular-nums ${
+            className={`rounded px-1 text-[11px] leading-tight tabular-nums ${
               errorCount > 0
                 ? "bg-[var(--gs-danger)] text-[var(--gs-terminal-text)]"
                 : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]"
@@ -1838,7 +1838,7 @@ export function UnityLiveStreamStage({
       )}
 
       <div className="space-y-1 px-0.5">
-        <div className="flex items-center justify-between gap-2 text-[10px] gs-text-muted px-1">
+        <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted px-1">
           <span>传输通道</span>
           <span
             data-testid="unity-live-transport-badge"
@@ -1871,7 +1871,7 @@ export function UnityLiveStreamStage({
             void handleStartLive(true);
             toolbarSlots?.closeOverflowMenu();
           }}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-45 transition"
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-45 transition"
         >
           <StudioIcon name="wrench" size="xs" tone="muted" />
           <span className="truncate">重新构建打包运行时</span>
@@ -1888,7 +1888,7 @@ export function UnityLiveStreamStage({
             void handleStopLive();
             toolbarSlots?.closeOverflowMenu();
           }}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] gs-status-text-danger hover:bg-[var(--gs-danger-soft)] disabled:opacity-45 transition"
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] gs-status-text-danger hover:bg-[var(--gs-danger-soft)] disabled:opacity-45 transition"
         >
           <StudioIcon name="stop" size="xs" />
           <span className="truncate">停止预览</span>
@@ -1969,7 +1969,7 @@ export function UnityLiveStreamStage({
             <button
               type="button"
               onClick={() => setErrorMsg(null)}
-              className="text-[10.5px] underline shrink-0"
+              className="text-[11px] underline shrink-0"
             >
               关闭
             </button>
@@ -1982,7 +1982,7 @@ export function UnityLiveStreamStage({
             <button
               type="button"
               onClick={() => setNoticeMsg(null)}
-              className="text-[10.5px] gs-text-muted underline shrink-0"
+              className="text-[11px] gs-text-muted underline shrink-0"
             >
               关闭
             </button>
@@ -2128,7 +2128,7 @@ export function UnityLiveStreamStage({
                     正在后台构建真机包…
                   </span>
                 </div>
-                <div className="gs-keep-dark gs-terminal rounded-xl border p-2.5 text-[10.5px] font-mono">
+                <div className="gs-keep-dark gs-terminal rounded-xl border p-2.5 text-[11px] font-mono">
                   <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
                     {(liveStatus?.buildLogTail ?? []).join("\n") || "构建中…"}
                   </pre>
@@ -2212,7 +2212,7 @@ export function UnityLiveStreamStage({
                   <span
                     data-testid="unity-live-resolution-meta"
                     title={renderScaleHint ?? undefined}
-                    className="text-[10px] tabular-nums"
+                    className="text-[11px] tabular-nums"
                   >
                     {liveStatus.fps} FPS · {lastFrameSize?.width ?? liveStatus.width}×{lastFrameSize?.height ?? liveStatus.height}
                   </span>
@@ -2222,7 +2222,7 @@ export function UnityLiveStreamStage({
                   !liveStatus?.isPlaying && (
                     <span
                       data-testid="unity-live-edit-mode-badge"
-                      className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px]"
+                      className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
                     >
                       Edit
                     </span>
@@ -2232,7 +2232,7 @@ export function UnityLiveStreamStage({
                 <button
                   type="button"
                   onClick={() => setConsoleEntries([])}
-                  className="text-[10.5px] hover:text-[var(--gs-terminal-text)]"
+                  className="text-[11px] hover:text-[var(--gs-terminal-text)]"
                 >
                   清空
                 </button>
@@ -2258,7 +2258,7 @@ export function UnityLiveStreamStage({
                     className="flex items-start gap-2 rounded px-1.5 py-0.5 hover:bg-white/5"
                   >
                     <span
-                      className={`uppercase text-[9.5px] px-1 rounded shrink-0 ${
+                      className={`uppercase text-[11px] px-1 rounded shrink-0 ${
                         entry.level === "error" || entry.level === "exception"
                           ? "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
                           : entry.level === "warning"

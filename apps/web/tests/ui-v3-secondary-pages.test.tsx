@@ -389,12 +389,12 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
 
     const { unmount } = render(<QuickTriageView />);
     expect(await screen.findByTestId("triage-empty-state")).toBeTruthy();
-    expect(screen.getByTestId("triage-sort-toggle")).toBeTruthy();
+    expect(screen.getByTestId("inbox-filter-trigger")).toBeTruthy();
     unmount();
 
     render(<InboxView />);
-    expect(await screen.findByTestId("inbox-merged-triage-alias")).toBeTruthy();
-    expect(screen.getByText(/已合并至待我拍板/)).toBeTruthy();
+    const alias = await screen.findByTestId("inbox-merged-triage-alias");
+    expect(within(alias).getByTestId("turn-based-inbox-view")).toBeTruthy();
   });
 
   it("2. ProjectKnowledgeBaseView renders v3 layout, empty state, and error state with retry without legacy 知识库 text", async () => {

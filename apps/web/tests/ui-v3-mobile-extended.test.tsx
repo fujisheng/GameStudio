@@ -720,11 +720,16 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(screen.getByText(/确认 Boss 二阶段掉落系数/)).toBeTruthy();
     unmountQuotes();
 
-    // Verify CreateProjectModal and RightDockHost mobile fullscreen pane kinds
+    // Verify CreateProjectModal and MobileHyperlinkSheet (delegated by RightDockHost) cover all fullscreen pane kinds
+    const mobileSheetSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/components/v3/mobile/MobileHyperlinkSheet.tsx"),
+      "utf8",
+    );
     const rightDockSrc = fs.readFileSync(
       path.resolve(__dirname, "../src/components/right-dock/RightDockHost.tsx"),
       "utf8",
     );
+    expect(rightDockSrc).toContain("<MobileHyperlinkSheet");
     for (const kind of [
       "game_preview",
       "browser",
@@ -735,7 +740,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       "creative_plan",
       "connectors",
     ]) {
-      expect(rightDockSrc).toContain(`"${kind}"`);
+      expect(mobileSheetSrc).toContain(`"${kind}"`);
     }
 
     const createModalSrc = fs.readFileSync(

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
+import { IconActionButton } from "./ui/IconActionButton";
+import { RightDockUtilityCluster } from "./right-dock/RightDockUtilityCluster";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import {
@@ -54,6 +56,8 @@ export function ProjectWorkerLiveSessionView({
     studioSettings,
     sendShortcut,
     workerSessionReturnView,
+    navigationBackTarget,
+    goBackNavigation,
     openProjectView,
     openWorkerLiveSession,
     closeWorkerLiveSession,
@@ -296,7 +300,7 @@ export function ProjectWorkerLiveSessionView({
     });
   }, [jobId, selectedAssignmentId, subscribeWorkerStream]);
 
-  const effectiveStatus = activeJob?.status ?? "running";
+  const effectiveStatus = activeJob?.status ?? (loading ? "queued" : "not_found");
   const canSwitchModel =
     Boolean(activeJob) &&
     !["merged", "ready_to_merge", "merging"].includes(effectiveStatus ?? "") &&
@@ -344,18 +348,20 @@ export function ProjectWorkerLiveSessionView({
   );
   const effectiveLiveActivity = liveActivity ?? activeJob?.liveActivity ?? null;
   const effectiveCanSendMessage =
-    canSendMessage !== null
-      ? canSendMessage
-      : [
-          "queued",
-          "starting",
-          "running",
-          "needs_input",
-          "waiting_human",
-          "ready_to_merge",
-          "merging",
-          "merge_blocked",
-        ].includes(effectiveStatus);
+    !activeJob && !loading
+      ? false
+      : canSendMessage !== null
+        ? canSendMessage
+        : [
+            "queued",
+            "starting",
+            "running",
+            "needs_input",
+            "waiting_human",
+            "ready_to_merge",
+            "merging",
+            "merge_blocked",
+          ].includes(effectiveStatus);
 
   const handleSend = async (override?: {
     text: string;
@@ -516,7 +522,7 @@ export function ProjectWorkerLiveSessionView({
     projectId,
   ]);
 
-  const canStop = Boolean(isPreMergeActive && onStopJob);
+  const canStop = Boolean(activeJob && isPreMergeActive && onStopJob);
   const canRetry = Boolean(
     (effectiveStatus === "failed" || effectiveStatus === "stopped") &&
       onRetryJob,
@@ -623,12 +629,31 @@ export function ProjectWorkerLiveSessionView({
   return (
     <section
       data-testid="worker-live-session-canvas"
-      className="gs-view-enter flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
+      className="gs-view-enter flex flex-1 min-h-0 flex-col bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      {/* 移动端紧凑单行路径条（桌面端复用 AppShell 唯一顶栏，不重复叠头） */}
-      <div className="flex lg:hidden shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-bg)] px-3.5 py-2">
+      {/* 单一统一会话顶栏（桌面 48px / 移动 44px，零双层顶栏、零重复停止按钮） */}
+      <header
+        data-testid="worker-canvas-header"
+        data-v2-page-header="true"
+        data-v3-title-row="true"
+        className="gs-v2-page-header gs-hairline-b flex h-[44px] lg:h-[48px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3 lg:px-4"
+      >
+        {navigationBackTarget?.activeTab === "global_board" && goBackNavigation && (
+          <button
+            type="button"
+            data-tauri-drag-region="false"
+            data-testid="topbar-back-button"
+            aria-label={`返回 ${navigationBackTarget.label}`}
+            title={`返回 ${navigationBackTarget.label}`}
+            onClick={() => goBackNavigation()}
+            className="hidden lg:inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))] transition"
+          >
+            <StudioIcon name="arrow-left" size="xs" />
+            <span>{navigationBackTarget.label}</span>
+          </button>
+        )}
         <WorkerSessionBreadcrumb
-          testIdPrefix="mobile-worker-breadcrumb"
+          testIdPrefix="worker-breadcrumb"
           projectId={projectId}
           projectName={resolvedProjectName}
           jobId={jobId}
@@ -678,29 +703,33 @@ export function ProjectWorkerLiveSessionView({
           onSelectAssignment={setSelectedAssignmentId}
         />
 
-        <div className="flex items-center gap-1 shrink-0">
-          {canStop && (
+        <div className="flex shrink-0 items-center gap-1">
+          {!canStop && canRetry && (
             <button
               type="button"
+              data-tauri-drag-region="false"
+              data-testid="worker-topbar-retry"
               disabled={busyAction}
-              onClick={() => void headerActionsRef.current.onStop?.()}
-              className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+              onClick={() => void headerActionsRef.current.onRetry?.()}
+              className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium disabled:opacity-50"
             >
-              <StudioIcon name="stop" size="xs" />
-              <span>停止</span>
+              <StudioIcon name="retry" size="xs" />
+              <span>续跑</span>
             </button>
           )}
-          <button
-            type="button"
+          <IconActionButton
+            icon="panel-right-open"
+            size="md"
+            label="停靠右侧栏"
+            tooltip="停靠右侧栏"
+            testId="worker-canvas-dock-right"
             onClick={handleDockRight}
-            aria-label="查看任务详情"
-            title="查看任务详情"
-            className="gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
-          >
-            <StudioIcon name="file-text" size="xs" />
-          </button>
+          />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
         </div>
-      </div>
+      </header>
 
       {error && (
         <div className="shrink-0 px-3.5 sm:px-8 pt-2">
@@ -739,7 +768,11 @@ export function ProjectWorkerLiveSessionView({
         loading={loading}
         liveActivity={effectiveLiveActivity}
         canSendMessage={effectiveCanSendMessage}
-        cannotSendReason={cannotSendReason}
+        cannotSendReason={
+          !activeJob && !loading
+            ? (cannotSendReason ?? "未找到对应的 Worker 工单")
+            : cannotSendReason
+        }
         showComposer={effectiveCanSendMessage || Boolean(activeJob?.orcaDispatchId)}
         draftText={draftText}
         onDraftChange={setDraftText}
@@ -747,6 +780,7 @@ export function ProjectWorkerLiveSessionView({
         onPendingQuotesChange={setPendingQuotes}
         sending={sending}
         onSend={() => void handleSend()}
+        onStop={canStop ? () => void headerActionsRef.current.onStop?.() : undefined}
         onSendWithQuotes={(payload) => handleSend(payload)}
         sendShortcut={sendShortcut}
         skills={skills}

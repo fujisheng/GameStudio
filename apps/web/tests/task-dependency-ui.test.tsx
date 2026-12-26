@@ -623,7 +623,7 @@ describe("Task Dependency Scheduling v2 UI (TDD)", () => {
       expect(depPanel).toHaveTextContent("1 项异常");
 
       const releaseBtn = screen.getByTestId("drawer-force-release-deps-tkt-rel");
-      expect(releaseBtn).toHaveTextContent("跳过前置立即执行");
+      expect(releaseBtn).toHaveTextContent("跳过前置");
       await uiUser.click(releaseBtn);
 
       await waitFor(() => {

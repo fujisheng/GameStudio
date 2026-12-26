@@ -438,7 +438,7 @@ pre,
 .gs-chat-prose-compact {
   font-family: var(--gs-font-chat);
   font-feature-settings: var(--gs-font-chat-features);
-  font-size: max(12px, calc(var(--gs-chat-font-size-effective) - 1.5px));
+  font-size: max(12px, calc(var(--gs-chat-font-size-effective) - 2px));
   line-height: calc(var(--gs-chat-line-height) - 0.08);
   font-optical-sizing: auto;
   font-kerning: normal;
@@ -1091,8 +1091,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-btn-primary {
-  background-color: var(--gs-accent);
-  color: var(--gs-accent-fg);
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
   border: 1px solid transparent;
   box-shadow: none;
   transition:
@@ -1120,7 +1120,7 @@ html[data-theme="dark"] .gs-segmented-thumb {
 
 .gs-btn-ghost {
   background-color: transparent;
-  color: var(--gs-text-secondary);
+  color: var(--muted-foreground, var(--gs-text-secondary));
   border-color: transparent;
   transition:
     transform var(--gs-dur-instant) var(--gs-ease-standard),
@@ -1130,8 +1130,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-btn-ghost:hover:not(:disabled) {
-  background-color: var(--gs-surface-hover);
-  color: var(--gs-text);
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text));
   border-color: transparent;
 }
 
@@ -1140,8 +1140,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-btn-danger {
-  background-color: var(--gs-danger-soft);
-  color: var(--gs-danger);
+  background-color: var(--destructive-soft, var(--gs-danger-soft));
+  color: var(--destructive, var(--gs-danger));
   border: 1px solid transparent;
   transition:
     background-color var(--gs-dur-fast) var(--gs-ease-standard),
@@ -1150,7 +1150,7 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-btn-danger:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--gs-danger-soft) 160%, transparent);
+  background-color: color-mix(in oklab, var(--destructive-soft, var(--gs-danger-soft)) 155%, transparent);
   border-color: transparent;
 }
 
@@ -1995,7 +1995,7 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
   border: 1px solid var(--gs-border-strong);
   background-color: var(--gs-surface-elevated, var(--gs-surface));
   color: var(--gs-text);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
   white-space: nowrap;
   pointer-events: none;
@@ -2380,7 +2380,7 @@ html[data-reduced-motion="true"] {
   height: 16px;
   padding: 0 4px;
   border-radius: 9999px;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -2436,7 +2436,7 @@ html[data-reduced-motion="true"] {
   background-color: var(--gs-surface-subtle);
   color: var(--gs-text);
   padding: 2px 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.3;
   max-width: 100%;
   min-width: 0;
@@ -3207,7 +3207,7 @@ html[data-theme="dark"] {
   vertical-align: top;
   user-select: none;
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--gs-text-muted);
   background-color: var(--gs-diff-gutter-bg);
   border-right: 1px solid var(--gs-hairline);
@@ -3770,7 +3770,7 @@ html[data-theme="dark"] {
 
 .gs-select-group-label {
   padding: 6px 8px 3px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--gs-text-muted);
@@ -3854,7 +3854,7 @@ html[data-theme="dark"] {
 .gs-select-option-badge {
   border-radius: 5px;
   padding: 1px 5px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.3;
   color: var(--gs-text-muted);
@@ -3873,7 +3873,7 @@ html[data-theme="dark"] {
   gap: 8px;
   padding: 7px 16px;
   background-color: var(--gs-surface-subtle);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--gs-text-muted);
@@ -3943,7 +3943,7 @@ html[data-theme="dark"] {
 
 .gs-model-field-label {
   display: none;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--gs-text-muted);
@@ -5221,7 +5221,7 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
   background-color: var(--gs-surface-subtle);
   color: var(--gs-text-strong);
   font-family: var(--gs-font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;

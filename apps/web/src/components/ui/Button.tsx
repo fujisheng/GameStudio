@@ -3,42 +3,51 @@ import { StudioIcon, type StudioIconName } from "../icons";
 import { getFlatButtonClass, type FlatButtonVariant } from "../../lib/theme-tokens";
 
 /**
- * UI v3 通用按钮原语。
+ * UI v3 L4 通用按钮原语。
  *
- * - 变体包装既有 `getFlatButtonClass()`（primary / ghost / danger / warning / success），
- *   另增 `secondary`（中性描边按钮，用于「取消」等次要动作）。
- * - 尺寸固定：sm = 24px、md = 28px、lg = 32px（plan §2.4）。
- * - 颜色只来自 `var(--gs-*)`。
+ * - primary：Multica 墨黑/瓷白主按钮；
+ * - secondary：轻 .gs-ring-hairline 次按钮；
+ * - ghost：无框透明幽灵按钮；
+ * - danger：柔和浅红危险按钮（仅确认弹窗终确认传 `dangerSolid` 显实红）；
+ * - 尺寸固定：sm = 24px（12px）、md = 28px（12px）、lg = 32px（13px）。
  */
 export type ButtonVariant = FlatButtonVariant | "secondary";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-6 gap-1 rounded-md px-2 text-[11.5px]",
-  md: "h-7 gap-1.5 rounded-md px-2.5 text-xs",
-  lg: "h-8 gap-1.5 rounded-lg px-3 text-[13px]",
+  sm: "h-[24px] gap-1 rounded-[6px] px-2 text-[12px] leading-4",
+  md: "h-[28px] gap-1.5 rounded-[var(--radius-cta,7px)] px-2.5 text-[12px] leading-4",
+  lg: "h-[32px] gap-1.5 rounded-[var(--radius-cta,7px)] px-3 text-[13px] leading-[18px]",
 };
 
 const ICON_BUTTON_SIZE_CLASS: Record<ButtonSize, string> = {
-  sm: "h-6 w-6 rounded-md",
-  md: "h-7 w-7 rounded-md",
-  lg: "h-8 w-8 rounded-lg",
+  sm: "h-[24px] w-[24px] rounded-[6px]",
+  md: "h-[28px] w-[28px] rounded-[6px]",
+  lg: "h-[32px] w-[32px] rounded-[var(--radius-cta,7px)]",
 };
 
-const ICON_SIZE: Record<ButtonSize, "xs" | "sm"> = {
+const ICON_SIZE: Record<ButtonSize, "xs" | "sm" | "toolbar"> = {
   sm: "xs",
-  md: "sm",
+  md: "toolbar",
   lg: "sm",
 };
 
 const SECONDARY_CLASS =
-  "border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text)] hover:enabled:bg-[var(--gs-surface-hover)] hover:enabled:border-[var(--gs-border-strong)]";
+  "gs-ring-hairline border-0 bg-[var(--surface,var(--gs-surface))] text-[var(--foreground,var(--gs-text))] hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))]";
+
+const DANGER_SOLID_CLASS =
+  "border border-transparent bg-[var(--destructive,var(--gs-danger))] text-[var(--primary-foreground,var(--gs-accent-fg))] hover:enabled:opacity-90";
 
 const BASE_CLASS =
-  "inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--gs-ring)] disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium leading-none outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-60";
 
-export function getButtonVariantClass(variant: ButtonVariant): string {
-  return variant === "secondary" ? SECONDARY_CLASS : getFlatButtonClass(variant);
+export function getButtonVariantClass(
+  variant: ButtonVariant,
+  options?: { dangerSolid?: boolean },
+): string {
+  if (variant === "secondary") return SECONDARY_CLASS;
+  if (variant === "danger" && options?.dangerSolid) return DANGER_SOLID_CLASS;
+  return getFlatButtonClass(variant);
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -48,6 +57,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   trailingIcon?: StudioIconName;
   loading?: boolean;
   fullWidth?: boolean;
+  /** Only use for the final confirmation button inside a destructive confirmation dialog. */
+  dangerSolid?: boolean;
   testId?: string;
   children?: ReactNode;
 }
@@ -60,6 +71,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     trailingIcon,
     loading = false,
     fullWidth = false,
+    dangerSolid = false,
     testId,
     className = "",
     type = "button",
@@ -77,9 +89,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-testid={testId}
       data-variant={variant}
       data-size={size}
+      data-danger-solid={variant === "danger" && dangerSolid ? "true" : undefined}
       disabled={isDisabled}
       aria-busy={loading ? true : undefined}
-      className={`${BASE_CLASS} ${SIZE_CLASS[size]} ${getButtonVariantClass(variant)} ${
+      className={`${BASE_CLASS} ${SIZE_CLASS[size]} ${getButtonVariantClass(variant, { dangerSolid })} ${
         fullWidth ? "w-full" : ""
       } ${className}`.trim()}
       {...rest}
@@ -137,7 +150,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       className={`${BASE_CLASS} ${ICON_BUTTON_SIZE_CLASS[size]} ${getButtonVariantClass(variant)} ${className}`.trim()}
       {...rest}
     >
-      <StudioIcon name={icon} size={ICON_SIZE[size]} aria-hidden />
+      <StudioIcon name={icon} size={ICON_SIZE[size]} strokeWidth={1.6} aria-hidden />
     </button>
   );
 });

@@ -102,7 +102,7 @@ function CodeScriptBlock({
       data-language={normalizedLang}
       className="gs-keep-dark gs-terminal gs-md-code my-3 overflow-hidden rounded-xl border"
     >
-      <div className="gs-terminal-header flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[10.5px]">
+      <div className="gs-terminal-header flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
           <StudioIcon
             name={isShell ? "terminal" : "file-code"}
@@ -113,11 +113,11 @@ function CodeScriptBlock({
             {normalizedLang.toUpperCase()}
           </span>
           {fileTitle && (
-            <span className="truncate font-mono text-[10.5px] text-[var(--gs-terminal-muted)]">
+            <span className="truncate font-mono text-[11px] text-[var(--gs-terminal-muted)]">
               {fileTitle}
             </span>
           )}
-          <span className="tabular-nums text-[10px] text-[var(--gs-terminal-muted)]">
+          <span className="tabular-nums text-[11px] text-[var(--gs-terminal-muted)]">
             {lines.length} 行
           </span>
         </div>
@@ -127,7 +127,7 @@ function CodeScriptBlock({
             <button
               type="button"
               onClick={() => setShowLineNumbers((v) => !v)}
-              className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+              className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
             >
               {showLineNumbers ? "隐藏行号" : "行号"}
             </button>
@@ -135,7 +135,7 @@ function CodeScriptBlock({
           <button
             type="button"
             onClick={() => setWrapLines((v) => !v)}
-            className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             {wrapLines ? "单行滚动" : "自动换行"}
           </button>
@@ -143,7 +143,7 @@ function CodeScriptBlock({
             type="button"
             title="导出脚本文件"
             onClick={handleDownload}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             <StudioIcon name="download" size="xs" />
             <span>导出</span>
@@ -151,7 +151,7 @@ function CodeScriptBlock({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
           >
             {copied ? (
               <>
@@ -205,7 +205,7 @@ function CodeScriptBlock({
                   <span
                     data-line-number={idx + 1}
                     aria-hidden="true"
-                    className="mr-3.5 inline-block w-7 shrink-0 select-none text-right text-[10.5px] tabular-nums text-[var(--gs-terminal-muted)] opacity-60"
+                    className="mr-3.5 inline-block w-7 shrink-0 select-none text-right text-[11px] tabular-nums text-[var(--gs-terminal-muted)] opacity-60"
                   >
                     {idx + 1}
                   </span>

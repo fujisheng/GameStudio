@@ -852,9 +852,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(projectSkillsBtn.textContent?.trim()).toBe("项目能力与插件");
     expect(projectSkillsBtn).toHaveAttribute("data-unread", "false");
 
-    // Clicking Global「全部项目」opens GlobalOverview with studio tools bar containing「角色模板」
+    // Clicking Global「全部项目」opens GlobalOverview with studio tools menu containing「角色模板」
     await user.click(screen.getByTestId("v1-nav-all-projects"));
-    const globalTools = await screen.findByTestId("global-studio-tools-bar");
+    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
+    const globalTools = await screen.findByTestId("global-studio-tools-menu");
     const globalCapBtn = within(globalTools).getByTestId("global-tool-templates");
     expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
@@ -863,10 +864,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       (await screen.findByTestId("project-capabilities-view"));
     expect(globalCapView).toBeInTheDocument();
 
-    // Clicking preview in V1Sidebar with sidebarProject selected opens StarRunner preview directly
+    // Clicking preview in V1Sidebar with sidebarProject selected opens StarRunner preview in center (Strict 3-col)
     await user.click(screen.getByTestId("v1-nav-preview"));
-    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
-    const previewView = await within(previewDrawer).findByTestId("project-preview-view");
+    const previewView = await screen.findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
     await user.click(within(previewView).getByTestId("preview-start-btn"));
     const iframe = await within(previewView).findByTestId("project-preview-iframe");
@@ -874,13 +874,12 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     const shots = within(previewView).getByTestId("preview-qa-screenshots");
     expect(within(shots).getByText("02-combat-hud.png")).toBeInTheDocument();
 
-    // Switching to another project in the v3 ProjectRail automatically switches the open preview pane
+    // Switching to another project clears stale RightDock preview and updates center preview cleanly
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-beta"));
+    await user.click(screen.getByTestId("v1-nav-preview"));
     await waitFor(() => {
-      const panes = screen.getAllByTestId("right-dock-game-preview-pane");
-      const activePane = panes.find((el) => el.closest('[aria-hidden="false"]'));
-      expect(activePane ?? panes[panes.length - 1]).toHaveTextContent(/GODOT/i);
+      expect(screen.getByTestId("project-preview-view")).toHaveTextContent(/GODOT/i);
     });
   });
 
@@ -922,11 +921,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(overviewDrawer).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
     await user.click(
-      within(within(overviewDrawer).getByTestId("drawer-worker-card-job-newest")).getByRole(
-        "button",
-        { name: "报告" },
-      ),
+      within(
+        within(overviewDrawer).getByTestId("drawer-worker-card-job-newest"),
+      ).getByTestId("drawer-worker-more-job-newest"),
     );
+    await user.click(await screen.findByRole("menuitem", { name: "查看任务报告" }));
     const activeReportPane = await within(overviewDrawer).findByTestId(
       "right-dock-task-report-pane",
     );

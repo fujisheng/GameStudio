@@ -52,3 +52,39 @@ export function formatBackShortcut(options?: { isMac?: boolean }): string {
   const isMac = options?.isMac ?? isApplePlatform();
   return isMac ? "⌘[" : "Alt+←";
 }
+
+export function formatModShiftKey(key: string, options?: { isMac?: boolean }): string {
+  const isMac = options?.isMac ?? isApplePlatform();
+  const upper = key.length === 1 ? key.toUpperCase() : key;
+  return isMac ? `⌘⇧${upper}` : `Ctrl+Shift+${upper}`;
+}
+
+export function formatBrowserShortcut(options?: { isMac?: boolean }): string {
+  return formatModShiftKey("B", options);
+}
+
+export function formatRightDockShortcut(options?: { isMac?: boolean }): string {
+  return formatModKey(".", options);
+}
+
+export function matchesBrowserShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    (event.key.toLowerCase() === "b" || event.code === "KeyB")
+  );
+}
+
+export function matchesRightDockShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key === "." || event.code === "Period")
+  );
+}

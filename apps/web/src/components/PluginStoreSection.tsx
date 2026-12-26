@@ -690,26 +690,26 @@ export function PluginStoreSection({
                       <span className="font-semibold text-[var(--gs-text)]">
                         {rec.manifest.name}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                         {rec.manifest.source === "builtin"
                           ? "内置"
                           : rec.manifest.source === "local"
                             ? "本地"
                             : "扩展"}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                         {KIND_LABELS[rec.manifest.kind]}
                       </span>
-                      <span className={`${badge.className} px-1.5 py-0 text-[10px]`}>
+                      <span className={`${badge.className} px-1.5 py-0 text-[11px]`}>
                         {badge.label}
                       </span>
-                      <span className="font-mono text-[10px] gs-text-muted">
+                      <span className="font-mono text-[11px] gs-text-muted">
                         v{rec.manifest.version}
                       </span>
                       {isDesktopOnlyOnMobile && (
                         <span
                           data-testid={`plugin-store-desktop-only-${id}`}
-                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px]"
+                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px]"
                         >
                           仅桌面端可用
                         </span>
@@ -727,13 +727,13 @@ export function PluginStoreSection({
                       </p>
                     )}
                     <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      <span className="font-mono text-[10px] gs-text-muted mr-1">
+                      <span className="font-mono text-[11px] gs-text-muted mr-1">
                         {id}
                       </span>
                       {rec.manifest.engineTypes.map((eng) => (
                         <span
                           key={eng}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] uppercase"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] uppercase"
                         >
                           {eng}
                         </span>
@@ -741,7 +741,7 @@ export function PluginStoreSection({
                       {rec.manifest.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]"
+                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
                         >
                           {tag}
                         </span>
@@ -834,7 +834,7 @@ export function PluginStoreSection({
                                 {field.label}
                               </div>
                               {field.description && (
-                                <div className="text-[10.5px] gs-text-muted">
+                                <div className="text-[11px] gs-text-muted">
                                   {field.description}
                                 </div>
                               )}
@@ -897,7 +897,7 @@ export function PluginStoreSection({
                       <div
                         data-testid={`plugin-store-config-status-${id}`}
                         aria-live="polite"
-                        className="flex items-center justify-end gap-2 pt-0.5 min-h-[18px] text-[10.5px]"
+                        className="flex items-center justify-end gap-2 pt-0.5 min-h-[18px] text-[11px]"
                       >
                         {saveState.status === "saving" && (
                           <span className="inline-flex items-center gap-1 gs-text-muted">
@@ -924,7 +924,7 @@ export function PluginStoreSection({
                                   {};
                                 void commitPluginConfig(id, failed);
                               }}
-                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                             >
                               重试
                             </button>

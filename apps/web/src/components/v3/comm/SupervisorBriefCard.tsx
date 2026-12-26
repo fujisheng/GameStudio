@@ -20,6 +20,7 @@ export interface SupervisorBriefCardProps {
   needsYouItems?: NeedsYouItem[];
   todaySpendUsd?: number | null;
   defaultCollapsed?: boolean;
+  compactInline?: boolean;
 }
 
 /**
@@ -34,6 +35,7 @@ export function SupervisorBriefCard({
   needsYouItems,
   todaySpendUsd,
   defaultCollapsed = true,
+  compactInline = false,
 }: SupervisorBriefCardProps) {
   const rightDock = useOptionalRightDockActions();
   const v3 = useOptionalWorkspaceV3();
@@ -152,11 +154,19 @@ export function SupervisorBriefCard({
   const riskCount = digest?.risksAndBlocked.length ?? 0;
   const totalForPct = completedCount + inProgressCount + effectiveNeedsYou.length + riskCount;
   const progressPct = totalForPct > 0 ? Math.round((completedCount / totalForPct) * 100) : null;
+  const shortDateKey =
+    digest && /^\d{4}-\d{2}-\d{2}$/.test(digest.dateKey)
+      ? digest.dateKey.slice(5)
+      : digest?.dateKey ?? "";
 
   return (
     <div
       data-testid="supervisor-brief-card"
-      className="gs-v2-digest-bar"
+      className={
+        compactInline
+          ? "gs-v2-digest-inline mx-3 mt-2 shrink-0 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1"
+          : "gs-v2-digest-bar"
+      }
     >
       {digest ? (
         <section data-testid="supervisor-digest-bar">
@@ -168,12 +178,21 @@ export function SupervisorBriefCard({
               onClick={() => setCollapsed((v) => !v)}
               className="gs-v2-digest-toggle"
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                 <span className="gs-v2-sup-dot-run" aria-hidden="true" />
                 <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                  今日简报 · {digest.dateKey}
-                  {progressPct !== null ? ` · ${progressPct}%` : ""}
+                  <span>今日简报 · </span>
+                  <span className="sm:hidden tabular-nums">{shortDateKey}</span>
+                  <span className="hidden sm:inline tabular-nums">{digest.dateKey}</span>
                 </span>
+                {progressPct !== null ? (
+                  <span
+                    data-testid="supervisor-brief-progress-pct"
+                    className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    · {progressPct}%
+                  </span>
+                ) : null}
                 <span className="hidden sm:inline shrink-0 tabular-nums">
                   · 完成 {completedCount} · {inProgressCount} 运行中
                   {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
@@ -246,7 +265,7 @@ export function SupervisorBriefCard({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   {digest.completed.length > 0 ? (
                     <div className="flex flex-wrap items-baseline gap-1">
@@ -349,7 +368,7 @@ export function SupervisorBriefCard({
           className="gs-v2-inline-decisions max-h-[280px] overflow-y-auto"
         >
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
-            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
               <StudioIcon name="alert-triangle" size="xs" tone="warning" />
               <span>待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）</span>
             </div>
@@ -408,7 +427,7 @@ export function SupervisorBriefCard({
                         }))
                       }
                       placeholder="可选补充说明…"
-                      className="h-7 w-full rounded-[6px] border border-[var(--gs-border)] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus:border-[var(--brand,var(--gs-accent))]"
+                      className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus:ring-1 focus:ring-[var(--brand,var(--gs-accent))]"
                     />
                   ) : null}
 

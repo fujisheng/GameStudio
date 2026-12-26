@@ -135,7 +135,7 @@ function DetailsBlock({
           <StudioIcon name="chevron-right" size="xs" className="gs-md-details-chevron" />
           <span className="truncate">{title}</span>
         </span>
-        <span className="text-[10.5px] gs-text-muted shrink-0">详情</span>
+        <span className="text-[11px] gs-text-muted shrink-0">详情</span>
       </summary>
       <div className="border-t border-[var(--gs-hairline)] px-2 py-2.5 text-xs leading-relaxed text-[var(--gs-text-secondary)] whitespace-pre-wrap font-mono">
         {code}

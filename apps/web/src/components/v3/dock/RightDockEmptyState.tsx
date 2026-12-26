@@ -26,8 +26,7 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "globe",
     buildInput: () => ({
       kind: "browser",
-      singletonKey: "browser",
-      payload: {},
+      payload: { tabSlot: "default" },
     }),
   },
   {
@@ -38,7 +37,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "gamepad",
     buildInput: (projectId, projectName) => ({
       kind: "game_preview",
-      singletonKey: "game_preview",
       title: projectName ? `预览 · ${projectName}` : "游戏预览",
       payload: { projectId, mode: null },
     }),
@@ -51,7 +49,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "link",
     buildInput: () => ({
       kind: "connectors",
-      singletonKey: "connectors",
       payload: {},
     }),
   },
@@ -63,7 +60,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "network",
     buildInput: () => ({
       kind: "trace",
-      singletonKey: "trace:latest",
       payload: {},
     }),
   },
@@ -75,7 +71,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "cpu",
     buildInput: (projectId) => ({
       kind: "project_overview",
-      singletonKey: projectId ? `overview:${projectId}` : "overview:current",
       payload: { projectId },
     }),
   },
@@ -87,7 +82,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "layers",
     buildInput: () => ({
       kind: "global_queue",
-      singletonKey: "global_queue",
       payload: {},
     }),
   },
@@ -99,7 +93,6 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     icon: "inbox",
     buildInput: () => ({
       kind: "needs_you_queue",
-      singletonKey: "needs_you_queue",
       payload: {},
     }),
   },
@@ -112,8 +105,7 @@ export interface RightDockEmptyStateProps {
 }
 
 /**
- * UI v3 右侧栏空态快捷启动器（ext-dock-empty）。
- * 仅在右栏被显式以空标签打开时展示，不改变关闭最后一个标签自动收起的既有行为。
+ * UI v3 右侧栏空态快捷启动器。
  */
 export function RightDockEmptyState({
   projectId,
@@ -132,18 +124,19 @@ export function RightDockEmptyState({
   const visibleCards = browserEnabled
     ? LAUNCHER_CARDS
     : LAUNCHER_CARDS.filter((c) => c.id !== "browser");
+
   return (
     <div
       data-testid="right-dock-empty"
-      className="gs-v3-dock-empty flex flex-1 min-h-0 flex-col overflow-y-auto gs-scroll-pane px-4 py-5"
+      className="gs-v3-dock-empty flex flex-1 min-h-0 flex-col overflow-y-auto gs-scroll-pane bg-[var(--page-canvas,var(--gs-surface))] px-4 py-5"
     >
       <div className="mb-4 space-y-1">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--gs-text-strong)]">
-          <StudioIcon name="panel-right-open" size="sm" tone="muted" />
+        <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+          <StudioIcon name="panel-right-open" size="sm" tone="muted" strokeWidth={1.6} />
           <span>右侧查看器</span>
         </div>
-        <p className="text-[11.5px] leading-relaxed text-[var(--gs-text-muted)]">
-          选择一个面板快速打开，或从最右侧常驻工具栏随时切换。
+        <p className="text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+          点击主区任意任务、成员、报告或 Diff 链接即可在此打开。
         </p>
       </div>
 
@@ -154,26 +147,23 @@ export function RightDockEmptyState({
             type="button"
             data-testid={card.testId}
             onClick={() => onOpenPane(card.buildInput(projectId, projectName))}
-            className="gs-v3-dock-empty-card"
+            className="gs-v3-dock-empty-card gs-ring-hairline flex flex-col items-stretch overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] p-3 text-left transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] border border-[var(--gs-border)]">
-              <StudioIcon name={card.icon} size="xs" />
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <StudioIcon name={card.icon} size="xs" strokeWidth={1.6} />
             </span>
-            <span className="mt-1 text-[12px] font-medium text-[var(--gs-text-strong)]">
+            <span className="mt-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
               {card.label}
             </span>
-            <span className="text-[10.5px] leading-snug text-[var(--gs-text-muted)]">
+            <span className="mt-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {card.description}
             </span>
           </button>
         ))}
       </div>
 
-      <div className="mt-auto pt-5 flex items-center justify-between border-t border-[var(--gs-border)] text-[10.5px] text-[var(--gs-text-subtle)]">
-        <span>快捷切换</span>
-        <span className="font-mono tabular-nums">
-          {`${formatModKey(".")} 展开/收起 · Esc 关闭`}
-        </span>
+      <div className="mt-5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+        快捷键：{formatModKey(".")} 切换右侧栏 · Esc 收起
       </div>
     </div>
   );

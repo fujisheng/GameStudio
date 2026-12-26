@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isBotMemberKind,
   type AvatarToneId,
@@ -21,7 +21,6 @@ import { MemberAvatar } from "../../MemberAvatar";
 import { AddMemberModal } from "../../team/AddMemberModal";
 import { StudioIcon } from "../../icons";
 import { CountBadge } from "../../ui/Badge";
-import { Button } from "../../ui/Button";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { MemberSessionList } from "../comm/MemberSessionList";
@@ -117,12 +116,24 @@ export function MobileCommPage({
     onDetailChange?.(inDetail);
   }, [inDetail, onDetailChange]);
 
+  const commSelectionKey =
+    commSelection.kind === "group"
+      ? `group:${commSelection.threadId ?? ""}`
+      : commSelection.kind === "member"
+        ? `member:${commSelection.memberId ?? ""}:${commSelection.threadId ?? ""}`
+        : "supervisor";
+  const lastExternalSelectionKeyRef = useRef<string>(commSelectionKey);
+
   useEffect(() => {
     const qaTab = readQaCommTab();
     if (qaTab) {
       setSubTab(qaTab);
       return;
     }
+    const selectionChanged =
+      lastExternalSelectionKeyRef.current !== commSelectionKey;
+    lastExternalSelectionKeyRef.current = commSelectionKey;
+
     if (
       commSelection.kind === "group" &&
       commSelection.threadId &&
@@ -134,18 +145,28 @@ export function MobileCommPage({
           t.kind === "channel" &&
           t.archivedAt == null,
       );
-      if (exists && subTab !== "groups") {
-        setSubTab("groups");
+      if (exists) {
+        if (subTab !== "groups") {
+          setSubTab("groups");
+        }
+        if (selectionChanged) {
+          setInDetail(true);
+        }
       }
     } else if (commSelection.kind === "member" && commSelection.memberId) {
       const exists = members.some(
         (m) => m.memberId === commSelection.memberId && m.enabled,
       );
-      if (exists && subTab !== "members") {
-        setSubTab("members");
+      if (exists) {
+        if (subTab !== "members") {
+          setSubTab("members");
+        }
+        if (selectionChanged) {
+          setInDetail(true);
+        }
       }
     }
-  }, [commSelection, members, threads]);
+  }, [commSelection, commSelectionKey, members, subTab, threads]);
 
   useBackOverlay(inDetail, () => setInDetail(false), "mobile-comm-detail");
 
@@ -373,14 +394,16 @@ export function MobileCommPage({
               {activeMember.displayName}
             </span>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="mobile-comm-detail-profile-btn"
+          <button
+            type="button"
+            data-testid="mobile-comm-detail-profile-btn"
+            aria-label="查看成员资料"
+            title="查看成员资料"
             onClick={() => handleOpenMemberProfile(activeMember, "profile")}
+            className="gs-mob-icon-btn"
           >
-            资料
-          </Button>
+            <StudioIcon name="user" size="sm" strokeWidth={1.6} />
+          </button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -417,33 +440,102 @@ export function MobileCommPage({
       data-testid="mobile-comm-page"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      {/* 3 subtabs: 主管汇报 / 群聊 / 成员 */}
-      <div className="gs-hairline-b shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-4 py-2">
-        <SegmentedControl<MobileCommSubTab>
-          options={[
-            { value: "supervisor", label: "主管汇报", testId: "mobile-comm-tab-supervisor" },
-            {
-              value: "groups",
-              label: groupThreads.length > 0 ? `群聊 ${groupThreads.length}` : "群聊",
-              testId: "mobile-comm-tab-groups",
-            },
-            {
-              value: "members",
-              label: listMembers.length > 0 ? `成员 ${listMembers.length}` : "成员",
-              testId: "mobile-comm-tab-members",
-            },
-          ]}
-          value={subTab}
-          onChange={(next) => {
-            setSubTab(next);
-            if (next === "supervisor") {
-              setCommSelection({ kind: "supervisor" });
-            }
-          }}
-          ariaLabel="沟通分类"
-          size="md"
-          testId="mobile-comm-subtabs"
-        />
+      {/* Single 40px control band: 主管 / 群聊 / 成员 + contextual [+] */}
+      <div
+        data-testid="mobile-comm-control-bar"
+        className="gs-mob-control-bar shrink-0"
+      >
+        <div className="min-w-0 flex-1">
+          <SegmentedControl<MobileCommSubTab>
+            options={[
+              { value: "supervisor", label: "主管", testId: "mobile-comm-tab-supervisor" },
+              {
+                value: "groups",
+                label: groupThreads.length > 0 ? `群聊 ${groupThreads.length}` : "群聊",
+                testId: "mobile-comm-tab-groups",
+              },
+              {
+                value: "members",
+                label: listMembers.length > 0 ? `成员 ${listMembers.length}` : "成员",
+                testId: "mobile-comm-tab-members",
+              },
+            ]}
+            value={subTab}
+            onChange={(next) => {
+              setSubTab(next);
+              if (next === "supervisor") {
+                setCommSelection({ kind: "supervisor" });
+              }
+            }}
+            ariaLabel="沟通分类"
+            size="sm"
+            testId="mobile-comm-subtabs"
+          />
+        </div>
+        {subTab === "supervisor" ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              data-testid="supervisor-open-overview-dock"
+              aria-label="简报详情"
+              title="简报详情"
+              onClick={() =>
+                rightDock?.openRightDockPane({
+                  kind: "project_overview",
+                  title: "简报详情",
+                  payload: { projectId },
+                })
+              }
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="cpu" size="sm" strokeWidth={1.6} />
+            </button>
+            {directorMember ? (
+              <button
+                type="button"
+                data-testid="supervisor-open-director-profile"
+                aria-label="成员资料"
+                title="成员资料"
+                onClick={() =>
+                  rightDock?.openRightDockPane({
+                    kind: "member_profile",
+                    title: `${directorMember.displayName} · 档案与设置`,
+                    payload: {
+                      projectId,
+                      memberId: directorMember.memberId,
+                      initialTab: "profile",
+                    },
+                  })
+                }
+                className="gs-mob-icon-btn"
+              >
+                <StudioIcon name="user" size="sm" strokeWidth={1.6} />
+              </button>
+            ) : null}
+          </div>
+        ) : subTab === "groups" && groupThreads.length > 0 ? (
+          <button
+            type="button"
+            data-testid="mobile-comm-create-group-btn"
+            aria-label="新建群聊"
+            title="新建群聊"
+            onClick={onOpenCreateGroup}
+            className="gs-mob-icon-btn"
+          >
+            <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
+          </button>
+        ) : subTab === "members" ? (
+          <button
+            type="button"
+            data-testid="mobile-comm-add-member-btn"
+            aria-label="添加成员"
+            title="添加成员"
+            onClick={() => setAddMemberOpen(true)}
+            className="gs-mob-icon-btn"
+          >
+            <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
+          </button>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -453,6 +545,7 @@ export function MobileCommPage({
               projectId={projectId}
               directorMember={directorMember}
               chatSlot={supervisorChatSlot}
+              compactMobile
             />
           </Suspense>
         ) : subTab === "groups" ? (
@@ -461,21 +554,7 @@ export function MobileCommPage({
               <LazyGroupEmptyState onCreateGroup={onOpenCreateGroup} />
             </Suspense>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  协作群聊（{groupThreads.length}）
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leadingIcon="plus"
-                  testId="mobile-comm-create-group-btn"
-                  onClick={onOpenCreateGroup}
-                >
-                  新建群聊
-                </Button>
-              </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
               <div className="space-y-1.5">
                 {groupThreads.map((group) => (
                   <button
@@ -486,11 +565,11 @@ export function MobileCommPage({
                       setCommSelection({ kind: "group", threadId: group.id });
                       setInDetail(true);
                     }}
-                    className="flex min-h-[58px] w-full items-center gap-2.5 rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="gs-ring-hairline flex min-h-[58px] w-full items-center gap-2.5 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span
                       aria-hidden="true"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--surface-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-elevated))] text-[14px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-elevated))] text-[14px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
                     >
                       #
                     </span>
@@ -524,21 +603,7 @@ export function MobileCommPage({
             </div>
           )
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                成员会话（{listMembers.length}）
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon="plus"
-                testId="mobile-comm-add-member-btn"
-                onClick={() => setAddMemberOpen(true)}
-              >
-                添加成员
-              </Button>
-            </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
             <div className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               长按成员或点击 ⋯ 可查看资料、更换头像、新建会话或调整权限
             </div>

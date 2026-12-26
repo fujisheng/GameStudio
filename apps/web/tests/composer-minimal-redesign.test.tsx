@@ -453,10 +453,11 @@ describe("总控对话输入框极简改造（TDD）", () => {
       const menu = await screen.findByTestId("dispatch-attach-menu");
       const imageItem = within(menu).getByTestId("dispatch-attach-image-item");
       const linkItem = within(menu).getByTestId("dispatch-attach-link-item");
-      const slashItem = within(menu).getByTestId("cui-slash-trigger-btn");
+      expect(within(menu).queryByTestId("cui-slash-trigger-btn")).toBeNull();
+      const slashTrigger = within(shell).getByTestId("cui-slash-trigger-btn");
       expect(imageItem).toHaveTextContent("上传图片");
       expect(linkItem).toHaveTextContent("添加链接");
-      expect(slashItem).toHaveTextContent("能力指令");
+      expect(slashTrigger).toHaveAttribute("aria-label", "能力指令");
 
       // 点上传图片会触发隐藏 file input 点击
       const hiddenFileInput = within(shell).getByTestId("dispatch-image-input") as HTMLInputElement;
@@ -496,9 +497,8 @@ describe("总控对话输入框极简改造（TDD）", () => {
       await user.click(screen.getByTestId("remove-pending-link"));
       expect(screen.queryByTestId("dispatch-pending-links")).toBeNull();
 
-      // 加号菜单内能力指令可正常打开斜杠面板
-      await user.click(plusBtn);
-      await user.click(await screen.findByTestId("cui-slash-trigger-btn"));
+      // 底部操作条 L1 能力指令按钮可正常打开斜杠面板
+      await user.click(within(shell).getByTestId("cui-slash-trigger-btn"));
       expect(await screen.findByTestId("cui-slash-palette")).toBeInTheDocument();
 
       // Escape 可关闭加号菜单
@@ -523,11 +523,13 @@ describe("总控对话输入框极简改造（TDD）", () => {
       const modeControl = within(shell).getByTestId("dispatch-chat-mode-control");
       const modeToggle = within(modeControl).getByTestId("dispatch-chat-mode-toggle");
 
-      // 纯符号开关容器与发送按钮处于同一右侧动作容器且紧邻发送按钮之前
-      expect(modeControl.parentElement).toBe(sendBtn.parentElement);
-      expect(modeControl.nextElementSibling).toBe(sendBtn);
+      // v3 统一规格：纯符号微开关位于左侧 L1 操作组，发送按钮固定右侧 28×28 圆形
+      const bar = within(shell).getByTestId("dispatch-composer-bar");
+      expect(bar.contains(modeControl)).toBe(true);
+      expect(bar.contains(sendBtn)).toBe(true);
+      expect(modeControl.parentElement).not.toBe(sendBtn.parentElement);
 
-      // 移除旧的分段胶囊与文字按钮，保持等高圆形纯符号形态
+      // 移除旧的分段胶囊与文字按钮，保持 28×28 无框纯符号微开关 + 28×28 圆形发送
       expect(within(shell).queryByTestId("dispatch-chat-mode-auto")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-explore")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-thumb")).toBeNull();
@@ -535,11 +537,9 @@ describe("总控对话输入框极简改造（TDD）", () => {
 
       expect(modeToggle.tagName).toBe("BUTTON");
       expect(modeToggle).toHaveAttribute("role", "switch");
-      expect(modeToggle.className.split(/\s+/)).toContain("h-8");
-      expect(modeToggle.className.split(/\s+/)).toContain("w-8");
-      expect(modeToggle.className.split(/\s+/)).toContain("rounded-full");
-      expect(sendBtn.className.split(/\s+/)).toContain("h-8");
-      expect(sendBtn.className.split(/\s+/)).toContain("rounded-full");
+      expect(modeToggle.className.split(/\s+/)).toContain("h-7");
+      expect(modeToggle.className.split(/\s+/)).toContain("w-7");
+      expect(sendBtn.className.split(/\s+/)).toContain("gs-unified-send-btn");
 
       // 开关按钮与发送按钮均无常驻文字
       expect(modeToggle.textContent?.trim()).toBe("");

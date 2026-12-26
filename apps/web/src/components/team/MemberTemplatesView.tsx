@@ -15,7 +15,11 @@ import {
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { FilterTrigger } from "../ui/FilterTrigger";
+import { IconActionButton } from "../ui/IconActionButton";
+import { QuietTabs } from "../ui/QuietTabs";
 import { StudioSelect } from "../ui/StudioSelect";
+import { InlineMenu, PageHeader } from "../v3/pages/PageHeader";
 import { MemberTemplateEditorModal } from "./MemberTemplateEditorModal";
 import { StudioMembersPanel } from "./StudioMembersPanel";
 
@@ -140,41 +144,60 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
       className={
         embedded
           ? "w-full min-w-0 space-y-4"
-          : "mx-auto w-full max-w-5xl p-3.5 sm:p-6 space-y-4 sm:space-y-5"
+          : "gs-v3-page-shell w-full min-w-0"
       }
       data-testid="member-templates-view"
     >
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
-            机器人与成员模板库
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--gs-text-muted)]">
-            像挑选同事一样管理角色模板，添加到项目后拥有独立头像、人设与设置。
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      {!embedded ? (
+        <PageHeader
+          title="角色模板库"
+          subtitle="管理可复用角色模板与团队预设"
+          actions={
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowImport((v) => !v)}
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+              >
+                <StudioIcon name="file-up" size="xs" />
+                <span>导入</span>
+              </button>
+              <button
+                type="button"
+                data-testid="create-member-template-btn"
+                onClick={() => setEditorTarget({ open: true, template: null })}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建模板</span>
+              </button>
+            </div>
+          }
+        />
+      ) : (
+        <div className="flex items-center justify-end gap-1.5">
           <button
             type="button"
             onClick={() => setShowImport((v) => !v)}
-            className="gs-btn-ghost inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 text-xs sm:min-h-[34px]"
+            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
             <StudioIcon name="file-up" size="xs" />
-            <span>导入模板</span>
+            <span>导入</span>
           </button>
           <button
             type="button"
             data-testid="create-member-template-btn"
             onClick={() => setEditorTarget({ open: true, template: null })}
-            className="gs-btn-primary inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold sm:min-h-[34px]"
+            className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
             <StudioIcon name="plus" size="xs" />
             <span>新建模板</span>
           </button>
         </div>
-      </div>
+      )}
+
+      <div className={embedded ? "space-y-4" : "gs-v3-page-scroll mx-auto w-full max-w-5xl p-4 sm:p-6 space-y-4"}>
 
       {error && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
@@ -225,85 +248,67 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
         </div>
       )}
 
-      {/* Tabs + Archived Toggle */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--gs-hairline)] pb-1">
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-          {(
+      {/* Quiet Tabs + Single Search/Filter row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)]">
+        <QuietTabs
+          variant="underline"
+          height="subbar"
+          ariaLabel="模板库分类"
+          value={tab}
+          onChange={(v) => setTab(v as typeof tab)}
+          items={
             embedded
-              ? ([
-                  ["member", `角色模板 (${templates.length})`],
-                  ["org", `团队预设 (${orgTemplates.length})`],
-                  ["archetypes", `基础原型 (${archetypes.length})`],
-                ] as const)
-              : ([
-                  ["member", `角色模板 (${templates.length})`],
-                  ["org", `团队预设 (${orgTemplates.length})`],
-                  ["archetypes", `基础原型 (${archetypes.length})`],
-                  ["studio-members", "跨项目成员"],
-                ] as const)
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              data-testid={`templates-tab-${id}`}
-              onClick={() => setTab(id)}
-              className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                tab === id
-                  ? "bg-[var(--gs-surface-active)] text-[var(--gs-text-strong)]"
-                  : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+              ? [
+                  { value: "member", label: "角色模板", count: templates.length, testId: "templates-tab-member" },
+                  { value: "org", label: "团队预设", count: orgTemplates.length, testId: "templates-tab-org" },
+                  { value: "archetypes", label: "基础原型", count: archetypes.length, testId: "templates-tab-archetypes" },
+                ]
+              : [
+                  { value: "member", label: "角色模板", count: templates.length, testId: "templates-tab-member" },
+                  { value: "org", label: "团队预设", count: orgTemplates.length, testId: "templates-tab-org" },
+                  { value: "archetypes", label: "基础原型", count: archetypes.length, testId: "templates-tab-archetypes" },
+                  { value: "studio-members", label: "跨项目成员", testId: "templates-tab-studio-members" },
+                ]
+          }
+        />
 
-        <label className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 text-xs text-[var(--gs-text-muted)] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeArchived}
-            onChange={(e) => setIncludeArchived(e.target.checked)}
-            className="h-3.5 w-3.5"
-          />
-          <span>显示已归档</span>
-        </label>
-      </div>
-
-      {tab === "member" && (
-        <div className="space-y-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        {tab === "member" && (
+          <div className="flex items-center gap-1.5 pb-1">
             <input
               type="text"
               data-testid="templates-search-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索模板名字、角色或职能…"
-              className="gs-input w-full rounded-lg px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
+              placeholder="搜索模板…"
+              className="gs-input h-7 w-44 rounded-lg px-2.5 text-[12px]"
             />
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  ["all", "全部"],
-                  ["bot", "机器人"],
-                  ["human", "人类"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setKindFilter(id)}
-                  className={`min-h-[34px] shrink-0 rounded-full px-3 text-[11px] font-medium transition sm:min-h-[28px] ${
-                    kindFilter === id
-                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                      : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <InlineMenu
+              align="end"
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label={
+                    kindFilter === "all" && !includeArchived
+                      ? "筛选"
+                      : `${kindFilter === "bot" ? "机器人" : kindFilter === "human" ? "人类" : "全部"}${includeArchived ? " · 含归档" : ""}`
+                  }
+                  active={kindFilter !== "all" || includeArchived}
+                  testId="templates-filter-trigger"
+                />
+              )}
+              items={[
+                { id: "all", label: kindFilter === "all" ? "✓ 全部类型" : "全部类型", onSelect: () => setKindFilter("all") },
+                { id: "bot", label: kindFilter === "bot" ? "✓ 机器人" : "机器人", onSelect: () => setKindFilter("bot") },
+                { id: "human", label: kindFilter === "human" ? "✓ 人类" : "人类", onSelect: () => setKindFilter("human") },
+                { id: "archived", label: includeArchived ? "✓ 显示已归档" : "显示已归档", dividerBefore: true, onSelect: () => setIncludeArchived((v) => !v) },
+              ]}
+            />
           </div>
+        )}
+      </div>
 
+      {tab === "member" && (
+        <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {filteredTemplates.map((tpl) => {
               const isBot = isBotMemberKind(tpl.kind);
@@ -311,9 +316,9 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 <div
                   key={tpl.id}
                   data-testid={`template-card-${tpl.slug}`}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4"
+                  className="flex items-start justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4"
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <MemberAvatar
                       kind={tpl.kind}
                       avatar={tpl.avatar}
@@ -325,19 +330,16 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                         <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
                           {tpl.name}
                         </span>
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
                           {isBot ? "机器人" : "人类"}
                         </span>
-                        <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)]">
-                          {formatTemplateSourceLabel(tpl.source)}
-                        </span>
                         {tpl.trust === "untrusted" && (
-                          <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[11px]">
                             未信任
                           </span>
                         )}
                         {tpl.isArchived && (
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
                             已归档
                           </span>
                         )}
@@ -351,88 +353,103 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                         <span className="tabular-nums">· v{tpl.templateVersion}</span>
                       </div>
                       {tpl.description && (
-                        <p className="line-clamp-2 text-[11.5px] leading-relaxed text-[var(--gs-text-secondary)]">
+                        <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
                           {tpl.description}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--gs-hairline)] pt-2.5 text-[11px]">
+                  <div className="flex shrink-0 items-center gap-0.5">
                     {!tpl.isArchived && projects.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid={`template-add-to-project-${tpl.slug}`}
+                      <IconActionButton
+                        icon="plus"
+                        label="添加到项目"
+                        testId={`template-add-to-project-${tpl.slug}`}
                         onClick={() => {
                           setAddTargetTpl(tpl);
                           setCustomInstanceName(tpl.name);
                         }}
-                        className="gs-btn-primary inline-flex min-h-[30px] items-center gap-1 rounded-md px-2.5 font-medium"
-                      >
-                        <StudioIcon name="plus" size="xs" />
-                        <span>添加到项目</span>
-                      </button>
+                      />
                     )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void api.cloneMemberTemplate(tpl.id).then(() => {
-                          setNotice(`已克隆「${tpl.name}」`);
-                          return load();
-                        })
-                      }
-                      className="gs-btn-ghost inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-2"
-                    >
-                      <StudioIcon name="copy" size="xs" />
-                      <span>克隆</span>
-                    </button>
-                    {tpl.source !== "system" && (
-                      <button
-                        type="button"
-                        data-testid={`template-edit-${tpl.slug}`}
-                        onClick={() => setEditorTarget({ open: true, template: tpl })}
-                        className="gs-btn-ghost inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-2"
-                      >
-                        <StudioIcon name="edit" size="xs" />
-                        <span>编辑</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleExport(tpl)}
-                      className="gs-btn-ghost inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-2"
-                    >
-                      <StudioIcon name="download" size="xs" />
-                      <span>导出</span>
-                    </button>
-                    {tpl.trust === "untrusted" && (
-                      <button
-                        type="button"
-                        onClick={() => void api.trustMemberTemplate(tpl.id).then(() => load())}
-                        className="gs-btn-ghost inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--gs-success)] px-2 text-[var(--gs-success)]"
-                      >
-                        <StudioIcon name="shield-check" size="xs" />
-                        <span>标记信任</span>
-                      </button>
-                    )}
-                    {tpl.source !== "system" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void (tpl.isArchived
-                            ? api.restoreMemberTemplate(tpl.id)
-                            : api.archiveMemberTemplate(tpl.id)
-                          ).then(() => load())
-                        }
-                        className="ml-auto inline-flex min-h-[30px] items-center gap-1 rounded-md px-2 text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-                      >
-                        <StudioIcon
-                          name={tpl.isArchived ? "archive-restore" : "archive"}
-                          size="xs"
+                    <InlineMenu
+                      align="end"
+                      trigger={(tp) => (
+                        <IconActionButton
+                          {...tp}
+                          icon="more-horizontal"
+                          label={`管理模板 ${tpl.name}`}
+                          testId={`template-more-${tpl.slug}`}
                         />
-                        <span>{tpl.isArchived ? "恢复" : "归档"}</span>
-                      </button>
-                    )}
+                      )}
+                      items={[
+                        ...(!tpl.isArchived && projects.length > 0
+                          ? [
+                              {
+                                id: "add",
+                                label: "添加到项目",
+                                icon: "plus" as const,
+                                onSelect: () => {
+                                  setAddTargetTpl(tpl);
+                                  setCustomInstanceName(tpl.name);
+                                },
+                              },
+                            ]
+                          : []),
+                        {
+                          id: "clone",
+                          label: "克隆模板",
+                          icon: "copy",
+                          onSelect: () =>
+                            void api.cloneMemberTemplate(tpl.id).then(() => {
+                              setNotice(`已克隆「${tpl.name}」`);
+                              return load();
+                            }),
+                        },
+                        ...(tpl.source !== "system"
+                          ? [
+                              {
+                                id: "edit",
+                                label: "编辑模板",
+                                icon: "edit" as const,
+                                testId: `template-edit-${tpl.slug}`,
+                                onSelect: () => setEditorTarget({ open: true, template: tpl }),
+                              },
+                            ]
+                          : []),
+                        {
+                          id: "export",
+                          label: "导出 JSON",
+                          icon: "download",
+                          onSelect: () => void handleExport(tpl),
+                        },
+                        ...(tpl.trust === "untrusted"
+                          ? [
+                              {
+                                id: "trust",
+                                label: "标记信任",
+                                icon: "shield-check" as const,
+                                onSelect: () => void api.trustMemberTemplate(tpl.id).then(() => load()),
+                              },
+                            ]
+                          : []),
+                        ...(tpl.source !== "system"
+                          ? [
+                              {
+                                id: "archive",
+                                label: tpl.isArchived ? "恢复模板" : "归档模板",
+                                icon: tpl.isArchived ? ("archive-restore" as const) : ("archive" as const),
+                                dividerBefore: true,
+                                onSelect: () =>
+                                  void (tpl.isArchived
+                                    ? api.restoreMemberTemplate(tpl.id)
+                                    : api.archiveMemberTemplate(tpl.id)
+                                  ).then(() => load()),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
                   </div>
                 </div>
               );
@@ -457,16 +474,16 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
                   {ot.name}
                 </span>
-                <span className="shrink-0 text-[10px] text-[var(--gs-text-muted)] tabular-nums">
+                <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)] tabular-nums">
                   {ot.slots.length} 个席位 · v{ot.templateVersion}
                 </span>
               </div>
               {ot.description && (
-                <p className="text-[11.5px] leading-relaxed text-[var(--gs-text-secondary)]">
+                <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
                   {ot.description}
                 </p>
               )}
-              <div className="text-[10.5px] text-[var(--gs-text-muted)]">
+              <div className="text-[11px] text-[var(--gs-text-muted)]">
                 {formatTemplateSourceLabel(ot.source)} · 上限 {ot.maxBots} 个机器人 / {ot.maxOrgDepth} 层
               </div>
             </div>
@@ -481,10 +498,10 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
               key={a.id}
               className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-1.5"
             >
-              <div className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                 {a.name}
               </div>
-              <div className="text-[11.5px] text-[var(--gs-text-secondary)]">
+              <div className="text-[12px] text-[var(--gs-text-secondary)]">
                 {a.description || "基础角色原型"}
               </div>
             </div>
@@ -492,7 +509,8 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
         </div>
       )}
 
-      {!embedded && tab === "studio-members" && <StudioMembersPanel />}
+      {!embedded && tab === "studio-members" && <StudioMembersPanel embedded />}
+      </div>
 
       {editorTarget.open && (
         <MemberTemplateEditorModal

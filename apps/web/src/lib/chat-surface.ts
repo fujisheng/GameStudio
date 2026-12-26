@@ -6,7 +6,7 @@
 export const CHAT_CANVAS_MAX_WIDTH_CLASS = "mx-auto w-full max-w-[760px]";
 
 export const CHAT_CANVAS_SCROLL_CLASS =
-  "gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--gs-bg)] px-3.5 sm:px-8 py-4 sm:py-6";
+  "gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] px-3.5 sm:px-8 py-4 sm:py-6";
 
 export const CHAT_USER_BUBBLE_CANVAS_CLASS =
   "gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
@@ -24,7 +24,7 @@ export const CHAT_COMPOSER_ICON_BTN_CLASS =
   "gs-icon-btn inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-40 transition";
 
 export const CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS =
-  "gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[12.5px] sm:text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";
+  "gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[13px] sm:text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";
 
 export const CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS =
   "gs-btn-primary inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition";

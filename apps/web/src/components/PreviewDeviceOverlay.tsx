@@ -84,7 +84,7 @@ export function PreviewDeviceOverlay({
               right: `${ov.safeRight}px`,
             }}
           >
-            <span className="absolute right-1.5 top-1 rounded border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)]/85 px-1 py-0.5 font-mono text-[9px] leading-none text-[var(--gs-terminal-text)] tabular-nums">
+            <span className="absolute right-1.5 top-1 rounded border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)]/85 px-1 py-0.5 font-mono text-[11px] leading-none text-[var(--gs-terminal-text)] tabular-nums">
               Safe {ov.insetTopLogical}/{ov.insetBottomLogical}/
               {ov.insetLeftLogical}/{ov.insetRightLogical}
             </span>

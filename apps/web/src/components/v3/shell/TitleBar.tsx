@@ -64,7 +64,7 @@ export function TitleBar({
         data-tauri-drag-region="false"
         onClick={onClickBrand}
         disabled={!onClickBrand}
-        className="gs-v3-titlebar-nodrag inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-[11.5px] font-medium text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
+        className="gs-v3-titlebar-nodrag inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text-muted)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
         title="返回全局总览"
       >
         <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
@@ -79,7 +79,7 @@ export function TitleBar({
             data-tauri-drag-region="false"
             onClick={onClickProject}
             disabled={!onClickProject}
-            className="gs-v3-titlebar-nodrag max-w-[200px] truncate rounded px-1 py-0.5 text-[11.5px] font-medium text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
+            className="gs-v3-titlebar-nodrag max-w-[200px] truncate rounded px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)] disabled:hover:bg-transparent"
             title={`回到 ${projectName} 项目看板概览`}
           >
             {projectName}
@@ -87,7 +87,7 @@ export function TitleBar({
           {subviewLabel ? (
             <>
               <span className="shrink-0 text-[var(--gs-text-subtle)]">/</span>
-              <span className="truncate text-[11.5px] text-[var(--gs-text-muted)]">
+              <span className="truncate text-[12px] text-[var(--gs-text-muted)]">
                 {subviewLabel}
               </span>
             </>
@@ -96,7 +96,7 @@ export function TitleBar({
       ) : contextLabel ? (
         <>
           <span className="shrink-0 text-[var(--gs-text-subtle)]">/</span>
-          <span className="truncate text-[11.5px] text-[var(--gs-text)]">{contextLabel}</span>
+          <span className="truncate text-[12px] text-[var(--gs-text)]">{contextLabel}</span>
         </>
       ) : null}
     </>
@@ -114,14 +114,14 @@ export function TitleBar({
         <div
           data-testid="windows-titlebar"
           data-tauri-drag-region
-          className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--gs-text-muted)] h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)]"
+          className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-[var(--gs-text-muted)] h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)]"
         >
           {breadcrumb}
         </div>
       ) : (
         <div
           data-tauri-drag-region
-          className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--gs-text-muted)]"
+          className="flex min-w-0 items-center gap-1 text-[12px] font-medium text-[var(--gs-text-muted)]"
         >
           {breadcrumb}
         </div>
@@ -139,7 +139,7 @@ export function TitleBar({
           <StudioIcon name="search" size="xs" />
           <span className="truncate">搜索项目、视图或指令…</span>
         </span>
-        <kbd className="shrink-0 font-mono text-[10px] text-[var(--gs-text-subtle)]">
+        <kbd className="shrink-0 font-mono text-[11px] text-[var(--gs-text-subtle)]">
           {formatModKey("K")}
         </kbd>
       </button>

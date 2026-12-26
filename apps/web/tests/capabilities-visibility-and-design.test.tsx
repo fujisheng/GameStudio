@@ -150,6 +150,7 @@ const FULL_SKILLS: Skill[] = [
 ];
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     skills: FULL_SKILLS,
     projects: [PROJECT_GS],
@@ -170,6 +171,7 @@ describe("ProjectCapabilitiesView game design visibility, category counts, order
   });
 
   it("1. prominently displays 游戏设计 category with live count badge and orders game design packs first", async () => {
+    const user = userEvent.setup();
     render(
       <ProjectCapabilitiesView
         projectId={PROJECT_GS.id}
@@ -177,10 +179,11 @@ describe("ProjectCapabilitiesView game design visibility, category counts, order
       />,
     );
 
-    // Category filter pill explicitly labels game design ("游戏设计") and shows count = 4
-    const designPill = screen.getByTestId("cap-category-filter-design");
-    expect(within(designPill).getByText("游戏设计")).toBeTruthy();
-    expect(within(designPill).getByText("4")).toBeTruthy();
+    // Open filter popover to inspect category pill ("游戏设计") and count = 4
+    await user.click(screen.getByTestId("capabilities-filter-trigger"));
+    const designPill = await screen.findByTestId("cap-category-filter-design");
+    expect(within(designPill).getByText(/游戏设计/)).toBeTruthy();
+    expect(within(designPill).getByText(/4/)).toBeTruthy();
 
     // All 3 P0 game design packs + project-scoped skill visible; other project's private skill hidden
     expect(screen.getByTestId("capability-card-gs-game-brief-and-gdd")).toBeTruthy();
@@ -238,7 +241,8 @@ describe("ProjectCapabilitiesView game design visibility, category counts, order
       />,
     );
 
-    await user.click(screen.getByTestId("cap-category-filter-design"));
+    await user.click(screen.getByTestId("capabilities-filter-trigger"));
+    await user.click(await screen.findByTestId("cap-category-filter-design"));
     const cards = screen.getAllByTestId(/^capability-card-/);
     expect(cards.length).toBe(4);
     expect(screen.getByTestId("capability-card-gs-game-brief-and-gdd")).toBeTruthy();

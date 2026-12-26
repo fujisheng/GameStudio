@@ -139,7 +139,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
           <h2 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
             回合与成本趋势
           </h2>
-          <p className="text-[11.5px] text-[var(--gs-text-muted)]">
+          <p className="text-[12px] text-[var(--gs-text-muted)]">
             按自然日汇总协调成本与执行开销（前端基于最近回合记录聚合）
           </p>
         </div>
@@ -251,7 +251,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                         title={`${bucket.dateKey}: ${bucket.turns} 回合 · ${fmtUsd(bucket.costUsd)} · ${fmtTokens(bucket.totalTokens)} tokens`}
                         className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
                       >
-                        <span className="gs-v3-tabular truncate text-[10px] text-[var(--gs-text-muted)]">
+                        <span className="gs-v3-tabular truncate text-[11px] text-[var(--gs-text-muted)]">
                           {bucket.costUsd > 0 ? fmtUsd(bucket.costUsd) : bucket.turns > 0 ? `${bucket.turns}次` : ""}
                         </span>
                         <div className="gs-v3-chart-track flex-1" style={{ maxHeight: 100 }}>
@@ -266,7 +266,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                             style={{ height: `${barHeight}%` }}
                           />
                         </div>
-                        <span className="gs-v3-tabular text-[10.5px] text-[var(--gs-text-subtle)]">
+                        <span className="gs-v3-tabular text-[11px] text-[var(--gs-text-subtle)]">
                           {bucket.label}
                         </span>
                       </div>
@@ -309,7 +309,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
           {turns.length > 0 && (
             <Card padding="none" className="overflow-hidden" data-testid="turns-cost-table">
               <div className="border-b border-[var(--gs-border)] px-4 py-2.5">
-                <span className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+                <span className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                   最近回合明细
                 </span>
                 <span className="ml-2 text-[11px] text-[var(--gs-text-muted)]">

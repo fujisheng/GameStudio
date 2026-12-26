@@ -970,6 +970,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
 
       // Surface 3: StudioGlobalDispatcherChatView
       await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(await screen.findByTestId("global-studio-tools-trigger"));
       await user.click(await screen.findByTestId("global-tool-global-chat"));
       const globalChat = await screen.findByTestId(
         "studio-global-dispatcher-chat",
@@ -1001,7 +1002,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       // Surface 6: ExecutionInspectorDrawer global queue
       await user.click(screen.getByTestId("v1-nav-all-projects"));
       await screen.findByTestId("global-overview-view");
-      await user.keyboard("{Control>}.{/Control}");
+      await user.click(await screen.findByTestId("global-open-queue-btn"));
       const queueDrawer = await screen.findByTestId("execution-inspector-drawer");
       await user.click(
         await within(queueDrawer).findByTestId("drawer-global-task-tkt-release"),
@@ -1097,7 +1098,7 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
 
         await screen.findByTestId("global-overview-view");
         await user.click(screen.getByTestId("mobile-open-inspector-button"));
-        const drawer = await screen.findByTestId("execution-inspector-drawer");
+        const drawer = await screen.findByTestId("mobile-hyperlink-sheet");
         await user.click(
           await within(drawer).findByTestId("drawer-global-task-tkt-release"),
         );

@@ -325,18 +325,24 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
     // Initial state: 全部 (87)
     verifyRollupFullDisplay(87);
 
-    // Switch across all status filter tabs and return to 全部
-    await user.click(screen.getByRole("button", { name: "已完成" }));
+    // Switch across all status filter options inside ReportsFilterPopover and return to 全部
+    const openPopover = async () => {
+      await user.click(screen.getByTestId("reports-filter-trigger"));
+      return screen.findByTestId("reports-filter-popover");
+    };
+    let pop = await openPopover();
+    await user.click(within(pop).getByTestId("reports-filter-status-done"));
     verifyRollupFullDisplay(84);
 
-    await user.click(screen.getByRole("button", { name: "进行中" }));
+    await user.click(within(pop).getByTestId("reports-filter-status-active"));
     verifyRollupFullDisplay(1);
 
-    await user.click(screen.getByRole("button", { name: "待关注" }));
+    await user.click(within(pop).getByTestId("reports-filter-status-attention"));
     verifyRollupFullDisplay(2);
 
-    await user.click(screen.getByRole("button", { name: "全部" }));
+    await user.click(within(pop).getByTestId("reports-filter-status-all"));
     verifyRollupFullDisplay(87);
+    await user.keyboard("{Escape}");
   });
 
   it("4. keeps selected task items (done, running, needs_input) & legacy artifact unclipped across filters and source pills", async () => {
@@ -365,28 +371,37 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
       expect(row!).toHaveTextContent(expectedScore);
     };
 
+    const openPopover = async () => {
+      await user.click(screen.getByTestId("reports-filter-trigger"));
+      return screen.findByTestId("reports-filter-popover");
+    };
+
     // Select running task in 全部, switch to 进行中 and back to 全部
     const runningRow = screen
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-001")!;
     await user.click(runningRow);
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化提交", "1/5");
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
 
-    await user.click(screen.getByRole("button", { name: "进行中" }));
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化提交", "1/5");
+    let pop = await openPopover();
+    await user.click(within(pop).getByTestId("reports-filter-status-active"));
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
 
-    await user.click(screen.getByRole("button", { name: "全部" }));
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化提交", "1/5");
+    await user.click(within(pop).getByTestId("reports-filter-status-all"));
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
 
     // Select needs_input task in 待关注 and switch back to 全部
-    await user.click(screen.getByRole("button", { name: "待关注" }));
+    await user.click(within(pop).getByTestId("reports-filter-status-attention"));
+    await user.keyboard("{Escape}");
     const attentionRow = screen
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-002")!;
     await user.click(attentionRow);
     assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "人工修订", "5/5");
 
-    await user.click(screen.getByRole("button", { name: "全部" }));
+    pop = await openPopover();
+    await user.click(within(pop).getByTestId("reports-filter-status-all"));
+    await user.keyboard("{Escape}");
     assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "人工修订", "5/5");
 
     // Select done task and verify source filter overlay preserves non-collapsing display
@@ -394,24 +409,26 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-004")!;
     await user.click(doneRow);
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化提交", "5/5");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
 
-    await user.click(screen.getByRole("button", { name: "已完成" }));
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化提交", "5/5");
+    pop = await openPopover();
+    await user.click(within(pop).getByTestId("reports-filter-status-done"));
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
 
-    // Overlay source pills
-    await user.click(screen.getByRole("button", { name: "结构化" }));
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化提交", "5/5");
+    // Overlay source filters
+    await user.click(within(pop).getByTestId("reports-filter-source-structured"));
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
 
-    await user.click(screen.getByRole("button", { name: "人工修订" }));
+    await user.click(within(pop).getByTestId("reports-filter-source-manual"));
     expect(screen.getByTestId("task-reports-rollup-tab")).toHaveClass("shrink-0");
 
-    await user.click(screen.getByRole("button", { name: "自动合成" }));
+    await user.click(within(pop).getByTestId("reports-filter-source-synthesized"));
     expect(screen.getByTestId("task-reports-rollup-tab")).toHaveClass("shrink-0");
 
-    await user.click(screen.getByRole("button", { name: "全部来源" }));
-    await user.click(screen.getByRole("button", { name: "全部" }));
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化提交", "5/5");
+    await user.click(within(pop).getByTestId("reports-filter-source-all"));
+    await user.click(within(pop).getByTestId("reports-filter-status-all"));
+    await user.keyboard("{Escape}");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
 
     // Legacy artifact selection
     const legacySection = screen.getByTestId("task-reports-legacy-artifacts");

@@ -274,14 +274,26 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
       activateRightDockTab: vi.fn(),
       closeRightDockTab: vi.fn(),
       closeRightDock: vi.fn(),
-      canHandleExternalLink: (url, surface) =>
-        resolveActiveLinkHandler(defaultStudioToolPluginRegistry, records, url, surface) !== null,
+      canHandleExternalLink: (url, surface) => {
+        const pluginSurface =
+          surface === "capability" || surface === "generic" ? undefined : surface;
+        return (
+          resolveActiveLinkHandler(
+            defaultStudioToolPluginRegistry,
+            records,
+            url,
+            pluginSurface,
+          ) !== null
+        );
+      },
       openExternalLink: (url, surface) => {
+        const pluginSurface =
+          surface === "capability" || surface === "generic" ? undefined : surface;
         const matched = resolveActiveLinkHandler(
           defaultStudioToolPluginRegistry,
           records,
           url,
-          surface,
+          pluginSurface,
         );
         if (!matched) return false;
         opened.push(matched.openInput);
@@ -475,18 +487,22 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
     const railPreview = await screen.findByTestId("v1-nav-preview");
     expect(railPreview).toHaveTextContent("游戏预览");
+    expect(railPreview).not.toHaveAttribute("data-dock-open");
 
-    await user.click(railPreview);
+    // Wait for inline RightDockUtilityCluster inside ProjectDispatcherChatView (shell-fallback unmounts)
+    await screen.findByTestId("project-dispatcher-chat-view");
+    // Clicking header [▶] opens game_preview in right dock while keeping center chat visible
+    await user.click(await screen.findByTestId("header-tool-preview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(railPreview).toHaveAttribute("data-active", "false");
-    expect(railPreview).toHaveAttribute("data-dock-open", "true");
+    expect(railPreview).not.toHaveAttribute("data-dock-open");
 
     // Open report tab, then click header「试玩预览」-> switches right dock back to game_preview tab
     await user.click(await screen.findByTestId("outcome-open-report-msg-out-1"));
     await within(drawer).findByTestId("right-dock-task-report-pane");
-    const reportPreviewBtn = within(drawer).getByRole("button", { name: /试玩预览/ });
+    const reportPreviewBtn = within(drawer).getByTestId("report-footer-preview-link");
     await user.click(reportPreviewBtn);
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();

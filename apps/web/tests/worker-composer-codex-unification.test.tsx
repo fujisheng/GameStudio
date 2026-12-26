@@ -179,9 +179,7 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     );
 
     const canvasSend = screen.getByTestId("drawer-steer-send");
-    expect(canvasSend.className.split(/\s+/)).toContain("rounded-full");
-    expect(canvasSend.className.split(/\s+/)).toContain("h-8");
-    expect(canvasSend.className.split(/\s+/)).toContain("w-8");
+    expect(canvasSend.className.split(/\s+/)).toContain("gs-unified-send-btn");
     expect(canvasSend.textContent?.trim()).toBe("");
     expect(canvasSend.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
 
@@ -209,9 +207,7 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     );
 
     const drawerSend = screen.getByTestId("drawer-steer-send");
-    expect(drawerSend.className.split(/\s+/)).toContain("rounded-full");
-    expect(drawerSend.className.split(/\s+/)).toContain("h-8");
-    expect(drawerSend.className.split(/\s+/)).toContain("w-8");
+    expect(drawerSend.className.split(/\s+/)).toContain("gs-unified-send-btn");
     expect(drawerSend.textContent?.trim()).toBe("");
     expect(drawerSend.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
   });
@@ -276,7 +272,11 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     const menu = await screen.findByTestId("worker-attach-menu");
     expect(within(menu).getByTestId("worker-attach-image-item")).toHaveTextContent("上传图片");
     expect(within(menu).getByTestId("worker-attach-link-item")).toHaveTextContent("添加链接");
-    expect(within(menu).getByTestId("worker-slash-trigger-btn")).toHaveTextContent("能力指令");
+    expect(within(menu).queryByTestId("worker-slash-trigger-btn")).toBeNull();
+    expect(within(shell).getByTestId("worker-slash-trigger-btn")).toHaveAttribute(
+      "aria-label",
+      "能力指令",
+    );
 
     // 1. 添加链接并仅附带链接发送
     await user.click(within(menu).getByTestId("worker-attach-link-item"));
@@ -309,9 +309,8 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     await waitFor(() => expect(onSendWithQuotes).toHaveBeenCalledTimes(2));
     expect(onSendWithQuotes.mock.calls[1]?.[0]?.attachmentIds).toEqual(["datt-worker-1"]);
 
-    // 3. 能力指令菜单打开斜杠面板并填入指令
-    await user.click(plusBtn);
-    await user.click(await screen.findByTestId("worker-slash-trigger-btn"));
+    // 3. 底部操作条 L1 能力指令按钮打开斜杠面板并填入指令
+    await user.click(within(shell).getByTestId("worker-slash-trigger-btn"));
     const palette = await within(shell).findByTestId("cui-slash-palette");
     await user.click(within(palette).getByTestId("cui-slash-item-gs-web-rapid-prototype"));
     await user.click(within(shell).getByRole("button", { name: "填入对话指令" }));

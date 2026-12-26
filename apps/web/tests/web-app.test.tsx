@@ -2498,7 +2498,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("v1-nav-all-projects"));
-    const globalToolsBar = await screen.findByTestId("global-studio-tools-bar");
+    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
+    const globalToolsBar = await screen.findByTestId("global-studio-tools-menu");
     expect(within(globalToolsBar).getByText("全局调度")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("方案讨论室")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("工作流编排")).toBeInTheDocument();
@@ -2786,12 +2787,14 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await toggleProModeViaSettings(user);
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
     await user.click(await screen.findByTestId("global-tool-nodes"));
 
-    // Create pairing token
+    // Create pairing token via modal
+    await user.click(await screen.findByTestId("nodes-open-token-modal-btn"));
     const tokenInput = await screen.findByLabelText("Runner 令牌名称");
     await user.type(tokenInput, "MacStudio-Node");
-    await user.click(screen.getByRole("button", { name: "生成配对令牌" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "生成令牌" }));
 
     const createdBanner = await screen.findByTestId("created-runner-token");
     expect(
@@ -2803,7 +2806,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
       "lock-row-runner-mac:project:proj-frosttd:unity-editor",
     );
     await user.click(
-      within(lockRow).getByRole("button", { name: "强制释放锁" }),
+      within(lockRow).getByRole("button", { name: /管理锁/ }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "强制释放锁" }),
     );
 
     await waitFor(() => {
@@ -3188,29 +3194,31 @@ describe("@gamestudio/web PWA & Workbench", () => {
       { timeout: 3000 },
     );
 
-    // Skill requiredTools input in NodesAndGovernanceView
+    // Skill requiredTools input via NodesAndGovernanceView -> 通用能力库 (ProjectCapabilitiesView)
     await toggleProModeViaSettings(user);
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
     await user.click(await screen.findByTestId("global-tool-nodes"));
-    const skillTabButtons = await screen.findAllByRole("tab", {
-      name: "Skill 共享仓库",
-    });
-    await user.click(skillTabButtons[skillTabButtons.length - 1]!);
+    await user.click(await screen.findByTestId("nodes-more-menu-trigger"));
+    await user.click(await screen.findByRole("menuitem", { name: "通用能力库" }));
+    await user.click(await screen.findByTestId("new-capability-button"));
     await user.type(
-      await screen.findByPlaceholderText("Slug（如 unity-compile-guard）"),
+      await screen.findByPlaceholderText("unity-compile-verify"),
       "shader-validator",
     );
-    await user.type(screen.getByPlaceholderText("名称"), "Shader 校验器");
     await user.type(
-      screen.getByLabelText("所需工具（逗号分隔）"),
+      screen.getByPlaceholderText("例如：Unity 编译与验证"),
+      "Shader 校验器",
+    );
+    await user.type(
+      screen.getByLabelText("声明依赖工具（逗号分隔）"),
       "unity-cli, shader-lint",
     );
-    await user.type(
-      screen.getByPlaceholderText("Markdown Skill 规范正文..."),
-      "# Check shader variants",
-    );
-    await user.click(screen.getByRole("button", { name: "创建并同步 Skill" }));
+    const mdArea = screen.getByLabelText(/能力包完整指令规范/);
+    await user.clear(mdArea);
+    await user.type(mdArea, "# Check shader variants");
+    await user.click(screen.getByRole("button", { name: "保存能力包" }));
 
     await waitFor(() => {
       const skillCall = state.calls.find(
@@ -3407,6 +3415,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
     await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
     await user.click(await screen.findByTestId("global-tool-discussions"));
     expect(await screen.findByText("减速幅度")).toBeInTheDocument();
     expect(screen.getByText("冻结 1.5s")).toBeInTheDocument();
@@ -3690,7 +3699,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const workerCard = await within(drawer).findByTestId("drawer-worker-card-job-1");
-    await user.click(within(workerCard).getByTestId("drawer-worker-detail-toggle-job-1"));
+    await user.click(within(workerCard).getByTestId("drawer-worker-more-job-1"));
+    await user.click(await screen.findByRole("menuitem", { name: "展开内联日志" }));
     expect(
       await within(workerCard).findByText(/✓ 编译与自愈测试全部通过/),
     ).toBeInTheDocument();
@@ -3702,10 +3712,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("v1-section-bots-toggle"));
     await user.click(screen.getByTestId("project-view-tab-skills"));
     const projectCapView = await screen.findByTestId("project-capabilities-view");
-    expect(
-      within(projectCapView).getByTestId("jump-to-global-capabilities-btn"),
-    ).toBeInTheDocument();
-    await user.click(within(projectCapView).getByTestId("jump-to-global-capabilities-btn"));
+    await user.click(within(projectCapView).getByTestId("capabilities-header-more"));
+    const jumpCapBtn = await screen.findByTestId("jump-to-global-capabilities-btn");
+    expect(jumpCapBtn).toBeInTheDocument();
+    await user.click(jumpCapBtn);
     const globalCapView = await screen.findByTestId("project-capabilities-view");
     expect(
       await within(globalCapView).findByTestId(
@@ -3717,15 +3727,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
     await user.click(screen.getByTestId("v1-nav-supervisor"));
     await user.click(screen.getByTestId("v1-nav-preview"));
-    const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
-    const previewView = await within(previewDrawer).findByTestId("project-preview-view");
+    const previewView = await screen.findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
     await user.click(within(previewView).getByTestId("preview-start-btn"));
     const previewIframe = await within(previewView).findByTestId("project-preview-iframe");
     expect(previewIframe).toHaveAttribute("sandbox", "allow-scripts");
     const shotsCard = await within(previewView).findByTestId("preview-qa-screenshots");
     expect(within(shotsCard).getByText("01-initial-board.png")).toBeInTheDocument();
-    await user.click(within(previewDrawer).getByTestId("right-dock-close-all"));
 
     // 4b. 默认 Route B 模式下从左侧项目栏点击「新建项目」走 /api/dispatch/projects，且顶栏不再堆放重复新建按钮
     expect(screen.queryByTestId("topbar-new-project-button")).toBeNull();
@@ -4185,17 +4193,18 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(screen.queryByTestId("project-progress-strip")).toBeNull();
     await user.keyboard("{Control>}.{/Control}");
     const rightPanel = await screen.findByTestId("execution-inspector-drawer");
-    const strip = await within(rightPanel).findByTestId("project-progress-strip");
-    expect(within(strip).getByText("项目进度 29% (2/7)")).toBeInTheDocument();
+    const strip = await within(rightPanel).findByTestId("dock-overview-milestone-summary");
+    expect(strip).toHaveTextContent("29%");
+    expect(strip).toHaveTextContent("2/7 项完成");
     await user.keyboard("{Control>}.{/Control}");
 
     // 2. Switch to Project Task Kanban Board
     await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("board-view-switcher-kanban"));
     const kanban = await screen.findByTestId("project-task-kanban-board");
-    const summary = within(kanban).getByTestId("project-kanban-summary");
-    expect(within(summary).getByText("29%")).toBeInTheDocument();
-    expect(within(summary).getByText("完成 2/7")).toBeInTheDocument();
+    const headerProgress = screen.getByTestId("board-header-progress");
+    expect(headerProgress).toHaveTextContent("2/7");
+    expect(headerProgress).toHaveTextContent("29%");
 
     const colQueued = within(kanban).getByTestId("kanban-column-planned");
     const colRunning = within(kanban).getByTestId("kanban-column-in_progress");
@@ -4224,12 +4233,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
       within(colDone).getByTestId("kanban-dag-card-t-design"),
     ).toBeInTheDocument();
 
-    // 3. Trigger manual refresh (noisy polling switch & clock removed per P2-2)
-    expect(within(summary).queryByTestId("kanban-auto-refresh-toggle")).toBeNull();
+    // 3. Trigger manual refresh inside header ⋯ menu
+    expect(within(kanban).queryByTestId("kanban-auto-refresh-toggle")).toBeNull();
     const callsBeforeRefresh = state.calls.filter(
       (c) => c.method === "GET" && c.path === "/api/projects/proj-frosttd/dispatch",
     ).length;
-    await user.click(within(summary).getByTestId("kanban-refresh-button"));
+    await user.click(screen.getByTestId("kanban-batch-actions-trigger"));
+    await user.click(await screen.findByRole("menuitem", { name: "刷新数据" }));
     await waitFor(() => {
       const callsAfterRefresh = state.calls.filter(
         (c) =>
@@ -4255,7 +4265,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(reportView).getByText("docs/design/plan-td.md")).toBeInTheDocument();
 
     await user.click(within(drawer).getByTestId("task-header-open-worker-job-run"));
-    expect(await within(drawer).findByText("Worker 实时输出")).toBeInTheDocument();
+    expect(await within(drawer).findByTestId("drawer-focused-worker-view")).toBeInTheDocument();
     expect(
       await within(drawer).findByText(/正在实现战斗状态机与波次生成/),
     ).toBeInTheDocument();
@@ -4264,7 +4274,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     // 4b. Open Project Knowledge Base tab, filter Art category, and create a new doc
     await user.click(screen.getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
-    await user.click(within(kbView).getByTestId("kb-filter-art"));
+    await user.click(within(kbView).getByTestId("wiki-filters-toggle"));
+    await user.click(await screen.findByTestId("kb-filter-art"));
     expect(
       await within(kbView).findByText(
         /采用 3 层青蓝晶簇 SVG \+ 高光滤镜分层渲染/,
@@ -4302,10 +4313,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      within(within(bubbleKanban).getByTestId("project-kanban-summary")).getByText(
-        "100%",
-      ),
-    ).toBeInTheDocument();
+      screen.getByTestId("board-header-progress"),
+    ).toHaveTextContent("100%");
   });
 
   it("16. supports interrupted turn recovery, failed job retry + blocked downstream, gate report card, canonical ledger filtering, evolution approval, and efficiency settings", async () => {
@@ -4551,7 +4560,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     await user.keyboard("{Control>}.{/Control}");
     const rightPanel16 = await screen.findByTestId("execution-inspector-drawer");
-    await user.click(within(rightPanel16).getByTestId("compact-history-button"));
+    await user.click(within(rightPanel16).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("compact-history-button"));
     await waitFor(() => {
       expect(
         state.calls.some((c) => c.path === "/api/projects/proj-frosttd/dispatch/compact"),
@@ -4573,8 +4583,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const gateCard = await within(drawer).findByTestId("drawer-gate-report-card");
     expect(within(gateCard).getByText(/json:docs\/config\.json/)).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-retry-escalate-job-fail-1")).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-retry-escalate-job-fail-1"));
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    const escalateItem = await screen.findByRole("menuitem", { name: "升至高阶档重试" });
+    await user.click(escalateItem);
     await waitFor(() => {
       const retryCall = state.calls.find(
         (c) => c.path === "/api/projects/proj-frosttd/dispatch/workers/job-fail-1/retry",
@@ -4587,11 +4598,15 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(screen.getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
+    const histToggle = within(kbView).queryByTestId("wiki-section-historical-toggle");
+    if (histToggle) await user.click(histToggle);
     expect(await within(kbView).findByText("历史废弃策划 v1")).toBeInTheDocument();
-    await user.click(within(kbView).getByTestId("kb-canonical-only-toggle"));
+    await user.click(within(kbView).getByTestId("wiki-filters-toggle"));
+    await user.click(await screen.findByTestId("kb-canonical-only-toggle"));
+    await user.keyboard("{Escape}");
     expect(within(kbView).queryByText("历史废弃策划 v1")).not.toBeInTheDocument();
     await user.click(within(kbView).getByTestId("wiki-governance-menu-trigger"));
-    await user.click(within(kbView).getByTestId("kb-refresh-ledgers-button"));
+    await user.click(await screen.findByTestId("kb-refresh-ledgers-button"));
     await waitFor(() => {
       expect(
         state.calls.some(
@@ -5698,10 +5713,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
-    expect(drawer).toHaveAttribute("data-mobile-sheet", "true");
     expect(drawer.className).toContain("lg:relative");
-    expect(screen.getByTestId("execution-drawer-sheet-handle")).toBeInTheDocument();
-    expect(screen.getByTestId("execution-drawer-backdrop")).toBeInTheDocument();
+    expect(drawer).not.toHaveAttribute("data-mobile-sheet");
   });
 
   it("22. renders minimalist mobile app header, left project drawer, global home, zero bottom tab bar, and bottom-sheet inspector drawer", async () => {
@@ -5739,14 +5752,14 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await user.click(screen.getByTestId("mobile-tab-comm"));
       expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
-      // Open mobile bottom-sheet execution inspector & dismiss via backdrop
+      // Open mobile hyperlink sheet & dismiss via close button
       await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-open-inspector-button"));
-      const inspector = await screen.findByTestId("execution-inspector-drawer");
-      expect(inspector).toHaveAttribute("data-mobile-sheet", "true");
+      const inspector = await screen.findByTestId("mobile-hyperlink-sheet");
+      expect(inspector).toBeInTheDocument();
 
-      await user.click(screen.getByTestId("execution-drawer-backdrop"));
+      await user.click(within(inspector).getByTestId("mobile-hyperlink-sheet-close-all"));
       await waitFor(() => {
-        expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+        expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       });
 
       // Return to Global Overview via Bottom-Sheet switcher
@@ -6117,7 +6130,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(branch1).toHaveTextContent("gs/tkt-merge-1/feat");
     expect(within(drawer).getByTestId("job-merge-badge-tkt-merge-1")).toHaveTextContent(/L2/);
 
-    await user.click(within(drawer).getByTestId("drawer-merge-approve-tkt-merge-1"));
+    await user.click(within(drawer).getByTestId("drawer-worker-more-tkt-merge-1"));
+    await user.click(await screen.findByTestId("drawer-merge-approve-tkt-merge-1"));
     await waitFor(() => {
       expect(
         state.calls.some(
@@ -6128,7 +6142,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ).toBe(true);
     });
 
-    await user.click(within(drawer).getByTestId("drawer-merge-discard-tkt-merge-2"));
+    await user.click(within(drawer).getByTestId("drawer-worker-more-tkt-merge-2"));
+    await user.click(await screen.findByTestId("drawer-merge-discard-tkt-merge-2"));
     await waitFor(() => {
       expect(
         state.calls.some(
@@ -6419,7 +6434,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const errorSummary = await within(drawer).findByTestId("job-error-summary-tkt-net-1");
     expect(errorSummary).toHaveTextContent(recoveryReason);
 
-    await user.click(await within(drawer).findByTestId("drawer-retry-now-tkt-net-1"));
+    await user.click(within(drawer).getByTestId("drawer-worker-more-tkt-net-1"));
+    await user.click(await screen.findByTestId("drawer-retry-now-tkt-net-1"));
     await waitFor(() => {
       expect(
         state.calls.some(

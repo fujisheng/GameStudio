@@ -23,6 +23,7 @@ import {
   type BuiltinBrowserViewportPreset,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { useIsCompactViewport } from "../../../components/ui/Sheet";
 import {
   autofillElectronVaultCredential,
   getElectronVaultOriginMatches,
@@ -124,6 +125,7 @@ export interface BrowserWorkspaceProps {
   active?: boolean;
   initialUrl?: string | null;
   navigationNonce?: number;
+  openInNewTab?: boolean;
   onClose?: () => void;
   onToggleExpand?: () => void;
   onOpenPluginStore?: () => void;
@@ -143,15 +145,28 @@ function safeExternalHttpUrl(raw?: string | null): string | null {
   }
 }
 
-function BrowserDesktopOnlyFallback({
+function isBlankTabUrl(raw?: string | null): boolean {
+  const normalized = raw?.trim().toLowerCase() ?? "";
+  return (
+    !normalized ||
+    normalized === "about:blank" ||
+    normalized === "chrome://newtab" ||
+    normalized === "chrome://newtab/"
+  );
+}
+
+function BrowserUnavailableFallback({
   initialUrl,
+  message,
   onClose,
   onOpenPluginStore,
-}: Pick<BrowserWorkspaceProps, "initialUrl" | "onClose" | "onOpenPluginStore">) {
+}: Pick<BrowserWorkspaceProps, "initialUrl" | "onClose" | "onOpenPluginStore"> & {
+  message?: string | null;
+}) {
   const safeUrl = safeExternalHttpUrl(initialUrl);
   return (
     <div
-      data-testid="browser-desktop-only-fallback"
+      data-testid="browser-unavailable-fallback"
       className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-[var(--gs-surface)] text-[var(--gs-text)]"
     >
       <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-6 space-y-3.5">
@@ -160,10 +175,10 @@ function BrowserDesktopOnlyFallback({
         </span>
         <div className="space-y-1">
           <h3 className="text-sm font-semibold text-[var(--gs-text-strong)]">
-            内置浏览器仅支持桌面端
+            内置浏览器暂时不可用
           </h3>
           <p className="text-xs gs-text-muted leading-relaxed">
-            内置独立 Chromium 与 CDP 实时画面流仅适用于桌面端工作台；在手机端点击链接将直接由系统浏览器打开。
+            {message || "未能连接到内置浏览器服务，可直接通过系统浏览器打开目标链接。"}
           </p>
         </div>
         {safeUrl && (
@@ -209,17 +224,8 @@ function BrowserDesktopOnlyFallback({
   );
 }
 
-/** 内置独立浏览器工作区（单行极简工具栏 + 条件显隐多标签/AI 空间条 + Electron 原生直渲 / CDP 串流双模） */
+/** 内置独立浏览器工作区（Electron 原生直渲 / 服务端 CDP 串流双模，移动与窄屏自动切换紧凑工具栏） */
 export function BrowserWorkspace(props: BrowserWorkspaceProps) {
-  if (isCapacitorRuntime()) {
-    return (
-      <BrowserDesktopOnlyFallback
-        initialUrl={props.initialUrl}
-        onClose={props.onClose}
-        onOpenPluginStore={props.onOpenPluginStore}
-      />
-    );
-  }
   return <BrowserWorkspaceDesktop {...props} />;
 }
 
@@ -228,9 +234,12 @@ function BrowserWorkspaceDesktop({
   active = true,
   initialUrl,
   navigationNonce,
+  openInNewTab = false,
   onClose,
   onOpenPluginStore,
 }: BrowserWorkspaceProps) {
+  const isCompactViewport = useIsCompactViewport();
+  const isCompactToolbar = isCompactViewport || isCapacitorRuntime();
   const [status, setStatus] = useState<BuiltinBrowserStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -565,6 +574,14 @@ function BrowserWorkspaceDesktop({
             if ((status.watchedSpaceId ?? BUILTIN_BROWSER_USER_SPACE_ID) !== BUILTIN_BROWSER_USER_SPACE_ID) {
               await builtinBrowserApi.watchSpace(BUILTIN_BROWSER_USER_SPACE_ID);
             }
+            const curTab =
+              status.tabs.find((t) => t.id === status.activeTabId) ?? status.tabs[0];
+            if (openInNewTab && !isBlankTabUrl(curTab?.url)) {
+              return builtinBrowserApi.createTab({
+                url: cleanUrl,
+                spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
+              });
+            }
             return builtinBrowserApi.navigate({
               url: cleanUrl,
               spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
@@ -605,7 +622,7 @@ function BrowserWorkspaceDesktop({
         )
         .finally(() => setBusyAction(null));
     }
-  }, [initialUrl, navigationNonce, status]);
+  }, [initialUrl, navigationNonce, openInNewTab, status]);
 
   useEffect(() => {
     if (!status?.pluginEnabled) {
@@ -1135,7 +1152,19 @@ function BrowserWorkspaceDesktop({
     );
   }
 
+  if (!loading && !status && errorMsg) {
+    return (
+      <BrowserUnavailableFallback
+        initialUrl={initialUrl}
+        message={errorMsg}
+        onClose={onClose}
+        onOpenPluginStore={onOpenPluginStore}
+      />
+    );
+  }
+
   if (status && !status.pluginEnabled) {
+    const safeUrl = safeExternalHttpUrl(initialUrl);
     return (
       <div
         data-testid="browser-plugin-disabled"
@@ -1153,13 +1182,25 @@ function BrowserWorkspaceDesktop({
               请在设置中心的「插件与扩展」安装并启用 {BUILTIN_BROWSER_PLUGIN_ID}，即可使用内置独立隔离浏览器与 AI 空间能力。
             </p>
           </div>
-          <div className="flex items-center justify-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {safeUrl && (
+              <a
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="browser-fallback-open-external"
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+              >
+                <StudioIcon name="external-link" size="xs" />
+                <span>在外部浏览器打开</span>
+              </a>
+            )}
             {onOpenPluginStore && (
               <button
                 type="button"
                 data-testid="browser-open-plugin-store"
                 onClick={onOpenPluginStore}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                className={`${safeUrl ? "gs-btn-ghost border" : "gs-btn-primary"} inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold`}
               >
                 <StudioIcon name="blocks" size="xs" />
                 <span>前往插件商店</span>
@@ -1212,6 +1253,7 @@ function BrowserWorkspaceDesktop({
   const isHttps = /^https:\/\//i.test((activeTab?.url || urlInput).trim());
   const isPageLoading = isRunning && (Boolean(activeTab?.loading) || busyAction === "navigate");
   const omniboxValue = urlFocused ? urlInput : formatCompactDisplayUrl(urlInput);
+  const safeActiveExternalUrl = safeExternalHttpUrl(activeTab?.url || urlInput || initialUrl);
 
   return (
     <div
@@ -1219,11 +1261,13 @@ function BrowserWorkspaceDesktop({
       data-variant={variant}
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)] text-[var(--gs-text)]"
     >
-      {/* 1. 唯一常驻紧凑工具栏 (h-9 / 36px，340px 窄停靠栏零溢出) */}
+      {/* 1. 唯一常驻紧凑工具栏 (桌面 h-9 / 移动 h-11，窄栏零溢出) */}
       <form
         data-testid="browser-toolbar"
         onSubmit={(e) => void handleNavigateSubmit(e)}
-        className="shrink-0 flex h-9 items-center gap-1 border-b border-[var(--gs-hairline)] px-1.5"
+        className={`shrink-0 flex items-center gap-1 border-b border-[var(--gs-hairline)] px-1.5 ${
+          isCompactToolbar ? "h-11" : "h-9"
+        }`}
       >
         <div className="flex items-center gap-0.5 shrink-0">
           <button
@@ -1241,21 +1285,23 @@ function BrowserWorkspaceDesktop({
           >
             <StudioIcon name="arrow-left" size="xs" />
           </button>
-          <button
-            type="button"
-            data-testid="browser-forward-btn"
-            aria-label="前进"
-            title="前进"
-            disabled={!isRunning || isReadOnlyWatch || !activeTab?.canGoForward}
-            onClick={() =>
-              void builtinBrowserApi
-                .goForward(undefined, watchedSpaceId)
-                .then((next) => setStatus(next))
-            }
-            className="gs-icon-btn inline-flex h-[26px] w-[26px] items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
-          >
-            <StudioIcon name="arrow-right" size="xs" />
-          </button>
+          {!isCompactToolbar && (
+            <button
+              type="button"
+              data-testid="browser-forward-btn"
+              aria-label="前进"
+              title="前进"
+              disabled={!isRunning || isReadOnlyWatch || !activeTab?.canGoForward}
+              onClick={() =>
+                void builtinBrowserApi
+                  .goForward(undefined, watchedSpaceId)
+                  .then((next) => setStatus(next))
+              }
+              className="gs-icon-btn inline-flex h-[26px] w-[26px] items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
+            >
+              <StudioIcon name="arrow-right" size="xs" />
+            </button>
+          )}
           <button
             type="button"
             data-testid="browser-reload-btn"
@@ -1314,7 +1360,7 @@ function BrowserWorkspaceDesktop({
               setUrlFocused(false);
             }}
             onChange={(e) => setUrlInput(e.target.value)}
-            className={`gs-input h-[26px] w-full min-w-0 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] pl-7 text-[11.5px] font-mono disabled:opacity-60 ${
+            className={`gs-input h-[26px] w-full min-w-0 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] pl-7 text-[16px] sm:text-[12px] font-mono disabled:opacity-60 ${
               !isAgentSpace && (originMatches.length > 0 || (saveOffer && !saveOffer.expired))
                 ? "pr-7"
                 : "pr-2.5"
@@ -1338,28 +1384,43 @@ function BrowserWorkspaceDesktop({
         {transientStatusLabel && (
           <span
             data-testid="browser-status-indicator"
-            className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]"
+            className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]"
           >
             {transientStatusLabel}
           </span>
         )}
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            data-testid="browser-new-tab-btn"
-            aria-label="新建标签页"
-            title="新建标签页"
-            disabled={isReadOnlyWatch}
-            onClick={() =>
-              void builtinBrowserApi
-                .createTab({ spaceId: watchedSpaceId })
-                .then((next) => setStatus(next))
-            }
-            className="gs-icon-btn inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
-          >
-            <StudioIcon name="plus" size="xs" />
-          </button>
+          {isCompactToolbar && safeActiveExternalUrl && (
+            <a
+              href={safeActiveExternalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="browser-open-external-btn"
+              aria-label="在系统浏览器打开"
+              title="在系统浏览器打开"
+              className="gs-icon-btn inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md gs-text-muted"
+            >
+              <StudioIcon name="external-link" size="xs" />
+            </a>
+          )}
+          {!isCompactToolbar && (
+            <button
+              type="button"
+              data-testid="browser-new-tab-btn"
+              aria-label="新建标签页"
+              title="新建标签页"
+              disabled={isReadOnlyWatch}
+              onClick={() =>
+                void builtinBrowserApi
+                  .createTab({ spaceId: watchedSpaceId })
+                  .then((next) => setStatus(next))
+              }
+              className="gs-icon-btn inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
+            >
+              <StudioIcon name="plus" size="xs" />
+            </button>
+          )}
 
           <BrowserOverflowMenu
             isRunning={isRunning}
@@ -1451,7 +1512,7 @@ function BrowserWorkspaceDesktop({
                 />
                 <span className="truncate max-w-[120px]">{space.name}</span>
                 {badgeText && (
-                  <span className="inline-flex items-center gap-1 text-[10px] gs-text-muted">
+                  <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted">
                     <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
                     <span>{badgeText}</span>
                   </span>
@@ -1480,7 +1541,7 @@ function BrowserWorkspaceDesktop({
             data-testid="browser-pending-handoff-takeover-btn"
             disabled={busyAction === `takeover:${firstOtherPendingHandoff.id}`}
             onClick={() => void handleTakeOverSpace(firstOtherPendingHandoff.id)}
-            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[11px] font-semibold disabled:opacity-50"
           >
             接管
           </button>
@@ -1580,7 +1641,7 @@ function BrowserWorkspaceDesktop({
                 {isTakeoverInteractive ? "已接管 · 可直接交互" : "AI 请求接管（待接管）"}
               </div>
               {watchedSpace.handoffReason && (
-                <div className="text-[10.5px] gs-text-muted break-words">
+                <div className="text-[11px] gs-text-muted break-words">
                   {watchedSpace.handoffReason}
                 </div>
               )}
@@ -1593,7 +1654,7 @@ function BrowserWorkspaceDesktop({
                 data-testid="browser-space-takeover-btn"
                 disabled={busyAction === `takeover:${watchedSpace.id}`}
                 onClick={() => void handleTakeOverSpace(watchedSpace.id)}
-                className="gs-btn-primary rounded-md px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                className="gs-btn-primary rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
               >
                 接管
               </button>
@@ -1619,7 +1680,7 @@ function BrowserWorkspaceDesktop({
                     ),
                   )
               }
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-medium disabled:opacity-50"
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium disabled:opacity-50"
             >
               <StudioIcon name="external-link" size="xs" />
               <span>独立窗口</span>
@@ -1629,7 +1690,7 @@ function BrowserWorkspaceDesktop({
               data-testid="browser-space-handback-btn"
               disabled={busyAction === `handback:${watchedSpace.id}`}
               onClick={() => void handleHandBackSpace(watchedSpace.id)}
-              className="gs-btn-primary inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+              className="gs-btn-primary inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
             >
               <StudioIcon name="check" size="xs" />
               <span>完成并交回 AI</span>
@@ -1654,7 +1715,7 @@ function BrowserWorkspaceDesktop({
             data-testid="browser-space-takeover-btn"
             disabled={busyAction === `takeover:${watchedSpace.id}`}
             onClick={() => void handleTakeOverSpace(watchedSpace.id)}
-            className="gs-btn-ghost shrink-0 rounded-md border px-2.5 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
+            className="gs-btn-ghost shrink-0 rounded-md border px-2.5 py-0.5 text-[11px] font-medium disabled:opacity-50"
           >
             接管
           </button>
@@ -1674,7 +1735,7 @@ function BrowserWorkspaceDesktop({
             data-testid="browser-return-headless-btn"
             disabled={busyAction === "login_close"}
             onClick={() => void handleToggleLoginWindow()}
-            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[11px] font-semibold disabled:opacity-50"
           >
             返回后台运行
           </button>
@@ -1770,7 +1831,7 @@ function BrowserWorkspaceDesktop({
                       }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[10px] font-mono gs-text-muted tabular-nums">
+                  <div className="flex items-center justify-between text-[11px] font-mono gs-text-muted tabular-nums">
                     <span>{runtime?.source ?? "auto"}</span>
                     <span>
                       {Math.round(runtime?.progressPercent ?? 0)}%
@@ -1781,7 +1842,7 @@ function BrowserWorkspaceDesktop({
                   </div>
                 </div>
               )}
-              <p className="text-[10.5px] gs-text-muted leading-relaxed">
+              <p className="text-[11px] gs-text-muted leading-relaxed">
                 完全独立于本机已安装浏览器，运行数据保存在插件专属目录。
               </p>
             </div>
@@ -1885,7 +1946,7 @@ function BrowserWorkspaceDesktop({
                   data-testid="browser-stop-btn"
                   disabled={busyAction === "stop"}
                   onClick={() => void handleStop()}
-                  className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   停止实例
                 </button>
@@ -1914,7 +1975,7 @@ function BrowserWorkspaceDesktop({
                       key={entry.id}
                       className="flex items-start gap-2 rounded-md px-2 py-1 hover:bg-[var(--gs-surface-subtle)]"
                     >
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-1 py-0 text-[9.5px] uppercase">
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-1 py-0 text-[11px] uppercase">
                         {entry.level}
                       </span>
                       <span className="break-all text-[var(--gs-text)]">
@@ -1939,7 +2000,7 @@ function BrowserWorkspaceDesktop({
                     data-testid="browser-snapshot-refresh-btn"
                     disabled={!isRunning || busyAction === "snapshot"}
                     onClick={() => void handleCaptureSnapshot()}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px]"
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
                   >
                     <StudioIcon name="refresh" size="xs" />
                     <span>刷新快照</span>
@@ -1952,7 +2013,7 @@ function BrowserWorkspaceDesktop({
                         key={node.ref}
                         className="flex items-center justify-between gap-2 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1"
                       >
-                        <div className="min-w-0 truncate font-mono text-[10.5px]">
+                        <div className="min-w-0 truncate font-mono text-[11px]">
                           <span className="font-semibold text-[var(--gs-text)] mr-1.5">
                             {node.ref}
                           </span>
@@ -1963,7 +2024,7 @@ function BrowserWorkspaceDesktop({
                           <button
                             type="button"
                             onClick={() => void handleClickSnapshotRef(node.ref)}
-                            className="gs-btn-ghost shrink-0 rounded border px-1.5 py-0.5 text-[10px]"
+                            className="gs-btn-ghost shrink-0 rounded border px-1.5 py-0.5 text-[11px]"
                           >
                             点击
                           </button>
@@ -1992,7 +2053,7 @@ function BrowserWorkspaceDesktop({
                       data-testid="browser-cdp-run-btn"
                       disabled={!isRunning || busyAction === "cdp" || !cdpMethod.trim()}
                       onClick={() => void handleRunCdp()}
-                      className="gs-btn-primary shrink-0 rounded-md px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+                      className="gs-btn-primary shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                     >
                       执行 CDP
                     </button>
@@ -2002,12 +2063,12 @@ function BrowserWorkspaceDesktop({
                     rows={3}
                     value={cdpParamsText}
                     onChange={(e) => setCdpParamsText(e.target.value)}
-                    className="gs-input w-full rounded-md border p-1.5 text-[10.5px] font-mono"
+                    className="gs-input w-full rounded-md border p-1.5 text-[11px] font-mono"
                   />
                   {cdpOutput && (
                     <pre
                       data-testid="browser-cdp-output"
-                      className="max-h-24 overflow-auto rounded-md bg-[var(--gs-surface-subtle)] p-2 text-[10px] font-mono"
+                      className="max-h-24 overflow-auto rounded-md bg-[var(--gs-surface-subtle)] p-2 text-[11px] font-mono"
                     >
                       {cdpOutput}
                     </pre>
@@ -2026,18 +2087,18 @@ function BrowserWorkspaceDesktop({
                       type="button"
                       data-testid="browser-cli-copy-btn"
                       onClick={() => void handleCopyCliHint()}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px]"
                     >
                       <StudioIcon name={copiedEndpoint ? "check" : "copy"} size="xs" />
                       <span>{copiedEndpoint ? "已复制命令" : "复制手册命令"}</span>
                     </button>
                   </div>
-                  <div className="text-[10.5px] gs-text-muted">
+                  <div className="text-[11px] gs-text-muted">
                     {status?.cli?.autoInjectWorkerCli === false
                       ? "已关闭自动注入；Worker/Integrator 会话不会自动挂载 gs-browser。"
                       : "仅向 Worker/Integrator 注入短期 gs-browser 令牌（总控与无 Shell 探索角色硬隔离，不提供浏览器访问）。"}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] gs-text-muted">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] gs-text-muted">
                     <span className="gs-badge gs-badge-neutral px-1.5 py-0 font-mono">
                       gs-browser run
                     </span>
@@ -2056,7 +2117,7 @@ function BrowserWorkspaceDesktop({
 
             {devtoolsTab === "instance" && (
               <div className="space-y-2.5">
-                <div className="gs-surface-subtle rounded-lg p-2.5 space-y-1 text-[10.5px]">
+                <div className="gs-surface-subtle rounded-lg p-2.5 space-y-1 text-[11px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="gs-text-muted">实例 ID</span>
                     <span className="font-mono text-[var(--gs-text)]">
@@ -2141,7 +2202,7 @@ function BrowserWorkspaceDesktop({
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[var(--gs-text)]">{item.title}</span>
-                  <span className="block truncate font-mono text-[10px] gs-text-muted">
+                  <span className="block truncate font-mono text-[11px] gs-text-muted">
                     {item.url}
                   </span>
                 </span>
@@ -2163,7 +2224,7 @@ function BrowserWorkspaceDesktop({
             style={{ top: `${autofillCoords.top}px`, left: `${autofillCoords.left}px` }}
             className="gs-select-popover fixed z-[89] w-[248px] max-w-[calc(100vw-16px)] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-1"
           >
-            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] gs-text-muted">
+            <div className="flex items-center justify-between px-2 py-0.5 text-[11px] gs-text-muted">
               <span>选择账号自动填充</span>
               <button
                 type="button"
@@ -2193,7 +2254,7 @@ function BrowserWorkspaceDesktop({
                       ),
                     );
                   }}
-                  className="gs-select-option text-[11.5px]"
+                  className="gs-select-option text-[12px]"
                 >
                   <span className="inline-flex min-w-0 items-center gap-2">
                     <StudioIcon name="key" size="xs" tone="primary" className="shrink-0" />

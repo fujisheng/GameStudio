@@ -731,22 +731,15 @@ describe("Tag & Badge Color Semantics Governance", () => {
       render(<ProjectTaskReportsView projectId="proj-1" projectName="StarRunner" />);
 
       await screen.findByText("结构化报告治理");
-      const structuredBadges = screen
-        .getAllByText("结构化提交")
-        .map((el) => el.closest(".gs-badge"))
-        .filter((el): el is HTMLElement => el !== null);
-      expect(structuredBadges.length).toBeGreaterThan(0);
-      for (const b of structuredBadges) expect(b).toHaveClass("gs-badge-neutral");
-      const manualBadges = screen
-        .getAllByText("人工修订")
-        .map((el) => el.closest(".gs-badge"))
-        .filter((el): el is HTMLElement => el !== null);
-      expect(manualBadges.length).toBeGreaterThan(0);
-      for (const b of manualBadges) expect(b).toHaveClass("gs-badge-neutral");
+      // IssueStudio v3 list rows render quiet pure-text source metadata without loud badges
+      const reportRow = screen.getAllByTestId("task-report-item")[0]!;
+      expect(reportRow.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
 
       await user.click(screen.getByText("结构化报告治理"));
       const detail = await screen.findByTestId("task-report-detail-view");
-      expect(within(detail).getByText("结构化提交")).toHaveClass("gs-badge-neutral");
+      const sourceMatches = within(detail).getAllByText(/结构化提交/);
+      expect(sourceMatches.length).toBeGreaterThan(0);
+      expect(sourceMatches.some((el) => el.className.includes("gs-badge-danger") || el.className.includes("gs-badge-warning"))).toBe(false);
       expect(within(detail).getByText("选定方案")).toHaveClass("gs-badge-neutral");
       expect(within(detail).getByText("WCAG AA 达标")).toHaveClass("gs-badge-neutral");
     });
@@ -940,24 +933,19 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       render(<ProjectKnowledgeBaseView projectId="proj-1" projectName="StarRunner" />);
 
-      await screen.findAllByTestId("kb-doc-item");
-      const draftMatches = screen.getAllByText("草案");
-      const draftBadges = draftMatches
-        .map((el) => el.closest(".gs-badge"))
-        .filter((el): el is HTMLElement => el !== null);
-      expect(draftBadges.length).toBeGreaterThan(0);
-      for (const badgeEl of draftBadges) {
-        expect(badgeEl).toHaveClass("gs-badge-neutral");
+      const docRows = await screen.findAllByTestId("kb-doc-item");
+      // IssueStudio v3 Wiki rows render quiet pure text (zero loud badges on draft/category metadata)
+      for (const row of docRows) {
+        expect(row.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
       }
-      expect(screen.getByText("架构规范")).toHaveClass("gs-badge-neutral");
-      const supersededBadges = screen
-        .getAllByText("已替代")
-        .map((el) => el.closest(".gs-badge"))
-        .filter((el): el is HTMLElement => el !== null);
-      expect(supersededBadges.length).toBeGreaterThan(0);
-      for (const badgeEl of supersededBadges) {
-        expect(badgeEl).toHaveClass("gs-badge-warning");
-      }
+      expect(screen.getAllByText("草案").length).toBeGreaterThan(0);
+      expect(screen.getByText("架构规范")).not.toHaveClass("gs-badge-warning");
+      // Expand historical section to verify superseded marker keeps quiet warning text (not loud danger/accent)
+      const histToggle = screen.queryByTestId("wiki-section-historical-toggle");
+      if (histToggle) await userEvent.setup().click(histToggle);
+      const supersededMatches = await screen.findAllByText(/已替代/);
+      expect(supersededMatches.length).toBeGreaterThan(0);
+      expect(supersededMatches.some((el) => el.className.includes("gs-badge-danger"))).toBe(false);
     });
 
     it("neutralizes queued/origin/completeness in StudioGlobalBoardView and @mention/resolved in StudioGlobalDispatcherChatView", async () => {

@@ -286,12 +286,13 @@ describe("UI v3 GlobalOverviewView & NeedsYouQueuePane", () => {
     });
     expect(screen.queryByTestId("project-pulse-card-p-dock")).toBeNull();
 
-    // Drill down into board and comm
+    // Drill down into board (card body or ⋯ menu) and comm (icon button)
     const starCard = screen.getByTestId("project-pulse-card-p-star");
-    fireEvent.click(within(starCard).getByRole("button", { name: "进入看板" }));
+    fireEvent.click(within(starCard).getByTestId("project-pulse-more-p-star"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "进入看板" }));
     expect(studio.openProjectView).toHaveBeenCalledWith("p-star", "overview", { navigationMode: "drill" });
 
-    fireEvent.click(within(starCard).getByRole("button", { name: "进入沟通" }));
+    fireEvent.click(within(starCard).getByTestId("project-pulse-comm-p-star"));
     expect(studio.openProjectView).toHaveBeenCalledWith("p-star", "comm", { navigationMode: "drill" });
   });
 

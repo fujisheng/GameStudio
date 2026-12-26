@@ -606,6 +606,10 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
     await user.keyboard("{Control>}.{/Control}");
     await screen.findByTestId("execution-inspector-drawer");
 
+    const moreBtn = await within(
+      await screen.findByTestId("execution-inspector-drawer"),
+    ).findByTestId(/^drawer-worker-more-/);
+    await user.click(moreBtn);
     const handoffToggle = await screen.findByTestId("drawer-manual-handoff-toggle");
     await user.click(handoffToggle);
     const providerSelect = await screen.findByTestId("drawer-manual-handoff-provider");

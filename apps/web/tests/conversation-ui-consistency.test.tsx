@@ -824,8 +824,9 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
     expect(globalShell.className).toContain("rounded-xl");
 
     const attachBtn = within(globalShell).getByTestId("global-attach-trigger-btn");
-    expect(attachBtn.className).toContain("gs-icon-btn");
-    expect(attachBtn.className).toContain("border-transparent");
+    expect(attachBtn.className).toContain("gs-icon-action-btn");
+    expect(attachBtn.className.split(/\s+/)).toContain("h-[28px]");
+    expect(attachBtn.className.split(/\s+/)).toContain("w-[28px]");
   });
 
   it("renders unboxed empty state in StudioGlobalDispatcherChatView matching ProjectDispatcherChatView", async () => {

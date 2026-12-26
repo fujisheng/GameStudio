@@ -287,6 +287,8 @@ export function getWorkerStatusLabel(status: WorkerJobStatus | string): string {
       return "受阻";
     case "stopped":
       return "已停止";
+    case "not_found":
+      return "未找到";
     case "idle":
       return "空闲";
     case "active":

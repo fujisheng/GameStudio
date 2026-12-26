@@ -325,7 +325,7 @@ export function TurnExecutionStatusCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span
-                className={`px-2 py-0.5 text-[10px] font-semibold ${badgeClass}`}
+                className={`px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
               >
                 {status.stageLabel}
               </span>
@@ -349,7 +349,7 @@ export function TurnExecutionStatusCard({
                     data-testid="turn-status-open-trace"
                     onClick={onOpenTrace}
                     title="在右侧检查栏查看协作轨迹与执行步骤"
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-full border border-[var(--gs-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-full border border-[var(--gs-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
                   >
                     <StudioIcon name="network" size="xs" />
                     <span>协作轨迹</span>
@@ -529,7 +529,7 @@ export function TurnExecutionStatusCard({
                       </span>
                       {showRecoveryLabel ? (
                         <span
-                          className={`text-[10px] font-medium shrink-0 ${workerSignal.textClass}`}
+                          className={`text-[11px] font-medium shrink-0 ${workerSignal.textClass}`}
                         >
                           {workerSignal.label}
                         </span>
@@ -542,7 +542,7 @@ export function TurnExecutionStatusCard({
                         </span>
                       ) : (
                         <span
-                          className={`text-[10px] font-medium shrink-0 ${workerSignal.textClass}`}
+                          className={`text-[11px] font-medium shrink-0 ${workerSignal.textClass}`}
                         >
                           {workerSignal.label}
                         </span>
@@ -550,7 +550,7 @@ export function TurnExecutionStatusCard({
                       {(w.agentId || w.effectiveModelLabel) && (
                         <span
                           data-testid={`turn-status-worker-runtime-${w.id}`}
-                          className="hidden sm:inline font-mono text-[9.5px] gs-text-muted opacity-70 shrink-0"
+                          className="hidden sm:inline font-mono text-[11px] gs-text-muted opacity-70 shrink-0"
                         >
                           · {w.agentId ?? "antigravity"} /{" "}
                           {w.effectiveModelLabel ?? "默认模型"}
@@ -575,7 +575,7 @@ export function TurnExecutionStatusCard({
                           );
                           setInlineSteerText("");
                         }}
-                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 text-[10.5px] font-medium gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 text-[11px] font-medium gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
                       >
                         纠偏
                       </button>

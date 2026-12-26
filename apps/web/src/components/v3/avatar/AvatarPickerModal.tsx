@@ -189,7 +189,7 @@ export function AvatarPickerModal({
             alt={preset.name}
           />
           <span
-            className={`text-[9.6px] leading-none truncate max-w-full ${
+            className={`text-[11px] leading-none truncate max-w-full ${
               isSelected
                 ? "font-semibold text-[var(--gs-text)]"
                 : "font-normal text-[var(--gs-text-secondary)]"
@@ -228,10 +228,10 @@ export function AvatarPickerModal({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--gs-hairline,var(--gs-border))] px-4 py-3 md:px-6 md:py-4">
           <div className="min-w-0 space-y-1">
-            <h2 className="text-[16.5px] font-semibold leading-snug text-[var(--gs-text)]">
+            <h2 className="text-[16px] font-semibold leading-snug text-[var(--gs-text)]">
               {title}
             </h2>
-            <p className="text-[10.4px] leading-relaxed text-[var(--gs-text-muted)]">
+            <p className="text-[11px] leading-relaxed text-[var(--gs-text-muted)]">
               告别单字缩写 · 24 款极简克制几何头像（Bot 方圆角 / 人类正圆），支持自定义上传与重置
             </p>
           </div>
@@ -250,7 +250,7 @@ export function AvatarPickerModal({
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-[210px_minmax(0,1fr)] md:gap-6 md:p-6">
           {/* Left preview column */}
           <div className="flex flex-col items-center rounded-[10px] border border-[var(--gs-hairline,var(--gs-border))] bg-[var(--gs-card,var(--gs-surface-elevated))] px-5 py-6 text-center">
-            <div className="text-[10.6px] font-medium text-[var(--gs-text-muted)]">
+            <div className="text-[11px] font-medium text-[var(--gs-text-muted)]">
               当前预览
             </div>
             <div className="mt-4">
@@ -265,7 +265,7 @@ export function AvatarPickerModal({
                 testId="avatar-modal-preview"
               />
             </div>
-            <div className="mt-4 text-[11.4px] font-semibold text-[var(--gs-text)]">
+            <div className="mt-4 text-[12px] font-semibold text-[var(--gs-text)]">
               {previewImageUrl
                 ? "自定义头像"
                 : `${activePreset.name}（${
@@ -273,7 +273,7 @@ export function AvatarPickerModal({
                   }）`}
             </div>
             {subjectName ? (
-              <div className="mt-1 text-[9.8px] text-[var(--gs-text-muted)]">
+              <div className="mt-1 text-[11px] text-[var(--gs-text-muted)]">
                 应用对象：{subjectName}
               </div>
             ) : null}
@@ -281,7 +281,7 @@ export function AvatarPickerModal({
             <div className="my-5 w-full border-t border-[var(--gs-hairline,var(--gs-border))]" />
 
             <div className="w-full space-y-2.5 text-left">
-              <div className="text-[9.8px] font-medium text-[var(--gs-text-muted)]">
+              <div className="text-[11px] font-medium text-[var(--gs-text-muted)]">
                 底色基调（低饱和中性）
               </div>
               <div
@@ -306,7 +306,7 @@ export function AvatarPickerModal({
                           ? `var(--gs-avatar-${tone.id}-mid, var(--gs-accent))`
                           : "var(--gs-border)",
                       }}
-                      className="flex h-7 items-center justify-center rounded-[6px] border text-[9.2px] font-medium text-[var(--gs-text-secondary)] transition hover:text-[var(--gs-text)] disabled:opacity-50"
+                      className="flex h-7 items-center justify-center rounded-[6px] border text-[11px] font-medium text-[var(--gs-text-secondary)] transition hover:text-[var(--gs-text)] disabled:opacity-50"
                     >
                       {tone.shortLabel}
                     </button>
@@ -330,11 +330,11 @@ export function AvatarPickerModal({
               data-testid="avatar-modal-upload-button"
               disabled={busy}
               onClick={() => inputRef.current?.click()}
-              className="flex h-9 w-full items-center justify-center rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated,var(--gs-surface-subtle))] text-[10.6px] font-medium text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] disabled:opacity-50"
+              className="flex h-9 w-full items-center justify-center rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated,var(--gs-surface-subtle))] text-[11px] font-medium text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] disabled:opacity-50"
             >
               上传自定义图片…
             </button>
-            <div className="mt-2.5 text-[9.2px] text-[var(--gs-text-subtle)]">
+            <div className="mt-2.5 text-[11px] text-[var(--gs-text-subtle)]">
               支持 PNG / JPEG / WebP，≤ 2MB
             </div>
 
@@ -343,12 +343,12 @@ export function AvatarPickerModal({
               data-testid="avatar-modal-reset-button"
               disabled={busy}
               onClick={handleReset}
-              className="mt-4 flex h-8 w-full items-center justify-center rounded-[7px] border border-[var(--gs-hairline,var(--gs-border))] bg-transparent text-[10.2px] font-medium text-[var(--gs-text-muted)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] disabled:opacity-50"
+              className="mt-4 flex h-8 w-full items-center justify-center rounded-[7px] border border-[var(--gs-hairline,var(--gs-border))] bg-transparent text-[11px] font-medium text-[var(--gs-text-muted)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] disabled:opacity-50"
             >
               恢复默认头像
             </button>
 
-            <div className="mt-auto pt-4 text-[9.2px] text-[var(--gs-text-subtle)]">
+            <div className="mt-auto pt-4 text-[11px] text-[var(--gs-text-subtle)]">
               Bot 统一圆角方形，人类统一正圆
             </div>
           </div>
@@ -356,7 +356,7 @@ export function AvatarPickerModal({
           {/* Right preset grids */}
           <div className="min-w-0 space-y-5">
             <section className="space-y-3">
-              <div className="text-[11.4px] font-semibold text-[var(--gs-text)]">
+              <div className="text-[12px] font-semibold text-[var(--gs-text)]">
                 Bot 预设（12 款 · 圆角方形）
               </div>
               <div
@@ -370,7 +370,7 @@ export function AvatarPickerModal({
             <div className="border-t border-[var(--gs-hairline,var(--gs-border))]" />
 
             <section className="space-y-3">
-              <div className="text-[11.4px] font-semibold text-[var(--gs-text)]">
+              <div className="text-[12px] font-semibold text-[var(--gs-text)]">
                 人类成员预设（12 款 · 正圆形）
               </div>
               <div
@@ -404,7 +404,7 @@ export function AvatarPickerModal({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--gs-hairline,var(--gs-border))] px-4 py-3 md:gap-3 md:px-6 md:py-4">
-          <div className="text-[10px] text-[var(--gs-text-muted)]">
+          <div className="text-[11px] text-[var(--gs-text-muted)]">
             {previewImageUrl
               ? "已选中：自定义图片 · 切换后立即同步至侧栏、群聊、看板与移动端"
               : `已选中：${activePreset.name}（${activeToneMeta.label} · ${

@@ -32,13 +32,18 @@ import {
   formatTimeShort,
   taskStatusBadgeClass,
 } from "../lib/format";
+import { formatBackShortcut } from "../lib/platform-shortcuts";
 import { useStudio } from "../lib/store";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { InboxView } from "./InboxView";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import { FilterTrigger } from "./ui/FilterTrigger";
+import { IconActionButton } from "./ui/IconActionButton";
 import { StudioSelect } from "./ui/StudioSelect";
+import { RightDockUtilityCluster } from "./right-dock";
+import { InlineMenu } from "./v3/pages/PageHeader";
 
 type StagePanelTab = "concept" | "specs" | "tasks" | "executing" | "preview";
 type SpecSubTab = "tech" | "art" | "gameplay" | "qa";
@@ -61,10 +66,10 @@ const SPEC_SUBTABS: ReadonlyArray<{
   label: string;
   field: "techDocMd" | "artDocMd" | "gameplayDocMd" | "qaDocMd";
 }> = [
-  { key: "tech", label: "📐 技术方案", field: "techDocMd" },
-  { key: "art", label: "🎨 美术与界面", field: "artDocMd" },
-  { key: "gameplay", label: "⚖️ 玩法与数值", field: "gameplayDocMd" },
-  { key: "qa", label: "🧪 QA 验收", field: "qaDocMd" },
+  { key: "tech", label: "技术方案", field: "techDocMd" },
+  { key: "art", label: "美术与界面", field: "artDocMd" },
+  { key: "gameplay", label: "玩法与数值", field: "gameplayDocMd" },
+  { key: "qa", label: "QA 验收", field: "qaDocMd" },
 ];
 
 const QUICK_CAPSULE_DEFS: ReadonlyArray<{
@@ -72,11 +77,11 @@ const QUICK_CAPSULE_DEFS: ReadonlyArray<{
   label: string;
   categories: ReadonlyArray<string>;
 }> = [
-  { id: "cap-design", label: "💡 调研策划", categories: ["design"] },
-  { id: "cap-tech", label: "📐 技术架构", categories: ["engineering"] },
-  { id: "cap-art", label: "🎨 美术体验", categories: ["art"] },
-  { id: "cap-balance", label: "⚖️ 数值配表", categories: ["config"] },
-  { id: "cap-qa", label: "🧪 试玩查错", categories: ["qa"] },
+  { id: "cap-design", label: "调研策划", categories: ["design"] },
+  { id: "cap-tech", label: "技术架构", categories: ["engineering"] },
+  { id: "cap-art", label: "美术体验", categories: ["art"] },
+  { id: "cap-balance", label: "数值配表", categories: ["config"] },
+  { id: "cap-qa", label: "试玩查错", categories: ["qa"] },
 ];
 
 const DISCIPLINE_LABELS: Readonly<Record<PlannedTaskItem["discipline"], string>> = {
@@ -144,6 +149,8 @@ export function GameCreatorStudioView() {
     refreshProjectDag,
     refreshWorkflows,
     refreshInbox,
+    navigationBackTarget,
+    goBackNavigation,
     setActiveTab,
     setProMode,
   } = useStudio();
@@ -531,7 +538,7 @@ export function GameCreatorStudioView() {
       setBlueprint(res.blueprint);
       setStageTab("executing");
       setStatusBanner(
-        `🚀 已正式交由 Agent 自动执行（共 ${res.stageTasks.length} 个任务）！途中你随时可改方案。`,
+        `已正式交由 Agent 自动执行（共 ${res.stageTasks.length} 个任务）。途中随时可改方案。`,
       );
       await Promise.all([
         refreshProjectDag(activeProject.id),
@@ -626,8 +633,8 @@ export function GameCreatorStudioView() {
       setReviseModalOpen(false);
       setStatusBanner(
         res.createdTask
-          ? `✅ 方案已更新并新增优先任务「${res.createdTask.title}」交由 Agent 立即落实！`
-          : "✅ 修改要求已同步更新到方案并通知当前执行中的 Agent",
+          ? `方案已更新并新增优先任务「${res.createdTask.title}」交由 Agent 立即落实`
+          : "修改要求已同步更新到方案并通知当前执行中的 Agent",
       );
       await Promise.all([
         refreshProjectDag(activeProject.id),
@@ -653,134 +660,133 @@ export function GameCreatorStudioView() {
   return (
     <div
       data-testid="game-creator-studio"
-      className="gs-creator-container mx-auto max-w-7xl space-y-4"
+      className="gs-v3-page-shell gs-creator-container w-full"
     >
-      {/* 顶部：游戏切换 + 五阶段进度引导条 */}
-      <div className="gs-surface rounded-2xl border p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <StudioSelect
-              ariaLabel="当前创作的游戏"
-              value={activeProject.id}
-              onChange={(next) => setSelectedProjectId(next)}
-              options={projects.map((p) => ({
-                value: p.id,
-                label: `🎮 ${p.name}`,
-              }))}
+      {/* 统一 48px 单层页头 */}
+      <header
+        data-v3-title-row="true"
+        className="gs-v2-page-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {navigationBackTarget ? (
+            <IconActionButton
+              icon="arrow-left"
+              label={`返回 ${navigationBackTarget.label}`}
+              shortcut={formatBackShortcut()}
+              testId="topbar-back-button"
+              onClick={() => goBackNavigation()}
             />
-
-            {activeDiscussion && (
-              <button
-                type="button"
-                onClick={() => void handleToggleMode()}
-                disabled={!canDiscuss}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                  activeDiscussion.mode === "editable"
-                    ? "gs-btn-warning"
-                    : "gs-btn-ghost text-[var(--gs-text-secondary)]"
-                }`}
-              >
-                {activeDiscussion.mode === "editable"
-                  ? "🛠️ 允许直接改动游戏文件"
-                  : "👀 先出方案（暂不动文件）"}
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {canDiscuss && (
-              <button
-                type="button"
-                data-testid="open-midflight-revise-button"
-                onClick={() => {
-                  setReviseTargetDoc(
-                    stageTab === "specs"
-                      ? specSubTab
-                      : stageTab === "concept"
-                        ? "concept"
-                        : "gameplay",
-                  );
-                  setReviseModalOpen(true);
-                }}
-                className="gs-btn-warning inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold"
-              >
-                <StudioIcon name="edit" size="sm" />
-                <span>中途改方案 / 提具体要求</span>
-              </button>
-            )}
-
+          ) : null}
+          <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            创作工作室
+          </h1>
+          <StudioSelect
+            ariaLabel="当前创作的游戏"
+            size="sm"
+            value={activeProject.id}
+            onChange={(next) => setSelectedProjectId(next)}
+            options={projects.map((p) => ({
+              value: p.id,
+              label: p.name,
+            }))}
+          />
+          {activeDiscussion && (
             <button
               type="button"
-              onClick={() => setStageTab("preview")}
-              className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-medium hover:border-[var(--gs-accent)]"
+              onClick={() => void handleToggleMode()}
+              disabled={!canDiscuss}
+              className={`inline-flex h-[28px] items-center rounded-md px-2 text-[12px] font-medium transition ${
+                activeDiscussion.mode === "editable"
+                  ? "gs-btn-warning"
+                  : "gs-btn-ghost text-[var(--gs-text-secondary)]"
+              }`}
             >
-              <StudioIcon name="eye" size="sm" className="text-[var(--gs-accent)]" />
-              <span>
-                随时看效果
-                {pendingApprovalCount > 0 ? ` (${pendingApprovalCount})` : ""}
-              </span>
+              {activeDiscussion.mode === "editable" ? "可改文件" : "仅出方案"}
             </button>
-          </div>
+          )}
         </div>
 
-        {/* 5 阶段导览条 */}
-        <div
-          data-testid="creator-stage-stepper"
-          className="grid grid-cols-2 sm:grid-cols-5 gap-2"
-        >
-          {STAGE_STEPS.map((st) => {
-            const active = stageTab === st.id;
-            const currentStageTab = blueprint
-              ? mapBlueprintStageToTab(blueprint.stage)
-              : "concept";
-            const currentIdx = STAGE_STEPS.findIndex(
-              (s) => s.id === currentStageTab,
-            );
-            const myIdx = STAGE_STEPS.findIndex((s) => s.id === st.id);
-            const passed =
-              myIdx < currentIdx ||
-              (blueprint?.stage === "review_done" && st.id === "preview");
+        <div className="flex shrink-0 items-center gap-1.5 text-[12px]">
+          {canDiscuss && (
+            <button
+              type="button"
+              data-testid="open-midflight-revise-button"
+              onClick={() => {
+                setReviseTargetDoc(
+                  stageTab === "specs"
+                    ? specSubTab
+                    : stageTab === "concept"
+                      ? "concept"
+                      : "gameplay",
+                );
+                setReviseModalOpen(true);
+              }}
+              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
+            >
+              <StudioIcon name="edit" size="xs" />
+              <span>中途改方案</span>
+            </button>
+          )}
 
-            return (
+          <button
+            type="button"
+            onClick={() => setStageTab("preview")}
+            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
+          >
+            <StudioIcon name="eye" size="xs" />
+            <span>
+              看效果{pendingApprovalCount > 0 ? ` (${pendingApprovalCount})` : ""}
+            </span>
+          </button>
+          <RightDockUtilityCluster showDivider />
+        </div>
+      </header>
+
+      {/* 单行 5 阶段导览条 */}
+      <div
+        data-testid="creator-stage-stepper"
+        className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)] bg-[var(--page-canvas,var(--gs-surface))] px-4 py-1.5"
+      >
+        {STAGE_STEPS.map((st, idx) => {
+          const active = stageTab === st.id;
+          const currentStageTab = blueprint
+            ? mapBlueprintStageToTab(blueprint.stage)
+            : "concept";
+          const currentIdx = STAGE_STEPS.findIndex(
+            (s) => s.id === currentStageTab,
+          );
+          const myIdx = STAGE_STEPS.findIndex((s) => s.id === st.id);
+          const passed =
+            myIdx < currentIdx ||
+            (blueprint?.stage === "review_done" && st.id === "preview");
+          return (
+            <div key={st.id} className="flex shrink-0 items-center gap-1">
+              {idx > 0 ? (
+                <span aria-hidden="true" className="px-1 text-[11px] text-[var(--gs-text-subtle)]">
+                  ·
+                </span>
+              ) : null}
               <button
-                key={st.id}
                 type="button"
                 data-testid={`stage-step-${st.id}`}
                 onClick={() => setStageTab(st.id)}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] transition ${
                   active
-                    ? "border-[var(--gs-accent)] gs-btn-primary"
-                    : passed
-                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]"
-                      : "gs-surface-subtle hover:border-[var(--gs-accent)]"
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                 }`}
               >
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                    active
-                      ? "bg-[var(--gs-surface)] text-[var(--gs-text)]"
-                      : passed
-                        ? "border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
-                        : "bg-[var(--gs-surface-subtle)] gs-text-muted"
-                  }`}
-                >
-                  {passed && !active ? "✓" : st.stepNum}
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[11px] tabular-nums">
+                  {passed && !active ? <StudioIcon name="check" size="xs" /> : st.stepNum}
                 </span>
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-bold">{st.title}</div>
-                  <div
-                    className={`truncate text-[10px] ${
-                      active ? "text-[var(--gs-accent-fg)] opacity-85" : "gs-text-muted"
-                    }`}
-                  >
-                    {st.subtitle}
-                  </div>
-                </div>
+                <span>{st.title}</span>
               </button>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
       </div>
+
+      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-5">
 
       {statusBanner && (
         <div className="gs-callout gs-callout-success rounded-xl px-4 py-2.5 text-xs gs-status-text-success font-medium">
@@ -799,7 +805,7 @@ export function GameCreatorStudioView() {
         <section className="gs-surface min-w-0 flex flex-col rounded-2xl border overflow-hidden min-h-[560px] max-h-[78vh]">
           <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
             <div>
-              <h2 className="text-sm font-bold">💬 和 AI 聊玩法与修改细节</h2>
+              <h2 className="text-sm font-bold">和 AI 聊玩法与修改细节</h2>
               <p className="text-[11px] gs-text-muted">
                 支持直接发参考图、对某个细节提意见，满意后再更新到方案
               </p>
@@ -816,48 +822,49 @@ export function GameCreatorStudioView() {
             )}
           </div>
 
-          {/* 快捷技能胶囊 */}
+          {/* 折叠后的本步能力菜单 */}
           {activeDiscussion && (
-            <div className="border-b border-[var(--gs-border)] px-3 py-2 flex flex-wrap items-center gap-1.5">
-              {QUICK_CAPSULE_DEFS.map((cap) => {
-                const matching = skills.filter(
-                  (sk) =>
-                    cap.categories.includes(sk.category ?? "general") &&
-                    (sk.scope === "studio" || sk.projectId === activeProject.id),
-                );
-                const enabled =
-                  matching.length > 0 &&
-                  matching.some((s) =>
-                    activeDiscussion.capabilityIds.includes(s.id),
-                  );
-                return (
-                  <button
-                    key={cap.id}
-                    type="button"
-                    disabled={!canDiscuss || matching.length === 0}
-                    onClick={() => void handleToggleCapsule(cap.categories)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                      enabled
-                        ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
-                        : "gs-surface-subtle gs-text-muted hover:border-[var(--gs-accent)]"
-                    }`}
-                  >
-                    {cap.label}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={() => setMoreSkillsOpen((v) => !v)}
-                className="gs-surface-subtle inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] gs-text-muted hover:border-[var(--gs-accent)]"
-              >
-                <StudioIcon name="blocks" size="xs" />
-                <span>+ 更多技能 ({activeDiscussion.capabilityIds.length})</span>
-              </button>
-
+            <div className="border-b border-[var(--gs-hairline)] px-3 py-1.5 flex items-center justify-between gap-2">
+              <InlineMenu
+                align="start"
+                trigger={(tp) => (
+                  <FilterTrigger
+                    {...tp}
+                    label="本步能力"
+                    activeCount={activeDiscussion.capabilityIds.length}
+                    testId="creator-skills-filter-trigger"
+                  />
+                )}
+                items={[
+                  ...QUICK_CAPSULE_DEFS.map((cap) => {
+                    const matching = skills.filter(
+                      (sk) =>
+                        cap.categories.includes(sk.category ?? "general") &&
+                        (sk.scope === "studio" || sk.projectId === activeProject.id),
+                    );
+                    const enabled =
+                      matching.length > 0 &&
+                      matching.some((s) =>
+                        activeDiscussion.capabilityIds.includes(s.id),
+                      );
+                    return {
+                      id: cap.id,
+                      label: cap.label,
+                      checked: enabled,
+                      disabled: !canDiscuss || matching.length === 0,
+                      onSelect: () => void handleToggleCapsule(cap.categories),
+                    };
+                  }),
+                  {
+                    id: "toggle-all-skills",
+                    label: moreSkillsOpen ? "收起全部技能" : "展开全部技能",
+                    dividerBefore: true,
+                    onSelect: () => setMoreSkillsOpen((v) => !v),
+                  },
+                ]}
+              />
               {moreSkillsOpen && (
-                <div className="w-full pt-2 flex flex-wrap gap-1.5 border-t border-[var(--gs-border)] mt-1">
+                <div className="flex flex-wrap gap-1.5 pt-1">
                   {skills
                     .filter(
                       (sk) =>
@@ -948,7 +955,7 @@ export function GameCreatorStudioView() {
                           )}
                         </button>
                         {toolExpanded && (
-                          <div className="border-t border-[var(--gs-border)] px-2.5 py-2 space-y-1 font-mono text-[10px]">
+                          <div className="border-t border-[var(--gs-border)] px-2.5 py-2 space-y-1 font-mono text-[11px]">
                             {msg.toolEvents.map((ev, idx) => (
                               <div key={`${msg.id}-t-${idx}`}>
                                 [{ev.toolName ?? ev.eventKind}] {ev.text ?? ""}
@@ -1023,7 +1030,7 @@ export function GameCreatorStudioView() {
                                 rel="noopener noreferrer"
                                 className="gs-surface rounded-lg border px-2 py-1 text-[11px]"
                               >
-                                📎 {att?.name ?? attId}
+                                {att?.name ?? attId}
                               </a>
                             );
                           })}
@@ -1044,7 +1051,7 @@ export function GameCreatorStudioView() {
                           }}
                           className="gs-surface rounded-lg border px-2.5 py-1 text-[11px] font-medium hover:border-[var(--gs-accent)]"
                         >
-                          📥 采纳进总方案
+                          采纳进总方案
                         </button>
                         <button
                           type="button"
@@ -1055,7 +1062,7 @@ export function GameCreatorStudioView() {
                           }}
                           className="gs-surface rounded-lg border px-2.5 py-1 text-[11px] font-medium hover:border-[var(--gs-warning)]"
                         >
-                          ⚡ 作为修改意见执行
+                          作为修改意见执行
                         </button>
                       </div>
                     )}
@@ -1589,7 +1596,8 @@ export function GameCreatorStudioView() {
                       type="button"
                       onClick={() => {
                         setProMode(true);
-                        setActiveTab("board");
+                        setSelectedProjectId(activeProject.id);
+                        setActiveTab("chat");
                       }}
                       className="gs-surface-subtle rounded-xl border px-3 py-1.5 text-xs font-medium hover:border-[var(--gs-accent)]"
                     >
@@ -1672,7 +1680,7 @@ export function GameCreatorStudioView() {
                           key={rev.id}
                           className="text-xs gs-text-muted flex items-center justify-between gap-2"
                         >
-                          <span className="truncate">✏️ {rev.note}</span>
+                          <span className="truncate">{rev.note}</span>
                           <span className="shrink-0 text-[11px] tabular-nums">
                             {formatTimeShort(rev.createdAt)}
                           </span>
@@ -1719,7 +1727,7 @@ export function GameCreatorStudioView() {
 
                   {blueprint?.stage === "review_done" && (
                     <div className="gs-callout gs-callout-success rounded-2xl p-3.5 text-xs gs-status-text-success font-medium">
-                      🎉 本轮全部任务已完成！可以直接下方试玩最新成果，或点击右上角继续微调下一轮实现。
+                      本轮全部任务已完成，可以直接下方试玩最新成果，或点击右上角继续微调下一轮实现。
                     </div>
                   )}
 
@@ -1782,6 +1790,8 @@ export function GameCreatorStudioView() {
         </section>
       </div>
 
+      </div>
+
       {/* 中途修改方案 / 提具体实现弹窗 */}
       {reviseModalOpen && (
         <div
@@ -1794,7 +1804,7 @@ export function GameCreatorStudioView() {
           <div className="gs-surface-elevated gs-modal-panel w-full max-w-lg rounded-3xl border p-6 space-y-4 text-xs">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
-                ✏️ 中途改方案 / 提具体实现要求
+                中途改方案 / 提具体实现要求
               </h3>
               <button
                 type="button"
@@ -1819,11 +1829,11 @@ export function GameCreatorStudioView() {
                   }
                   className="w-full"
                   options={[
-                    { value: "gameplay", label: "⚖️ 玩法与数值规则" },
-                    { value: "art", label: "🎨 美术风格与界面反馈" },
-                    { value: "tech", label: "📐 技术架构与具体实现细节" },
-                    { value: "concept", label: "💡 总概念方案范围" },
-                    { value: "qa", label: "🧪 QA 测试验收要求" },
+                    { value: "gameplay", label: "玩法与数值规则" },
+                    { value: "art", label: "美术风格与界面反馈" },
+                    { value: "tech", label: "技术架构与具体实现细节" },
+                    { value: "concept", label: "总概念方案范围" },
+                    { value: "qa", label: "QA 测试验收要求" },
                   ]}
                 />
               </div>
@@ -1908,7 +1918,7 @@ export function GameCreatorStudioView() {
         >
           <div className="flex items-center justify-between pb-3 text-[var(--gs-text)]">
             <span className="font-bold text-sm">
-              🎮 {activeProject.name} · 全屏试玩预览
+              {activeProject.name} · 全屏试玩预览
             </span>
             <button
               type="button"

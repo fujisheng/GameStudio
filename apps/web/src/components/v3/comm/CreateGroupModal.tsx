@@ -152,7 +152,7 @@ export function CreateGroupModal({
               if (error) setError(null);
             }}
             placeholder="例如：M2 核心战斗协作"
-            className="h-9 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[12.5px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
+            className="h-9 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[13px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
           />
         </label>
 
@@ -166,7 +166,7 @@ export function CreateGroupModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="例如：围绕 WI-204 / WI-211 的合成数值与压测联动讨论"
-            className="h-8 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[11.5px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
+            className="h-8 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[12px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
           />
         </label>
 
@@ -205,10 +205,10 @@ export function CreateGroupModal({
                       size="md"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+                      <div className="truncate text-[12px] font-semibold text-[var(--gs-text-strong)]">
                         {member.displayName}
                       </div>
-                      <div className="truncate text-[9.5px] text-[var(--gs-text-muted)]">
+                      <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
                         {member.title || (isBot ? "AI 伙伴" : "协作成员")} ·{" "}
                         {isBot ? "Bot" : "人类"}
                       </div>
@@ -242,7 +242,7 @@ export function CreateGroupModal({
             <div className="text-[11px] font-medium text-[var(--gs-text-strong)]">
               仅在被 @ 提及时通知并触发 Bot 回复
             </div>
-            <div className="text-[10px] leading-4 text-[var(--gs-text-muted)]">
+            <div className="text-[11px] leading-4 text-[var(--gs-text-muted)]">
               群聊主持规则：防止多个机器人互相无限回复造成额度浪费。
             </div>
           </div>

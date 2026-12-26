@@ -87,7 +87,7 @@ export function BottomStatusBar({
             {serverVersion ? (
               <>
                 <span className="text-[var(--gs-text-subtle)]">·</span>
-                <span className="font-mono text-[10.5px] text-[var(--gs-text-subtle)]">
+                <span className="font-mono text-[11px] text-[var(--gs-text-subtle)]">
                   v{serverVersion.replace(/^v/, "")}
                 </span>
               </>

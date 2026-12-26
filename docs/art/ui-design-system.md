@@ -1,12 +1,12 @@
 ---
 status: canonical
-version: 5.0
-supersedes: 4.0
+version: 6.0
+supersedes: 5.0
 ---
 
-# GameStudio UI 设计规范与基准参考（v5.0 · Multica UI v2）
+# GameStudio UI 设计规范与基准参考（v6.0 · Unified UI v3）
 
-本文档定义 GameStudio 桌面端、Web 端与移动端的唯一现行 UI 视觉、外壳几何与交互规范，正式升级为 **Multica UI v2（v5.0）**。现行设计依据与实施路径见 [2026-12-25-gamestudio-multica-ui-blueprint.md](../superpowers/specs/2026-12-25-gamestudio-multica-ui-blueprint.md) 与 [2026-12-25-multica-ui-v2-implementation.md](../superpowers/plans/2026-12-25-multica-ui-v2-implementation.md)。
+本文档定义 GameStudio 桌面端、Web 端与移动端的唯一现行 UI 视觉、外壳几何、L1–L4 控件语法与严格三栏超链接规范，正式升级为 **Unified UI v3（v6.0，继承 Multica UI v2 外壳与 OKLCH 令牌）**。总设计依据见 [2026-12-26-gamestudio-unified-ui-v3-redesign.md](../superpowers/specs/2026-12-26-gamestudio-unified-ui-v3-redesign.md)。
 
 > **历史迁移注记（已废弃 / superseded）**：v4.0 五件套外壳（旧 `TitleBar 32px`、`ProjectRail 56px`、`ProjectSidebar 268px`、`P-B 50/50`「看板 | 沟通」硬切、`UtilityRail 40px`、`BottomStatusBar 26px`）、冷启动自动强弹右栏、主管页 `max-h-[46%]` 巨型静态顶卡，以及旧移动端 `358×32` P-B 分段条与「总览 / 项目 / 拍板 / 我的」4-Tab 布局均已 **废弃（superseded）**，严禁作为现行约束或在新代码中复现。`docs/art/ui-reference/v3/` 下截图仅作历史归档参考，不作为 Multica UI v2 几何基线。
 
@@ -16,10 +16,10 @@ supersedes: 4.0
 
 | 区域 | 组件 / 选择器 | 尺寸与约束 | 核心职责 |
 | :--- | :--- | :--- | :--- |
-| 外层安静底框 | `AppShell.tsx`（`app-shell-root`） | 占满视口，底色 `--app-shell` | Web 与 macOS **无全宽顶栏**；macOS Electron 在 `V1Sidebar` 顶部内收 **`36px`** 原生红绿灯安全留白（`mac-traffic-light-inset`）；仅 Windows Electron 保留最小顶拖拽条 `windows-titlebar`（高 **`32px`**，右侧预留 `titleBarOverlay`）。 |
+| 外层安静底框 | `AppShell.tsx`（`app-shell-root`） | 占满视口，底色 `--app-shell` | Web 与 macOS **无全宽顶栏**；macOS Electron 在 `V1Sidebar` 顶部内收 **`36px`** 原生红绿灯安全留白（`mac-traffic-light-inset`）；Windows/Linux 非 macOS Electron 保留最小顶拖拽条 `windows-titlebar`（高 **`32px`**），并对无右栏主画布 `PageHeader`/工具簇回退槽及展开态 `RightDock` 顶栏应用 **`--gs-nonmac-electron-inset-r`** 安全内收。 |
 | 单一可折叠左侧栏 | `components/v3/shell/V1Sidebar.tsx`（`desktop-sidebar` + `data-v2-sidebar="true"`） | 默认 **`246px`**（可拖拽 **`200..320px`**），收起态 **`52px`** 纯图标轨（`data-collapsed="true"`） | 直接坐落于 `--app-shell`，含 4 个垂直分区（见下）；进入设置时原地切换为单层 `V1SettingsSidebar`。 |
-| 主画布圆角浮卡 | `components/v3/shell/AppShellCard.tsx`（`app-shell-card`） | `margin: 8px 8px 8px 0`（Win Electron 顶距 `0`）、圆角 **`12px`**（`.gs-squircle`）、底色 `--page-canvas`、`.gs-ring-hairline-page` + `--page-shadow`；**常态宽度 `≥ 1120px`（`≥ 78%` 视口占比，1440 下默认 `1186px ≈ 82.4%`）**；最小宽 `340px` | 承载所有主工作区与 `48px` `PageHeader`（`.gs-v2-page-header`，Retina `0.5px` 底分割线）；严禁在标题行堆叠计数芯片或「项目总管 / 添加」芯片。 |
-| 按需右侧停靠栏 | `components/right-dock/RightDockHost.tsx`（`inShellCard`，`execution-inspector-drawer` + `data-right-dock="true"`） | **冷启动默认关闭**；按需打开宽 **`382px`**（`clampRightPanelWidth` **`340..680px`**） | 在 `AppShellCard` 内右侧并排占流停靠（non-overlay flex），**严禁遮挡主画布**；即使存在待拍板项也不得在冷启动自动强弹；完整保留 18 种内置 Pane、全宽切换与 `Esc` 关闭。 |
+| 主画布圆角浮卡 | `components/v3/shell/AppShellCard.tsx`（`app-shell-card`） | `margin: 8px 8px 8px 0`（Win Electron 顶距 `0`）、圆角 **`12px`**（`.gs-squircle`）、底色 `--page-canvas`、`.gs-ring-hairline-page` + `--page-shadow`；**常态宽度 `≥ 1120px`（`≥ 78%` 视口占比，1440 下默认 `1186px ≈ 82.4%`）**；最小宽 `340px` | 承载所有主工作区与显式 **`h-[48px]`** `PageHeader`（`.gs-v2-page-header`，禁 `h-12`）；最右端常驻 **`<RightDockUtilityCluster />`（`[🌐][▶][⊞]`，总宽 `92px`）**；6 大老工具页自渲染 `48px` `PageHeader`（内嵌返回键）并隐藏外层 `WorkspaceOutlet` 与独立 `h-8` 返回条。 |
+| 按需右侧停靠栏 | `components/right-dock/RightDockHost.tsx`（`inShellCard`，`execution-inspector-drawer` + `data-right-dock="true"`） | **冷启动默认关闭**；按需打开宽 **`382px`**（`clampRightPanelWidth` **`340..680px`**） | 在 `AppShellCard` 内右侧并排占流停靠（non-overlay flex），统一 `48px` 单层外壳头（`[↗] [↺] [⋯] [×]`）；完整保留 **19 类内置 Pane（含新增 `knowledge_doc`）**、外链 `createTab()` 新开标签与 `Esc` LIFO 退栈；移动端 `<1024px` 直接委托 **`MobileHyperlinkSheet`**。 |
 | 设置态单层侧栏 | `components/v3/shell/V1SettingsSidebar.tsx`（`v1-settings-sidebar`） | 与 `V1Sidebar` 同宽（`246px` / 折叠 `52px`） | 进入设置原地替换工作区侧栏，承载「← 返回工作区」、同步搜索框与 4 组 12 分类导航；**严禁出现双层侧栏**。 |
 
 ### `V1Sidebar` 四分区结构（单项目扁平侧栏，消除多项目平铺树）
@@ -37,7 +37,7 @@ supersedes: 4.0
    - **`机器人 ▸`**（**默认折叠**，`v1-section-bots-toggle`，标题行内联摘要 `v1-section-bots-meta` 如 `4 · 2 运行中`）：1 击展开查看成员 Bot 与 1v1 会话，末尾固定 `团队 · 模板与排班`（`project-view-tab-team`）与 `项目能力与插件`（`project-view-tab-skills`）。
 4. **Zone 4（安静单行底脚 `44px`，`v1-sidebar-footer`）**：
    - 左侧：运行脉搏 + 紧凑额度/消耗摘要（`SubscriptionQuotaEntry variant="sidebar-footer"`，`subscription-quota-trigger`）。
-   - 右侧：设置（`v1-footer-settings-btn`）、明暗主题切换（`v1-footer-theme-toggle`）与 Owner 头像菜单（`account-menu-trigger` + `account-menu-popover`）。
+   - 右侧：**`[🔔]` 通知中心**（未读仅亮 `6px` `--brand` 圆点，**绝不新增数字角标**）、设置（`v1-footer-settings-btn`）、明暗主题切换（`v1-footer-theme-toggle`）与 Owner 头像菜单（`account-menu-trigger` + `account-menu-popover`）。
 
 > 导航行高统一 `30–32px`、圆角 `8px`（`--radius-nav-item`）、文字 `13px`（常规 `500` / 激活 `600`）、单色细线图标统一；分区标题 `11px` 低对比度弱化灰字，杜绝多层缩进线与 9 处重复亮灯轰炸。
 
@@ -48,16 +48,16 @@ supersedes: 4.0
    - 顶部提供 **`全部项目 | 仅当前项目`** Scope 分段切换；`轮到你` 行内提供 1 键主次动作按钮 + **2.5s 可撤销 Toast**；点击条目在右侧按需滑出完整上下文（工单 / 决策 / 门禁 / 报告 / 预览）。
    - 侧栏 `v1-nav-inbox-badge` 仅统计 `轮到你` 未处理数，为全站唯一核心数字角标。
 2. **任务看板（一等核心页 · `ProjectBoardHome`）**：
-   - 顶栏 `48px` `PageHeader`（`board-page-header`）承载 **`概览 | 看板 | 列表 | 甘特 | 依赖`** 5 视图分段器（`desktop-board-view-switcher`）+ 快捷筛选 + `预览` 按钮 + `+ 新建任务` 主按钮。
-   - **看板视图**：沿用 Multica `280px` 列宽、`16px` 圆角（`--radius-board-column`）、`--board-column-bg` 微 tint；卡片保持 3 行克制密度；完整保留 5 列业务状态（`planned / in_progress / needs_you / waiting_blocked / done`）及批量清理/恢复（收进 `⋯` 菜单）。
+   - 顶栏 `48px` `PageHeader`（`board-page-header`）承载 **`概览 | 看板 | 列表 | 甘特 | 依赖`** 5 视图无框下划线 Tab（`QuietTabs`）+ 可展开搜索 + 单枚 `FilterTrigger`（`BoardFilterPopover`）+ `⋯` 菜单 + `+ 新建` 短词 CTA + `<RightDockUtilityCluster />`（`[🌐][▶][⊞]`）。容器 `<960px` 收起进度文本、`<860px` 紧凑内边距，确保 RightDock 打开时 **`0px` 重叠**。
+   - **看板视图**：沿用 Multica `280px` 列宽、`16px` 圆角（`--radius-board-column`）、`--board-column-bg` 微 tint；**`WorkItemCard` 采用无框等宽 `P0/P1/P2/P3` 优先级（废除 Linear 信号条）与 4 行布局（执行人姓名防截断）**；完整保留 5 列业务状态及批量清理/恢复（收进 `⋯` 菜单）。
    - **列表 / 甘特 / 依赖**：列表行高 `36–38px`，甘特与依赖（含关键路径）全量保留；点击条目右侧按需滑出 `work_item` 抽屉。
-3. **主管汇报与会话协作（`SupervisorReportView`）**：
-   - **严禁恢复巨型静态顶卡**：采用 `PageHeader` 下方的 **1 行可折叠紧凑进度条**（约 `36px`，如 `M2 冲刺 · 78% · 2 运行中 · 3 待拍板 [展开简报]`），对话流与内联决策卡/成果卡居中自然流动；右上角「简报详情 / 资料」按需滑出 `project_overview` 或 `member_profile` 右栏。
-   - 保留群聊频道（`GroupChatView`）与成员 1v1 多会话（`MemberChatView`）。
-4. **任务报告（一等核心页）**：主画布左右双栏（左 `272px` 目录 + 状态/来源/8 类分型筛选，涵盖汇总报告 / 任务报告 / 遗留产物 / 探索方案；右沉浸正文），保留 `TaskReportTypedBody` / `TaskReportTypedEditor`、划词批注层与「一键转总控执行」；点击 Diff / 游戏预览超链接在右侧按需滑出。
-5. **Wiki 文档（一等核心页）**：复用 `248px` 独立可调宽树栏，完整保留 6 分类、6 文档类型、三账本（`CONSTRAINTS` / `REPO_MAP` / `STATE_DIGEST`）、划词批注、引用到会话与目录标准化面板。
-6. **游戏预览（一等核心页）**：侧栏点击「游戏预览」默认在右栏并排打开，支持一键切换主画布全宽模式；保留 Web / Unity H.264 / Custom 插件与 16:9 / 9:16 / 自定义设备视口。
-7. **机器人与团队**：侧栏默认折叠 `机器人`，展开后直达各 Bot 1v1、`团队 · 模板与排班`（6 子 Tab：`members`、`org_graph`、`proposals`、`costs`、`automations`、`channels`）及 `项目能力与插件`（`skills`）。
+3. **统一会话体系与主管汇报（0px 几何误差）**：
+   - 主管（`SupervisorReportView`）/ 群聊（`GroupChatView`）/ 成员 1v1（`MemberChatView`）/ Worker 实时会话统一复用 **`<UnifiedChatHeader />`（`48px` 桌面 / `44px` 移动）+ `<UnifiedMessageStream />`（`max-w-[760px]`）+ `<UnifiedChatComposer />`（`760×92px`, `radius=12px`, `barH=32px`, `28×28` 圆发送/停止钮）**，4 场景几何误差 `=== 0px`。
+   - **严禁恢复巨型静态顶卡**：主管页采用 `PageHeader` 下方的 **1 行可折叠紧凑进度条**（约 `36px`），外链点击通过 `createTab()` 在右栏内置浏览器新开标签。
+4. **任务报告（一等核心页 · IssueStudio 极简风）**：主画布左右双栏（左 `268px` 目录栏仅 1 行 `48px` 纯文本搜筛行 + 无框柔底激活列表行；右沉浸正文含**琥珀虚下划线 + 段落右侧 `💬 N` 批注**与「一键转总控执行」），改动文件/Wiki/`.md`/截图/外链一律打开对应右栏 Pane。
+5. **Wiki 文档（一等核心页 · IssueStudio 极简风）**：`248px` 独立树栏（纯文本搜筛行 + 折叠三账本树行），`WikiFilterPopover` 收纳全部 6 分类 / 6 `docType` / 状态 / 来源 / 格式 / 5 排序且 `900px` 视口无滚动裁剪；后端提供 `PUT/DELETE /api/projects/:id/knowledge/file` 就地编辑与受保护删除（禁删三账本）；正文相对 `.md` 引用默认右栏打开 **`knowledge_doc`** Tab。
+6. **游戏预览与严格三栏超链接契约（`C1–C8`）**：左栏点击「游戏预览」严格只切中栏（零双高亮）；右栏 `game_preview` 仅由页眉 `[▶]` 或正文超链接触发。切项目派发 **`reconcile_project_scope`** 清理旧 `project` 域 Tab、`game_preview` 同步 `projectId`、`global`/`utility` 保留；reducer 强生成 **`resolveCanonicalSingletonKey`**；`Right → Right` 链式压栈、仅 **`↗ 在主区打开`** 提升单实体至中栏并关闭该单 Tab；`Esc` 遵循 LIFO 出栈。
+7. **机器人与团队**：侧栏默认折叠 `机器人`，展开后直达各 Bot 1v1、`团队 · 模板与排班`（**桌面 6 个无框下划线子 Tab**：`members`、`org_graph`、`proposals`、`costs`、`automations`、`channels`）及同级独立入口 `项目能力与插件`（`skills`）。
 8. **全部项目总览与工作室工具**：`GlobalOverviewView` 默认筛选 `all`，顶部提供紧凑工作室工具栏（`global-studio-tools-bar`：`全局调度 / 方案讨论室 / 工作流 / 创作工作室 / 角色模板 / 用户与权限 / 节点与治理`）；点击项目脉冲卡同步切换顶部 Project Switcher；冷启动**不再**自动弹出右栏。
 9. **设置中心（4 组 12 分类 + v3.1 模型能力矩阵）**：由 `V1SettingsSidebar` 单层承载，支持即时搜索与自动保存：
    - **偏好**：`general`（通用）、`appearance`（外观与字体 · 34 套主题）、`account`（账户与安全 · 24 预设头像/口令）
@@ -141,11 +141,18 @@ supersedes: 4.0
 
 ## 6. 移动端规范（`390×844` 基准）
 
-- **顶栏项目切换器（`44px`，`MobileProjectHeader`）**：左侧为可点击 **`[徽标 当前项目名 ▾]`** 胶囊按钮（其他项目有待拍板时带极小琥珀点），点击弹出清爽的 **Bottom-Sheet 项目切换面板**（内联搜索、项目列表 + 运行态 / 待拍板 pill + 当前项 `✓`、`全部项目总览`、`+ 新建项目`）；右侧保留当前视图标题或搜索触发；移除旧 `358×32` P-B 分段条。
-- **底部 5 等分导航栏（`MobileTabBar`）**：贴底零横向溢出，每个触发项高度 `≥ 44px`，固定为 **4 个直达 Tab（`收件箱`［唯一数字角标］/ `看板` / `会话` / `预览`）+ 右侧 `更多` 锚定浮层触发按钮**。点击 **`更多`** 拦截跳转并在按钮正上方弹出锚定浮层菜单，收口 `任务报告`、`Wiki 文档`、`机器人与团队`、`全部项目总览`、`设置与能力矩阵`。
-- **响应式、手势与 OTA**：`<1024px` 下 `Dialog` 自动降级为底部 `Sheet`；详情 / 报告 / 预览以全屏 Sheet 展示，严格尊重 `env(safe-area-inset-*)`、Capacitor 物理返回键、边缘右滑返回及 LIFO `back-overlay-registry`。保持零新增原生插件与 Mobile OTA **`minNativeVersion=0.5.0`**；扫码配对降级为粘贴 `gsrelay://pair?...` + 局域网自动发现。
+- **顶栏项目切换器（`44px`，`MobileProjectHeader`）**：左侧 **`[徽标 当前项目名 ▾]`** 胶囊弹 **Bottom-Sheet 项目切换面板**；右侧 `[🔍]` + 上下文 `[+]` + 右栏栈深度 `[◧N]`；下方至多 1 行控制带。
+- **底部 5 等分导航栏（`MobileTabBar`）与 3 分组 `MobileMorePopover`**：贴底零横向溢出，单项高 `≥ 44px`，含 **4 个直达 Tab（`收件箱`［唯一数字角标］/ `看板` / `会话` / `预览`）+ 右侧 `更多` 锚定浮层菜单**，分 3 组：① 当前项目（任务报告 / Wiki 文档 / 团队与能力）；② 工具（内置浏览器 / 协作轨迹 / 连接器 / 通知中心）；③ 全局与账户（全部项目总览 / `MobileStudioPagesList` / `MobileSettingsHome`）。
+- **统一 `MobileHyperlinkSheet` LIFO 栈与能力分级**：`RightDockHost` 在 `<1024px` 直接委托单一 `MobileHyperlinkSheet`（保留 `id="execution-inspector-drawer"`），全 19+ Pane 堆叠 `100dvh` 展示，`←` 逐级出栈（`2/2 → 1/1 → closed`）、`×` 关全部、`(N/M)` 查栈；内置浏览器解除一刀切 `desktopOnly` 限制；`<1024px` 下 `Dialog` 转 `Sheet`；保持零新增原生插件与 Mobile OTA **`minNativeVersion=0.5.0`**。
 
-## 7. 历史参考图与验收命令
+## 7. 6 大自动化静态/DOM 视觉门禁与验收命令
 
-- **历史归档**：`docs/art/ui-reference/v3/` 为已废弃 v4.0 的归档截图，仅供变更回溯，不作为 Multica UI v2 验收基准。
-- **现行自动化视觉验收**：每次涉及 UI 布局、主题或文案的改动，须执行 `node scripts/verify-ui-v3-visual.mjs`（`1440×900` 桌面 + `390×844` 移动，断言 `0 console errors`、无横向溢出、Multica UI v2 几何契约、Multica OKLCH + `--gs-*` 令牌颜色、禁用文案与旧壳缺席）以及 `npm run verify:ui-real`；隔离视觉产物写入 `artifacts/ui-v3-qa/`。
+- **历史归档**：`docs/art/ui-reference/v3/` 为已废弃 v4.0 的归档截图，仅供变更回溯，不作为 Unified UI v3 验收基准。
+- **现行 6 大自动化静态/DOM 视觉门禁**：
+  1. 静态扫描（`apps/web/src/`）：零半像素字号、零 `<11px` 字号、零 `backdrop-filter`、零 `BANNED_HEXES` 样式字面量；
+  2. 顶栏规范：按钮高度 `⊆ {24, 28, 32, 48}` 且中心 Y 极差 `≤ 4px`，L4 带框按钮文案 ≤ 4 汉字；
+  3. 会话同构：主管 / 群聊 / 成员 1v1 / Worker 4 场景 `UnifiedChatHeader` / `UnifiedChatComposer` 几何误差 `=== 0px`；
+  4. 看板零重叠：`1440×900` 打开 RightDock 时页眉 `0px` 重叠且执行人姓名不截断；
+  5. 壳体与角标：冷启动右栏默认关闭、`AppShellCard ≥ 78%`、`v1-nav-inbox-badge` 为全站唯一数字角标；
+  6. 运行健康：`0 console errors`、`0 pageerror`、`0 HTTP 5xx`、`0` 横向溢出。
+- **验收命令**：每次涉及 UI 改动须执行 `node scripts/verify-ui-v3-visual.mjs --static-gates`、`--self-test` 及 `npm run verify:ui-real`；隔离视觉产物写入 `/Volumes/FData/MacStorage/Temporary/gamestudio/ui-v3-final-screenshots/`。

@@ -158,7 +158,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
     >
       {/* 视图 */}
       <nav aria-label="项目看板导航" className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           视图
         </div>
         {VIEW_ENTRIES.map((entry) => {
@@ -182,7 +182,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
                 data-active={isActive ? "true" : undefined}
                 data-unread={isBoardTab ? (unread ? "true" : "false") : undefined}
                 onClick={() => handleSelectView(entry.view)}
-                className={`flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-[12.5px] ${
+                className={`flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-[13px] ${
                   isActive
                     ? "font-medium text-[var(--gs-text-strong)]"
                     : "text-[var(--gs-text)]"
@@ -218,7 +218,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
 
       {/* 快捷筛选 */}
       <div className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           快捷筛选
         </div>
         {QUICK_FILTERS.map((qf) => {
@@ -253,7 +253,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
       {/* 阶段与里程碑 */}
       {data.phases.length > 0 ? (
         <div className="flex flex-col gap-1">
-          <div className="px-2 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+          <div className="px-2 text-[11px] font-medium text-[var(--gs-text-subtle)]">
             阶段与里程碑
           </div>
           {data.phases.slice(0, 5).map((ph) => {
@@ -270,11 +270,11 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
                     : "hover:bg-[var(--gs-surface-hover)]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex items-center justify-between gap-2 text-[12px]">
                   <span className="truncate font-medium text-[var(--gs-text)]">
                     {ph.name}
                   </span>
-                  <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--gs-text-subtle)]">
+                  <span className="shrink-0 tabular-nums text-[11px] text-[var(--gs-text-subtle)]">
                     {ph.progressPct}%
                   </span>
                 </div>
@@ -287,7 +287,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
 
       {/* 项目资料 */}
       <nav aria-label="项目资料导航" className="flex flex-col gap-0.5">
-        <div className="px-2 pb-1 text-[10.5px] font-medium text-[var(--gs-text-subtle)]">
+        <div className="px-2 pb-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
           项目资料
         </div>
         {(
@@ -312,7 +312,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
                 data-active={isActive ? "true" : undefined}
                 data-unread={unread ? "true" : "false"}
                 onClick={() => openAssetSubview(item.mode)}
-                className={`flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-[12.5px] ${
+                className={`flex h-full min-w-0 flex-1 items-center gap-2 px-1 text-left text-[13px] ${
                   isActive ? "font-medium text-[var(--gs-text-strong)]" : "text-[var(--gs-text)]"
                 }`}
               >
@@ -335,7 +335,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
           type="button"
           data-testid="board-sidebar-asset-preview"
           onClick={openPreviewDock}
-          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)]"
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)]"
         >
           <StudioIcon name="gamepad" size="sm" className="shrink-0 text-[var(--gs-text-muted)]" />
           <span className="min-w-0 flex-1 truncate">游戏预览</span>
@@ -346,7 +346,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
           data-testid="project-view-tab-team"
           data-active={projectViewMode === "team" && activeTeamSection !== "costs" ? "true" : undefined}
           onClick={() => openAssetSubview("team")}
-          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
+          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors ${
             projectViewMode === "team" && activeTeamSection !== "costs"
               ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
               : "text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
@@ -361,7 +361,7 @@ export function BoardSidebar({ project }: BoardSidebarProps) {
           data-testid="board-sidebar-asset-turns-cost"
           data-active={projectViewMode === "team" && activeTeamSection === "costs" ? "true" : undefined}
           onClick={openTurnsCostView}
-          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors ${
+          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors ${
             projectViewMode === "team" && activeTeamSection === "costs"
               ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
               : "text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"

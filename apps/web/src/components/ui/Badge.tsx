@@ -14,7 +14,7 @@ export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
 export type BadgeSize = "sm" | "md";
 
 const BADGE_SIZE_CLASS: Record<BadgeSize, string> = {
-  sm: "h-4 px-1.5 text-[10px]",
+  sm: "h-4 px-1.5 text-[11px]",
   md: "h-5 px-2 text-[11px]",
 };
 
@@ -99,7 +99,7 @@ export function CountBadge({
       data-tone={tone}
       aria-label={ariaLabel}
       className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold tabular-nums leading-none ${
-        size === "sm" ? "h-4 min-w-4 px-1 text-[10px]" : "h-5 min-w-5 px-1.5 text-[11px]"
+        size === "sm" ? "h-4 min-w-4 px-1 text-[11px]" : "h-5 min-w-5 px-1.5 text-[11px]"
       } ${className}`.trim()}
       style={COUNT_TONE_STYLE[tone]}
     >

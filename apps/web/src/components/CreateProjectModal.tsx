@@ -818,7 +818,7 @@ export function CreateProjectModal() {
                       <button
                         type="button"
                         onClick={() => void handleInspectPath()}
-                        className="gs-btn-ghost rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10.5px] font-medium"
+                        className="gs-btn-ghost rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium"
                       >
                         重试探测
                       </button>
@@ -915,7 +915,7 @@ export function CreateProjectModal() {
                                 : ""}
                             </div>
                             {structureAudit.protectedZones.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                                 <span className="inline-flex items-center gap-1 font-medium text-[var(--gs-text)]">
                                   <StudioIcon
                                     name="shield-check"
@@ -930,7 +930,7 @@ export function CreateProjectModal() {
                                   .map((zone) => (
                                     <span
                                       key={zone.path}
-                                      className="gs-badge gs-badge-neutral px-2 py-0.5 font-mono text-[10px]"
+                                      className="gs-badge gs-badge-neutral px-2 py-0.5 font-mono text-[11px]"
                                     >
                                       {zone.path}
                                     </span>
@@ -947,7 +947,7 @@ export function CreateProjectModal() {
                               .map((sk) => (
                                 <span
                                   key={sk.slug}
-                                  className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]"
+                                  className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
                                 >
                                   {sk.name}
                                 </span>
@@ -1001,10 +1001,10 @@ export function CreateProjectModal() {
                             : "gs-surface hover:border-[var(--gs-border-strong)]"
                         }`}
                       >
-                        <div className="font-semibold text-[11.5px] text-[var(--gs-text)]">
+                        <div className="font-semibold text-[12px] text-[var(--gs-text)]">
                           无损规范化（推荐）
                         </div>
-                        <div className="text-[10.5px] gs-text-muted mt-0.5 leading-snug">
+                        <div className="text-[11px] gs-text-muted mt-0.5 leading-snug">
                           零移动原文件，三账本/Wiki 补齐于{" "}
                           <code className="font-mono">docs/</code>
                           ，配置与运行态隔离在{" "}
@@ -1021,10 +1021,10 @@ export function CreateProjectModal() {
                             : "gs-surface hover:border-[var(--gs-border-strong)]"
                         }`}
                       >
-                        <div className="font-semibold text-[11.5px] text-[var(--gs-text)]">
+                        <div className="font-semibold text-[12px] text-[var(--gs-text)]">
                           标准目录整理（可一键回滚）
                         </div>
-                        <div className="text-[10.5px] gs-text-muted mt-0.5 leading-snug">
+                        <div className="text-[11px] gs-text-muted mt-0.5 leading-snug">
                           将散落核心文档归位至{" "}
                           <code className="font-mono">docs/</code>{" "}
                           对应目录并补齐 Frontmatter，全程备份可撤销

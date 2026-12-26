@@ -8,6 +8,7 @@ import {
 import {
   defaultRightDockPaneRegistry,
   registerRightDockPane,
+  type BotTurnReplayPanePayload,
   type CapabilityRunPanePayload,
   type ConnectorsPanePayload,
   type CreativePlanPanePayload,
@@ -16,15 +17,19 @@ import {
   type GamePreviewPanePayload,
   type GlobalQueuePanePayload,
   type ImageViewerPanePayload,
+  type KnowledgeDocPanePayload,
+  type MemberProfilePanePayload,
   type NeedsYouQueuePanePayload,
   type OrgThreadPanePayload,
   type PluginDockPanePayload,
   type ProjectOverviewPanePayload,
+  type RightDockOpenInMainAction,
+  type RightDockOverflowMenuItem,
+  type RightDockPaneRenderContext,
+  type RightDockTab,
   type TaskReportPanePayload,
   type TracePanePayload,
   type WorkItemPanePayload,
-  type MemberProfilePanePayload,
-  type BotTurnReplayPanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
 import { NeedsYouQueuePane } from "../v3/global/NeedsYouQueuePane";
@@ -32,12 +37,18 @@ import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
 import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
 import { GamePreviewRightDockPane } from "./GamePreviewRightDockPane";
 import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
+import {
+  dispatchRightDockOpenMain,
+  dispatchRightDockShellAction,
+} from "./RightDockShellBridge";
 import { TaskReportRightDockPane } from "./TaskReportRightDockPane";
 import { TraceRightDockPane } from "./TraceRightDockPane";
 import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
 
 const DockLoadingFallback = (
-  <div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>
+  <div className="p-4 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+    加载中…
+  </div>
 );
 
 const LazyPluginUtilityRightDockPane = lazy(() =>
@@ -70,42 +81,80 @@ const LazyImageViewerPane = lazy(() =>
     default: m.ImageViewerPane,
   })),
 );
+const LazyKnowledgeDocRightDockPane = lazy(() =>
+  import("./KnowledgeDocRightDockPane").then((m) => ({
+    default: m.KnowledgeDocRightDockPane,
+  })),
+);
 const LazyPluginRightDockPane = lazy(() =>
   import("./PluginRightDockPane").then((m) => ({
     default: m.PluginRightDockPane,
   })),
 );
-
 const LazyWorkItemRightDockPane = lazy(() =>
   import("./WorkItemRightDockPane").then((m) => ({
     default: m.WorkItemRightDockPane,
   })),
 );
-
 const LazyMemberProfileRightDockPane = lazy(() =>
   import("./MemberProfileRightDockPane").then((m) => ({
     default: m.MemberProfileRightDockPane,
   })),
 );
-
 const LazyBotTurnReplayRightDockPane = lazy(() =>
   import("./BotTurnReplayRightDockPane").then((m) => ({
     default: m.BotTurnReplayRightDockPane,
   })),
 );
-
 const LazyThreadRepliesPane = lazy(() =>
   import("../v3/comm/ThreadRepliesPane").then((m) => ({
     default: m.ThreadRepliesPane,
   })),
 );
 
+const PREFIX_STRIP_RE = /^(?:报告|方案|会话|任务|概览|预览|文档|回合回放)\s*·\s*/;
+const SUFFIX_STRIP_RE = /\s*·\s*档案与设置$/;
+
+function truncateShortTitle(raw: string, maxCjk = 10, maxAscii = 16): string {
+  const cleaned = raw.replace(PREFIX_STRIP_RE, "").replace(SUFFIX_STRIP_RE, "").trim() || raw.trim();
+  const isMostlyAscii = /^[\x20-\x7e]+$/.test(cleaned);
+  const limit = isMostlyAscii ? maxAscii : maxCjk;
+  if (cleaned.length <= limit) return cleaned;
+  return `${cleaned.slice(0, limit)}…`;
+}
+
+function defaultRefreshHook<T>(ctx: RightDockPaneRenderContext<T>) {
+  return () => dispatchRightDockShellAction(ctx.tab.id, "refresh");
+}
+
+function defaultOverflowHook(): () => RightDockOverflowMenuItem[] {
+  return () => [];
+}
+
+function makeOpenInMainHook<T>(
+  label: string,
+  buildDetail: (ctx: RightDockPaneRenderContext<T>) => Parameters<typeof dispatchRightDockOpenMain>[0] | null,
+): (ctx: RightDockPaneRenderContext<T>) => RightDockOpenInMainAction | null {
+  return (ctx) => {
+    const detail = buildDetail(ctx);
+    if (!detail) return null;
+    return {
+      label,
+      onClick: () => {
+        dispatchRightDockOpenMain({ ...detail, tabId: ctx.tab.id });
+        if (detail.target !== "external_url") {
+          ctx.closeTab();
+        }
+      },
+    };
+  };
+}
+
 let builtinRegistered = false;
 
 /**
- * Idempotently registers all built-in right-dock panes into
- * `defaultRightDockPaneRegistry`. Future features and plugins follow this exact
- * same `registerRightDockPane({ kind, defaultTitle, icon, ... })` pattern.
+ * Idempotently registers all 20 built-in right-dock panes (19 direct + plugin-synced
+ * utility panes including `browser`) with canonical scopes and all 5 UI v3 shell hooks.
  */
 export function ensureBuiltinRightDockPanesRegistered(): void {
   if (builtinRegistered) return;
@@ -121,21 +170,116 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
         </Suspense>
       ),
     );
+    // Patch synced utility panes (including `browser`) with UI v3 scope + all 5 shell hooks
+    for (const plugin of defaultStudioToolPluginRegistry.listPlugins()) {
+      const util = plugin.rightDockUtility;
+      if (!util || !plugin.rightDockPanel) continue;
+      const existing = defaultRightDockPaneRegistry.get(util.paneKind);
+      if (!existing) continue;
+      defaultRightDockPaneRegistry.register({
+        ...existing,
+        scope: existing.scope ?? "utility",
+        resolveShortTitle:
+          existing.resolveShortTitle ??
+          ((tab: RightDockTab<Record<string, unknown>>) => {
+            const title =
+              (typeof tab.payload.title === "string" && tab.payload.title.trim()) ||
+              tab.title ||
+              util.label;
+            return truncateShortTitle(title);
+          }),
+        resolveIcon: existing.resolveIcon ?? (() => util.icon),
+        resolveOpenInMain:
+          existing.resolveOpenInMain ??
+          ((ctx: RightDockPaneRenderContext<Record<string, unknown>>) => {
+            if (util.paneKind === "browser") {
+              const url =
+                typeof ctx.payload.url === "string" && ctx.payload.url.trim()
+                  ? ctx.payload.url.trim()
+                  : null;
+              if (!url || !/^https?:\/\//i.test(url)) return null;
+              return {
+                label: "外部浏览器打开",
+                onClick: () => {
+                  window.open(url, "_blank", "noopener,noreferrer");
+                },
+              };
+            }
+            return null;
+          }),
+        resolveRefresh: existing.resolveRefresh ?? defaultRefreshHook,
+        resolveOverflowMenu: existing.resolveOverflowMenu ?? defaultOverflowHook(),
+      });
+    }
+    // Guarantee `browser` is registered with all 5 hooks even when plugin registry is empty in unit tests
+    if (!defaultRightDockPaneRegistry.get("browser")) {
+      registerRightDockPane<Record<string, unknown>>({
+        kind: "browser",
+        scope: "utility",
+        defaultTitle: "内置浏览器",
+        icon: "globe",
+        ariaLabel: "内置浏览器",
+        keepAlive: true,
+        supportsWide: true,
+        resolveSingletonKey: (p) =>
+          `browser:${typeof p.tabSlot === "string" && p.tabSlot.trim() ? p.tabSlot.trim() : "default"}`,
+        resolveShortTitle: (tab) =>
+          truncateShortTitle(
+            (typeof tab.payload.title === "string" && tab.payload.title) ||
+              tab.title ||
+              "浏览器",
+          ),
+        resolveIcon: () => "globe",
+        resolveOpenInMain: (ctx) => {
+          const url = typeof ctx.payload.url === "string" ? ctx.payload.url.trim() : "";
+          if (!url || !/^https?:\/\//i.test(url)) return null;
+          return {
+            label: "外部浏览器打开",
+            onClick: () => window.open(url, "_blank", "noopener,noreferrer"),
+          };
+        },
+        resolveRefresh: defaultRefreshHook,
+        resolveOverflowMenu: defaultOverflowHook(),
+        render: (ctx) => (
+          <Suspense fallback={DockLoadingFallback}>
+            <LazyPluginUtilityRightDockPane
+              pluginId="gs.browser"
+              active={ctx.active}
+              payload={ctx.payload}
+              wide={ctx.wide}
+              closeTab={ctx.closeTab}
+              toggleWide={ctx.toggleWide}
+            />
+          </Suspense>
+        ),
+      });
+    }
   };
   syncUtilityPanes();
   defaultStudioToolPluginRegistry.subscribe(syncUtilityPanes);
 
   registerRightDockPane<ConnectorsPanePayload>({
     kind: "connectors",
+    scope: "utility",
     defaultTitle: "连接器",
     icon: "link",
     ariaLabel: "连接器状态",
     resolveSingletonKey: () => "connectors",
-    render: () => <ConnectorsRightDockPane />,
+    resolveShortTitle: () => "连接器",
+    resolveIcon: () => "link",
+    resolveOpenInMain: makeOpenInMainHook("前往连接设置", () => ({
+      target: "settings",
+      settingsSection: "plugins",
+      settingsAnchor: "plugin-store",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
+    render: (ctx) => <ConnectorsRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<GamePreviewPanePayload>({
     kind: "game_preview",
+    scope: "project_synced",
     defaultTitle: "游戏预览",
     icon: "gamepad",
     ariaLabel: "游戏预览",
@@ -143,11 +287,21 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     supportsWide: true,
     resolveSingletonKey: () => "game_preview",
     resolveTitle: (tab) => tab.title?.trim() || "游戏预览",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title?.trim() || "游戏预览"),
+    resolveIcon: () => "gamepad",
+    resolveOpenInMain: makeOpenInMainHook("主区全宽预览", (ctx) =>
+      ctx.payload.projectId
+        ? { target: "preview", projectId: ctx.payload.projectId }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <GamePreviewRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<ImageViewerPanePayload>({
     kind: "image_viewer",
+    scope: "utility",
     defaultTitle: "图片预览",
     icon: "image",
     ariaLabel: "图片查看器",
@@ -158,6 +312,26 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
       tab.payload.alt?.trim() ||
       extractResourceFileName(tab.payload.sourcePath || tab.payload.src || "") ||
       "图片预览",
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(
+        tab.payload.title?.trim() ||
+          tab.payload.alt?.trim() ||
+          extractResourceFileName(tab.payload.sourcePath || tab.payload.src || "") ||
+          "图片",
+      ),
+    resolveIcon: () => "image",
+    resolveOpenInMain: (ctx) => {
+      const src = ctx.payload.rawSrc || ctx.payload.src;
+      if (!src) return null;
+      return {
+        label: "新窗口打开原图",
+        onClick: () => {
+          window.open(src, "_blank", "noopener,noreferrer");
+        },
+      };
+    },
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyImageViewerPane {...ctx} />
@@ -167,25 +341,92 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<TaskReportPanePayload>({
     kind: "task_report",
+    scope: "project",
     defaultTitle: "任务报告",
     icon: "file-text",
     ariaLabel: "任务报告",
     supportsWide: true,
-    resolveSingletonKey: (p) => (p.taskId?.trim() ? `report:${p.taskId.trim()}` : null),
-    resolveTitle: (tab) =>
-      tab.payload.taskId ? `报告 · ${tab.payload.taskId}` : "任务报告",
+    resolveSingletonKey: (p) =>
+      p.taskId?.trim() ? `report:${p.projectId?.trim() || "current"}:${p.taskId.trim()}` : null,
+    resolveTitle: (tab) => tab.title?.trim() || (tab.payload.taskId ? `报告 · ${tab.payload.taskId}` : "任务报告"),
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(tab.title?.trim() || tab.payload.taskId || "报告"),
+    resolveIcon: () => "file-text",
+    resolveOpenInMain: makeOpenInMainHook("在主区打开报告", (ctx) =>
+      ctx.payload.taskId
+        ? {
+            target: "reports",
+            projectId: ctx.payload.projectId ?? null,
+            taskId: ctx.payload.taskId,
+          }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <TaskReportRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<KnowledgeDocPanePayload>({
+    kind: "knowledge_doc",
+    scope: "project",
+    defaultTitle: "知识文档",
+    icon: "book-open",
+    ariaLabel: "知识文档阅读器",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.path?.trim() ? `kdoc:${p.projectId?.trim() || "current"}:${p.path.trim()}` : null,
+    resolveTitle: (tab) =>
+      tab.payload.title?.trim() ||
+      tab.title?.trim() ||
+      tab.payload.path.split("/").pop() ||
+      "知识文档",
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(
+        tab.payload.title?.trim() ||
+          tab.title?.trim() ||
+          tab.payload.path.split("/").pop() ||
+          "文档",
+      ),
+    resolveIcon: () => "book-open",
+    resolveOpenInMain: makeOpenInMainHook("在主区编辑", (ctx) =>
+      ctx.payload.path
+        ? {
+            target: "knowledge",
+            projectId: ctx.payload.projectId,
+            path: ctx.payload.path,
+          }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyKnowledgeDocRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<CreativePlanPanePayload>({
     kind: "creative_plan",
+    scope: "project",
     defaultTitle: "创意方案",
     icon: "lightbulb",
     ariaLabel: "创意报告与子规划",
     supportsWide: true,
-    resolveSingletonKey: (p) => (p.planId?.trim() ? `plan:${p.planId.trim()}` : null),
+    resolveSingletonKey: (p) =>
+      p.planId?.trim() ? `plan:${p.projectId?.trim() || "current"}:${p.planId.trim()}` : null,
     resolveTitle: (tab) =>
-      tab.payload.planId ? `方案 · ${tab.payload.planId}` : "创意方案",
+      tab.title?.trim() || (tab.payload.planId ? `方案 · ${tab.payload.planId}` : "创意方案"),
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(tab.title?.trim() || tab.payload.planId || "方案"),
+    resolveIcon: () => "lightbulb",
+    resolveOpenInMain: makeOpenInMainHook("在创作工作室打开", (ctx) => ({
+      target: "studio",
+      projectId: ctx.payload.projectId ?? null,
+      planId: ctx.payload.planId,
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyCreativePlanRightDockPane {...ctx} />
@@ -195,54 +436,102 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<WorkerSessionPanePayload>({
     kind: "worker_session",
+    scope: "project",
     defaultTitle: "Worker 会话",
     icon: "message",
     ariaLabel: "子 Worker 实时会话",
     supportsWide: true,
-    resolveSingletonKey: (p) => (p.jobId?.trim() ? `worker:${p.jobId.trim()}` : null),
+    resolveSingletonKey: (p) =>
+      p.jobId?.trim() ? `worker:${p.projectId?.trim() || "current"}:${p.jobId.trim()}` : null,
     resolveTitle: (tab) =>
-      tab.payload.jobId ? `会话 · ${tab.payload.jobId}` : "Worker 会话",
+      tab.title?.trim() || (tab.payload.jobId ? `会话 · ${tab.payload.jobId}` : "Worker 会话"),
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(tab.title?.trim() || tab.payload.jobId || "会话"),
+    resolveIcon: () => "message",
+    resolveOpenInMain: makeOpenInMainHook("主区宽屏打开", (ctx) =>
+      ctx.payload.jobId
+        ? {
+            target: "worker_session",
+            projectId: ctx.payload.projectId ?? null,
+            jobId: ctx.payload.jobId,
+          }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <WorkerSessionRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<TracePanePayload>({
     kind: "trace",
+    scope: "project",
     defaultTitle: "协作轨迹",
     icon: "network",
     ariaLabel: "多代理协作轨迹",
     supportsWide: true,
     resolveSingletonKey: (p) =>
-      p.jobId?.trim()
-        ? `trace:job:${p.jobId.trim()}`
-        : p.capsuleMessageId?.trim()
-          ? `trace:cap:${p.capsuleMessageId.trim()}`
-          : "trace:latest",
+      `trace:${p.projectId?.trim() || "current"}:${p.jobId?.trim() || p.capsuleMessageId?.trim() || "latest"}`,
+    resolveShortTitle: () => "协作轨迹",
+    resolveIcon: () => "network",
+    // Pure auxiliary inspector: hidden in main area per Master Spec §2.4
+    resolveOpenInMain: () => null,
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <TraceRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<FileDiffPanePayload>({
     kind: "file_diff",
+    scope: "project",
     defaultTitle: "文件 Diff",
-    icon: "file-code",
+    icon: "file-diff",
     ariaLabel: "文件变更 Diff",
     supportsWide: true,
-    resolveSingletonKey: (p) => (p.taskId?.trim() ? `diff:${p.taskId.trim()}` : null),
+    resolveSingletonKey: (p) =>
+      p.taskId?.trim()
+        ? p.filePath?.trim()
+          ? `diff:${p.projectId?.trim() || "current"}:${p.taskId.trim()}:${p.filePath.trim()}`
+          : `diff:${p.projectId?.trim() || "current"}:${p.taskId.trim()}`
+        : null,
     resolveTitle: (tab) =>
       splitDiffFilePath(tab.payload.filePath || "").name || "文件 Diff",
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(splitDiffFilePath(tab.payload.filePath || "").name || "Diff"),
+    resolveIcon: () => "file-diff",
+    resolveOpenInMain: makeOpenInMainHook("在任务报告中展开", (ctx) =>
+      ctx.payload.taskId
+        ? {
+            target: "reports",
+            projectId: ctx.payload.projectId ?? null,
+            taskId: ctx.payload.taskId,
+          }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <FileDiffRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<CapabilityRunPanePayload>({
     kind: "capability_run",
+    scope: "utility",
     defaultTitle: "能力运行结果",
     icon: "terminal",
     ariaLabel: "能力工具运行结果",
     supportsWide: true,
     resolveSingletonKey: (p) => {
       const slug = p.result?.slug;
-      return slug ? `cap:${slug}` : null;
+      return slug ? `cap_run:${slug}` : null;
     },
     resolveTitle: (tab) => tab.payload.result?.slug || "能力运行结果",
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(tab.payload.result?.slug || "能力运行"),
+    resolveIcon: () => "terminal",
+    resolveOpenInMain: makeOpenInMainHook("打开项目能力", () => ({
+      target: "skills",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyCapabilityRunRightDockPane {...ctx} />
@@ -252,12 +541,25 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<DagTaskPanePayload>({
     kind: "dag_task",
+    scope: "project",
     defaultTitle: "任务检查",
     icon: "kanban",
     ariaLabel: "DAG 任务检查器",
-    resolveSingletonKey: (p) => (p.taskId?.trim() ? `dag:${p.taskId.trim()}` : null),
+    resolveSingletonKey: (p) =>
+      p.taskId?.trim() ? `dag:${p.projectId?.trim() || "current"}:${p.taskId.trim()}` : null,
     resolveTitle: (tab) =>
-      tab.payload.taskId ? `任务 · ${tab.payload.taskId}` : "任务检查",
+      tab.title?.trim() || (tab.payload.taskId ? `任务 · ${tab.payload.taskId}` : "任务检查"),
+    resolveShortTitle: (tab) =>
+      truncateShortTitle(tab.title?.trim() || tab.payload.taskId || "节点"),
+    resolveIcon: () => "kanban",
+    resolveOpenInMain: makeOpenInMainHook("在依赖视图定位", (ctx) => ({
+      target: "board",
+      projectId: ctx.payload.projectId ?? null,
+      boardView: "dependency",
+      itemId: ctx.payload.taskId,
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyDagTaskRightDockPane {...ctx} />
@@ -267,14 +569,26 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<WorkItemPanePayload>({
     kind: "work_item",
+    scope: "project",
     defaultTitle: "任务详情",
     icon: "kanban",
     ariaLabel: "Work Item 检查器",
     supportsWide: true,
-    resolveSingletonKey: (p) => (p.itemId?.trim() ? `wi:${p.itemId.trim()}` : null),
+    resolveSingletonKey: (p) =>
+      p.itemId?.trim() ? `wi:${p.projectId?.trim() || "current"}:${p.itemId.trim()}` : null,
     resolveTitle: (tab) => tab.title || "任务详情",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "工单"),
+    resolveIcon: () => "kanban",
+    resolveOpenInMain: makeOpenInMainHook("在任务看板高亮", (ctx) => ({
+      target: "board",
+      projectId: ctx.payload.projectId,
+      boardView: "kanban",
+      itemId: ctx.payload.itemId,
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
-      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+      <Suspense fallback={DockLoadingFallback}>
         <LazyWorkItemRightDockPane {...ctx} />
       </Suspense>
     ),
@@ -282,17 +596,27 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<MemberProfilePanePayload>({
     kind: "member_profile",
-    defaultTitle: "成员档案与人设",
+    scope: "project",
+    defaultTitle: "成员档案",
     icon: "bot",
     ariaLabel: "成员档案与人设",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.projectId?.trim() && p.memberId?.trim()
-        ? `mprof:${p.projectId.trim()}:${p.memberId.trim()}`
+        ? `member:${p.projectId.trim()}:${p.memberId.trim()}`
         : null,
-    resolveTitle: (tab) => tab.title || "成员档案与人设",
+    resolveTitle: (tab) => tab.title || "成员档案",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "成员"),
+    resolveIcon: () => "bot",
+    resolveOpenInMain: makeOpenInMainHook("发起 1v1 私聊", (ctx) => ({
+      target: "comm_member",
+      projectId: ctx.payload.projectId,
+      memberId: ctx.payload.memberId,
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
-      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+      <Suspense fallback={DockLoadingFallback}>
         <LazyMemberProfileRightDockPane {...ctx} />
       </Suspense>
     ),
@@ -300,17 +624,27 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<BotTurnReplayPanePayload>({
     kind: "bot_turn_replay",
-    defaultTitle: "Bot 回合回放",
+    scope: "project",
+    defaultTitle: "回合回放",
     icon: "activity",
     ariaLabel: "Bot 回合回放",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.projectId?.trim() && p.turnId?.trim()
-        ? `bturn:${p.projectId.trim()}:${p.turnId.trim()}`
+        ? `turn:${p.projectId.trim()}:${p.turnId.trim()}`
         : null,
-    resolveTitle: (tab) => tab.title || "Bot 回合回放",
+    resolveTitle: (tab) => tab.title || "回合回放",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "回合"),
+    resolveIcon: () => "activity",
+    resolveOpenInMain: makeOpenInMainHook("查看团队成本", (ctx) => ({
+      target: "team",
+      projectId: ctx.payload.projectId,
+      teamSection: "costs",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
-      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+      <Suspense fallback={DockLoadingFallback}>
         <LazyBotTurnReplayRightDockPane {...ctx} />
       </Suspense>
     ),
@@ -318,10 +652,18 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<GlobalQueuePanePayload>({
     kind: "global_queue",
+    scope: "global",
     defaultTitle: "全局队列",
     icon: "layers",
     ariaLabel: "全工作室执行队列",
     resolveSingletonKey: () => "global_queue",
+    resolveShortTitle: () => "全局队列",
+    resolveIcon: () => "layers",
+    resolveOpenInMain: makeOpenInMainHook("打开全局总览", () => ({
+      target: "global_board",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyGlobalQueueRightDockPane {...ctx} />
@@ -331,26 +673,44 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<NeedsYouQueuePanePayload>({
     kind: "needs_you_queue",
+    scope: "global",
     defaultTitle: "待我拍板",
     icon: "inbox",
     ariaLabel: "跨项目待我拍板队列",
     resolveSingletonKey: () => "needs_you_queue",
+    resolveShortTitle: () => "待我拍板",
+    resolveIcon: () => "inbox",
+    resolveOpenInMain: makeOpenInMainHook("打开收件箱", () => ({
+      target: "triage",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <NeedsYouQueuePane {...ctx} />,
   });
 
   registerRightDockPane<OrgThreadPanePayload>({
     kind: "org_thread",
+    scope: "project",
     defaultTitle: "话题线程",
     icon: "message",
     ariaLabel: "话题线程与关联任务",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.projectId?.trim() && p.threadId?.trim()
-        ? `org_thread:${p.projectId.trim()}:${p.threadId.trim()}:${p.rootMessageId?.trim() || "all"}`
+        ? `thread:${p.projectId.trim()}:${p.threadId.trim()}:${p.rootMessageId?.trim() || "root"}`
         : null,
     resolveTitle: (tab) => tab.title || "话题线程",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "话题"),
+    resolveIcon: () => "message",
+    resolveOpenInMain: makeOpenInMainHook("在沟通中打开线程", (ctx) => ({
+      target: "comm_thread",
+      projectId: ctx.payload.projectId,
+      threadId: ctx.payload.threadId,
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
-      <Suspense fallback={<div className="p-4 text-xs text-[var(--gs-text-muted)]">加载中…</div>}>
+      <Suspense fallback={DockLoadingFallback}>
         <LazyThreadRepliesPane {...ctx} />
       </Suspense>
     ),
@@ -358,22 +718,41 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
 
   registerRightDockPane<ProjectOverviewPanePayload>({
     kind: "project_overview",
+    scope: "project",
     defaultTitle: "执行概览",
     icon: "cpu",
     ariaLabel: "项目执行概览",
     resolveSingletonKey: (p) =>
-      p.projectId?.trim() ? `overview:${p.projectId.trim()}` : "overview:current",
+      `overview:${p.projectId?.trim() || "current"}`,
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "执行概览"),
+    resolveIcon: () => "cpu",
+    resolveOpenInMain: makeOpenInMainHook("进入任务看板", (ctx) => ({
+      target: "board",
+      projectId: ctx.payload.projectId ?? null,
+      boardView: "kanban",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => <ProjectOverviewRightDockPane {...ctx} />,
   });
 
   registerRightDockPane<PluginDockPanePayload>({
     kind: "plugin",
+    scope: "utility",
     defaultTitle: "插件面板",
     icon: "blocks",
     ariaLabel: "插件停靠面板",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       p.pluginId?.trim() ? `plugin:${p.pluginId.trim()}` : null,
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || tab.payload.pluginId || "插件"),
+    resolveIcon: () => "blocks",
+    resolveOpenInMain: makeOpenInMainHook("打开插件设置", () => ({
+      target: "settings",
+      settingsSection: "plugins",
+    })),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyPluginRightDockPane {...ctx} />

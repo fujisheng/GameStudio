@@ -196,7 +196,7 @@ export function AvatarPicker({
             data-testid="avatar-open-modal-button"
             disabled={busy}
             onClick={() => setModalOpen(true)}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition disabled:opacity-50"
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-50"
           >
             <span>全部预设</span>
           </button>
@@ -205,7 +205,7 @@ export function AvatarPicker({
             data-testid="avatar-upload-button"
             disabled={busy}
             onClick={() => inputRef.current?.click()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition disabled:opacity-50"
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-50"
           >
             {busy ? (
               <StudioIcon name="loader" size="xs" spin />
@@ -219,7 +219,7 @@ export function AvatarPicker({
             data-testid="avatar-reset-button"
             disabled={busy || isDefaultState}
             onClick={() => void handleReset()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-medium transition disabled:opacity-45"
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-45"
           >
             <StudioIcon name="retry" size="xs" />
             <span>恢复默认</span>
@@ -231,7 +231,7 @@ export function AvatarPicker({
         data-testid="avatar-picker-tone-palette"
         className="flex flex-wrap items-center gap-1.5"
       >
-        <span className="mr-1 text-[10.5px] text-[var(--gs-text-muted)]">
+        <span className="mr-1 text-[11px] text-[var(--gs-text-muted)]">
           底色
         </span>
         {AVATAR_TONE_META.map((tone) => {
@@ -252,7 +252,7 @@ export function AvatarPicker({
                   ? `var(--gs-avatar-${tone.id}-mid, var(--gs-accent))`
                   : "var(--gs-border)",
               }}
-              className="rounded-md border px-2 py-1 text-[10px] font-medium text-[var(--gs-text-secondary)] transition hover:text-[var(--gs-text)] disabled:opacity-50"
+              className="rounded-md border px-2 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] transition hover:text-[var(--gs-text)] disabled:opacity-50"
             >
               {tone.shortLabel}
             </button>
@@ -297,7 +297,7 @@ export function AvatarPicker({
               />
               {!compact && (
                 <span
-                  className={`max-w-full truncate text-[10.5px] leading-none ${
+                  className={`max-w-full truncate text-[11px] leading-none ${
                     isSelected
                       ? "font-semibold text-[var(--gs-text)]"
                       : "gs-text-muted group-hover:text-[var(--gs-text-secondary)]"

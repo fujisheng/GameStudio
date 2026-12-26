@@ -242,6 +242,7 @@ const SAMPLE_DETAIL: SkillDetailResponse = {
 };
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     skills: [STUDIO_EXECUTABLE_SKILL, STUDIO_GUIDANCE_ONLY_SKILL, PROJECT_PRIVATE_SKILL],
     projects: [DEMO_PROJECT],
@@ -354,8 +355,9 @@ describe("Capability Tool Inventory Helper & Complete Detail + Scope Separation 
     expect(screen.getByTestId("capability-card-neon-combat-rules")).toBeInTheDocument();
     expect(screen.queryByTestId("capability-card-gs-vfx-unity-authoring")).toBeNull();
 
-    // Shows clear CTA to jump to global 通用能力库
-    const jumpBtn = screen.getByTestId("jump-to-global-capabilities-btn");
+    // Shows clear CTA to jump to global 通用能力库 inside header ⋯ menu
+    await user.click(screen.getByTestId("capabilities-header-more"));
+    const jumpBtn = await screen.findByTestId("jump-to-global-capabilities-btn");
     await user.click(jumpBtn);
     expect(mockSetActiveTab).toHaveBeenCalledWith("capabilities", {
       navigationMode: "drill",

@@ -1004,11 +1004,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     );
     await user.click(linkedDocBtn);
 
-    await screen.findByText("WebAudio 节拍与音量归一化正文内容。");
-    const backToReportBtn = await screen.findByTestId("topbar-back-button");
-    expect(backToReportBtn.textContent).toContain("任务报告详情");
-
-    await user.click(backToReportBtn);
+    // Strict 3-column contract: Wiki link inside Report opens knowledge_doc in RightDock (center stays on Report)
+    const wikiDock = await screen.findByTestId("execution-inspector-drawer");
+    expect(wikiDock).toHaveAttribute("data-active-pane-kind", "knowledge_doc");
+    expect(await within(wikiDock).findByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(
       await within(await screen.findByTestId("project-task-reports-view")).findByText(
         "连击音效系统已上线并通过 0dB 峰值检查。",
@@ -1088,6 +1088,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     await user.click(await screen.findByTestId("mobile-more-item-settings"));
+    expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
     await screen.findByTestId("studio-settings-view");
 
     const mobileBackBtn = await screen.findByTestId("mobile-header-back");
@@ -1108,16 +1110,17 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     );
     await user.click(linkedDocBtn);
 
-    const kbView = await screen.findByTestId("project-knowledge-base-view");
-    expect(kbView).toHaveAttribute("data-mobile-pane", "reader");
-    expect(screen.getByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
+    // Strict 3-column contract: Wiki link inside a report opens knowledge_doc inside MobileHyperlinkSheet
+    const wikiSheet = await screen.findByTestId("mobile-hyperlink-sheet");
+    expect(await within(wikiSheet).findByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
 
-    // Trigger Android hardware back button -> returns directly to Task Report reader!
+    // Trigger Android hardware back button -> pops knowledge_doc sheet and returns directly to Task Report reader!
     expect(backListeners.length).toBeGreaterThan(0);
     fireEvent(window, new Event("focus"));
     backListeners[backListeners.length - 1]!();
 
     await waitFor(() => {
+      expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       expect(screen.getByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
     });
 
@@ -1177,11 +1180,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     await screen.findByTestId("global-overview-view");
     await user.click(screen.getByTestId("mobile-open-inspector-button"));
-    await screen.findByTestId("execution-inspector-drawer");
+    await screen.findByTestId("mobile-hyperlink-sheet");
     await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
-    // Drawer opens in report tab; expand changed files then open diff inside drawer
-    await screen.findByTestId("execution-inspector-drawer");
+    // Sheet opens in report tab; expand changed files then open diff inside LIFO sheet stack (2/2)
+    await screen.findByTestId("mobile-hyperlink-sheet");
     await user.click(await screen.findByTestId("report-changed-files-toggle"));
     const changedFileBtn = await screen.findByTestId("report-changed-file-item");
     await user.click(changedFileBtn);
@@ -1195,32 +1198,39 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     unregOverlay();
     expect(screen.getByTestId("task-report-file-diff-panel")).toBeInTheDocument();
 
-    // Next back exits Diff back to Report inside drawer (drawer stays open)
+    // Next back exits Diff back to Report inside sheet (sheet stays open)
     backListeners[backListeners.length - 1]!();
     await waitFor(() => {
       expect(screen.queryByTestId("task-report-file-diff-panel")).toBeNull();
     });
-    expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-hyperlink-sheet")).toBeInTheDocument();
 
-    // Next back closes drawer cleanly and stays on global overview
+    // Next back pops task_report -> global_queue, then closes sheet cleanly and stays on global overview
     backListeners[backListeners.length - 1]!();
     await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+      if (screen.queryByTestId("mobile-hyperlink-sheet")) {
+        backListeners[backListeners.length - 1]!();
+      }
+      expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
     });
     expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
 
-    // Reopen drawer -> click Enter Project -> back returns to global overview
+    // Reopen drawer -> click task card to push task_report -> promote task_report to center -> back returns to global overview
     await user.click(screen.getByTestId("mobile-open-inspector-button"));
-    await screen.findByTestId("execution-inspector-drawer");
-    if (!screen.queryByTestId("drawer-enter-focused-project")) {
-      await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
+    const reopenSheet = await screen.findByTestId("mobile-hyperlink-sheet");
+    const alphaCard = within(reopenSheet).queryByTestId("drawer-global-task-tkt-alpha-1");
+    if (alphaCard) {
+      await user.click(alphaCard);
     }
-    const enterProjBtn = await screen.findByTestId("drawer-enter-focused-project");
-    await user.click(enterProjBtn);
-    await screen.findByTestId("dispatch-chat-input");
+    await user.click(await within(reopenSheet).findByTestId("mobile-hyperlink-sheet-open-main"));
+    await screen.findByTestId("project-task-reports-view");
 
     fireEvent(window, new Event("focus"));
-    backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("global-overview-view");
+    await waitFor(() => {
+      if (!screen.queryByTestId("global-overview-view")) {
+        backListeners[backListeners.length - 1]!();
+      }
+      expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
+    });
   });
 });

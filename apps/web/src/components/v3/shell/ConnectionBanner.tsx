@@ -53,7 +53,7 @@ export function ConnectionBanner({
       data-reconnected={isReconnected ? "true" : "false"}
       role="status"
       aria-live="polite"
-      className="gs-v3-recovery-banner flex shrink-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-2 sm:py-1.5 text-[11.5px]"
+      className="gs-v3-recovery-banner flex shrink-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-2 sm:py-1.5 text-[12px]"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {isReconnected ? (
@@ -74,7 +74,7 @@ export function ConnectionBanner({
                   ? "连接恢复中，正在重新同步工作台数据…"
                   : "与控制面连接已断开，已保留当前内容，等待自动重连…"}
           {retryHint ? (
-            <span className="ml-1 font-mono text-[10.5px] text-[var(--gs-text-muted)] tabular-nums">
+            <span className="ml-1 font-mono text-[11px] text-[var(--gs-text-muted)] tabular-nums">
               {retryHint}
             </span>
           ) : null}

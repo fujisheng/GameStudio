@@ -511,16 +511,20 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     expect(within(drawer).queryByTestId("close-execution-drawer-button")).toBeNull();
     expect(screen.queryByTestId("close-execution-drawer-button")).toBeNull();
 
-    // Header must not expose any independent dock-collapse close button (per-tab close buttons are expected), while keeping refresh button
+    // Unified UI v3 exposes exactly 1 shell close button (right-dock-close-btn) in the 48px header, zero legacy duplicates
     const nonTabCloseButtons = within(drawer)
       .queryAllByRole("button", { name: /关闭|收起/ })
       .filter((el) => {
         const tid = el.getAttribute("data-testid") ?? "";
-        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+        return (
+          !tid.startsWith("right-dock-tab-close-") &&
+          tid !== "right-dock-close-all" &&
+          tid !== "right-dock-close-btn"
+        );
       });
     expect(nonTabCloseButtons).toHaveLength(0);
     expect(
-      within(drawer).getByRole("button", { name: "刷新" }),
+      within(drawer).getByTestId("right-dock-refresh"),
     ).toBeInTheDocument();
   });
 

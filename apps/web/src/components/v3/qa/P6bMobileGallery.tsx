@@ -59,11 +59,11 @@ function MobileFullscreenFrame({
             <StudioIcon name="chevron-left" size="sm" />
           </span>
           <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+            <div className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
               {title}
             </div>
             {subtitle ? (
-              <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+              <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
                 {subtitle}
               </div>
             ) : null}

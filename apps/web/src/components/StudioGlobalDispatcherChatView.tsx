@@ -10,7 +10,9 @@ import {
 import { isModelSelectedInPool } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
-import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
+import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -100,13 +102,10 @@ import {
   setCachedGlobalDispatch,
 } from "../lib/view-cache";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
-import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
-import { ComposerSendButton } from "./composer/ComposerSendButton";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
   composeMessageTextWithLinks,
-  useAutoResizeTextarea,
   type PendingLinkAttachment,
 } from "../lib/composer-controls";
 import "../styles/message-feedback.css";
@@ -253,14 +252,13 @@ export function StudioGlobalDispatcherChatView({
   ]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const messageElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isNearBottomRef = useRef(true);
   const hasInitialScrolledRef = useRef(false);
-
-  useAutoResizeTextarea(inputRef, text);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
@@ -548,20 +546,7 @@ export function StudioGlobalDispatcherChatView({
   };
 
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) {
-      return;
-    }
-    if (e.key === "Enter") {
-      if (sendShortcut === "mod_enter") {
-        if (e.metaKey || e.ctrlKey) {
-          e.preventDefault();
-          void handleSend();
-        }
-      } else if (!e.shiftKey) {
-        e.preventDefault();
-        void handleSend();
-      }
-    }
+    void e;
   };
 
   const handleResolveDecision = async (
@@ -734,18 +719,26 @@ export function StudioGlobalDispatcherChatView({
   const handleJumpToQuotedSource = useCallback(
     (quote: ChatQuote) => {
       if (quote.targetKind === "task_report") {
-        openTaskReport?.(quote.targetId, quote.meta?.projectId);
+        openTaskReport?.(quote.targetId, quote.meta?.projectId, {
+          target: "right_dock",
+        });
         return;
       }
       if (quote.targetKind === "wiki_doc") {
-        openKnowledgeDoc?.(quote.targetId, quote.meta?.projectId);
+        openKnowledgeDoc?.(quote.targetId, quote.meta?.projectId, {
+          target: "right_dock",
+        });
         return;
       }
       if (quote.targetKind === "process_artifact") {
         if (quote.meta?.sourceTaskId) {
-          openTaskReport?.(quote.meta.sourceTaskId, quote.meta?.projectId);
+          openTaskReport?.(quote.meta.sourceTaskId, quote.meta?.projectId, {
+            target: "right_dock",
+          });
         } else {
-          openKnowledgeDoc?.(quote.targetId, quote.meta?.projectId);
+          openKnowledgeDoc?.(quote.targetId, quote.meta?.projectId, {
+            target: "right_dock",
+          });
         }
         return;
       }
@@ -983,7 +976,7 @@ export function StudioGlobalDispatcherChatView({
                     <p className="sm:hidden text-xs gs-text-muted">
                       直接发指令，或点下方项目快速 @
                     </p>
-                    <p className="hidden sm:block mx-auto max-w-md text-[12.5px] leading-relaxed gs-text-muted">
+                    <p className="hidden sm:block mx-auto max-w-md text-[13px] leading-relaxed gs-text-muted">
                       用自然语言跨项目派单，可用{" "}
                       <code className="font-mono text-[var(--gs-text-strong)]">@</code>{" "}
                       指定目标项目，或由总控自动路由。
@@ -1004,7 +997,7 @@ export function StudioGlobalDispatcherChatView({
                           className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-2xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
                         >
                           <span className="truncate">@ {p.name}</span>
-                          <span className="text-[10.5px] gs-text-muted uppercase shrink-0">
+                          <span className="text-[11px] gs-text-muted uppercase shrink-0">
                             {p.engineType}
                           </span>
                         </button>
@@ -1111,7 +1104,7 @@ export function StudioGlobalDispatcherChatView({
                                 <span
                                   key={pid}
                                   title={`@${projectNameById.get(pid) ?? pid}`}
-                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[10.5px] font-medium"
+                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-medium"
                                 >
                                   @{projectNameById.get(pid) ?? pid}
                                 </span>
@@ -1167,7 +1160,7 @@ export function StudioGlobalDispatcherChatView({
                             </div>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[10.5px] gs-text-muted tabular-nums">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[11px] gs-text-muted tabular-nums">
                           <QuoteSourceBadge
                             targetId={msg.id}
                             summary={msgQuoteSummary}
@@ -1349,7 +1342,7 @@ export function StudioGlobalDispatcherChatView({
                                       />
                                       <span
                                         title={projLabel}
-                                        className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[10.5px] font-medium shrink-0"
+                                        className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[11px] font-medium shrink-0"
                                       >
                                         {projLabel}
                                       </span>
@@ -1364,7 +1357,7 @@ export function StudioGlobalDispatcherChatView({
                                     </button>
                                     <div className="flex items-center gap-2 shrink-0">
                                       <span
-                                        className={`${getStatusBadgeClass(badgeTone)} px-2 py-0.5 text-[10.5px]`}
+                                        className={`${getStatusBadgeClass(badgeTone)} px-2 py-0.5 text-[11px]`}
                                       >
                                         {label}
                                       </span>
@@ -1493,7 +1486,7 @@ export function StudioGlobalDispatcherChatView({
                               {linkedProjectName && (
                                 <span
                                   title={linkedProjectName}
-                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[10.5px] font-semibold"
+                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[11px] font-semibold"
                                 >
                                   {linkedProjectName}
                                 </span>
@@ -1744,7 +1737,7 @@ export function StudioGlobalDispatcherChatView({
                             data-testid={`global-created-project-${createdProject.id}`}
                             className="flex flex-wrap items-center gap-2 pt-0.5"
                           >
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] font-medium">
+                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium">
                               {createdProject.name}
                               {createdProject.engineType
                                 ? ` · ${createdProject.engineType}`
@@ -1840,7 +1833,7 @@ export function StudioGlobalDispatcherChatView({
                           <span
                             key={pid}
                             title={`@${projectNameById.get(pid) ?? pid}`}
-                            className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[10.5px] font-medium"
+                            className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-medium"
                           >
                             @{projectNameById.get(pid) ?? pid}
                           </span>
@@ -1976,284 +1969,258 @@ export function StudioGlobalDispatcherChatView({
           />
         </div>
 
-        {isGlobalCoordinatorStale && studioSettings?.modelPool && (
-          <div
-            data-testid="global-coordinator-stale-bar"
-            className="mx-auto mb-2 w-full max-w-[760px] px-1"
-          >
-            <div className="gs-stale-binding-bar">
-              <span data-testid="global-coordinator-stale-badge">
-                总控模型已移出我的模型 · 下轮自动回退
-              </span>
-              <button
-                type="button"
-                data-testid="global-coordinator-reset-auto"
-                onClick={() => {
-                  if (!studioSettings?.modelPool) return;
-                  void api
-                    .updateStudioSettings({
-                      dispatchSchemaVersion: 3,
-                      modelPool: {
-                        ...studioSettings.modelPool,
-                        pinnedCoordinator: null,
-                      },
-                    })
-                    .then((res) => {
-                      if (res?.settings) setStudioSettingsSnapshot(res.settings);
-                    })
-                    .catch(() => undefined);
-                }}
-                className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
-              >
-                切回自动
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 底部悬浮一体化输入条 */}
-        <ChatComposerShell
+        {/* 底部悬浮统一输入浮卡 */}
+        <UnifiedChatComposer
           variant="canvas"
+          testIdPrefix="global"
           shellTestId="global-composer-shell"
-          shellClassName="space-y-2"
-          relativeInner
-          aboveShell={
-            mentionPopoverOpen ? (
-              <div
-                data-testid="global-project-mention-popover"
-                role="dialog"
-                aria-label="选择要调度的目标项目"
-                className="gs-surface-elevated gs-floating absolute bottom-full left-0 mb-2 w-80 max-w-full rounded-2xl border border-[var(--gs-border-strong)] p-2 z-30 space-y-1"
-              >
-                <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium gs-text-muted">
-                  <span>选择目标项目（可多选）</span>
-                  {selectedTargetIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTargetIds([])}
-                      className="text-[11px] hover:underline"
-                    >
-                      清空
-                    </button>
-                  )}
-                </div>
-                <div className="max-h-56 overflow-y-auto space-y-1">
-                  {projects.length === 0 ? (
-                    <div className="px-2 py-3 text-xs gs-text-muted text-center">
-                      暂无项目
-                    </div>
-                  ) : (
-                    projects.map((p) => {
-                      const active = selectedTargetIds.includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          data-testid={`global-mention-option-${p.id}`}
-                          onClick={() => toggleTargetProject(p.id)}
-                          className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                            active
-                              ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
-                              : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text-secondary)]"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${
-                                active
-                                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]"
-                                  : "border-[var(--gs-border-strong)]"
-                              }`}
-                            >
-                              {active && <StudioIcon name="check" size="xs" />}
-                            </span>
-                            <span className="font-medium truncate">
-                              {p.name}
-                            </span>
-                          </div>
-                          <span className="text-[10.5px] gs-text-muted uppercase shrink-0">
-                            {p.engineType}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            ) : undefined
+          textareaTestId="global-dispatch-chat-input"
+          sendButtonTestId="global-dispatch-send-btn"
+          textareaRef={inputRef}
+          value={text}
+          onChange={setText}
+          onKeyDown={handleComposerKeyDown}
+          placeholder="输入跨项目指令，或点 @ 指定项目…"
+          ariaLabel="发送全局指令"
+          sendAriaLabel="发送全局指令"
+          action={{
+            sending,
+            disabled: sending || uploadingImage,
+            isGenerating: thread?.status === "planning",
+            canSendWhileGenerating: false,
+            canSubmit:
+              !uploadingImage &&
+              (hasSendableChatQuoteContent(text, pendingQuotes) ||
+                pendingAttachments.length > 0 ||
+                pendingLinks.length > 0),
+            justSentPulse,
+            sendShortcut,
+          }}
+          onSend={() => void handleSend()}
+          onStop={sending ? () => sendControllerRef.current?.abort() : undefined}
+          inputNode={
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              onChange={(e) => void handleUploadFiles(e.target.files)}
+              className="hidden"
+            />
           }
-        >
-          {selectedTargetIds.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 px-1">
-              {selectedTargetIds.map((pid) => (
-                <span
-                  key={pid}
-                  title={`@${projectNameById.get(pid) ?? pid}`}
-                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium"
-                >
-                  <span className="min-w-0 truncate">@{projectNameById.get(pid) ?? pid}</span>
-                  <button
-                    type="button"
-                    aria-label={`移除 ${projectNameById.get(pid) ?? pid}`}
-                    onClick={() => toggleTargetProject(pid)}
-                    className="opacity-70 hover:opacity-100"
-                  >
-                    <StudioIcon name="close" size="xs" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {pendingAttachments.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-1">
-              {pendingAttachments.map((att) => (
-                <div
-                  key={att.id}
-                  className="relative rounded-xl border border-[var(--gs-border)] overflow-hidden"
-                >
-                  <img
-                    src={resolveMediaUrl(att.url)}
-                    alt={att.name}
-                    className="h-14 w-14 object-cover"
+          slots={{
+            aboveShell: (
+              <>
+                {isGlobalCoordinatorStale && studioSettings?.modelPool && (
+                  <div data-testid="global-coordinator-stale-bar" className="mb-2 w-full">
+                    <div className="gs-stale-binding-bar">
+                      <span data-testid="global-coordinator-stale-badge">
+                        总控模型已移出我的模型 · 下轮自动回退
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="global-coordinator-reset-auto"
+                        onClick={() => {
+                          if (!studioSettings?.modelPool) return;
+                          void api
+                            .updateStudioSettings({
+                              dispatchSchemaVersion: 3,
+                              modelPool: {
+                                ...studioSettings.modelPool,
+                                pinnedCoordinator: null,
+                              },
+                            })
+                            .then((res) => {
+                              if (res?.settings) setStudioSettingsSnapshot(res.settings);
+                            })
+                            .catch(() => undefined);
+                        }}
+                        className="font-medium text-[var(--gs-accent-text)] underline-offset-2 hover:underline"
+                      >
+                        切回自动
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {sendError && (
+                  <div className="mb-1.5 px-1 text-[11px] gs-status-text-danger">
+                    {sendError}
+                  </div>
+                )}
+              </>
+            ),
+            attachments: {
+              enabled: true,
+              allowLinks: true,
+              imageCount: pendingAttachments.length,
+              maxImages: 4,
+              linkCount: pendingLinks.length,
+              maxLinks: COMPOSER_MAX_LINK_ATTACHMENTS,
+              triggerTestId: "global-attach-trigger-btn",
+              menuTestId: "global-attach-menu",
+              imageItemTestId: "global-attach-image-item",
+              linkItemTestId: "global-attach-link-item",
+              linkFormTestId: "global-link-form",
+              onPickFiles: () => fileInputRef.current?.click(),
+              onAddLink: (link) =>
+                setPendingLinks((prev) =>
+                  [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+                ),
+              pendingNode: (
+                <>
+                  {selectedTargetIds.length > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                      {selectedTargetIds.map((pid) => (
+                        <span
+                          key={pid}
+                          title={`@${projectNameById.get(pid) ?? pid}`}
+                          className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium"
+                        >
+                          <span className="min-w-0 truncate">
+                            @{projectNameById.get(pid) ?? pid}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`移除 ${projectNameById.get(pid) ?? pid}`}
+                            onClick={() => toggleTargetProject(pid)}
+                            className="opacity-70 hover:opacity-100"
+                          >
+                            <StudioIcon name="close" size="xs" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <ComposerAttachmentBar
+                    files={pendingAttachments.map((att) => ({
+                      id: att.id,
+                      name: att.name,
+                      previewUrl: resolveMediaUrl(att.url),
+                      isImage: true,
+                      status: "ready" as const,
+                    }))}
+                    onRemoveFile={(id) =>
+                      setPendingAttachments((prev) => prev.filter((item) => item.id !== id))
+                    }
+                    testIdPrefix="global"
                   />
-                  <button
-                    type="button"
-                    aria-label={`移除附件 ${att.name}`}
-                    onClick={() =>
-                      setPendingAttachments((prev) =>
-                        prev.filter((item) => item.id !== att.id),
+                  <ComposerPendingLinksBar
+                    testId="global-pending-links"
+                    links={pendingLinks}
+                    onRemove={(linkId) =>
+                      setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
+                    }
+                  />
+                  <ComposerPendingQuotesBar
+                    testId="global-pending-quotes"
+                    quotes={pendingQuotes}
+                    onUpdateQuote={(quoteId, patch) =>
+                      setPendingQuotes((prev) =>
+                        prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
                       )
                     }
-                    className="absolute right-0.5 top-0.5 rounded-full bg-[var(--gs-surface-elevated)] p-0.5 text-[var(--gs-text)] border border-[var(--gs-border)]"
-                  >
-                    <StudioIcon name="close" size="xs" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <ComposerPendingLinksBar
-            testId="global-pending-links"
-            links={pendingLinks}
-            onRemove={(linkId) =>
-              setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
-            }
-          />
-
-          <ComposerPendingQuotesBar
-            testId="global-pending-quotes"
-            quotes={pendingQuotes}
-            onUpdateQuote={(quoteId, patch) =>
-              setPendingQuotes((prev) =>
-                prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
-              )
-            }
-            onRemoveQuote={(quoteId) =>
-              setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
-            }
-            onClearAll={() => setPendingQuotes([])}
-            onLocateSource={handleJumpToQuotedSource}
-          />
-
-          {sendError && (
-            <div className="px-1 text-[11px] gs-status-text-danger">
-              {sendError}
-            </div>
-          )}
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            multiple
-            onChange={(e) => void handleUploadFiles(e.target.files)}
-            className="hidden"
-          />
-
-          <textarea
-            ref={inputRef}
-            data-testid="global-dispatch-chat-input"
-            rows={1}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-            placeholder="输入跨项目指令，或点 @ 指定项目…"
-            className="gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
-          />
-
-          <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <ComposerAttachMenu
-                disabled={sending || uploadingImage}
-                imageCount={pendingAttachments.length}
-                maxImages={4}
-                linkCount={pendingLinks.length}
-                maxLinks={COMPOSER_MAX_LINK_ATTACHMENTS}
-                triggerTestId="global-attach-trigger-btn"
-                menuTestId="global-attach-menu"
-                imageItemTestId="global-attach-image-item"
-                linkItemTestId="global-attach-link-item"
-                linkFormTestId="global-link-form"
-                onPickImages={() => fileInputRef.current?.click()}
-                onAddLink={(link) =>
-                  setPendingLinks((prev) => [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS))
-                }
-              />
-
-              <button
-                type="button"
-                data-testid="global-chat-mention-trigger"
-                aria-expanded={mentionPopoverOpen}
-                onClick={() => setMentionPopoverOpen((prev) => !prev)}
-                className={`inline-flex h-8 sm:h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition ${
-                  mentionPopoverOpen || selectedTargetIds.length > 0
-                    ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                    : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                }`}
-              >
-                <span className="font-mono font-semibold">@</span>
-                <span>
-                  {selectedTargetIds.length > 0
-                    ? `已选 ${selectedTargetIds.length} 个项目`
-                    : "项目"}
-                </span>
-              </button>
-
-              {!shouldShowStatusCard &&
-                thread?.status &&
-                ["working", "planning", "needs_you", "error"].includes(
-                  thread.status,
-                ) && (
-                  <span className="hidden sm:inline-flex items-center gap-1.5 px-2 text-[11px] gs-text-muted">
-                    <StatusSignalIndicator
-                      signal={resolveProjectDispatchSignal({
-                        threadStatus: thread.status,
-                      })}
-                    />
-                    <span className="truncate">{thread.latestDigest || "通用调度运行中"}</span>
+                    onRemoveQuote={(quoteId) =>
+                      setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+                    }
+                    onClearAll={() => setPendingQuotes([])}
+                    onLocateSource={handleJumpToQuotedSource}
+                  />
+                </>
+              ),
+            },
+            mention: {
+              label:
+                selectedTargetIds.length > 0
+                  ? `已选 ${selectedTargetIds.length} 个项目`
+                  : "指定目标项目",
+              triggerTestId: "global-chat-mention-trigger",
+              buttonRef: mentionBtnRef,
+              active: mentionPopoverOpen,
+              hasSelection: selectedTargetIds.length > 0,
+              onTrigger: () => setMentionPopoverOpen((prev) => !prev),
+              popoverNode: (
+                <ComposerPopoverAnchor
+                  open={mentionPopoverOpen}
+                  anchorRef={mentionBtnRef}
+                  onClose={() => setMentionPopoverOpen(false)}
+                  width={312}
+                  maxHeight={260}
+                  role="dialog"
+                  ariaLabel="选择要调度的目标项目"
+                  testId="global-project-mention-popover"
+                >
+                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                    <span>选择目标项目（可多选）</span>
+                    {selectedTargetIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTargetIds([])}
+                        className="text-[11px] hover:underline"
+                      >
+                        清空
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    {projects.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
+                        暂无项目
+                      </div>
+                    ) : (
+                      projects.map((p) => {
+                        const active = selectedTargetIds.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            data-testid={`global-mention-option-${p.id}`}
+                            onClick={() => toggleTargetProject(p.id)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] transition ${
+                              active
+                                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground)]"
+                                : "text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px] ${
+                                  active
+                                    ? "border-[var(--brand)] bg-[var(--brand)] text-[var(--primary-foreground)]"
+                                    : "border-[var(--input-border)]"
+                                }`}
+                              >
+                                {active && <StudioIcon name="check" size="xs" />}
+                              </span>
+                              <span className="truncate font-medium">{p.name}</span>
+                            </div>
+                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground)] uppercase">
+                              {p.engineType}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </ComposerPopoverAnchor>
+              ),
+            },
+            statusHint:
+              !shouldShowStatusCard &&
+              thread?.status &&
+              ["working", "planning", "needs_you", "error"].includes(thread.status) ? (
+                <span className="hidden min-w-0 items-center gap-1.5 truncate text-[11px] text-[var(--muted-foreground)] sm:inline-flex">
+                  <StatusSignalIndicator
+                    signal={resolveProjectDispatchSignal({
+                      threadStatus: thread.status,
+                    })}
+                  />
+                  <span className="truncate">
+                    {thread.latestDigest || "通用调度运行中"}
                   </span>
-                )}
-            </div>
-
-            <ComposerSendButton
-              testId="global-dispatch-send-btn"
-              disabled={
-                sending ||
-                uploadingImage ||
-                (!hasSendableChatQuoteContent(text, pendingQuotes) &&
-                  pendingAttachments.length === 0 &&
-                  pendingLinks.length === 0)
-              }
-              sending={sending}
-              justSentPulse={justSentPulse}
-              sendShortcut={sendShortcut}
-              ariaLabel="发送全局指令"
-              onClick={() => void handleSend()}
-            />
-          </div>
-        </ChatComposerShell>
+                </span>
+              ) : null,
+          }}
+        />
       </div>
 
       {/* 右缘极简目录条（仅桌面端展示，默认收起，与右侧详情抽屉互斥） */}

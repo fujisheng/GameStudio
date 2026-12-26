@@ -21,27 +21,28 @@ import { useProjectOverviewData } from "../../lib/v3/use-project-overview-data";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { ProgressBar } from "../ui/ProgressBar";
 import { StatusDot } from "../ui/StatusDot";
+import { IconActionButton } from "../ui/IconActionButton";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { getStatusBadgeClass } from "../../lib/theme-tokens";
-import { UI_HELP_COPY } from "../../lib/ui-help-copy";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { formatLiveActivityHeadline } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
-import { StudioHelpTip } from "../ui/StudioHelpTip";
 import { WorkerLiveChatPanel } from "../WorkerLiveChatPanel";
 import {
   formatJobDurationLabel,
-  formatLivePhaseLabel,
-  getMergeStatusLabel,
   isJobCurrentlyActive,
   ManualHandoffForm,
   useProjectTaskData,
   useResolvedDockProject,
 } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function ProjectOverviewRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
+  closeTab,
   closeDock,
   isMobileViewport,
 }: RightDockPaneRenderContext<ProjectOverviewPanePayload>) {
@@ -77,6 +78,8 @@ export function ProjectOverviewRightDockPane({
   const [reflecting, setReflecting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [handoffTargetId, setHandoffTargetId] = useState<string | null>(null);
+  const [workerMenuJobId, setWorkerMenuJobId] = useState<string | null>(null);
+  const workerMenuRefs = useMemo(() => new Map<string, { current: HTMLButtonElement | null }>(), []);
 
   useEffect(() => {
     if (project?.name) {
@@ -118,7 +121,7 @@ export function ProjectOverviewRightDockPane({
       }),
     [mergeByTicketId, payload.capsuleMessageId, sortedJobs, ticketById],
   );
-  const dagTasks = projectId ? (dagByProject[projectId]?.tasks ?? []) : [];
+  const dagTasks = projectId ? (dagByProject?.[projectId]?.tasks ?? []) : [];
   const doneJobCount = sortedJobs.filter((j) => j.status === "done").length;
   const doneDagCount = dagTasks.filter(
     (t) => t.status === "done" || t.status === "cancelled",
@@ -169,183 +172,141 @@ export function ProjectOverviewRightDockPane({
     }
   };
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: projectId
+      ? {
+          label: "进入任务看板",
+          onClick: () => {
+            if (v3?.enterProjectBoard) {
+              v3.enterProjectBoard(projectId, {
+                view: "kanban",
+                navigationMode: "drill",
+              });
+            } else {
+              openProjectView(projectId, "board", { navigationMode: "drill" });
+            }
+            closeTab();
+          },
+        }
+      : null,
+    onRefresh: () => void loadState(),
+    refreshing: false,
+    overflowItems: [
+      {
+        id: "open-trace",
+        label: "协作轨迹",
+        icon: "network",
+        onSelect: () =>
+          openPane({
+            kind: "trace",
+            payload: {
+              projectId,
+              capsuleMessageId: payload.capsuleMessageId ?? null,
+            },
+            fromRightDock: true,
+          }),
+      },
+      {
+        id: "compact-memory",
+        label: compacting ? "压缩记忆中…" : "压缩项目记忆",
+        icon: "retry",
+        disabled: compacting || !projectId,
+        testId: "compact-history-button",
+        onSelect: () => void handleCompact(),
+      },
+      {
+        id: "reflect-evolution",
+        label: reflecting ? "复盘中…" : "触发复盘进化",
+        icon: "sparkles",
+        disabled: reflecting || !projectId,
+        testId: "trigger-reflect-button",
+        onSelect: () => void handleReflect(),
+      },
+      {
+        id: "open-preview",
+        label: "试玩预览",
+        icon: "play",
+        disabled: !projectId,
+        onSelect: () =>
+          openPane({
+            kind: "game_preview",
+            payload: { projectId },
+            fromRightDock: true,
+          }),
+      },
+    ],
+  });
+
+  const resolvedMilestonePct =
+    overviewData.workItems.length > 0
+      ? overviewData.milestone.progressPct
+      : progressPct;
+  const resolvedMilestoneTitle =
+    overviewData.workItems.length > 0
+      ? overviewData.milestone.title
+      : "当前项目进度";
+
   return (
     <div
       ref={scrollRef}
       data-testid="right-dock-project-overview-pane"
-      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 space-y-3.5 bg-[var(--gs-surface)]"
+      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 space-y-3 bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] truncate">
-            {project?.name ?? "项目执行概览"}
-          </span>
-          <span className="text-[11px] gs-text-muted shrink-0">执行概览</span>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              openPane({
-                kind: "trace",
-                payload: {
-                  projectId,
-                  capsuleMessageId: payload.capsuleMessageId ?? null,
-                },
-              })
-            }
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="network" size="xs" />
-            <span>协作轨迹</span>
-          </button>
-          <button
-            type="button"
-            aria-label="刷新项目执行状态"
-            onClick={() => void loadState()}
-            className="gs-icon-btn rounded-md p-1 gs-text-muted hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="refresh" size="xs" />
-          </button>
-        </div>
-      </div>
-
       {actionError && (
-        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
+        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[12px]">
           {actionError}
         </div>
       )}
 
-      {/* Shared v3 milestone summary synced with ProjectOverviewHome */}
-      {!overviewData.loading || overviewData.workItems.length > 0 ? (
-        <div
-          data-testid="dock-overview-milestone-summary"
-          className="rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-3 space-y-2 text-xs"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--gs-text-strong)]">
-              <StatusDot
-                tone={overviewData.milestone.isFallback ? "neutral" : "accent"}
-                size={6}
-              />
-              <span className="truncate">{overviewData.milestone.title}</span>
-            </span>
-            <span className="shrink-0 tabular-nums font-semibold text-[var(--gs-text-strong)]">
-              {overviewData.milestone.progressPct}%
-            </span>
-          </div>
-          <ProgressBar
-            value={overviewData.milestone.progressPct}
-            size="sm"
-            tone="accent"
-            label={overviewData.milestone.title}
-          />
-          <div className="flex items-center justify-between text-[11px] tabular-nums text-[var(--gs-text-muted)]">
-            <span>
-              {overviewData.milestone.doneCount} 项已完成 · 共 {overviewData.milestone.totalCount} 项
-            </span>
-            <span>
-              待拍板 {overviewData.statusCounts.needs_you} · 阻塞/等待 {overviewData.statusCounts.waiting_blocked}
-            </span>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Project progress & memory strip */}
+      {/* Single unified milestone & progress card (merged duplicate strips) */}
       <div
-        data-testid="project-progress-strip"
-        className="gs-card rounded-2xl border p-3 space-y-2.5 text-xs"
+        data-testid="dock-overview-milestone-summary"
+        className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-card))] p-3 space-y-2 text-[12px]"
       >
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold tracking-[-0.01em] tabular-nums text-[var(--gs-text)]">
-              项目进度 {progressPct}% ({doneCount}/{totalCount})
-            </span>
-            {dispatchState?.metrics && (
-              <span className="text-[10.5px] gs-text-muted tabular-nums">
-                ${(dispatchState.metrics.totalCostUsd ?? 0).toFixed(4)} · 压缩{" "}
-                {dispatchState.thread.compactionCount ??
-                  dispatchState.metrics.compactionCount}{" "}
-                轮
-              </span>
-            )}
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
-            <div
-              className="h-full rounded-full bg-[var(--gs-accent)] transition-all duration-500"
-              style={{ width: `${progressPct}%` }}
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--foreground,var(--gs-text-strong))]">
+            <StatusDot
+              tone={overviewData.milestone.isFallback ? "neutral" : "accent"}
+              size={6}
             />
-          </div>
+            <span className="truncate">{resolvedMilestoneTitle}</span>
+          </span>
+          <span className="shrink-0 tabular-nums font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            {resolvedMilestonePct}%
+          </span>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="compact-history-button"
-              disabled={compacting}
-              onClick={() => void handleCompact()}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-            >
-              <StudioIcon name="retry" size="xs" tone="muted" />
-              <span>{compacting ? "压缩中…" : "压缩记忆"}</span>
-            </button>
-            <StudioHelpTip
-              testId="drawer-compact-help"
-              title={UI_HELP_COPY.compactContext.title}
-              content={UI_HELP_COPY.compactContext.body}
-            />
-            <button
-              type="button"
-              data-testid="trigger-reflect-button"
-              disabled={reflecting}
-              onClick={() => void handleReflect()}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
-            >
-              <StudioIcon name="sparkles" size="xs" tone="muted" />
-              <span>{reflecting ? "复盘中…" : "复盘进化"}</span>
-            </button>
-            <StudioHelpTip
-              testId="drawer-reflect-help"
-              title={UI_HELP_COPY.reflectEvolution.title}
-              content={UI_HELP_COPY.reflectEvolution.body}
-            />
-          </div>
-          {projectId && (
-            <button
-              type="button"
-              onClick={() => {
-                if (v3?.enterProjectBoard) {
-                  v3.enterProjectBoard(projectId, {
-                    view: "kanban",
-                    navigationMode: "drill",
-                  });
-                } else {
-                  openProjectView(projectId, "overview", { navigationMode: "drill" });
-                }
-                if (isMobileViewport) closeDock();
-              }}
-              className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
-            >
-              <StudioIcon name="kanban" size="xs" />
-              <span>看板</span>
-              <StudioIcon name="arrow-up-right" size="xs" tone="muted" />
-            </button>
-          )}
+        <ProgressBar
+          value={resolvedMilestonePct}
+          size="sm"
+          tone="accent"
+          label={resolvedMilestoneTitle}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <span>
+            {overviewData.workItems.length > 0
+              ? `${overviewData.milestone.doneCount}/${overviewData.milestone.totalCount} 项完成`
+              : `${doneCount}/${totalCount} 项完成`}
+          </span>
+          <span>
+            待拍板 {overviewData.statusCounts.needs_you} · 阻塞 {overviewData.statusCounts.waiting_blocked}
+            {dispatchState?.metrics
+              ? ` · $${(dispatchState.metrics.totalCostUsd ?? 0).toFixed(2)}`
+              : ""}
+          </span>
         </div>
       </div>
 
-      {/* Job / worker cards */}
+      {/* Job / worker cards (single row click -> worker_session, tail ⋯ menu replaces 7 buttons) */}
       {currentTaskJobs.length === 0 ? (
         <div className="gs-empty-state gs-stack-section space-y-2.5">
           <span className="gs-empty-medallion mx-auto">
             <StudioIcon name="cpu" size="md" />
           </span>
           <div className="space-y-1">
-            <div className="text-[13px] font-semibold text-[var(--gs-text)]">
+            <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
               暂无当前任务执行记录
             </div>
-            <p className="text-[11.5px] gs-text-muted">
+            <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               当前尚未调起后台 Worker，历史记录请见「任务看板」。
             </p>
           </div>
@@ -385,11 +346,18 @@ export function ProjectOverviewRightDockPane({
                 dependencyBlocked:
                   ticket?.dependencyBlocked ?? job.dependencyBlocked,
               });
+              const liveActivity = ticket?.liveActivity ?? job.liveActivity ?? null;
               const phaseHint =
                 job.status === "running" || job.status === "starting"
-                  ? formatLiveActivityHeadline(
-                      ticket?.liveActivity ?? job.liveActivity ?? null,
-                    )
+                  ? liveActivity?.phase === "tool_running" && liveActivity.currentToolTitle
+                    ? `执行工具: ${liveActivity.currentToolTitle}${liveActivity.toolCallCount > 0 ? ` · ${liveActivity.toolCallCount} 次工具` : ""}`
+                    : (() => {
+                        const headline = formatLiveActivityHeadline(liveActivity);
+                        if (!headline) return null;
+                        return liveActivity && liveActivity.toolCallCount > 0
+                          ? `${headline} · ${liveActivity.toolCallCount} 次工具`
+                          : headline;
+                      })()
                   : null;
               const canSend = [
                 "queued",
@@ -402,113 +370,71 @@ export function ProjectOverviewRightDockPane({
                 "merge_blocked",
               ].includes(job.status ?? ticket?.status ?? "");
 
-              return (
-                <div
-                  key={job.id}
-                  data-testid={`drawer-worker-card-${job.id}`}
-                  data-worker-active={isActive ? "true" : "false"}
-                  data-worker-expanded={isExpanded ? "true" : "false"}
-                  onClick={() => handleToggleExpand(job)}
-                  className={`gs-card gs-card-interactive min-w-0 overflow-hidden cursor-pointer rounded-xl border p-3 transition space-y-2 ${
-                    isExpanded
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)]"
-                      : "hover:border-[var(--gs-border-strong)]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2 min-w-0">
-                    <div className="flex flex-1 items-center gap-1.5 min-w-0 overflow-hidden">
-                      <StatusSignalIndicator signal={signal} showQuietIcon />
-                      {(isActive || idx === 0) && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] shrink-0">
-                          {isActive ? "当前活动" : "最新"}
-                        </span>
-                      )}
-                      <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--gs-text-secondary)] shrink min-w-0 max-w-[110px] truncate">
-                        {job.roleLabel}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--gs-text)]">
-                        {job.taskTitle}
-                      </span>
-                    </div>
-                    <span
-                      className={`${getStatusBadgeClass(tone)} px-1.5 py-0.5 text-[10px] shrink-0`}
-                    >
-                      {getWorkerStatusLabel(job.status)}
-                    </span>
-                  </div>
+              let btnRef = workerMenuRefs.get(job.id);
+              if (!btnRef) {
+                btnRef = { current: null };
+                workerMenuRefs.set(job.id, btnRef);
+              }
 
-                  {(ticket?.branchName || mergeItem || recovery || phaseHint) && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                      {recovery && (
-                        <span
-                          data-testid={`job-recovery-badge-${job.id}`}
-                          className="gs-badge gs-badge-warning px-1.5 py-0.5 truncate max-w-[260px]"
-                        >
-                          {recovery.state === "waiting_network"
-                            ? `等待网络恢复 · 第 ${recovery.attempt} 次`
-                            : `自动自愈中 · #${recovery.attempt}`}
-                        </span>
-                      )}
-                      {ticket?.liveActivity &&
-                        (job.status === "running" ||
-                          job.status === "starting") && (
-                          <span
-                            data-testid={`job-live-phase-${job.id}`}
-                            className="gs-badge gs-badge-neutral px-1.5 py-0.5 truncate max-w-[260px]"
-                          >
-                            {formatLivePhaseLabel(ticket.liveActivity)}
-                            {ticket.liveActivity.toolCallCount > 0
-                              ? ` · ${ticket.liveActivity.toolCallCount} 次工具`
-                              : ""}
-                          </span>
-                        )}
-                      {ticket?.branchName && (
-                        <span
-                          data-testid={`job-branch-${job.id}`}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 truncate max-w-[210px]"
-                        >
-                          {ticket.branchName}
-                        </span>
-                      )}
-                      {mergeItem && (
-                        <span
-                          data-testid={`job-merge-badge-${job.id}`}
-                          className={`gs-badge px-1.5 py-0.5 ${
-                            mergeItem.status === "needs_human"
-                              ? "gs-badge-warning"
-                              : "gs-badge-neutral"
-                          }`}
-                        >
-                          {mergeItem.tier} · {getMergeStatusLabel(mergeItem.status)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {(recovery?.reason ||
-                    (job.status === "failed" && job.lastError)) && (
-                    <div
-                      data-testid={`job-error-summary-${job.id}`}
-                      title={recovery?.reason ?? job.lastError ?? undefined}
-                      className={`truncate text-[11px] ${
-                        recovery
-                          ? "gs-status-text-warning"
-                          : "gs-status-text-danger"
-                      }`}
-                    >
-                      {recovery?.reason ?? job.lastError}
-                    </div>
-                  )}
-
-                  {(mergeItem?.status === "needs_human" ||
-                    ticket?.status === "merge_blocked") && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid={`drawer-merge-approve-${job.id}`}
-                        disabled={busyAction}
-                        onClick={(e) => {
-                          e.stopPropagation();
+              const menuItems: MenuItem[] = [
+                {
+                  id: "open-chat",
+                  label: "打开 Worker 会话",
+                  icon: "message",
+                  testId: `drawer-open-worker-chat-${job.id}`,
+                  onSelect: () =>
+                    openPane({
+                      kind: "worker_session",
+                      payload: { projectId, jobId: job.id },
+                      fromRightDock: true,
+                    }),
+                },
+                {
+                  id: "open-report",
+                  label: "查看任务报告",
+                  icon: "file-text",
+                  onSelect: () =>
+                    openPane({
+                      kind: "task_report",
+                      payload: {
+                        projectId,
+                        taskId: job.id,
+                        capsuleMessageId: job.dispatchMessageId ?? null,
+                      },
+                      fromRightDock: true,
+                    }),
+                },
+                {
+                  id: "open-trace",
+                  label: "查看协作轨迹",
+                  icon: "network",
+                  onSelect: () =>
+                    openPane({
+                      kind: "trace",
+                      payload: {
+                        projectId,
+                        jobId: job.id,
+                        capsuleMessageId: job.dispatchMessageId ?? null,
+                      },
+                      fromRightDock: true,
+                    }),
+                },
+                {
+                  id: "toggle-inline",
+                  label: isExpanded ? "收起内联日志" : "展开内联日志",
+                  icon: isExpanded ? "minimize" : "maximize",
+                  onSelect: () => handleToggleExpand(job),
+                },
+                ...(mergeItem?.status === "needs_human" || ticket?.status === "merge_blocked"
+                  ? [
+                      {
+                        id: "merge-approve",
+                        label: "确认合入主干",
+                        icon: "check-circle" as const,
+                        dividerBefore: true,
+                        disabled: busyAction || !projectId,
+                        testId: `drawer-merge-approve-${job.id}`,
+                        onSelect: () => {
                           if (!projectId) return;
                           setBusyAction(true);
                           void api
@@ -518,22 +444,19 @@ export function ProjectOverviewRightDockPane({
                               return loadState();
                             })
                             .catch((err) =>
-                              setActionError(
-                                err instanceof Error ? err.message : "确认合入失败",
-                              ),
+                              setActionError(err instanceof Error ? err.message : "确认合入失败"),
                             )
                             .finally(() => setBusyAction(false));
-                        }}
-                        className="gs-btn-success inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 transition"
-                      >
-                        确认合入主干
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`drawer-merge-discard-${job.id}`}
-                        disabled={busyAction}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        },
+                      },
+                      {
+                        id: "merge-discard",
+                        label: "废弃分支",
+                        icon: "trash" as const,
+                        tone: "danger" as const,
+                        disabled: busyAction || !projectId,
+                        testId: `drawer-merge-discard-${job.id}`,
+                        onSelect: () => {
                           if (!projectId) return;
                           setBusyAction(true);
                           void api
@@ -543,201 +466,245 @@ export function ProjectOverviewRightDockPane({
                               return loadState();
                             })
                             .catch((err) =>
-                              setActionError(
-                                err instanceof Error ? err.message : "废弃分支失败",
-                              ),
+                              setActionError(err instanceof Error ? err.message : "废弃分支失败"),
                             )
                             .finally(() => setBusyAction(false));
-                        }}
-                        className="gs-btn-danger inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 transition"
-                      >
-                        废弃分支
-                      </button>
-                    </div>
-                  )}
+                        },
+                      },
+                    ]
+                  : []),
+                ...(Boolean(recovery) || job.status === "failed" || job.status === "stopped"
+                  ? [
+                      {
+                        id: "retry-now",
+                        label: "立即重试",
+                        icon: "refresh" as const,
+                        dividerBefore: true,
+                        disabled: busyAction || !projectId,
+                        testId: `drawer-retry-now-${job.id}`,
+                        onSelect: () => {
+                          if (!projectId) return;
+                          setBusyAction(true);
+                          void api
+                            .retrySchedulingTicket(projectId, job.id)
+                            .then(() => {
+                              bumpProjectDispatchVersion(projectId);
+                              return loadState();
+                            })
+                            .catch((err) =>
+                              setActionError(err instanceof Error ? err.message : "立即重试工单失败"),
+                            )
+                            .finally(() => setBusyAction(false));
+                        },
+                      },
+                    ]
+                  : []),
+                ...(job.status !== "done" && ticket?.status !== "merged"
+                  ? [
+                      {
+                        id: "handoff",
+                        label: "切换 CLI",
+                        icon: "git-branch" as const,
+                        disabled: busyAction,
+                        testId:
+                          idx === 0 || isExpanded
+                            ? "drawer-manual-handoff-toggle"
+                            : `drawer-manual-handoff-toggle-${job.id}`,
+                        onSelect: () =>
+                          setHandoffTargetId((prev) => (prev === job.id ? null : job.id)),
+                      },
+                    ]
+                  : []),
+                ...(job.status === "running" ||
+                job.status === "starting" ||
+                job.status === "needs_input"
+                  ? [
+                      {
+                        id: "stop",
+                        label: "停止任务",
+                        icon: "stop" as const,
+                        tone: "danger" as const,
+                        dividerBefore: true,
+                        disabled: busyAction || !projectId,
+                        onSelect: () => {
+                          if (!projectId) return;
+                          setBusyAction(true);
+                          void api
+                            .stopDispatchWorker(projectId, job.id)
+                            .then(() => loadState())
+                            .finally(() => setBusyAction(false));
+                        },
+                      },
+                    ]
+                  : []),
+              ];
 
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] gs-text-muted pt-0.5">
-                    <span className="truncate font-mono">
-                      {job.agentId} ·{" "}
-                      {job.effectiveModelLabel ?? job.modelId ?? "默认模型"}
-                      {formatJobDurationLabel(job)
-                        ? ` · ${formatJobDurationLabel(job)}`
-                        : ""}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        data-testid={`drawer-open-worker-chat-${job.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openPane({
-                            kind: "worker_session",
-                            singletonKey: `worker:${job.id}`,
-                            title: job.taskTitle,
-                            payload: { projectId, jobId: job.id },
-                          });
-                        }}
-                        className="gs-btn-ghost inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)]"
-                      >
-                        <StudioIcon name="message" size="xs" />
-                        <span>对话</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openPane({
-                            kind: "task_report",
-                            singletonKey: `report:${job.id}`,
-                            title: job.taskTitle,
-                            payload: {
-                              projectId,
-                              taskId: job.id,
-                              capsuleMessageId: job.dispatchMessageId ?? null,
-                            },
-                          });
-                        }}
-                        className="gs-btn-ghost rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                      >
-                        报告
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openPane({
-                            kind: "trace",
-                            payload: {
-                              projectId,
-                              jobId: job.id,
-                              capsuleMessageId: job.dispatchMessageId ?? null,
-                            },
-                          });
-                        }}
-                        className="gs-btn-ghost rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                      >
-                        协作
-                      </button>
-                      {(Boolean(recovery) ||
-                        job.status === "failed" ||
-                        job.status === "stopped") && (
-                        <button
-                          type="button"
-                          data-testid={`drawer-retry-now-${job.id}`}
-                          disabled={busyAction}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!projectId) return;
-                            setBusyAction(true);
-                            void api
-                              .retrySchedulingTicket(projectId, job.id)
-                              .then(() => {
-                                bumpProjectDispatchVersion(projectId);
-                                return loadState();
-                              })
-                              .catch((err) =>
-                                setActionError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "立即重试工单失败",
-                                ),
-                              )
-                              .finally(() => setBusyAction(false));
-                          }}
-                          className="gs-btn-warning inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 transition"
-                        >
-                          立即重试
-                        </button>
-                      )}
-                      {(job.status === "running" ||
-                        job.status === "starting" ||
-                        job.status === "needs_input") && (
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!projectId) return;
-                            setBusyAction(true);
-                            void api
-                              .stopDispatchWorker(projectId, job.id)
-                              .then(() => loadState())
-                              .finally(() => setBusyAction(false));
-                          }}
-                          className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-medium"
-                        >
-                          <StudioIcon name="stop" size="xs" />
-                          <span>停止</span>
-                        </button>
-                      )}
-                      {job.status !== "done" && ticket?.status !== "merged" && (
-                        <button
-                          type="button"
-                          data-testid={
-                            idx === 0 || isExpanded
-                              ? "drawer-manual-handoff-toggle"
-                              : `drawer-manual-handoff-toggle-${job.id}`
-                          }
-                          disabled={busyAction}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setHandoffTargetId((prev) =>
-                              prev === job.id ? null : job.id,
-                            );
-                          }}
-                          className="gs-btn-ghost inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                        >
-                          <StudioIcon name="git-branch" size="xs" />
-                          <span>切换 CLI</span>
-                        </button>
-                      )}
+              return (
+                <div
+                  key={job.id}
+                  data-testid={`drawer-worker-card-${job.id}`}
+                  data-worker-active={isActive ? "true" : "false"}
+                  data-worker-expanded={isExpanded ? "true" : "false"}
+                  className="gs-ring-hairline min-w-0 overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-card))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      openPane({
+                        kind: "worker_session",
+                        payload: { projectId, jobId: job.id },
+                        fromRightDock: true,
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openPane({
+                          kind: "worker_session",
+                          payload: { projectId, jobId: job.id },
+                          fromRightDock: true,
+                        });
+                      }
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <StatusSignalIndicator signal={signal} showQuietIcon />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                            {job.taskTitle}
+                          </span>
+                        </div>
+                        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          <span>{job.roleLabel}</span>
+                          <span>·</span>
+                          <span className="truncate font-mono">
+                            {job.agentId}
+                            {formatJobDurationLabel(job) ? ` · ${formatJobDurationLabel(job)}` : ""}
+                          </span>
+                          {phaseHint ? (
+                            <>
+                              <span>·</span>
+                              <span
+                                data-testid={`job-live-phase-${job.id}`}
+                                className="truncate"
+                              >
+                                {phaseHint}
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  {handoffTargetId === job.id && projectId && (
-                    <ManualHandoffForm
-                      projectId={projectId}
-                      ticketId={job.id}
-                      currentProviderId={ticket?.providerId ?? job.agentId}
-                      onSuccess={loadState}
-                      onClose={() => setHandoffTargetId(null)}
-                      onError={(msg) => setActionError(msg)}
-                    />
-                  )}
 
-                  <div className="border-t border-[var(--gs-hairline)] pt-1.5">
-                    <button
-                      type="button"
-                      data-testid={`drawer-worker-detail-toggle-${job.id}`}
-                      aria-expanded={isExpanded}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleExpand(job);
-                      }}
-                      className="gs-btn-ghost flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                    <div
+                      className="flex shrink-0 items-center gap-1"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <span className="inline-flex items-center gap-1.5">
-                        <StudioIcon
-                          name={isExpanded ? "chevron-down" : "chevron-right"}
-                          size="xs"
-                        />
-                        <span>
-                          {isExpanded ? "收起 Worker 详情" : "查看 Worker 详情"}
-                        </span>
+                      <span
+                        className={`${getStatusBadgeClass(tone)} px-1.5 py-0 text-[11px] shrink-0`}
+                      >
+                        {getWorkerStatusLabel(job.status)}
                       </span>
-                      {!isExpanded && phaseHint && (
-                        <span className="min-w-0 truncate text-[10px] gs-text-muted">
-                          {phaseHint}
+                      <IconActionButton
+                        ref={(el) => {
+                          btnRef!.current = el;
+                        }}
+                        icon="more-horizontal"
+                        size="sm"
+                        label="更多操作"
+                        testId={`drawer-worker-more-${job.id}`}
+                        active={workerMenuJobId === job.id}
+                        aria-haspopup="menu"
+                        aria-expanded={workerMenuJobId === job.id}
+                        onClick={() =>
+                          setWorkerMenuJobId((prev) => (prev === job.id ? null : job.id))
+                        }
+                      />
+                      <Menu
+                        open={workerMenuJobId === job.id}
+                        items={menuItems}
+                        anchorRef={btnRef}
+                        align="end"
+                        testId={`drawer-worker-menu-${job.id}`}
+                        onClose={() => setWorkerMenuJobId(null)}
+                        ignoreOutsideRefs={[btnRef]}
+                      />
+                    </div>
+                  </div>
+
+                  {(ticket?.branchName || mergeItem || recovery) && (
+                    <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 min-w-0">
+                      {ticket?.branchName && (
+                        <span
+                          data-testid={`job-branch-${job.id}`}
+                          title={ticket.worktreePath ?? ticket.branchName}
+                          className="inline-flex min-w-0 max-w-[180px] overflow-hidden items-center gap-1 font-mono text-[11px] gs-text-muted"
+                        >
+                          <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                          <span className="truncate">{ticket.branchName}</span>
                         </span>
                       )}
-                    </button>
-                  </div>
+                      {mergeItem && (
+                        <span
+                          data-testid={`job-merge-badge-${job.id}`}
+                          className={`gs-badge px-1.5 py-0 text-[11px] font-mono shrink-0 ${
+                            mergeItem.status === "needs_human"
+                              ? "gs-badge-warning"
+                              : "gs-badge-neutral"
+                          }`}
+                        >
+                          {mergeItem.tier} · {mergeItem.status === "needs_human" ? "待人工确认" : mergeItem.status}
+                        </span>
+                      )}
+                      {recovery && (
+                        <span
+                          data-testid={`job-recovery-badge-${job.id}`}
+                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px] shrink-0"
+                        >
+                          {recovery.state === "waiting_network"
+                            ? `等待网络恢复 · 第 ${recovery.attempt} 次`
+                            : `自动自愈中 · #${recovery.attempt}`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {(recovery?.reason || (job.status === "failed" && job.lastError)) && (
+                    <div
+                      data-testid={`job-error-summary-${job.id}`}
+                      title={recovery?.reason ?? job.lastError ?? undefined}
+                      className={`mx-3 mb-2 truncate text-[11px] ${
+                        recovery
+                          ? "text-[var(--warning,var(--gs-warning))]"
+                          : "text-[var(--destructive,var(--gs-danger))]"
+                      }`}
+                    >
+                      {recovery?.reason ?? job.lastError}
+                    </div>
+                  )}
+
+                  {handoffTargetId === job.id && projectId && (
+                    <div className="px-3 pb-2.5">
+                      <ManualHandoffForm
+                        projectId={projectId}
+                        ticketId={job.id}
+                        currentProviderId={ticket?.providerId ?? job.agentId}
+                        onSuccess={loadState}
+                        onClose={() => setHandoffTargetId(null)}
+                        onError={(msg) => setActionError(msg)}
+                      />
+                    </div>
+                  )}
 
                   {isExpanded && (
                     <div
                       id={`drawer-worker-detail-${job.id}`}
                       data-testid={`drawer-worker-detail-${job.id}`}
                       onClick={(e) => e.stopPropagation()}
-                      className="pt-1"
+                      className="border-t border-[var(--border,var(--gs-hairline))] p-2.5"
                     >
                       <WorkerLiveChatPanel
                         projectId={projectId}
@@ -748,9 +715,7 @@ export function ProjectOverviewRightDockPane({
                         rawLogs={logs}
                         loading={loadingLogs}
                         onRefresh={() => void loadWorkerLogs(job.id)}
-                        liveActivity={
-                          ticket?.liveActivity ?? job.liveActivity ?? null
-                        }
+                        liveActivity={ticket?.liveActivity ?? job.liveActivity ?? null}
                         canSendMessage={canSend}
                         cannotSendReason={null}
                         showComposer={canSend || Boolean(job.orcaDispatchId)}
@@ -776,18 +741,19 @@ export function ProjectOverviewRightDockPane({
                         onExpandFocused={() =>
                           openPane({
                             kind: "worker_session",
-                            singletonKey: `worker:${job.id}`,
-                            title: job.taskTitle,
                             payload: { projectId, jobId: job.id },
+                            fromRightDock: true,
                           })
                         }
                         onOpenInCanvas={
                           projectId
-                            ? () =>
+                            ? () => {
                                 openWorkerLiveSession(job.id, {
                                   projectId,
                                   target: "center",
-                                })
+                                });
+                                if (isMobileViewport) closeDock();
+                              }
                             : undefined
                         }
                         sendShortcut={sendShortcut}

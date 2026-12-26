@@ -177,11 +177,13 @@ describe("ProjectTaskKanbanBoard Phase 1A Work Items fusion", () => {
       />,
     );
 
+    fireEvent.click(screen.getByTestId("work-item-menu-trigger-wi-human"));
     fireEvent.click(screen.getByTestId("work-item-claim-wi-human"));
     await waitFor(() => {
       expect(api.claimWorkItem).toHaveBeenCalledWith("p-1", "wi-human", 3);
     });
 
+    fireEvent.click(screen.getByTestId("work-item-menu-trigger-wi-human"));
     fireEvent.click(screen.getByTestId("work-item-complete-wi-human"));
     await waitFor(() => {
       expect(api.transitionWorkItem).toHaveBeenCalledWith("p-1", "wi-human", {

@@ -190,7 +190,7 @@ export function QrPairingScanner({
       className="relative rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2.5"
     >
       <div className="space-y-0.5">
-        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--gs-text-strong)]">
           <StudioIcon name="qr-code" size="xs" tone="muted" />
           <span>扫码或粘贴配对串</span>
         </div>

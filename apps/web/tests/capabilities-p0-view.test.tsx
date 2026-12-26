@@ -137,6 +137,7 @@ const SAMPLE_READINESS: SkillReadinessReport[] = [
 ];
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     skills: SAMPLE_SKILLS,
     projects: [SAMPLE_PROJECT],
@@ -203,8 +204,9 @@ describe("ProjectCapabilitiesView P0 metadata, readiness fallback, and status to
       screen.queryByTestId("capability-card-unity-compile-verify"),
     ).toBeNull();
 
-    // Toggle active -> deprecated via API
-    const toggleBtn = screen.getByTestId("toggle-skill-status-button");
+    // Toggle active -> deprecated via API inside detail ⋯ menu
+    await user.click(screen.getByTestId("capability-detail-more"));
+    const toggleBtn = await screen.findByTestId("toggle-skill-status-button");
     await user.click(toggleBtn);
     await waitFor(() => {
       expect(api.setSkillStatus).toHaveBeenCalledWith(

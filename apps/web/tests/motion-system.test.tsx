@@ -644,7 +644,8 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
     expect(tabBar).toBeInTheDocument();
     expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(1);
-    await user.click(within(drawer).getByRole("button", { name: /协作轨迹/ }));
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByRole("menuitem", { name: /协作轨迹/ }));
     expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(2);
     const overviewTab = within(tabBar).getAllByRole("tab")[0]!;
     await user.click(overviewTab);
@@ -658,10 +659,11 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     });
 
     // Main view stage updates key on tab switch
-    // Switch to global overview and open NeedsYouQueue via filter tab
+    // Switch to global overview and filter needs_you in-place (V-08: desktop filters without stealing dock focus)
     await user.click(screen.getByTestId("v1-nav-all-projects"));
-    await user.click(await screen.findByTestId("global-filter-tab-needs_you"));
-    expect(await screen.findByTestId("needs-you-queue-pane")).toBeInTheDocument();
+    const needsYouTab = await screen.findByTestId("global-filter-tab-needs_you");
+    await user.click(needsYouTab);
+    expect(needsYouTab).toHaveAttribute("data-active", "true");
 
     // Zero legacy mobile bottom nav; mobile left nav drawer mount & animated unmount
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();

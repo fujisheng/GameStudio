@@ -164,7 +164,7 @@
 }
 
 /* =====================================================================
- * 2. Reports (272px) & Wiki (248px) Split Geometry & Multica Surfaces
+ * 2. Reports (268px) & Wiki (248px) Split Geometry & Multica Surfaces
  * ===================================================================== */
 
 .gs-v2-reports-view,
@@ -181,8 +181,8 @@
 
 @media (min-width: 1024px) {
   .gs-v2-reports-view .gs-split-layout > .gs-v2-reports-aside {
-    width: 272px;
-    flex-basis: 272px;
+    width: 268px;
+    flex-basis: 268px;
     border-right: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
   }
 
@@ -270,57 +270,142 @@
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-v2-wiki-view .gs-wiki-ledger-bar {
-  background-color: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 70%, transparent);
+/* Unified UI v3: borderless pure-text filter/sort row & single filter popover */
+.gs-v3-quiet-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px;
   border: 0;
-  padding: 3px 4px;
-  gap: 2px;
-  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
-}
-
-.gs-v2-wiki-view .gs-wiki-ledger-bar > button {
-  flex: 1 1 auto;
-  padding: 2px 3px;
-  gap: 2px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.gs-v2-wiki-view .gs-wiki-ledger-bar > button svg {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-}
-
-.gs-v2-reports-view .gs-wiki-pill,
-.gs-v2-wiki-view .gs-wiki-pill {
-  border: 0;
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  border-radius: 6px;
+  background-color: transparent;
   color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
-.gs-v2-reports-view .gs-wiki-pill:hover:not(:disabled),
-.gs-v2-wiki-view .gs-wiki-pill:hover:not(:disabled) {
+.gs-v3-quiet-filter-trigger:hover,
+.gs-v3-quiet-filter-trigger[data-active="true"],
+.gs-v3-quiet-filter-trigger[data-open="true"] {
   background-color: var(--surface-hover, var(--gs-surface-hover));
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-v2-reports-view .gs-wiki-pill[data-active="true"],
-.gs-v2-wiki-view .gs-wiki-pill[data-active="true"] {
-  background-color: var(--surface-selected, var(--gs-surface-hover));
+.gs-v3-quiet-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--faint-foreground, var(--gs-text-subtle));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v3-quiet-sort-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-v2-reports-view .gs-wiki-pill-accent[data-active="true"],
-.gs-v2-wiki-view .gs-wiki-pill-accent[data-active="true"] {
-  background-color: var(--primary, var(--gs-accent));
-  color: var(--primary-foreground, var(--gs-accent-fg));
+.gs-v3-filter-popover {
+  width: 276px;
+  max-width: calc(100vw - 16px);
+  max-height: min(82vh, 660px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 0;
+  border-radius: var(--radius-popover, 12px);
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--menu-shadow, none);
+}
+
+.gs-v3-wiki-filter-popover {
+  width: 320px;
+  max-height: calc(100vh - 72px);
+}
+
+.gs-v3-popover-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.gs-v3-popover-option:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v3-popover-option[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 500;
+}
+
+.gs-v3-ledger-tree-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 18px;
+  border: 0;
+  border-radius: 7px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v3-ledger-tree-row:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v3-ledger-tree-row[data-selected="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
 }
 
 .gs-v2-reports-view .gs-wiki-doc-row,
 .gs-v2-wiki-view .gs-wiki-doc-row {
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
+  background-color: transparent;
+  box-shadow: none;
   color: var(--foreground, var(--gs-text));
 }
 
@@ -342,7 +427,8 @@
 
 .gs-v2-reports-view .gs-wiki-doc-row[data-selected="true"]::before,
 .gs-v2-wiki-view .gs-wiki-doc-row[data-selected="true"]::before {
-  background-color: var(--brand, var(--gs-accent));
+  display: none;
+  opacity: 0;
 }
 
 .gs-v2-rw-reader {
@@ -378,10 +464,81 @@
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
+/* IssueStudio-inspired inline annotations: soft amber fine underline + quiet right-margin 💬 N */
 .gs-v2-reports-view .gs-annotation-underline-rect,
 .gs-v2-wiki-view .gs-annotation-underline-rect {
-  background-color: color-mix(in oklab, var(--status-in-progress, var(--gs-warning)) 20%, transparent);
-  border-bottom-color: var(--warning, var(--gs-warning));
+  border-radius: 0;
+  background-color: transparent;
+  border-bottom: 1.5px solid color-mix(in oklab, var(--warning, var(--gs-warning)) 62%, transparent);
+}
+
+.gs-v2-reports-view .gs-annotation-underline-rect[data-status="converted"],
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="converted"] {
+  background-color: transparent;
+  border-bottom: 1.5px solid color-mix(in oklab, var(--muted-foreground, var(--gs-text-muted)) 45%, transparent);
+}
+
+.gs-v2-reports-view .gs-annotation-underline-rect[data-status="resolved"],
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="resolved"] {
+  background-color: transparent;
+  border-bottom: 1px dotted color-mix(in oklab, var(--border, var(--gs-border)) 85%, transparent);
+}
+
+.gs-v2-reports-view .gs-annotation-underline-rect[data-active="true"],
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-active="true"] {
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 11%, transparent);
+  border-bottom: 2px solid var(--warning, var(--gs-warning));
+}
+
+.gs-v2-reports-view .gs-annotation-underline-rect[data-overlap-suppressed="true"],
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-overlap-suppressed="true"] {
+  background-color: transparent;
+  border-bottom-color: transparent;
+}
+
+.gs-v3-annotation-cluster-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+  min-width: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v3-annotation-cluster-btn[data-has-open="true"] {
+  color: var(--warning, var(--gs-warning));
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 10%, transparent);
+}
+
+.gs-v3-annotation-cluster-btn:hover,
+.gs-v3-annotation-cluster-btn:focus-visible,
+.gs-v3-annotation-cluster-btn[data-active="true"] {
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+/* De-boxed left 2px vertical bar comparison helper */
+.gs-v3-compare-bar {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--border, var(--gs-border));
+}
+
+.gs-v3-compare-bar-accent {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--brand, var(--gs-accent));
 }
 
 .gs-v2-reports-view .gs-left-annotations-drawer,

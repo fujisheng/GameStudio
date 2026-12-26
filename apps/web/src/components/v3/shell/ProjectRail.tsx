@@ -315,7 +315,7 @@ export function ProjectRail({
                     </div>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                <span className="shrink-0 rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-muted)]">
                   {roleLabel}
                 </span>
               </div>

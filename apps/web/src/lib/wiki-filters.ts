@@ -15,9 +15,18 @@ export type WikiStatusFilter =
 
 export type WikiSourceFilter = "all" | KnowledgeSourceGroup;
 export type WikiKindFilter = "all" | KnowledgeFileKind;
+export type WikiDocTypeFilter =
+  | "all"
+  | "gdd"
+  | "decision"
+  | "architecture"
+  | "design_system"
+  | "baseline"
+  | "reference";
 
 export interface WikiFilterState {
   category: KnowledgeCategory | "all";
+  docType?: WikiDocTypeFilter;
   status: WikiStatusFilter;
   kind: WikiKindFilter;
   source: WikiSourceFilter;
@@ -27,6 +36,7 @@ export interface WikiFilterState {
 
 export const DEFAULT_WIKI_FILTERS: Readonly<WikiFilterState> = {
   category: "all",
+  docType: "all",
   status: "all",
   kind: "all",
   source: "all",
@@ -44,6 +54,16 @@ const VALID_CATEGORIES = new Set<KnowledgeCategory | "all">([
   "art",
   "qa",
   "general",
+]);
+
+const VALID_DOC_TYPES = new Set<WikiDocTypeFilter>([
+  "all",
+  "gdd",
+  "decision",
+  "architecture",
+  "design_system",
+  "baseline",
+  "reference",
 ]);
 
 const VALID_STATUSES = new Set<WikiStatusFilter>([
@@ -95,6 +115,11 @@ export function normalizeWikiFilterState(raw: unknown): WikiFilterState {
     VALID_CATEGORIES.has(obj.category as KnowledgeCategory | "all")
       ? (obj.category as KnowledgeCategory | "all")
       : DEFAULT_WIKI_FILTERS.category;
+  const docType =
+    typeof obj.docType === "string" &&
+    VALID_DOC_TYPES.has(obj.docType as WikiDocTypeFilter)
+      ? (obj.docType as WikiDocTypeFilter)
+      : DEFAULT_WIKI_FILTERS.docType;
   const status =
     typeof obj.status === "string" &&
     VALID_STATUSES.has(obj.status as WikiStatusFilter)
@@ -115,7 +140,7 @@ export function normalizeWikiFilterState(raw: unknown): WikiFilterState {
       ? (obj.sortBy as KnowledgeSortBy)
       : DEFAULT_WIKI_FILTERS.sortBy;
   const query = typeof obj.query === "string" ? obj.query : "";
-  return { category, status, kind, source, sortBy, query };
+  return { category, docType, status, kind, source, sortBy, query };
 }
 
 export function areWikiFiltersEqual(
@@ -124,6 +149,7 @@ export function areWikiFiltersEqual(
 ): boolean {
   return (
     a.category === b.category &&
+    (a.docType ?? "all") === (b.docType ?? "all") &&
     a.status === b.status &&
     a.kind === b.kind &&
     a.source === b.source &&
@@ -144,6 +170,7 @@ function readUrlWikiFilters(projectId: string): WikiFilterState | null {
     }
     const hasAnyParam =
       params.has("wiki_cat") ||
+      params.has("wiki_doctype") ||
       params.has("wiki_status") ||
       params.has("wiki_source") ||
       params.has("wiki_kind") ||
@@ -154,6 +181,7 @@ function readUrlWikiFilters(projectId: string): WikiFilterState | null {
     }
     return normalizeWikiFilterState({
       category: params.get("wiki_cat") ?? undefined,
+      docType: params.get("wiki_doctype") ?? undefined,
       status: params.get("wiki_status") ?? undefined,
       source: params.get("wiki_source") ?? undefined,
       kind: params.get("wiki_kind") ?? undefined,
@@ -177,6 +205,7 @@ export function syncWikiFiltersToUrl(
     const params = url.searchParams;
     params.delete("wiki_project");
     params.delete("wiki_cat");
+    params.delete("wiki_doctype");
     params.delete("wiki_status");
     params.delete("wiki_source");
     params.delete("wiki_kind");
@@ -187,6 +216,7 @@ export function syncWikiFiltersToUrl(
     if (hasActiveWikiFilters(normalized)) {
       params.set("wiki_project", projectId);
       if (normalized.category !== "all") params.set("wiki_cat", normalized.category);
+      if (normalized.docType && normalized.docType !== "all") params.set("wiki_doctype", normalized.docType);
       if (normalized.status !== "all") params.set("wiki_status", normalized.status);
       if (normalized.source !== "all") params.set("wiki_source", normalized.source);
       if (normalized.kind !== "all") params.set("wiki_kind", normalized.kind);
@@ -333,6 +363,15 @@ const CHIP_CATEGORY_LABELS: Readonly<Record<KnowledgeCategory, string>> = {
   general: "规范",
 };
 
+const CHIP_DOC_TYPE_LABELS: Readonly<Record<Exclude<WikiDocTypeFilter, "all">, string>> = {
+  gdd: "策划案",
+  decision: "核心决策",
+  architecture: "架构规范",
+  design_system: "设计系统",
+  baseline: "长期基线",
+  reference: "核心参考",
+};
+
 const CHIP_STATUS_LABELS: Readonly<Record<Exclude<WikiStatusFilter, "all">, string>> = {
   active: "仅现行",
   canonical: "仅现行基线",
@@ -376,6 +415,15 @@ export function buildActiveWikiFilterChips(
       label: "分类",
       valueLabel: CHIP_CATEGORY_LABELS[filters.category],
       resetPatch: { category: "all" },
+    });
+  }
+  const docTypeFilter = filters.docType ?? "all";
+  if (docTypeFilter !== "all") {
+    chips.push({
+      id: "docType",
+      label: "文档型",
+      valueLabel: CHIP_DOC_TYPE_LABELS[docTypeFilter],
+      resetPatch: { docType: "all" },
     });
   }
   if (filters.status !== "all") {
@@ -485,6 +533,23 @@ export function isHistoricalWikiDoc(
   return status === "superseded" || status === "archived";
 }
 
+/** 推断文档核心类型（兼容未携带 docType 的历史响应） */
+export function resolveWikiDocType(
+  item: Pick<ProjectKnowledgeItem, "path" | "docType" | "category" | "isLedger">,
+): Exclude<WikiDocTypeFilter, "all"> | "task_report" | "process_artifact" {
+  if (item.docType) {
+    return item.docType;
+  }
+  if (item.isLedger || /^docs\/_ledger\//i.test(normalizePath(item.path))) {
+    return "baseline";
+  }
+  if (item.category === "design") return "gdd";
+  if (item.category === "tech") return "architecture";
+  if (item.category === "art") return "design_system";
+  if (item.category === "qa") return "baseline";
+  return "reference";
+}
+
 /** 按多维组合筛选与排序计算 Wiki 文档列表（默认推荐排序优先突出 canonical 文档） */
 export function filterAndSortWikiItems(
   items: readonly ProjectKnowledgeItem[],
@@ -495,8 +560,13 @@ export function filterAndSortWikiItems(
   const filtered = items.filter((item) => {
     const docStatus = resolveWikiDocStatus(item);
     const sourceGroup = resolveWikiSourceGroup(item);
+    const docType = resolveWikiDocType(item);
 
     if (filters.category !== "all" && item.category !== filters.category) {
+      return false;
+    }
+
+    if ((filters.docType ?? "all") !== "all" && docType !== filters.docType) {
       return false;
     }
 
@@ -607,6 +677,7 @@ export function pickPreferredWikiDoc(
 export function countActiveWikiFilters(filters: WikiFilterState): number {
   let count = 0;
   if (filters.category !== "all") count += 1;
+  if ((filters.docType ?? "all") !== "all") count += 1;
   if (filters.status !== "all") count += 1;
   if (filters.kind !== "all") count += 1;
   if (filters.source !== "all") count += 1;
@@ -619,9 +690,10 @@ export function hasActiveWikiFilters(filters: WikiFilterState): boolean {
   return countActiveWikiFilters(filters) > 0;
 }
 
-/** 计算高阶抽屉内（状态细分 / 来源 / 类型）激活条件数量 */
+/** 计算高阶抽屉内（文档型 / 状态细分 / 来源 / 类型）激活条件数量 */
 export function countAdvancedWikiFilters(filters: WikiFilterState): number {
   let count = 0;
+  if ((filters.docType ?? "all") !== "all") count += 1;
   if (filters.status !== "all" && filters.status !== "active") count += 1;
   if (filters.source !== "all") count += 1;
   if (filters.kind !== "all") count += 1;

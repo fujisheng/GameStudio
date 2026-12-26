@@ -380,7 +380,7 @@ export function MemberMemoryPanel({
           className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-2 py-1 text-[10px] font-medium text-[var(--gs-accent)]">
+            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--gs-accent)]">
               仅限交互偏好
             </span>
             <input
@@ -455,14 +455,14 @@ export function MemberMemoryPanel({
                               setEditingId(null);
                             }, "已更新记忆")
                           }
-                          className="rounded bg-[var(--gs-accent)] px-2 py-1 text-[10px] text-[var(--gs-accent-fg)]"
+                          className="rounded bg-[var(--gs-accent)] px-2 py-1 text-[11px] text-[var(--gs-accent-fg)]"
                         >
                           保存
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="rounded border border-[var(--gs-border)] px-2 py-1 text-[10px]"
+                          className="rounded border border-[var(--gs-border)] px-2 py-1 text-[11px]"
                         >
                           取消
                         </button>
@@ -470,7 +470,7 @@ export function MemberMemoryPanel({
                     ) : (
                       <div className="text-[12px] leading-snug text-[var(--gs-text)] break-words">
                         {fact.pinned && (
-                          <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[10px] font-medium text-[var(--gs-accent)]">
+                          <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[11px] font-medium text-[var(--gs-accent)]">
                             <StudioIcon name="bookmark-plus" size="xs" />
                             <span>置顶</span>
                           </span>
@@ -478,7 +478,7 @@ export function MemberMemoryPanel({
                         {fact.text}
                       </div>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-[var(--gs-text-muted)]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
                       <span>{SOURCE_LABELS[fact.sourceKind] ?? fact.sourceKind}</span>
                       {fact.sourceRef && <span className="font-mono">{fact.sourceRef}</span>}
                       {fact.topicKey && <span className="rounded bg-[var(--gs-surface-subtle)] px-1">{fact.topicKey}</span>}
@@ -504,7 +504,7 @@ export function MemberMemoryPanel({
                               "已从墓碑恢复",
                             )
                           }
-                          className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10px] font-medium"
+                          className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium"
                         >
                           恢复
                         </button>
@@ -524,7 +524,7 @@ export function MemberMemoryPanel({
                                 "已刷新验证时间",
                               )
                             }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] hover:bg-[var(--gs-surface-subtle)]"
+                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
                           >
                             确认有效
                           </button>
@@ -535,7 +535,7 @@ export function MemberMemoryPanel({
                               setEditingId(fact.id);
                               setEditText(fact.text);
                             }}
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] hover:bg-[var(--gs-surface-subtle)]"
+                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
                           >
                             编辑
                           </button>
@@ -548,7 +548,7 @@ export function MemberMemoryPanel({
                                 await api.pinMemberMemoryFact(projectId, memberId, fact.id, !fact.pinned);
                               })
                             }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] hover:bg-[var(--gs-surface-subtle)]"
+                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
                           >
                             {fact.pinned ? "取消置顶" : "置顶"}
                           </button>
@@ -564,7 +564,7 @@ export function MemberMemoryPanel({
                                 "已遗忘并写入防复活墓碑",
                               )
                             }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[10px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
+                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
                           >
                             遗忘
                           </button>

@@ -63,7 +63,7 @@ export function EmptyState({
           {title}
         </div>
         {description ? (
-          <div className={`mt-1 text-[var(--gs-text-muted)] ${compact ? "text-[11.5px]" : "text-[12.5px]"} leading-5`}>
+          <div className={`mt-1 text-[var(--gs-text-muted)] ${compact ? "text-[12px]" : "text-[13px]"} leading-5`}>
             {description}
           </div>
         ) : null}

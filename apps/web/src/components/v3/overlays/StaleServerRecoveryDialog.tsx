@@ -116,7 +116,7 @@ export function StaleServerRecoveryDialog({
           </div>
         ) : null}
 
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5 text-[11.5px]">
+        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5 text-[12px]">
           <div className="flex items-center gap-2 text-[var(--gs-text)]">
             <StudioIcon name="check" size="xs" tone="success" />
             <span>输入草稿已自动保存在本地</span>

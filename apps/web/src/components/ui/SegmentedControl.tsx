@@ -35,9 +35,9 @@ export interface SegmentedControlProps<V extends string = string> {
 }
 
 const HEIGHT_CLASS: Record<SegmentedControlSize, string> = {
-  sm: "h-6",
-  md: "h-[30px]",
-  lg: "h-8",
+  sm: "h-[24px]",
+  md: "h-[28px]",
+  lg: "h-[32px]",
 };
 
 const TEXT_CLASS: Record<SegmentedControlSize, string> = {

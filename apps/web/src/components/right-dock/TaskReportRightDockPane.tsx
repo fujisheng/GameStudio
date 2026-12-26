@@ -6,6 +6,7 @@ import {
 } from "../../lib/api";
 import { reconcileReportChangedFiles } from "../../lib/report-diff-utils";
 import type {
+  RightDockOverflowMenuItem,
   RightDockPaneRenderContext,
   TaskReportPanePayload,
 } from "../../lib/right-dock";
@@ -19,11 +20,14 @@ import {
   useProjectTaskData,
   useResolvedDockProject,
 } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 export function TaskReportRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
+  closeTab,
   closeDock,
   isMobileViewport,
 }: RightDockPaneRenderContext<TaskReportPanePayload>) {
@@ -58,6 +62,7 @@ export function TaskReportRightDockPane({
     useState<TaskReportDiffFilesResponse | null>(null);
   const [loadingDiffFiles, setLoadingDiffFiles] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [bannerOverflowItems, setBannerOverflowItems] = useState<RightDockOverflowMenuItem[]>([]);
   const reportSeqRef = useRef(0);
   const diffSeqRef = useRef(0);
 
@@ -138,10 +143,44 @@ export function TaskReportRightDockPane({
 
   const liveActivity = ticket?.liveActivity ?? job?.liveActivity ?? null;
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: {
+      label: "在主区打开报告",
+      onClick: () => {
+        openTaskReport(taskId, projectId ?? undefined, {
+          navigationMode: "drill",
+          target: "center",
+        });
+        closeTab();
+      },
+    },
+    onRefresh: () => {
+      void loadState();
+      void loadStructuredReport();
+      void loadDiffFiles();
+    },
+    refreshing: loadingReport || loadingDiffFiles,
+    overflowItems: [
+      ...(structuredReport?.executiveSummary
+        ? [
+            {
+              id: "copy-summary",
+              label: "复制报告摘要",
+              icon: "copy" as const,
+              onSelect: () => {
+                void navigator.clipboard?.writeText(structuredReport.executiveSummary || "");
+              },
+            },
+          ]
+        : []),
+      ...bannerOverflowItems,
+    ],
+  });
+
   return (
     <div
       data-testid="right-dock-task-report-pane"
-      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <FocusedTaskHeaderBanner
         projectId={projectId}
@@ -162,7 +201,7 @@ export function TaskReportRightDockPane({
         onEnterProject={
           projectId
             ? () => {
-                openProjectView(projectId, "chat", { navigationMode: "drill" });
+                openProjectView(projectId, "comm", { navigationMode: "drill" });
                 closeRightDock();
               }
             : undefined
@@ -170,8 +209,8 @@ export function TaskReportRightDockPane({
         onOpenWorkerTab={(tid) =>
           openPane({
             kind: "worker_session",
-            singletonKey: `worker:${tid}`,
             payload: { projectId, jobId: tid },
+            fromRightDock: true,
           })
         }
         onOpenTraceTab={(tid) =>
@@ -182,6 +221,7 @@ export function TaskReportRightDockPane({
               jobId: tid,
               capsuleMessageId: payload.capsuleMessageId ?? job?.dispatchMessageId ?? null,
             },
+            fromRightDock: true,
           })
         }
         onOpenPreview={
@@ -189,13 +229,14 @@ export function TaskReportRightDockPane({
             ? () => {
                 openPane({
                   kind: "game_preview",
-                  singletonKey: "game_preview",
                   payload: { projectId },
+                  fromRightDock: true,
                 });
               }
             : undefined
         }
         onActionError={setActionError}
+        onRegisterOverflowItems={setBannerOverflowItems}
       />
 
       {actionError && (
@@ -224,38 +265,38 @@ export function TaskReportRightDockPane({
           onOpenFileDiff={(file) =>
             openPane({
               kind: "file_diff",
-              singletonKey: `diff:${taskId}`,
               payload: { projectId, taskId, filePath: file.path },
+              fromRightDock: true,
             })
           }
           onOpenLiveSession={() =>
             openPane({
               kind: "worker_session",
-              singletonKey: `worker:${taskId}`,
               payload: { projectId, jobId: taskId },
+              fromRightDock: true,
             })
           }
           onOpenFullTaskReport={openTaskReport}
           onOpenRelatedTaskReport={(tid) =>
             openPane({
               kind: "task_report",
-              singletonKey: `report:${tid}`,
               payload: { projectId, taskId: tid },
+              fromRightDock: true,
             })
           }
           onOpenKnowledgeDoc={(docPath) =>
-            openKnowledgeDoc(docPath, projectId ?? undefined)
+            openKnowledgeDoc(docPath, projectId ?? undefined, { target: "right_dock" })
           }
           onOpenCoordinatorChat={() => {
             if (!projectId) return;
-            openProjectView(projectId, "chat", { navigationMode: "drill" });
+            openProjectView(projectId, "comm", { navigationMode: "drill" });
             if (isMobileViewport) closeDock();
           }}
           onOpenWorkerSession={(tid) =>
             openPane({
               kind: "worker_session",
-              singletonKey: `worker:${tid}`,
               payload: { projectId, jobId: tid },
+              fromRightDock: true,
             })
           }
           onQuoteToChat={handleQuoteToChat}
@@ -264,8 +305,8 @@ export function TaskReportRightDockPane({
               ? () => {
                   openPane({
                     kind: "game_preview",
-                    singletonKey: "game_preview",
                     payload: { projectId },
+                    fromRightDock: true,
                   });
                 }
               : undefined

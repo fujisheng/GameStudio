@@ -62,11 +62,11 @@ export function FinishStep({ summary, onGoToStep }: OnboardingStepProps) {
               @{user?.username ?? "admin"}
             </span>
             {user?.mustChangePassword ? (
-              <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
+              <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]">
                 仍为默认密码
               </span>
             ) : (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                 密码已更新
               </span>
             )}
@@ -124,10 +124,10 @@ export function FinishStep({ summary, onGoToStep }: OnboardingStepProps) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5 font-medium text-[var(--gs-text)]">
             <span>{effectiveTheme.label}</span>
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
               {effectiveTheme.mode === "dark" ? "深色" : "浅色"}
             </span>
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
               {effectiveLanguage.label}
             </span>
             <button

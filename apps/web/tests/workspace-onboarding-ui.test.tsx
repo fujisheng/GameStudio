@@ -31,6 +31,7 @@ const mockCan = vi.fn(() => true);
 let mockStoreOverrides: Record<string, unknown> = {};
 
 vi.mock("../src/lib/store", () => ({
+  useOptionalStudio: () => null,
   useStudio: () => ({
     createProjectModalOpen: true,
     setCreateProjectModalOpen: mockSetCreateProjectModalOpen,

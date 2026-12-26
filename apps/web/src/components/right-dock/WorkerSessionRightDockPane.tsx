@@ -28,6 +28,8 @@ import {
   useProjectTaskData,
   useResolvedDockProject,
 } from "./execution-pane-shared";
+import { useRegisterRightDockShell } from "./RightDockShellBridge";
+import type { RightDockOverflowMenuItem } from "../../lib/right-dock";
 
 interface AssignmentLogBucket {
   logs: WorkerLogEntry[];
@@ -39,9 +41,11 @@ interface AssignmentLogBucket {
 }
 
 export function WorkerSessionRightDockPane({
+  tab,
   payload,
   openPane,
   updateTab,
+  closeTab,
 }: RightDockPaneRenderContext<WorkerSessionPanePayload>) {
   const {
     skills,
@@ -78,6 +82,7 @@ export function WorkerSessionRightDockPane({
   const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
   const [sending, setSending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [bannerOverflowItems, setBannerOverflowItems] = useState<RightDockOverflowMenuItem[]>([]);
   const reqSeqRef = useRef(0);
   const expandedInitRef = useRef<string | null>(null);
 
@@ -317,10 +322,47 @@ export function WorkerSessionRightDockPane({
     });
   };
 
+  useRegisterRightDockShell(tab.id, {
+    openInMain: {
+      label: "主区宽屏打开",
+      testId: "worker-pane-open-center",
+      onClick: () => {
+        openWorkerLiveSession(jobId, {
+          projectId: projectId ?? undefined,
+          target: "center",
+        });
+        closeTab();
+      },
+    },
+    onRefresh: () => {
+      void loadState();
+      void loadLogs();
+      if (expandedAssignmentId) {
+        void loadAssignmentLogs(expandedAssignmentId);
+      }
+    },
+    refreshing: loadingLogs,
+    overflowItems: [
+      {
+        id: "all-workers",
+        label: "全部 Worker",
+        icon: "cpu",
+        testId: "drawer-back-to-worker-list",
+        onSelect: () =>
+          openPane({
+            kind: "project_overview",
+            payload: { projectId },
+            fromRightDock: true,
+          }),
+      },
+      ...bannerOverflowItems,
+    ],
+  });
+
   return (
     <div
       data-testid="drawer-focused-worker-view"
-      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)]"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <FocusedTaskHeaderBanner
         projectId={projectId}
@@ -341,8 +383,8 @@ export function WorkerSessionRightDockPane({
         onOpenReportTab={(tid) =>
           openPane({
             kind: "task_report",
-            singletonKey: `report:${tid}`,
             payload: { projectId, taskId: tid },
+            fromRightDock: true,
           })
         }
         onOpenTraceTab={(tid) =>
@@ -353,61 +395,12 @@ export function WorkerSessionRightDockPane({
               jobId: tid,
               capsuleMessageId: job?.dispatchMessageId ?? null,
             },
+            fromRightDock: true,
           })
         }
         onActionError={setActionError}
+        onRegisterOverflowItems={setBannerOverflowItems}
       />
-
-      {/* Sub-header: back to worker list + roster indicator + open in center */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <button
-            type="button"
-            data-testid="drawer-back-to-worker-list"
-            onClick={() =>
-              openPane({
-                kind: "project_overview",
-                singletonKey: projectId ? `overview:${projectId}` : "overview:current",
-                payload: { projectId },
-              })
-            }
-            className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium"
-          >
-            <StudioIcon name="chevron-left" size="xs" />
-            <span>全部 Worker</span>
-          </button>
-          {workerSessions.length > 0 ? (
-            <span
-              data-testid="task-worker-roster"
-              className="inline-flex items-center gap-1 font-medium text-[var(--gs-text-secondary)]"
-            >
-              <StudioIcon name="cpu" size="xs" tone="muted" />
-              <span>本任务 Worker ({workerSessions.length})</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 font-medium text-[var(--gs-text)]">
-              <StudioIcon name="cpu" size="xs" tone="muted" />
-              <span>Worker 会话</span>
-            </span>
-          )}
-        </div>
-
-        <button
-          type="button"
-          data-testid="worker-pane-open-center"
-          onClick={() =>
-            openWorkerLiveSession(jobId, {
-              projectId: projectId ?? undefined,
-              target: "center",
-            })
-          }
-          title="在主画布宽屏打开此 Worker 会话"
-          className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
-        >
-          <StudioIcon name="maximize" size="xs" />
-          <span>宽屏打开</span>
-        </button>
-      </div>
 
       {actionError && (
         <div className="gs-callout gs-callout-danger mx-3 mt-2 rounded-xl px-3 py-1.5 text-xs">
@@ -451,18 +444,18 @@ export function WorkerSessionRightDockPane({
                       size="xs"
                       tone="muted"
                     />
-                    <span className="font-mono text-[10.5px] font-semibold text-[var(--gs-text-strong)] shrink-0">
+                    <span className="font-mono text-[11px] font-semibold text-[var(--gs-text-strong)] shrink-0">
                       #{ws.attemptNo}
                     </span>
                     <span className="truncate font-medium text-[var(--gs-text)]">
                       {ws.roleLabel}
                     </span>
-                    <span className="truncate text-[10.5px] font-mono gs-text-muted">
+                    <span className="truncate text-[11px] font-mono gs-text-muted">
                       {ws.providerId}
                     </span>
                   </div>
                   <span
-                    className={`${getStatusBadgeClass(wsTone)} px-1.5 py-0.5 text-[10px] shrink-0`}
+                    className={`${getStatusBadgeClass(wsTone)} px-1.5 py-0.5 text-[11px] shrink-0`}
                   >
                     {getWorkerStatusLabel(ws.status)}
                   </span>
@@ -507,12 +500,6 @@ export function WorkerSessionRightDockPane({
                           payload: { result },
                         })
                       }
-                      onOpenInCanvas={() =>
-                        openWorkerLiveSession(jobId, {
-                          projectId: projectId ?? undefined,
-                          target: "center",
-                        })
-                      }
                     />
                   </div>
                 )}
@@ -521,12 +508,12 @@ export function WorkerSessionRightDockPane({
           })}
         </div>
       ) : (
-        <div className="flex flex-1 min-h-0 flex-col p-3 overflow-hidden">
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
           <WorkerLiveChatPanel
             projectId={projectId}
             taskTitle={job?.taskTitle ?? ticket?.title ?? jobId}
             roleLabel={job?.roleLabel ?? "Worker"}
-            jobStatus={job?.status ?? ticket?.status ?? "queued"}
+            jobStatus={job?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found")}
             entries={streamEntries}
             rawLogs={logs}
             loading={loadingLogs}
@@ -557,12 +544,6 @@ export function WorkerSessionRightDockPane({
               openPane({
                 kind: "capability_run",
                 payload: { result },
-              })
-            }
-            onOpenInCanvas={() =>
-              openWorkerLiveSession(jobId, {
-                projectId: projectId ?? undefined,
-                target: "center",
               })
             }
           />

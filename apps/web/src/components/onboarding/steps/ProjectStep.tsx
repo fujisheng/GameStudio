@@ -77,7 +77,7 @@ export function ProjectStep({
                 <span className="font-semibold text-[var(--gs-text)] truncate">
                   {activeProject.name}
                 </span>
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
                   {ENGINE_TYPE_LABELS[activeProject.engineType] ?? activeProject.engineType}
                 </span>
               </div>

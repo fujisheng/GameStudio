@@ -84,13 +84,13 @@ export function BrowserHttpAuthDialog({
         <form onSubmit={handleSubmit} className="space-y-2.5">
           {request.savedUsernames.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10.5px] gs-text-muted">已保存账号：</span>
+              <span className="text-[11px] gs-text-muted">已保存账号：</span>
               {request.savedUsernames.slice(0, 4).map((name) => (
                 <button
                   key={name}
                   type="button"
                   onClick={() => setUsername(name)}
-                  className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] hover:text-[var(--gs-text)]"
+                  className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] hover:text-[var(--gs-text)]"
                 >
                   {name}
                 </button>
@@ -139,14 +139,14 @@ export function BrowserHttpAuthDialog({
               type="button"
               data-testid="browser-http-auth-cancel"
               onClick={() => onCancel(request.requestId)}
-              className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[11.5px] font-medium"
+              className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px] font-medium"
             >
               取消
             </button>
             <button
               type="submit"
               data-testid="browser-http-auth-submit"
-              className="gs-btn-primary rounded-lg px-3 py-1.5 text-[11.5px] font-semibold"
+              className="gs-btn-primary rounded-lg px-3 py-1.5 text-[12px] font-semibold"
             >
               登录
             </button>

@@ -116,7 +116,7 @@ export function ChatsView() {
                         : "gs-surface-subtle hover:border-[var(--gs-border-strong)]"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[10px] min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
                       <span className="min-w-0 truncate rounded bg-[var(--gs-surface)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[var(--gs-text-secondary)]">
                         {item.assignee
                           ? `${item.assignee.displayName} (${item.assignee.agentId})`
@@ -138,7 +138,7 @@ export function ChatsView() {
                         {taskLocks.map((lk) => (
                           <span
                             key={lk}
-                            className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px] truncate max-w-full"
+                            className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px] truncate max-w-full"
                           >
                             <StudioIcon name="lock" size="xs" className="shrink-0" />
                             <span className="truncate">{lk}</span>
@@ -151,7 +151,7 @@ export function ChatsView() {
                       <span className="min-w-0 flex-1 truncate">
                         {item.lastMessage?.bodyMd ?? "尚无消息"}
                       </span>
-                      <span className="text-[10px] gs-text-muted shrink-0 tabular-nums">
+                      <span className="text-[11px] gs-text-muted shrink-0 tabular-nums">
                         {formatTimeShort(item.lastMessage?.createdAt)}
                       </span>
                     </div>

@@ -707,6 +707,8 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
     await user.click(within(morePopover).getByTestId("mobile-more-item-settings"));
+    expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-me-settings-general"));
     const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
     const proModeRow = within(settingsView).getByTestId("pro-mode-toggle").closest("div");
     expect(proModeRow?.className).toContain("hidden");

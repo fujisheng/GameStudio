@@ -427,7 +427,7 @@ export function BoardView() {
                                 : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:border-[var(--gs-border)]"
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                            <div className="flex items-center justify-between gap-1.5 text-[11px]">
                               <span
                                 className={`rounded border px-1.5 py-0.5 font-semibold ${priorityBadgeClass(
                                   task.priority,
@@ -453,7 +453,7 @@ export function BoardView() {
                             </button>
 
                             <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[10px] gs-text-muted tabular-nums">
+                              <div className="flex items-center justify-between text-[11px] gs-text-muted tabular-nums">
                                 <span>{TASK_TYPE_LABELS[task.taskType]}</span>
                                 <span>{task.progressPct}%</span>
                               </div>
@@ -475,7 +475,7 @@ export function BoardView() {
                                   return (
                                     <span
                                       key={cid}
-                                      className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                                      className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
                                     >
                                       <StudioIcon name="blocks" size="xs" />
                                       {cap.name}
@@ -488,7 +488,7 @@ export function BoardView() {
                                 ).map((lk) => (
                                   <span
                                     key={lk}
-                                    className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] ${
+                                    className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] ${
                                       heldLocks.includes(lk)
                                         ? "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning border"
                                         : "bg-[var(--gs-surface-subtle)] gs-text-muted"
@@ -651,7 +651,7 @@ export function BoardView() {
                     <StudioIcon name="blocks" size="sm" className="text-[var(--gs-accent)]" />
                     <span>挂载能力包组合（自动带锁并路由 CLI）</span>
                   </span>
-                  <span className="text-[10px] gs-text-muted">
+                  <span className="text-[11px] gs-text-muted">
                     已选 {selectedCapabilityIds.length} 项
                   </span>
                 </div>
@@ -680,7 +680,7 @@ export function BoardView() {
                     })}
                 </div>
                 {autoMergedLocks.length > 0 && (
-                  <div className="text-[10px] gs-status-text-warning pt-1">
+                  <div className="text-[11px] gs-status-text-warning pt-1">
                     将自动申请互斥锁：{autoMergedLocks.join(", ")}
                   </div>
                 )}

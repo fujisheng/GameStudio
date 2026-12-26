@@ -138,6 +138,7 @@ import { GlobalDispatchPreferencesSection } from "./settings/GlobalDispatchPrefe
 import { MatrixEmptyOnboarding } from "./settings/MatrixEmptyOnboarding";
 import { ModelPickerModal } from "./settings/ModelPickerModal";
 import { buildFallbackCatalogFromProviders } from "../lib/capability-dispatch-ui";
+import { RightDockUtilityCluster } from "./right-dock";
 import { StudioSelect } from "./ui/StudioSelect";
 
 const DispatchSimulatorDialog = lazy(
@@ -1612,7 +1613,7 @@ export function StudioSettingsView({
                   void commitServerSettingsPayload(failed.payload);
                 }
               }}
-              className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+              className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px] font-medium"
             >
               重试
             </button>
@@ -1626,12 +1627,78 @@ export function StudioSettingsView({
     <div
       data-testid="studio-settings-view"
       data-v3-settings="true"
-      className={`gs-settings-shell gs-v3-settings mx-auto w-full min-w-0 ${
-        externalSidebarNav ? "max-w-[920px]" : "max-w-[1040px]"
+      className={`gs-settings-shell gs-v3-settings w-full min-w-0 ${
+        externalSidebarNav
+          ? "flex flex-1 min-h-0 flex-col overflow-hidden"
+          : "mx-auto max-w-[1040px]"
       }`}
     >
       <SystemThemeSync />
-      <div className="gs-settings-layout">
+      {externalSidebarNav && !isSearchMode ? (
+        <header
+          data-testid="settings-section-header"
+          data-v2-page-header="true"
+          data-v3-title-row="true"
+          className="gs-v2-page-header hidden lg:flex h-[48px] w-full shrink-0 items-center justify-between px-6 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {activeGroupMeta.label}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              /
+            </span>
+            <h1
+              data-testid="settings-section-title"
+              className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              {activeSectionMeta.label}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(section === "general" ||
+              SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+              renderAutoSaveStatus()}
+            {section === "models" && (
+              <div className="flex items-center gap-1.5">
+                {modelPool.entries.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="settings-matrix-sandbox-toggle"
+                    data-active={matrixSandboxOpen ? "true" : "false"}
+                    aria-pressed={matrixSandboxOpen}
+                    aria-label="试测选模"
+                    title="试测选模"
+                    onClick={() => setMatrixSandboxOpen((prev) => !prev)}
+                    className="gs-matrix-btn-quiet"
+                  >
+                    <StudioIcon name="sliders" size="xs" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="settings-open-model-picker"
+                  disabled={!canManage}
+                  onClick={() => setModelPickerOpen(true)}
+                  className="gs-matrix-btn-primary"
+                >
+                  <StudioIcon name="plus" size="xs" />
+                  <span>选择模型</span>
+                </button>
+              </div>
+            )}
+            <RightDockUtilityCluster showDivider />
+          </div>
+        </header>
+      ) : null}
+      <div
+        className={
+          externalSidebarNav
+            ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 py-6"
+            : ""
+        }
+      >
+      <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[920px]" : ""}`}>
         {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
         {!externalSidebarNav ? (
         <aside className="gs-settings-sidebar md:sticky md:top-0">
@@ -1640,7 +1707,7 @@ export function StudioSettingsView({
               type="button"
               data-testid="settings-mobile-back-home"
               onClick={onBackToSettingsHome}
-              className="gs-btn-ghost mb-1 inline-flex min-h-[38px] items-center gap-1 self-start rounded-lg px-2 py-1 text-[12.5px] font-medium text-[var(--gs-text-secondary)] md:hidden"
+              className="gs-btn-ghost mb-1 inline-flex min-h-[38px] items-center gap-1 self-start rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--gs-text-secondary)] md:hidden"
             >
               <StudioIcon name="chevron-left" size="xs" />
               <span>返回设置首页</span>
@@ -1856,7 +1923,7 @@ export function StudioSettingsView({
                           <span className="text-xs font-medium text-[var(--gs-text-strong)]">
                             {entry.title}
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-2 py-0 text-[10px]">
+                          <span className="gs-badge gs-badge-neutral px-2 py-0 text-[11px]">
                             {entry.groupLabel} · {entry.sectionLabel} ›
                           </span>
                         </div>
@@ -1877,39 +1944,44 @@ export function StudioSettingsView({
             </div>
           ) : (
             <div key={section} className="gs-view-enter space-y-6">
-              <header
-                data-testid="settings-section-header"
-                className="pb-2 lg:pb-4 lg:gs-hairline-b space-y-1"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="hidden lg:block text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              {!externalSidebarNav ? (
+                <header
+                  data-testid="settings-section-header"
+                  data-v3-title-row="true"
+                  className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {activeGroupMeta.label}
-                    </div>
+                    </span>
+                    <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      /
+                    </span>
                     <h1
                       data-testid="settings-section-title"
-                      className="hidden lg:block gs-type-title font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                      className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                     >
                       {activeSectionMeta.label}
                     </h1>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {(section === "general" ||
                       SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
                       renderAutoSaveStatus()}
                     {section === "models" && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         {modelPool.entries.length > 0 && (
                           <button
                             type="button"
                             data-testid="settings-matrix-sandbox-toggle"
                             data-active={matrixSandboxOpen ? "true" : "false"}
                             aria-pressed={matrixSandboxOpen}
+                            aria-label="试测选模"
+                            title="试测选模"
                             onClick={() => setMatrixSandboxOpen((prev) => !prev)}
                             className="gs-matrix-btn-quiet"
                           >
                             <StudioIcon name="sliders" size="xs" />
-                            <span>试测选模</span>
                           </button>
                         )}
                         <button
@@ -1924,12 +1996,13 @@ export function StudioSettingsView({
                         </button>
                       </div>
                     )}
+                    <RightDockUtilityCluster showDivider />
                   </div>
-                </div>
-                <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  {activeSectionMeta.description}
-                </p>
-              </header>
+                </header>
+              ) : null}
+              <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))] pb-2 lg:pb-3 lg:gs-hairline-b">
+                {activeSectionMeta.description}
+              </p>
 
               {loadingData &&
                 !studioSettings &&
@@ -2338,7 +2411,7 @@ export function StudioSettingsView({
                           <span className="font-semibold text-[var(--gs-text-strong)] truncate">
                             界面控件与导航文案
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                             UI · 常规
                           </span>
                         </div>
@@ -3355,7 +3428,7 @@ export function StudioSettingsView({
                       </div>
 
                       {(studioTasteProfile?.items ?? []).length === 0 ? (
-                        <div className="text-[11.5px] gs-text-muted">
+                        <div className="text-[12px] gs-text-muted">
                           暂未添加工作室级品味条款；新增后将自动注入所有项目的方案探索与交付审查提示中。
                         </div>
                       ) : (
@@ -3367,7 +3440,7 @@ export function StudioSettingsView({
                               className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
                             >
                               <div className="min-w-0 flex-1 flex items-center gap-2">
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
                                   {item.category}
                                 </span>
                                 <span className="truncate text-[var(--gs-text)]">
@@ -3500,7 +3573,7 @@ export function StudioSettingsView({
                                         [item.providerId]: !showOverrideControls,
                                       }))
                                     }
-                                    className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                                    className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px] font-medium"
                                   >
                                     {showOverrideControls
                                       ? "收起"
@@ -3631,7 +3704,7 @@ export function StudioSettingsView({
                                     <span
                                       data-testid={`settings-quota-status-${item.providerId}`}
                                       aria-live="polite"
-                                      className="inline-flex items-center gap-1.5 text-[10.5px] gs-text-muted"
+                                      className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted"
                                     >
                                       {quotaState.status === "saving" && (
                                         <>
@@ -3664,7 +3737,7 @@ export function StudioSettingsView({
                                                   false,
                                                 )
                                               }
-                                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                                             >
                                               重试
                                             </button>
@@ -3729,11 +3802,11 @@ export function StudioSettingsView({
                                 <span className="font-mono font-medium text-[var(--gs-text-strong)] truncate">
                                   {cd.quotaPoolKey}
                                 </span>
-                                <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px]">
+                                <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px]">
                                   约 {remainMin} 分钟
                                 </span>
                                 {cd.resetHint && (
-                                  <span className="text-[10.5px] gs-text-muted">
+                                  <span className="text-[11px] gs-text-muted">
                                     {cd.resetHint}
                                   </span>
                                 )}
@@ -3945,7 +4018,7 @@ export function StudioSettingsView({
                             setSection("models");
                             setLocalAnchorId("settings-capability-matrix-section");
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium"
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-medium"
                         >
                           <span>前往能力矩阵与调度偏好</span>
                           <StudioIcon name="arrow-right" size="xs" />
@@ -4288,7 +4361,7 @@ export function StudioSettingsView({
                                         );
                                       }
                                     }}
-                                    className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                    className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                                   >
                                     重试
                                   </button>
@@ -4867,7 +4940,7 @@ export function StudioSettingsView({
                           </div>
                         }
                       >
-                        <StudioMembersPanel />
+                        <StudioMembersPanel embedded />
                       </Suspense>
                     </div>
                   </SettingsSection>
@@ -4894,7 +4967,7 @@ export function StudioSettingsView({
                           </div>
                         }
                       >
-                        <OrgExternalChannelsPanel />
+                        <OrgExternalChannelsPanel embeddedInSettings />
                       </Suspense>
                     </div>
                   </SettingsSection>
@@ -4941,7 +5014,7 @@ export function StudioSettingsView({
                             <span className="text-sm font-semibold truncate">
                               {user?.displayName ?? "创作者"}
                             </span>
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
+                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                               {roleLabel}
                             </span>
                           </div>
@@ -5054,6 +5127,7 @@ export function StudioSettingsView({
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {simulatorOpen && (

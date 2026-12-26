@@ -67,7 +67,7 @@ function DockFrame({
         }`}
       >
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 bg-[var(--gs-surface)] px-2.5 border-b border-[var(--gs-border)]">
-          <div className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--gs-text-strong)]">
+          <div className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[12px] font-medium text-[var(--gs-text-strong)]">
             <StudioIcon name={icon} size="xs" />
             <span className="truncate">{title}</span>
           </div>
@@ -215,7 +215,7 @@ export function P6aOverlayGallery({ screenId }: { screenId: string }) {
             <span className="font-semibold text-[var(--gs-text-strong)]">
               星际幸存者 · iPhone 16 Pro（393×852 · 竖屏）
             </span>
-            <span className="font-mono text-[10.5px] text-[var(--gs-text-subtle)]">按 Esc 退出全屏</span>
+            <span className="font-mono text-[11px] text-[var(--gs-text-subtle)]">按 Esc 退出全屏</span>
           </div>
           <div className="flex flex-1 items-center justify-center p-6">
             <div className="relative h-[680px] w-[313px] overflow-hidden rounded-[40px] border border-[var(--gs-border-strong)] bg-[var(--gs-terminal-bg)]">

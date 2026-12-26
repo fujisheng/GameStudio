@@ -159,7 +159,7 @@ export function StudioHelpTip({
           >
             <div className="flex items-start justify-between gap-2">
               {title ? (
-                <div className="text-[11.5px] font-semibold leading-snug gs-text-strong">
+                <div className="text-[12px] font-semibold leading-snug gs-text-strong">
                   {title}
                 </div>
               ) : (
@@ -177,7 +177,7 @@ export function StudioHelpTip({
                 <StudioIcon name="close" size="xs" />
               </button>
             </div>
-            <p className="mt-1 text-[11.5px] leading-[1.6] gs-text-secondary break-words">
+            <p className="mt-1 text-[12px] leading-[1.6] gs-text-secondary break-words">
               {content}
             </p>
           </div>,
@@ -228,7 +228,7 @@ export function StudioHelpTip({
             setOpen(true);
           }
         }}
-        className={`gs-help-trigger inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition ${className}`.trim()}
+        className={`gs-help-trigger inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full transition ${className}`.trim()}
       >
         <StudioIcon name="help-circle" size="xs" />
       </button>

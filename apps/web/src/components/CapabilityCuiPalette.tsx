@@ -152,7 +152,7 @@ export function CapabilityCuiPalette({
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 font-mono text-[10px]">
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 font-mono text-[11px]">
                 {selectedSkill.cuiSpec?.slashCommand}
               </span>
               <span className="font-semibold text-[var(--gs-text)]">
@@ -311,12 +311,12 @@ export function CapabilityCuiPalette({
                     {sk.name}
                   </span>
                 </div>
-                <div className="text-[10px] gs-text-muted truncate mt-0.5">
+                <div className="text-[11px] gs-text-muted truncate mt-0.5">
                   {sk.promptLayers?.l0Summary || sk.description}
                 </div>
               </div>
               {sk.ownerRole && (
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[9.5px] shrink-0">
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
                   {ROLE_LABEL_MAP[sk.ownerRole] ?? sk.ownerRole}
                 </span>
               )}

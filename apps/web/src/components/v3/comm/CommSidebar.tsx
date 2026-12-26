@@ -315,7 +315,7 @@ export function CommSidebar({
     >
       {/* 置顶汇报 */}
       <section className="space-y-1.5">
-        <div className="px-1 text-[10px] font-semibold text-[var(--gs-text-subtle)]">
+        <div className="px-1 text-[11px] font-semibold text-[var(--gs-text-subtle)]">
           置顶汇报
         </div>
         <button
@@ -339,17 +339,17 @@ export function CommSidebar({
           />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center justify-between gap-1">
-              <span className="truncate text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+              <span className="truncate text-[12px] font-semibold text-[var(--gs-text-strong)]">
                 {directorName} · 主管汇报
               </span>
               {supervisorThread?.updatedAt ? (
-                <span className="shrink-0 text-[9px] text-[var(--gs-text-subtle)] tabular-nums">
+                <span className="shrink-0 text-[11px] text-[var(--gs-text-subtle)] tabular-nums">
                   {formatCommTime(supervisorThread.updatedAt)}
                 </span>
               ) : null}
             </div>
             <div className="flex items-center justify-between gap-1">
-              <span className="truncate text-[9.8px] text-[var(--gs-text-muted)]">
+              <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
                 {projectNeedsYouCount > 0
                   ? `今日简报 · ${projectNeedsYouCount} 项待你拍板`
                   : "今日简报 · 暂无待拍板"}
@@ -373,14 +373,14 @@ export function CommSidebar({
       {/* 群聊（默认空） */}
       <section className="space-y-1.5">
         <div className="flex items-center justify-between px-1">
-          <span className="text-[10px] font-semibold text-[var(--gs-text-subtle)]">
+          <span className="text-[11px] font-semibold text-[var(--gs-text-subtle)]">
             群聊
           </span>
           <button
             type="button"
             data-testid="comm-sidebar-create-group-btn"
             onClick={() => setCreateGroupOpen(true)}
-            className="text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+            className="text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
           >
             + 新建
           </button>
@@ -407,7 +407,7 @@ export function CommSidebar({
                 : "border-[var(--gs-border)] hover:bg-[var(--gs-surface-hover)]"
             }`}
           >
-            <span className="text-[9.8px] text-[var(--gs-text-subtle)]">
+            <span className="text-[11px] text-[var(--gs-text-subtle)]">
               默认无群聊 · 按需创建协作群
             </span>
             <button
@@ -417,7 +417,7 @@ export function CommSidebar({
                 ev.stopPropagation();
                 setCreateGroupOpen(true);
               }}
-              className="mt-1 text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+              className="mt-1 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
             >
               + 新建群聊
             </button>
@@ -458,12 +458,12 @@ export function CommSidebar({
                       <span className="truncate text-[11px] font-medium text-[var(--gs-text-strong)]">
                         {group.title || "未命名群聊"}
                       </span>
-                      <span className="shrink-0 text-[9px] text-[var(--gs-text-subtle)] tabular-nums">
+                      <span className="shrink-0 text-[11px] text-[var(--gs-text-subtle)] tabular-nums">
                         {formatCommTime(group.updatedAt)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[9.5px] text-[var(--gs-text-muted)]">
+                      <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
                         {group.lastMessagePreview?.trim() ||
                           group.description?.trim() ||
                           "暂无消息"}
@@ -490,7 +490,7 @@ export function CommSidebar({
       {/* 成员（N） */}
       <section className="flex min-h-0 flex-1 flex-col gap-1.5">
         <div className="flex items-center justify-between px-1">
-          <span className="text-[10px] font-semibold text-[var(--gs-text-subtle)] tabular-nums">
+          <span className="text-[11px] font-semibold text-[var(--gs-text-subtle)] tabular-nums">
             成员（{sidebarMembers.length}）
           </span>
           <button
@@ -503,7 +503,7 @@ export function CommSidebar({
                 setAddMemberOpen(true);
               }
             }}
-            className="text-[10px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+            className="text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
           >
             + 添加
           </button>
@@ -544,7 +544,7 @@ export function CommSidebar({
       </section>
 
       {/* Bottom tip */}
-      <div className="mt-auto space-y-0.5 border-t border-[var(--gs-border)] px-1 pt-2 text-[9.5px] leading-4 text-[var(--gs-text-subtle)]">
+      <div className="mt-auto space-y-0.5 border-t border-[var(--gs-border)] px-1 pt-2 text-[11px] leading-4 text-[var(--gs-text-subtle)]">
         <div className="flex items-center gap-1.5">
           <StatusDot tone="neutral" size={5} />
           <span className="truncate">右键成员或点 ⋯ 可调整人设、记忆与预算</span>

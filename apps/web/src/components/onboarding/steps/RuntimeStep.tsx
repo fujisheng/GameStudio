@@ -373,7 +373,7 @@ export function RuntimeStep({
                         {prov.displayName}
                       </span>
                       {prov.version && (
-                        <span className="font-mono text-[10.5px] gs-text-muted">
+                        <span className="font-mono text-[11px] gs-text-muted">
                           v{prov.version}
                         </span>
                       )}
@@ -388,7 +388,7 @@ export function RuntimeStep({
 
                 <span
                   data-testid={`onboarding-provider-status-${prov.id}`}
-                  className={`gs-badge shrink-0 px-1.5 py-0.5 text-[10px] ${statusBadgeClass}`}
+                  className={`gs-badge shrink-0 px-1.5 py-0.5 text-[11px] ${statusBadgeClass}`}
                 >
                   {statusLabel}
                 </span>
@@ -489,7 +489,7 @@ export function RuntimeStep({
                         <div className="truncate font-medium text-[var(--gs-text-strong)]">
                           {m.displayName || m.modelId}
                         </div>
-                        <div className="truncate text-[10.5px] text-[var(--gs-text-muted)]">
+                        <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
                           {formatProviderShortLabel(m.providerId, providers)}
                         </div>
                       </div>
@@ -516,7 +516,7 @@ export function RuntimeStep({
                     {selectedEntries.map((entry, idx) => (
                       <tr key={makePoolRowKey(entry.providerId, entry.modelId)} className="gs-matrix-row !h-[40px]">
                         <td className="gs-matrix-td-model !py-1.5">
-                          <span className="text-[11.5px] font-medium text-[var(--gs-text-strong)] truncate block max-w-[180px]">
+                          <span className="text-[12px] font-medium text-[var(--gs-text-strong)] truncate block max-w-[180px]">
                             #{idx + 1} {entry.modelId}
                           </span>
                         </td>

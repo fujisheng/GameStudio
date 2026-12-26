@@ -53,12 +53,12 @@ export function MessageQuoteList({
                   tone="muted"
                   className="shrink-0"
                 />
-                <span className="text-[10.5px] font-semibold text-[var(--gs-text-strong)] truncate">
+                <span className="text-[11px] font-semibold text-[var(--gs-text-strong)] truncate">
                   {headerText}
                 </span>
                 {intent !== "default" && (
                   <span
-                    className={`gs-badge px-1.5 py-0 text-[9.5px] shrink-0 ${
+                    className={`gs-badge px-1.5 py-0 text-[11px] shrink-0 ${
                       intent === "task" ? "gs-badge-warning" : "gs-badge-neutral"
                     }`}
                   >

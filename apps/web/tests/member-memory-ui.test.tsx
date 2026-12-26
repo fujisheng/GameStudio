@@ -312,8 +312,8 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     // Default tab is persona/profile; journal tab removed; turns tab present
     expect(screen.queryByTestId("profile-tab-journal")).toBeNull();
     expect(screen.getByTestId("profile-tab-turns")).toBeTruthy();
-    expect(screen.getByTestId("profile-tab-profile").textContent).toContain("人设与章程");
-    expect(screen.getByTestId("profile-tab-memory").textContent).toContain("交互偏好");
+    expect(screen.getByTestId("profile-tab-profile").textContent).toContain("人设");
+    expect(screen.getByTestId("profile-tab-memory").textContent).toContain("偏好");
     expect(screen.queryByTestId("charter-save-btn")).toBeNull();
     unmount();
 

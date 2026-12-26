@@ -69,7 +69,7 @@ export function FidelityMandateView({
           <span className="text-[11px] font-medium text-[var(--gs-text)]">
             {verbatimTitle}
           </span>
-          <span className="inline-flex items-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-secondary)]">
+          <span className="inline-flex items-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)]">
             权威原文
           </span>
         </div>
@@ -87,7 +87,7 @@ export function FidelityMandateView({
             <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
               {summaryTitle}
             </span>
-            <span className="text-[10px] text-[var(--gs-text-muted)]">
+            <span className="text-[11px] text-[var(--gs-text-muted)]">
               辅助整理 · 冲突时以原话为准
             </span>
           </div>

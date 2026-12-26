@@ -173,7 +173,7 @@ export function WorkerSessionBreadcrumb({
       >
         {siblingJobs.length > 1 && (
           <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10.5px] font-medium gs-text-muted">
+            <div className="px-2 py-1 text-[11px] font-medium gs-text-muted">
               运行中 Worker ({siblingJobs.length})
             </div>
             {siblingJobs.map((sib) => {
@@ -229,7 +229,7 @@ export function WorkerSessionBreadcrumb({
 
         {workers.length > 1 && (
           <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10.5px] font-medium gs-text-muted">
+            <div className="px-2 py-1 text-[11px] font-medium gs-text-muted">
               执行轮次 ({workers.length})
             </div>
             <button
@@ -279,7 +279,7 @@ export function WorkerSessionBreadcrumb({
                       : ""}
                   </span>
                   <span className="inline-flex items-center gap-1.5 shrink-0">
-                    <span className={`text-[10.5px] ${roundMeta.textClass}`}>
+                    <span className={`text-[11px] ${roundMeta.textClass}`}>
                       {roundMeta.label}
                     </span>
                     {selected && (
@@ -307,7 +307,7 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-project`}
         title={projectSeg.tooltip}
         onClick={onNavigateProject}
-        className="max-w-[132px] shrink-0 truncate rounded-md px-1.5 py-0.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] max-w-[132px] shrink-0 items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
         {projectSeg.label}
       </button>
@@ -325,7 +325,7 @@ export function WorkerSessionBreadcrumb({
         data-testid={`${testIdPrefix}-task`}
         title={taskSeg.tooltip}
         onClick={onNavigateTask}
-        className="min-w-[48px] max-w-[260px] flex-initial truncate rounded-md px-1.5 py-0.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center truncate rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
       >
         {taskSeg.label}
       </button>
@@ -347,13 +347,13 @@ export function WorkerSessionBreadcrumb({
           aria-expanded={switcherOpen}
           title="切换并行 Worker 或查看执行轮次"
           onClick={() => setSwitcherOpen((prev) => !prev)}
-          className={`inline-flex min-w-[100px] max-w-[240px] shrink items-center gap-1 rounded-md px-1.5 py-0.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] ${
+          className={`inline-flex h-[24px] min-w-[100px] max-w-[240px] shrink items-center gap-1 rounded-md px-1.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] transition hover:bg-[var(--gs-surface-hover)] ${
             switcherOpen ? "bg-[var(--gs-surface-hover)]" : ""
           }`}
         >
           <span className="truncate">{workerSeg.label}</span>
           {siblingJobs.length > 1 && (
-            <span className="shrink-0 font-mono text-[10.5px] font-normal gs-text-muted tabular-nums">
+            <span className="shrink-0 font-mono text-[11px] font-normal gs-text-muted tabular-nums">
               ({siblingJobs.length})
             </span>
           )}

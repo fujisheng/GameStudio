@@ -232,7 +232,7 @@ export function TaskReportTypedBody({
         className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("decisions")}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="shield-check" size="sm" tone="muted" />
             <span>{heading}</span>
             <span className="gs-wiki-count-badge">{report.decisions.length}</span>
@@ -253,7 +253,7 @@ export function TaskReportTypedBody({
                   <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                     {d.title}
                   </span>
-                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
                     {REPORT_OWNER_LABEL_MAP[d.owner] ?? d.owner}
                   </span>
                 </div>
@@ -261,7 +261,7 @@ export function TaskReportTypedBody({
                   {d.decision}
                 </p>
                 {d.rationale && (
-                  <p className="text-[11.5px] gs-text-muted leading-relaxed break-words [overflow-wrap:anywhere]">
+                  <p className="text-[12px] gs-text-muted leading-relaxed break-words [overflow-wrap:anywhere]">
                     依据：{d.rationale}
                   </p>
                 )}
@@ -289,7 +289,7 @@ export function TaskReportTypedBody({
         className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("technicalChoices")}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="cpu" size="sm" tone="muted" />
             <span>{heading}</span>
             <span className="gs-wiki-count-badge">
@@ -310,14 +310,14 @@ export function TaskReportTypedBody({
                   <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]">
                     {tc.topic}
                   </span>
-                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10.5px]">
+                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
                     选定方案
                   </span>
                 </div>
                 <p className="text-xs font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                   {tc.chosen}
                 </p>
-                <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                <p className="text-[12px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
                   选型理由：{tc.rationale}
                 </p>
                 {tc.alternatives.length > 0 && (
@@ -352,7 +352,7 @@ export function TaskReportTypedBody({
         className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("architecture")}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="network" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
@@ -365,7 +365,7 @@ export function TaskReportTypedBody({
               <MarkdownContent
                 content={report.architecture.overview}
                 className="gs-wiki-prose text-xs"
-                context={{ surface: "report", projectId }}
+                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
               />
             )}
             {mermaidBlock && (
@@ -373,7 +373,7 @@ export function TaskReportTypedBody({
                 <MarkdownContent
                   content={mermaidBlock}
                   className="gs-wiki-prose text-xs"
-                  context={{ surface: "report", projectId }}
+                  context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
                 />
               </div>
             )}
@@ -384,10 +384,10 @@ export function TaskReportTypedBody({
                     key={idx}
                     className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
                   >
-                    <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                       {mod.name}
                     </div>
-                    <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                    <p className="text-[12px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
                       {mod.responsibility}
                     </p>
                     {mod.paths.length > 0 && (
@@ -395,7 +395,7 @@ export function TaskReportTypedBody({
                         {mod.paths.map((p) => (
                           <code
                             key={p}
-                            className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] gs-text-muted"
+                            className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] gs-text-muted"
                           >
                             {p}
                           </code>
@@ -411,7 +411,7 @@ export function TaskReportTypedBody({
                 <span className="font-semibold text-[var(--gs-text-strong)]">
                   数据与状态流转：
                 </span>
-                <span className="font-mono text-[11.5px] gs-text-secondary">
+                <span className="font-mono text-[12px] gs-text-secondary">
                   {report.architecture.dataFlow}
                 </span>
               </div>
@@ -445,7 +445,7 @@ export function TaskReportTypedBody({
         data-testid={testId}
         className="flex flex-col gap-3 min-w-0"
       >
-        <div className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+        <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--gs-text-strong)]">
           <StudioIcon name="image" size="xs" tone="muted" />
           <span>{titleLabel}</span>
           <span className="gs-wiki-count-badge">
@@ -516,7 +516,8 @@ export function TaskReportTypedBody({
             </div>
             <div className="flex flex-wrap gap-1.5 min-w-0">
               {docArtifacts.map((art) => {
-                const selected = previewArtifactPath === art.path;
+                const isMarkdownDoc = /\.(?:md|markdown|mdx)$/i.test(art.path);
+                const selected = !isMarkdownDoc && previewArtifactPath === art.path;
                 const cardSelected = selectedCardId === art.path;
                 return (
                   <button
@@ -524,15 +525,27 @@ export function TaskReportTypedBody({
                     type="button"
                     data-testid={`process-artifact-pill-${art.path}`}
                     data-card-selected={cardSelected ? "true" : "false"}
-                    title={art.path}
+                    title={
+                      isMarkdownDoc
+                        ? `${art.path}（点击在右栏打开文档）`
+                        : art.path
+                    }
                     data-active={selected ? "true" : "false"}
-                    onClick={() => onTogglePreviewArtifact(art.path)}
+                    onClick={() => {
+                      if (isMarkdownDoc) {
+                        onOpenKnowledgeDoc(art.path);
+                      } else {
+                        onTogglePreviewArtifact(art.path);
+                      }
+                    }}
                     onContextMenu={(e) =>
                       handleOpenArtifactPillContextMenu(e, art.path)
                     }
-                    className={`gs-wiki-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] font-mono ${
-                      cardSelected ? "gs-quote-card-selected" : ""
-                    }`}
+                    className={`inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border-0 px-2 py-1 text-left text-[11px] font-mono transition ${
+                      selected || cardSelected
+                        ? "bg-[var(--surface-selected,var(--gs-surface-active))] text-[var(--gs-text-strong)]"
+                        : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--gs-text)]"
+                    } ${cardSelected ? "gs-quote-card-selected" : ""}`}
                   >
                     <StudioIcon name="file-text" size="xs" className="shrink-0" />
                     <span className="truncate">{art.path}</span>
@@ -555,7 +568,7 @@ export function TaskReportTypedBody({
                 viewportClassName="relative pr-6 flex flex-col gap-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10.5px] gs-text-muted truncate">
+                  <span className="font-mono text-[11px] gs-text-muted truncate">
                     {previewArtifactPath}
                   </span>
                 </div>
@@ -571,6 +584,7 @@ export function TaskReportTypedBody({
                       surface: "report",
                       projectId,
                       docPath: previewArtifactPath,
+                      onOpenKnowledgeDoc,
                     }}
                   />
                 ) : (
@@ -643,11 +657,11 @@ export function TaskReportTypedBody({
                   data-testid={`report-wiki-doc-${doc.path}`}
                   title={`${doc.title} (${doc.path})`}
                   onClick={() => onOpenKnowledgeDoc(doc.path)}
-                  className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
+                  className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--gs-text-strong)] transition"
                 >
                   <StudioIcon name="book-open" size="xs" className="shrink-0" />
                   <span className="min-w-0 truncate">{doc.title}</span>
-                  <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-[10px] gs-text-muted">
+                  <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-[11px] gs-text-muted">
                     ({doc.path})
                   </span>
                 </button>
@@ -681,7 +695,7 @@ export function TaskReportTypedBody({
         className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("implementation")}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="wrench" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
@@ -691,7 +705,7 @@ export function TaskReportTypedBody({
           <MarkdownContent
             content={report.implementation.approach}
             className="gs-wiki-prose text-xs"
-            context={{ surface: "report", projectId }}
+            context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
           />
         ) : showEmptyHint ? (
           <p className="text-xs gs-text-muted">暂无实施过程说明。</p>
@@ -750,7 +764,7 @@ export function TaskReportTypedBody({
         className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("outcome")}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="check-circle" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
@@ -760,7 +774,7 @@ export function TaskReportTypedBody({
           <MarkdownContent
             content={report.outcome.achieved}
             className="gs-wiki-prose text-xs"
-            context={{ surface: "report", projectId }}
+            context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
           />
         ) : showEmptyHint ? (
           <p className="text-xs gs-text-muted">暂无达成效果摘要。</p>
@@ -819,7 +833,7 @@ export function TaskReportTypedBody({
             <MarkdownContent
               content={report.outcome.verification}
               className="gs-wiki-prose text-xs"
-              context={{ surface: "report", projectId }}
+              context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
             />
           </div>
         )}
@@ -857,11 +871,11 @@ export function TaskReportTypedBody({
       {report.executiveSummary ? (
         <MarkdownContent
           content={report.executiveSummary}
-          className="gs-wiki-prose text-[13.5px] leading-relaxed"
-          context={{ surface: "report", projectId }}
+          className="gs-wiki-prose text-[14px] leading-relaxed"
+          context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
         />
       ) : (
-        <p className="text-[13.5px] leading-relaxed gs-text-muted">暂无执行摘要</p>
+        <p className="text-[14px] leading-relaxed gs-text-muted">暂无执行摘要</p>
       )}
     </section>
   );
@@ -897,7 +911,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artSpecs")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="table" size="sm" tone="muted" />
                 <span>视听资产规格清单</span>
                 <span className="gs-wiki-count-badge">{art!.assetSpecs.length}</span>
@@ -913,7 +927,7 @@ export function TaskReportTypedBody({
                     <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
                       {item.name}
                     </span>
-                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
                       {ART_ASSET_KIND_LABEL_MAP[item.assetType] ?? item.assetType}
                     </span>
                   </div>
@@ -923,12 +937,12 @@ export function TaskReportTypedBody({
                     </div>
                   )}
                   {item.path && (
-                    <code className="max-w-full break-all font-mono text-[10.5px] gs-text-muted">
+                    <code className="max-w-full break-all font-mono text-[11px] gs-text-muted">
                       {item.path}
                     </code>
                   )}
                   {item.notes && (
-                    <div className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                    <div className="text-[12px] gs-text-secondary break-words [overflow-wrap:anywhere]">
                       {item.notes}
                     </div>
                   )}
@@ -945,7 +959,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artCreative")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="palette" size="sm" tone="muted" />
                 <span>风格方向与创作依据</span>
               </h3>
@@ -974,7 +988,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artPipeline")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="wand" size="sm" tone="muted" />
                 <span>制作管线与引擎集成</span>
               </h3>
@@ -983,7 +997,7 @@ export function TaskReportTypedBody({
               <MarkdownContent
                 content={art.productionPipeline}
                 className="gs-wiki-prose text-xs"
-                context={{ surface: "report", projectId }}
+                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
               />
             )}
             {art.engineIntegrationNotes && (
@@ -1004,7 +1018,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("artReview")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="check-circle" size="sm" tone="muted" />
                 <span>视听质检核查项</span>
               </h3>
@@ -1041,25 +1055,25 @@ export function TaskReportTypedBody({
           className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("bugfixDiagnosis")}`}
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
               <StudioIcon name="wrench" size="sm" tone="muted" />
               <span>故障诊断卡（现象 → 根因 → 修复）</span>
             </h3>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-1.5 min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 min-w-0">
+            <div className="gs-v3-compare-bar flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-semibold gs-text-muted">问题现象</div>
               <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
                 {bug?.symptom || "暂无现象描述"}
               </p>
             </div>
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 flex flex-col gap-1.5 min-w-0">
+            <div className="gs-v3-compare-bar-accent flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-semibold text-[var(--gs-text-strong)]">根因定位</div>
               <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
                 {bug?.rootCause || "待补充根因分析"}
               </p>
             </div>
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-1.5 min-w-0">
+            <div className="gs-v3-compare-bar flex flex-col gap-1.5 min-w-0">
               <div className="text-[11px] font-semibold gs-text-muted">修复策略</div>
               <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
                 {bug?.fixStrategy || report.implementation.approach || "见下方代码改动"}
@@ -1095,7 +1109,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("bugfixRegression")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="shield-check" size="sm" tone="muted" />
                 <span>回归验证清单</span>
               </h3>
@@ -1143,7 +1157,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("uiComparison")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="palette" size="sm" tone="muted" />
                 <span>视觉与交互改进对照</span>
               </h3>
@@ -1155,29 +1169,29 @@ export function TaskReportTypedBody({
               </div>
             )}
             {(ui?.interactionChanges.length ?? 0) > 0 && (
-              <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+              <div className="gs-doc-entry-list flex flex-col gap-4 min-w-0">
                 {ui!.interactionChanges.map((chg, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl border border-[var(--gs-border)] p-3 flex flex-col gap-2 min-w-0"
+                    className="gs-doc-entry flex flex-col gap-2 min-w-0 py-1"
                   >
                     <div className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
                       {chg.area}
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs min-w-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs min-w-0">
                       {chg.before && (
-                        <div className="rounded-lg bg-[var(--gs-surface-subtle)] p-2.5 min-w-0">
-                          <div className="text-[10.5px] font-semibold gs-text-muted mb-1">改前</div>
+                        <div className="gs-v3-compare-bar min-w-0">
+                          <div className="text-[11px] font-semibold gs-text-muted mb-1">改前</div>
                           <div className="gs-text-secondary break-words [overflow-wrap:anywhere]">{chg.before}</div>
                         </div>
                       )}
-                      <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 min-w-0">
-                        <div className="text-[10.5px] font-semibold text-[var(--gs-text-strong)] mb-1">改后</div>
+                      <div className="gs-v3-compare-bar-accent min-w-0">
+                        <div className="text-[11px] font-semibold text-[var(--gs-text-strong)] mb-1">改后</div>
                         <div className="text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">{chg.after}</div>
                       </div>
                     </div>
                     {chg.rationale && (
-                      <div className="text-[11.5px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                      <div className="text-[12px] gs-text-muted break-words [overflow-wrap:anywhere]">
                         设计依据：{chg.rationale}
                       </div>
                     )}
@@ -1190,7 +1204,7 @@ export function TaskReportTypedBody({
                 {ui!.designTokensOrStyles.map((tok, i) => (
                   <code
                     key={i}
-                    className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[10.5px] gs-text-secondary"
+                    className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[11px] gs-text-secondary"
                   >
                     {tok}
                   </code>
@@ -1209,7 +1223,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("uiChecks")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="check-circle" size="sm" tone="muted" />
                 <span>双主题与多端实机验收</span>
               </h3>
@@ -1249,7 +1263,7 @@ export function TaskReportTypedBody({
           className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("designMechanics")}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
               <StudioIcon name="lightbulb" size="sm" tone="muted" />
               <span>核心玩法机制与体验目标</span>
             </h3>
@@ -1283,7 +1297,7 @@ export function TaskReportTypedBody({
               <MarkdownContent
                 content={des.coreMechanics}
                 className="gs-wiki-prose text-xs"
-                context={{ surface: "report", projectId }}
+                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
               />
             </div>
           )}
@@ -1294,7 +1308,7 @@ export function TaskReportTypedBody({
               <MarkdownContent
                 content={des.balanceAndFormulas}
                 className="gs-wiki-prose text-xs font-mono"
-                context={{ surface: "report", projectId }}
+                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
               />
             </div>
           )}
@@ -1319,7 +1333,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("designRequirements")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="layers" size="sm" tone="muted" />
                 <span>三态需求锁定表</span>
                 <span className="gs-wiki-count-badge">{reqs.length}</span>
@@ -1343,7 +1357,7 @@ export function TaskReportTypedBody({
                         </div>
                       )}
                     </div>
-                    <span className={`${st.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                    <span className={`${st.badgeClass} shrink-0 px-2 py-0 text-[11px]`}>
                       {st.label}
                     </span>
                   </div>
@@ -1358,7 +1372,7 @@ export function TaskReportTypedBody({
         {(des?.openQuestions.length ?? 0) > 0 && (
           <section
             {...sectionAnnotationAttrs("designOpenQuestions", "待拍板 / 开放问题")}
-            className={`gs-callout gs-callout-warning rounded-xl px-4 py-3 flex flex-col gap-1.5 min-w-0 ${flashClass("designOpenQuestions")}`}
+            className={`gs-v3-compare-bar-accent flex flex-col gap-1.5 min-w-0 py-1 ${flashClass("designOpenQuestions")}`}
           >
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold">待拍板 / 开放问题</div>
@@ -1395,17 +1409,17 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchRecommendation")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="search-check" size="sm" tone="muted" />
                 <span>最终推荐方案与下一步行动</span>
               </h3>
             </div>
             {res?.recommendation && (
-              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+              <div className="gs-v3-compare-bar-accent py-1">
                 <MarkdownContent
                   content={res.recommendation}
                   className="gs-wiki-prose text-xs"
-                  context={{ surface: "report", projectId }}
+                  context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
                 />
               </div>
             )}
@@ -1430,7 +1444,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchMatrix")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="table" size="sm" tone="muted" />
                 <span>候选方案横向对比矩阵</span>
                 <span className="gs-wiki-count-badge">{res!.optionsComparison.length}</span>
@@ -1442,24 +1456,24 @@ export function TaskReportTypedBody({
                 return (
                   <div
                     key={idx}
-                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2 min-w-0"
+                    className="gs-v3-compare-bar flex flex-col gap-1.5 min-w-0 py-0.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
                         {opt.option}
                       </span>
-                      <span className={`${vMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                      <span className={`${vMeta.badgeClass} shrink-0 px-2 py-0 text-[11px]`}>
                         {vMeta.label}
                       </span>
                     </div>
                     {opt.pros.length > 0 && (
-                      <div className="text-[11.5px] text-[var(--gs-text)]">
+                      <div className="text-[12px] text-[var(--gs-text)]">
                         <span className="font-semibold">优势：</span>
                         {opt.pros.join("；")}
                       </div>
                     )}
                     {opt.cons.length > 0 && (
-                      <div className="text-[11.5px] gs-text-muted">
+                      <div className="text-[12px] gs-text-muted">
                         <span className="font-semibold">局限：</span>
                         {opt.cons.join("；")}
                       </div>
@@ -1478,7 +1492,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchFindings")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="shield-check" size="sm" tone="muted" />
                 <span>关键发现与分级证据</span>
                 <span className="gs-wiki-count-badge">{res!.findings.length}</span>
@@ -1496,12 +1510,12 @@ export function TaskReportTypedBody({
                       <span className="min-w-0 flex-1 text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                         {f.claim}
                       </span>
-                      <span className={`${cMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                      <span className={`${cMeta.badgeClass} shrink-0 px-2 py-0 text-[11px]`}>
                         {cMeta.label}
                       </span>
                     </div>
                     {f.evidence && (
-                      <div className="text-[11.5px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                      <div className="text-[12px] gs-text-muted break-words [overflow-wrap:anywhere]">
                         证据来源：{f.evidence}
                       </div>
                     )}
@@ -1519,7 +1533,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("researchMethodology")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="book-open" size="sm" tone="muted" />
                 <span>调研问题与研究方法</span>
               </h3>
@@ -1565,7 +1579,7 @@ export function TaskReportTypedBody({
         <section
           data-testid="typed-qa-verdict-banner"
           {...sectionAnnotationAttrs("qaVerdict", "验收结论与测试范围")}
-          className={`${vMeta.calloutClass} rounded-xl border border-[var(--gs-border)] p-4 flex flex-col gap-2 min-w-0 ${flashClass("qaVerdict")}`}
+          className={`gs-v3-compare-bar-accent py-2 flex flex-col gap-1.5 min-w-0 ${flashClass("qaVerdict")}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
             <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--gs-text-strong)]">
@@ -1573,21 +1587,21 @@ export function TaskReportTypedBody({
               <span>验收结论：{vMeta.label}</span>
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className={`${vMeta.badgeClass} px-2 py-0 text-[10.5px]`}>
+              <span className={`${vMeta.badgeClass} px-2 py-0 text-[11px]`}>
                 {vMeta.label}
               </span>
               {hardCount > 0 && (
-                <span className="gs-badge gs-badge-danger px-2 py-0 text-[10.5px] tabular-nums">
+                <span className="gs-badge gs-badge-danger px-2 py-0 text-[11px] tabular-nums">
                   Hard Fail {hardCount}
                 </span>
               )}
               {p1Count > 0 && (
-                <span className="gs-badge gs-badge-warning px-2 py-0 text-[10.5px] tabular-nums">
+                <span className="gs-badge gs-badge-warning px-2 py-0 text-[11px] tabular-nums">
                   P1 {p1Count}
                 </span>
               )}
               {p2Count > 0 && (
-                <span className="gs-badge gs-badge-neutral px-2 py-0 text-[10.5px] tabular-nums">
+                <span className="gs-badge gs-badge-neutral px-2 py-0 text-[11px] tabular-nums">
                   P2 {p2Count}
                 </span>
               )}
@@ -1600,7 +1614,7 @@ export function TaskReportTypedBody({
             </div>
           )}
           {qa?.coverageSummary && (
-            <div className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+            <div className="text-[12px] gs-text-secondary break-words [overflow-wrap:anywhere]">
               <span className="font-semibold">覆盖情况：</span>
               {qa.coverageSummary}
             </div>
@@ -1617,7 +1631,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("qaDefects")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="alert-triangle" size="sm" tone="muted" />
                 <span>分级缺陷清单</span>
                 <span className="gs-wiki-count-badge">{defects.length}</span>
@@ -1633,19 +1647,19 @@ export function TaskReportTypedBody({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className={`${sMeta.badgeClass} shrink-0 px-1.5 py-0 text-[10px]`}>
+                        <span className={`${sMeta.badgeClass} shrink-0 px-1.5 py-0 text-[11px]`}>
                           {sMeta.label}
                         </span>
                         <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
                           {def.title}
                         </span>
                       </div>
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
                         {getQaDefectStatusLabel(def.status)}
                       </span>
                     </div>
                     {def.detail && (
-                      <p className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                      <p className="text-[12px] gs-text-secondary break-words [overflow-wrap:anywhere]">
                         {def.detail}
                       </p>
                     )}
@@ -1663,7 +1677,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("qaTestMatrix")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="table" size="sm" tone="muted" />
                 <span>测试验证矩阵</span>
                 <span className="gs-wiki-count-badge">{qa!.testMatrix.length}</span>
@@ -1694,7 +1708,7 @@ export function TaskReportTypedBody({
                         </div>
                       )}
                     </div>
-                    <span className={`${rMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                    <span className={`${rMeta.badgeClass} shrink-0 px-2 py-0 text-[11px]`}>
                       {rMeta.label}
                     </span>
                   </div>
@@ -1727,7 +1741,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("releaseScope")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="rocket" size="sm" tone="muted" />
                 <span>发布范围与变更清单</span>
               </h3>
@@ -1753,7 +1767,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("releaseArtifacts")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="layers" size="sm" tone="muted" />
                 <span>交付产物与目标渠道</span>
                 <span className="gs-wiki-count-badge">{rel!.artifacts.length}</span>
@@ -1776,7 +1790,7 @@ export function TaskReportTypedBody({
                     )}
                   </div>
                   {art.status && (
-                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
                       {art.status}
                     </span>
                   )}
@@ -1792,7 +1806,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("releaseSteps")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="terminal" size="sm" tone="muted" />
                 <span>操作流水与执行步骤</span>
               </h3>
@@ -1812,7 +1826,7 @@ export function TaskReportTypedBody({
             className={`gs-doc-section flex flex-col gap-2 min-w-0 ${flashClass("releaseRollback")}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="retry" size="sm" tone="muted" />
                 <span>回滚预案与应急策略</span>
               </h3>

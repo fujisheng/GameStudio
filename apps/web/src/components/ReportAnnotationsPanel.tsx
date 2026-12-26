@@ -406,7 +406,7 @@ export function ReportAnnotationsPanel({
               勾选转任务 ({selectedOpenIds.length}/{openAnnotations.length})
             </span>
           </label>
-          <span className="text-[10px] gs-text-subtle">
+          <span className="text-[11px] gs-text-subtle">
             未勾选条目保留为纯注释
           </span>
         </div>
@@ -417,7 +417,7 @@ export function ReportAnnotationsPanel({
           正在加载批注记录…
         </div>
       ) : visibleAnnotations.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-5 text-center text-[11.5px] gs-text-muted">
+        <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-5 text-center text-[12px] gs-text-muted">
           {annotations.length === 0
             ? "暂无划词批注。直接在正文划选文字，点击「批注」即可添加。"
             : "当前筛选下暂无批注。"}
@@ -465,17 +465,17 @@ export function ReportAnnotationsPanel({
                       {indexNumber}
                     </span>
                     <span
-                      className={`${kindMeta.badgeClass} px-1.5 py-0 text-[10px] shrink-0`}
+                      className={`${kindMeta.badgeClass} px-1.5 py-0 text-[11px] shrink-0`}
                     >
                       {kindMeta.label}
                     </span>
                     <span
-                      className={`${statusMeta.badgeClass} px-1.5 py-0 text-[10px] shrink-0`}
+                      className={`${statusMeta.badgeClass} px-1.5 py-0 text-[11px] shrink-0`}
                     >
                       {statusMeta.label}
                     </span>
                   </div>
-                  <span className="text-[10px] gs-text-muted tabular-nums shrink-0">
+                  <span className="text-[11px] gs-text-muted tabular-nums shrink-0">
                     {formatShortTime(ann.updatedAt)}
                   </span>
                 </div>
@@ -497,7 +497,7 @@ export function ReportAnnotationsPanel({
                               ? onLocateAnnotation(ann)
                               : onLocateAnchor?.(ann.anchor)
                           }
-                          className="gs-btn-ghost shrink-0 rounded px-1.5 py-0 text-[10px] font-medium"
+                          className="gs-btn-ghost shrink-0 rounded px-1.5 py-0 text-[11px] font-medium"
                         >
                           定位
                         </button>
@@ -520,7 +520,7 @@ export function ReportAnnotationsPanel({
                           type="button"
                           data-active={editingKind === k ? "true" : "false"}
                           onClick={() => setEditingKind(k)}
-                          className={`gs-wiki-pill rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                          className={`gs-wiki-pill rounded-md px-2 py-0.5 text-[11px] font-medium ${
                             editingKind === k ? "gs-wiki-pill-accent" : ""
                           }`}
                         >
@@ -568,14 +568,14 @@ export function ReportAnnotationsPanel({
                           setEditingText(ann.commentMd);
                           setEditingKind(ann.kind);
                         }}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
                       >
                         编辑
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleToggleStatus(ann)}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
                       >
                         {ann.status === "resolved" ? "重新打开" : "标为已解决"}
                       </button>
@@ -583,7 +583,7 @@ export function ReportAnnotationsPanel({
                         type="button"
                         aria-label="删除批注"
                         onClick={() => void handleDelete(ann.id)}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] font-medium gs-text-muted hover:text-[var(--gs-danger)]"
+                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-danger)]"
                       >
                         删除
                       </button>
@@ -593,7 +593,7 @@ export function ReportAnnotationsPanel({
                         type="button"
                         disabled={converting}
                         onClick={() => void handleConvertIds([ann.id])}
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-45"
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border-0 px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45"
                       >
                         <StudioIcon name="send" size="xs" />
                         <span>单条转任务</span>
@@ -618,7 +618,7 @@ export function ReportAnnotationsPanel({
             <span>交由总控转为执行任务</span>
           </span>
           {selectedOpenIds.length > 0 && (
-            <span className="text-[10.5px] gs-text-muted tabular-nums">
+            <span className="text-[11px] gs-text-muted tabular-nums">
               已选 {selectedOpenIds.length} 条
             </span>
           )}
@@ -637,7 +637,7 @@ export function ReportAnnotationsPanel({
                     data-active={active ? "true" : "false"}
                     title={opt.hint}
                     onClick={() => setSplitStrategy(opt.key)}
-                    className={`gs-wiki-pill rounded-lg px-2 py-1 text-[10.5px] font-medium text-center truncate ${
+                    className={`gs-wiki-pill rounded-lg px-2 py-1 text-[11px] font-medium text-center truncate ${
                       active ? "gs-wiki-pill-accent" : ""
                     }`}
                   >
@@ -646,7 +646,7 @@ export function ReportAnnotationsPanel({
                 );
               })}
             </div>
-            <p className="text-[10.5px] gs-text-muted leading-relaxed">
+            <p className="text-[11px] gs-text-muted leading-relaxed">
               {
                 SPLIT_STRATEGY_OPTIONS.find((o) => o.key === splitStrategy)
                   ?.hint
@@ -658,7 +658,7 @@ export function ReportAnnotationsPanel({
               value={producerNote}
               onChange={(e) => setProducerNote(e.target.value)}
               placeholder="可选：给总控的补充拆分要求或优先级说明…"
-              className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-[11.5px]"
+              className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-[12px]"
             />
             <button
               type="button"
@@ -700,7 +700,7 @@ export function ReportAnnotationsPanel({
               type="button"
               data-testid="annotation-goto-coordinator-btn"
               onClick={onOpenCoordinatorChat}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border-0 px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <StudioIcon name="message" size="xs" />
               <span>前往总控对话</span>
@@ -723,15 +723,15 @@ export function ReportAnnotationsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span
-                      className={`${stateMeta.badgeClass} px-1.5 py-0 text-[10px]`}
+                      className={`${stateMeta.badgeClass} px-1.5 py-0 text-[11px]`}
                     >
                       {stateMeta.label}
                     </span>
-                    <span className="text-[10.5px] gs-text-muted">
+                    <span className="text-[11px] gs-text-muted">
                       {conv.annotationIds.length} 条批注 · {splitLabel}
                     </span>
                   </div>
-                  <span className="text-[10px] gs-text-muted tabular-nums">
+                  <span className="text-[11px] gs-text-muted tabular-nums">
                     {formatShortTime(conv.createdAt)}
                   </span>
                 </div>
@@ -751,7 +751,7 @@ export function ReportAnnotationsPanel({
                           <span className="font-medium text-[var(--gs-text-strong)] truncate">
                             {ticket.title}
                           </span>
-                          <span className="text-[10px] gs-text-muted truncate">
+                          <span className="text-[11px] gs-text-muted truncate">
                             {ticket.roleLabel} ·{" "}
                             {ticket.linkKind === "attached"
                               ? "并入在跑工单"
@@ -768,7 +768,7 @@ export function ReportAnnotationsPanel({
                                 type="button"
                                 data-testid={`annotation-ticket-report-${ticket.id}`}
                                 onClick={() => onOpenTaskReport(ticket.id)}
-                                className="gs-btn-ghost shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                                className="gs-btn-ghost shrink-0 rounded-md border-0 px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                               >
                                 报告
                               </button>
@@ -778,7 +778,7 @@ export function ReportAnnotationsPanel({
                                 type="button"
                                 data-testid={`annotation-ticket-session-${ticket.id}`}
                                 onClick={() => onOpenWorkerSession(ticket.id)}
-                                className="gs-btn-ghost shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                                className="gs-btn-ghost shrink-0 rounded-md border-0 px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                               >
                                 会话
                               </button>
@@ -809,7 +809,7 @@ export function ReportAnnotationsPanel({
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <StudioIcon
-              name="edit"
+              name="annotate"
               size="sm"
               tone="muted"
               className="shrink-0"
@@ -817,8 +817,8 @@ export function ReportAnnotationsPanel({
             <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] truncate">
               批注与转任务
             </span>
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums shrink-0">
-              待处理 {openAnnotations.length} / {annotations.length}
+            <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums shrink-0">
+              {openAnnotations.length}/{annotations.length}
             </span>
             <StudioHelpTip
               testId="report-annotations-help"
@@ -832,7 +832,7 @@ export function ReportAnnotationsPanel({
               data-testid="close-left-annotations-drawer"
               aria-label="收起批注栏"
               onClick={onClose}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium shrink-0"
+              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border-0 px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
             >
               <StudioIcon name="arrow-left" size="xs" />
               <span>返回列表</span>
@@ -843,15 +843,15 @@ export function ReportAnnotationsPanel({
         <div className="flex flex-wrap items-center gap-1">
           {(
             [
-              { key: "all", label: `全部 (${annotations.length})` },
-              { key: "open", label: `待处理 (${openAnnotations.length})` },
+              { key: "all", label: `全部 ${annotations.length}` },
+              { key: "open", label: `待处理 ${openAnnotations.length}` },
               {
                 key: "converted",
-                label: `已转总控 (${annotations.filter((a) => a.status === "converted").length})`,
+                label: `已转总控 ${annotations.filter((a) => a.status === "converted").length}`,
               },
               {
                 key: "resolved",
-                label: `已解决 (${annotations.filter((a) => a.status === "resolved").length})`,
+                label: `已解决 ${annotations.filter((a) => a.status === "resolved").length}`,
               },
             ] as const
           ).map((tab) => (
@@ -860,7 +860,7 @@ export function ReportAnnotationsPanel({
               type="button"
               data-active={statusFilter === tab.key ? "true" : "false"}
               onClick={() => setStatusFilter(tab.key)}
-              className="gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+              className="gs-v3-popover-option min-h-0 h-6 px-2 text-[11px]"
             >
               {tab.label}
             </button>
@@ -877,7 +877,7 @@ export function ReportAnnotationsPanel({
         }
       >
         {error && (
-          <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[11.5px] flex items-center justify-between gap-2">
+          <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[12px] flex items-center justify-between gap-2">
             <span className="break-words">{error}</span>
             <button
               type="button"

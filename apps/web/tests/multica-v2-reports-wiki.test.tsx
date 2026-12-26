@@ -268,7 +268,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     vi.restoreAllMocks();
   });
 
-  it("1. defines zero-hex Multica v2 CSS contract for 48px PageHeader, 272px/248px split bars, and Diff scroll containment", () => {
+  it("1. defines zero-hex v3 CSS contract for 48px PageHeader, 268px/248px split bars, and Diff scroll containment", () => {
     const css = fs.readFileSync(
       path.join(WEB_ROOT, "src/styles/v3/reports-wiki-v2.css"),
       "utf8",
@@ -276,7 +276,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).toContain(".gs-v2-rw-page-header");
     expect(css).toMatch(/\.gs-v2-rw-page-header\s*\{[^}]*height:\s*48px/s);
-    expect(css).toMatch(/\.gs-v2-reports-aside\s*\{[^}]*width:\s*272px/s);
+    expect(css).toMatch(/\.gs-v2-reports-aside\s*\{[^}]*width:\s*268px/s);
     expect(css).toMatch(/\.gs-v2-wiki-aside\s*\{[^}]*width:\s*248px/s);
     expect(css).toContain(".gs-v2-diff-shell");
     expect(css).toMatch(/\.gs-v2-diff-code-scroll\s*\{[^}]*overflow-x:\s*auto/s);
@@ -304,7 +304,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(wikiSrc).toContain('convertActionLabel="一键转总控"');
   });
 
-  it("2. renders 48px PageHeader on Task Reports with RightDock preview/diff links and 272px aside", async () => {
+  it("2. renders 48px PageHeader on Task Reports with RightDock diff link, filter popover, and 268px aside", async () => {
     const user = userEvent.setup();
     const report = makeSampleReport();
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(
@@ -318,25 +318,17 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
 
     const header = await screen.findByTestId("reports-page-header");
     expect(header.className).toContain("gs-v2-rw-page-header");
-    expect(within(header).getByText("星际幸存者")).toBeInTheDocument();
     expect(within(header).getByText("任务报告")).toBeInTheDocument();
 
     const aside = screen.getByTestId("project-task-reports-view").querySelector("aside")!;
     expect(aside.className).toContain("gs-v2-reports-aside");
-    expect(aside.className).toContain("lg:w-[272px]");
+    expect(aside.className).toContain("lg:w-[268px]");
 
-    // Clicking 实时预览 in PageHeader opens game_preview in RightDock
-    await user.click(within(header).getByTestId("reports-header-open-preview-btn"));
-    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "game_preview",
-        singletonKey: "game_preview",
-        payload: { projectId: "proj-b2", mode: null },
-      }),
-    );
-
-    // Selecting task report reveals 代码 Diff button in PageHeader and opens RightDock diff
+    // Clicking task report only switches center pane (never opens RightDock)
     await user.click(await screen.findByTestId("task-report-item"));
+    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
+
+    // Header Diff icon button opens RightDock file_diff
     const diffBtn = await within(header).findByTestId("reports-header-open-diff-btn");
     await user.click(diffBtn);
     expect(mockOpenReportFileDiff).toHaveBeenCalledWith(
@@ -345,10 +337,12 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
       "proj-b2",
     );
 
-    // 8-type filter, status tabs, and source pills remain available
-    expect(screen.getByTestId("task-reports-type-filter")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "已完成" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "结构化" })).toBeInTheDocument();
+    // Filter popover houses status, source, 8 report types, and sort options
+    await user.click(within(aside).getByTestId("reports-filter-trigger"));
+    const pop = await screen.findByTestId("reports-filter-popover");
+    expect(within(pop).getByTestId("reports-filter-status-done")).toBeInTheDocument();
+    expect(within(pop).getByTestId("reports-filter-source-structured")).toBeInTheDocument();
+    expect(within(pop).getByTestId("reports-filter-type-all")).toBeInTheDocument();
   });
 
   it("3. isolates long unbroken code lines inside diff-code-scroll with 4-col colgroup and external pagination footer", async () => {
@@ -439,22 +433,24 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
 
     const header = await screen.findByTestId("wiki-page-header");
     expect(header.className).toContain("gs-v2-rw-page-header");
-    expect(within(header).getByText("星际幸存者")).toBeInTheDocument();
     expect(within(header).getByText("Wiki 文档")).toBeInTheDocument();
-    expect(await within(header).findByTestId("wiki-ledgers-sync-chip")).toHaveTextContent(
-      "三账本已同步",
-    );
+    expect(within(header).queryByTestId("wiki-ledgers-sync-chip")).toBeNull();
 
     const aside = screen.getByTestId("project-knowledge-base-view").querySelector("aside")!;
     expect(aside.className).toContain("gs-v2-wiki-aside");
-    // Preserve legacy class substring guard expected by overflow/mobile tests
-    expect(aside.className).toContain("lg:w-[320px]");
+    expect(aside.className).toContain("lg:w-[248px]");
 
-    // 6 category tabs & 3 core ledgers remain accessible
-    for (const cat of ["all", "design", "tech", "art", "qa", "general"]) {
-      expect(within(aside).getByTestId(`kb-filter-${cat}`)).toBeInTheDocument();
-    }
+    // Collapsible ledger tree & filter popover with 6 categories + 6 docTypes
     expect(within(aside).getByTestId("kb-ledgers-strip")).toBeInTheDocument();
+    await user.click(within(aside).getByTestId("wiki-filters-toggle"));
+    const pop = await screen.findByTestId("wiki-filter-popover");
+    for (const cat of ["all", "design", "tech", "art", "qa", "general"]) {
+      expect(within(pop).getByTestId(`kb-filter-${cat}`)).toBeInTheDocument();
+    }
+    for (const dt of ["all", "gdd", "decision", "architecture", "design_system", "baseline", "reference"]) {
+      expect(within(pop).getByTestId(`wiki-doctype-${dt}`)).toBeInTheDocument();
+    }
+    await user.keyboard("{Escape}");
 
     // Open governance menu in PageHeader -> structure panel
     await user.click(within(header).getByTestId("wiki-governance-menu-trigger"));

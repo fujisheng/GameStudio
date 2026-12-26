@@ -469,10 +469,10 @@ export function ComposerModelSelector({
         <span className="min-w-0 truncate">{displayName}</span>
         <span className="flex shrink-0 items-center gap-1.5">
           {hasVision && !selected && (
-            <span className="text-[10px] gs-text-muted">视觉</span>
+            <span className="text-[11px] gs-text-muted">视觉</span>
           )}
           {effortCount > 0 && !selected && (
-            <span className="text-[10px] gs-text-muted tabular-nums">
+            <span className="text-[11px] gs-text-muted tabular-nums">
               {effortCount} 级
             </span>
           )}
@@ -509,13 +509,13 @@ export function ComposerModelSelector({
                         setActiveCliTab(prov.id);
                         setSearchQuery("");
                       }}
-                      className={`gs-composer-picker-tab inline-flex ${isCompactViewport ? "min-h-[36px] px-2.5 text-[11.5px]" : "px-2 text-[11px]"} shrink-0 items-center gap-1 rounded-lg py-1 font-medium whitespace-nowrap transition ${
+                      className={`gs-composer-picker-tab inline-flex ${isCompactViewport ? "min-h-[36px] px-2.5 text-[12px]" : "px-2 text-[11px]"} shrink-0 items-center gap-1 rounded-lg py-1 font-medium whitespace-nowrap transition ${
                         active ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]" : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                       }`}
                     >
                       <span>{shortLabel}</span>
                       {!prov.available && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] opacity-65">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] opacity-65">
                           <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-current opacity-70" />
                           <span>离线</span>
                         </span>
@@ -536,7 +536,7 @@ export function ComposerModelSelector({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索模型名称或分组…"
                   aria-label="搜索模型"
-                  className={`gs-input w-full rounded-lg border ${isCompactViewport ? "h-10 px-3 text-sm" : "px-2.5 py-1 text-[11.5px]"}`}
+                  className={`gs-input w-full rounded-lg border ${isCompactViewport ? "h-10 px-3 text-sm" : "px-2.5 py-1 text-[12px]"}`}
                 />
               </div>
             )}
@@ -572,7 +572,7 @@ export function ComposerModelSelector({
                 </button>
               )}
               {isCurrentBindingStale && (
-                <div className="mx-1 my-1 flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2.5 py-1.5 text-[10.5px]">
+                <div className="mx-1 my-1 flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2.5 py-1.5 text-[11px]">
                   <span data-testid="composer-model-stale-badge" className="text-[var(--gs-warning)]">
                     已移出我的模型
                   </span>
@@ -601,7 +601,7 @@ export function ComposerModelSelector({
               {Array.from(groupedTabModels.groups.entries()).map(
                 ([groupName, list]) => (
                   <div key={groupName} className="pt-1.5">
-                    <div className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-wide gs-text-muted">
+                    <div className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wide gs-text-muted">
                       {groupName}
                     </div>
                     {list.map((item) =>
@@ -623,7 +623,7 @@ export function ComposerModelSelector({
               )}
             </div>
 
-            <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[10.5px] gs-text-muted leading-snug">
+            <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[11px] gs-text-muted leading-snug">
               {isTabUnavailable
                 ? "当前 CLI 未就绪，请先在设置中心检查"
                 : isSameTabAsCurrent && isLiveSession
@@ -717,8 +717,8 @@ export function ComposerModelSelector({
             setModelMenuOpen(false);
           }
         }}
-        className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ${
-          compact ? "max-w-[148px]" : "max-w-[230px]"
+        className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] ${
+          compact ? "max-w-[140px]" : "max-w-[220px]"
         }`}
       >
         {isBusy ? (
@@ -748,7 +748,7 @@ export function ComposerModelSelector({
       {isCurrentBindingStale && (
         <span
           data-testid="composer-model-stale-badge-inline"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--gs-warning)]"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-1.5 py-0.5 text-[11px] text-[var(--gs-warning)]"
         >
           <span>已移出我的模型</span>
           {canSwitch && (
@@ -787,7 +787,7 @@ export function ComposerModelSelector({
             setModelMenuOpen(false);
             setEffortMenuOpen((prev) => !prev);
           }}
-          className="gs-composer-picker-btn inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap"
+          className="gs-composer-picker-btn inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] whitespace-nowrap"
         >
           <span className="max-w-[96px] truncate">{effortTriggerLabel}</span>
           <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-65" />
@@ -799,7 +799,7 @@ export function ComposerModelSelector({
           role="status"
           aria-live="polite"
           data-testid="worker-model-switch-feedback"
-          className="inline-flex shrink-0 items-center gap-1 px-1 text-[10.5px] gs-text-muted whitespace-nowrap"
+          className="inline-flex shrink-0 items-center gap-1 px-1 text-[11px] gs-text-muted whitespace-nowrap"
         >
           {feedbackText}
         </span>
@@ -827,7 +827,7 @@ export function ComposerModelSelector({
               >
                 <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2.5" />
                 <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
-                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <span className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                     选择模型与执行 CLI
                   </span>
                   <button
@@ -879,7 +879,7 @@ export function ComposerModelSelector({
               >
                 <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2" />
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="text-[13.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <span className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                     选择推理强度
                   </span>
                   <button

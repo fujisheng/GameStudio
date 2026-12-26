@@ -12,7 +12,7 @@ import {
   resolveIconToneClass,
   resolveIconWeight,
   resolveOpticalStrokeWidth,
-  type IconSize,
+  type BaseIconSize,
   type IconTone,
   type StudioIconName,
 } from "../src/components/icons";
@@ -54,7 +54,7 @@ describe("1. Icon Token Resolution & Optical Stroke Engine", () => {
       "2xl": 32,
     });
 
-    const sizes: IconSize[] = ["xs", "sm", "md", "lg", "xl", "2xl"];
+    const sizes: BaseIconSize[] = ["xs", "sm", "md", "lg", "xl", "2xl"];
     for (const s of sizes) {
       expect(resolveIconPixelSize(s)).toBe(ICON_SIZE_PX[s]);
     }

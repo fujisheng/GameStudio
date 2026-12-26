@@ -287,7 +287,7 @@ export function MemberTemplateEditorModal({
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 px-4 py-3.5 text-xs sm:px-5 sm:py-4">
             {/* 1. 基本资料 */}
             <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
-              <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 1. 基本资料
               </div>
               {isBot && (
@@ -300,7 +300,7 @@ export function MemberTemplateEditorModal({
                       type="button"
                       data-testid="tpl-editor-open-avatar-modal"
                       onClick={() => setAvatarModalOpen(true)}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[10.5px] font-medium"
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium"
                     >
                       <StudioIcon name="sparkles" size="xs" />
                       <span>更多头像</span>
@@ -326,14 +326,14 @@ export function MemberTemplateEditorModal({
                           displayName={preset.name}
                           size="md"
                         />
-                        <span className="text-[9.5px] text-[var(--gs-text-secondary)] truncate max-w-full">
+                        <span className="text-[11px] text-[var(--gs-text-secondary)] truncate max-w-full">
                           {preset.name}
                         </span>
                       </button>
                     ))}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10.5px] text-[var(--gs-text-muted)] mr-1">色调</span>
+                    <span className="text-[11px] text-[var(--gs-text-muted)] mr-1">色调</span>
                     {AVATAR_TONE_META.map((tone) => {
                       const selected = avatarTone === tone.id;
                       return (
@@ -343,7 +343,7 @@ export function MemberTemplateEditorModal({
                           data-testid={`tpl-editor-tone-${tone.id}`}
                           aria-pressed={selected}
                           onClick={() => setAvatarTone(tone.id)}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] transition ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
                             selected
                               ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
                               : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
@@ -431,7 +431,7 @@ export function MemberTemplateEditorModal({
 
             {/* 2. 人设与职责 */}
             <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
-              <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 2. 人设与职责（SOUL）
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -487,7 +487,7 @@ export function MemberTemplateEditorModal({
 
             {/* 3. 调度与模型偏好 */}
             <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
-              <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 3. 调度与模型偏好
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -619,7 +619,7 @@ export function MemberTemplateEditorModal({
 
             {/* 4. 权限与协作策略 */}
             <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
-              <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 4. 权限与协作策略
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -658,7 +658,7 @@ export function MemberTemplateEditorModal({
               </button>
               {showAdvancedSlug && (
                 <label className="block space-y-1">
-                  <span className="text-[10.5px] text-[var(--gs-text-muted)]">
+                  <span className="text-[11px] text-[var(--gs-text-muted)]">
                     模板唯一标识（留空则根据名称自动生成：{effectiveSlug}）
                   </span>
                   <input
