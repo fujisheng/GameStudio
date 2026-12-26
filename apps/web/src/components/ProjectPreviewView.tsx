@@ -262,6 +262,54 @@ export function ProjectPreviewView({
       : containerWidth > 0 && containerWidth < 540;
 
   useEffect(() => {
+    if (!modeSlotEl || typeof document === "undefined") return;
+    const syncWebglIcon = () => {
+      const webglBtn = modeSlotEl.querySelector<HTMLButtonElement>(
+        '[data-testid="unity-mode-webgl"]',
+      );
+      if (!webglBtn) return;
+      const existingIcon = webglBtn.querySelector<SVGElement>(
+        '[data-preview-webgl-icon="true"]',
+      );
+      if (isCompactToolbar) {
+        existingIcon?.remove();
+        return;
+      }
+      webglBtn.classList.add("inline-flex", "items-center", "gap-1");
+      if (!webglBtn.querySelector("svg")) {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("data-preview-webgl-icon", "true");
+        svg.setAttribute("width", "12");
+        svg.setAttribute("height", "12");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "1.75");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "shrink-0");
+        const circle = document.createElementNS(svgNS, "circle");
+        circle.setAttribute("cx", "12");
+        circle.setAttribute("cy", "12");
+        circle.setAttribute("r", "10");
+        const pathA = document.createElementNS(svgNS, "path");
+        pathA.setAttribute("d", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20");
+        const pathB = document.createElementNS(svgNS, "path");
+        pathB.setAttribute("d", "M2 12h20");
+        svg.append(circle, pathA, pathB);
+        webglBtn.prepend(svg);
+      }
+    };
+    syncWebglIcon();
+    if (typeof MutationObserver === "undefined") return;
+    const obs = new MutationObserver(() => syncWebglIcon());
+    obs.observe(modeSlotEl, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [isCompactToolbar, modeSlotEl]);
+
+  useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     const sync = () => {
@@ -1281,11 +1329,15 @@ export function ProjectPreviewView({
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
-              icon={variant === "dock" ? "arrow-left" : "arrow-right"}
+              icon={variant === "dock" ? "arrow-left" : "external-link"}
               label={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
               testId="preview-layout-mode-toggle"
               data-layout-target={variant === "dock" ? "page" : "dock"}
-              tooltip={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
+              tooltip={
+                variant === "dock"
+                  ? "在主画布展开预览"
+                  : "在右侧栏打开预览"
+              }
               onClick={handleSwitchLayoutMode}
               className="hidden lg:inline-flex"
             />

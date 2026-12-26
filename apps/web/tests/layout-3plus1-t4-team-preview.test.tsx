@@ -745,11 +745,17 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       expect.objectContaining({ kind: "task_report" }),
     );
 
-    // Viewport presets sync live Col 2 -> Col 3
+    // Strictly ONE active card in Col 2 (source row only; viewport preset uses subtle checkmark)
+    const activeRows = col2.querySelectorAll('[data-active="true"]');
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0]?.getAttribute("data-testid")).toMatch(/^col2-preview-source-/);
+
+    // Viewport presets sync live Col 2 -> Col 3 without adding a second active card
     await user.click(within(col2).getByTestId("col2-preview-viewport-desktop-16-9"));
     await waitFor(() => {
       expect(screen.getByTestId("preview-device-dropdown-trigger")).toHaveTextContent("1920×1080");
     });
+    expect(col2.querySelectorAll('[data-active="true"]')).toHaveLength(1);
 
     await user.click(within(col2).getByTestId("col2-preview-viewport-ipad"));
     await waitFor(() => {

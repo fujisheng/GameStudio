@@ -402,8 +402,8 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     await user.click(await screen.findByTestId("col2-docs-report-item"));
     expect(mockOpenRightDockPane).not.toHaveBeenCalled();
 
-    // Header has conditional 转总控 1 CTA and omits double ?
-    expect(await screen.findByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 1");
+    // Header has conditional 转总控 (1) CTA and omits double ?
+    expect(await screen.findByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 (1)");
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 

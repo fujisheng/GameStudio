@@ -183,10 +183,13 @@ export function GlobalOverviewView() {
           />
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <IconActionButton
-            icon="zap"
-            label="全局执行队列"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="activity"
             testId="global-open-queue-btn"
+            title="打开全局执行队列"
+            aria-label="全局执行队列"
             onClick={() =>
               (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
                 kind: "global_queue",
@@ -194,7 +197,9 @@ export function GlobalOverviewView() {
                 payload: {},
               })
             }
-          />
+          >
+            执行队列
+          </Button>
           <IconActionButton
             icon="refresh"
             label="刷新全局总览"

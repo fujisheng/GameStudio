@@ -234,6 +234,15 @@ export function LaunchWorkflowModal() {
   );
 }
 
+function formatWorkflowStageShortRef(
+  stage: WorkflowStageDef,
+  index: number,
+): string {
+  const m = /^([0-9]+[a-zA-Z]?)(?:\s*[.、:：)\s]|$)/.exec(stage.name.trim());
+  if (m?.[1]) return m[1];
+  return String(index + 1);
+}
+
 export function WorkflowsView() {
   const {
     workflowTemplates,
@@ -415,6 +424,7 @@ export function WorkflowsView() {
             ariaLabel="工作流视图"
             value={workflowTab}
             onChange={setWorkflowTab}
+            className="[&_[data-active=true]>span:last-child]:h-[3px] [&_[data-active=true]>span:last-child]:bg-[var(--primary,var(--foreground))] [&_[data-active=true]_span.tabular-nums]:text-[var(--foreground)]"
             items={[
               { value: "templates", label: "模板", count: workflowTemplates.length },
               { value: "runs", label: "运行历史", count: visibleRuns.length },
@@ -467,12 +477,16 @@ export function WorkflowsView() {
           }
         />
       ) : (
-      <div className="gs-p5-card-grid-2">
+      <div
+        data-testid="workflows-template-grid"
+        className="gs-p5-card-grid-2 !items-stretch"
+        style={{ alignItems: "stretch" }}
+      >
         {workflowTemplates.map((tpl) => (
           <div
             key={tpl.id}
             data-testid={`workflow-template-${tpl.slug}`}
-            className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 flex flex-col justify-between space-y-3"
+            className="h-full rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 flex flex-col gap-3"
           >
             <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-2">
@@ -492,22 +506,6 @@ export function WorkflowsView() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  {canRun && (
-                    <IconActionButton
-                      icon="play"
-                      label="启动工作流"
-                      onClick={() =>
-                        setLaunchWorkflowModalState({
-                          open: true,
-                          projectId:
-                            selectedProjectId !== "all"
-                              ? selectedProjectId
-                              : undefined,
-                          templateId: tpl.id,
-                        })
-                      }
-                    />
-                  )}
                   {canManage && (
                     <InlineMenu
                       align="end"
@@ -558,26 +556,37 @@ export function WorkflowsView() {
                           (id) => skills.find((s) => s.id === id)?.name ?? id,
                         )
                       : st.capabilitySlugs;
-                  const depLabels = st.dependsOn.map(
-                    (depKey) =>
-                      tpl.stages.find((s) => s.key === depKey)?.name ?? depKey,
-                  );
+                  const depEntries = st.dependsOn.map((depKey) => {
+                    const depIdx = tpl.stages.findIndex((s) => s.key === depKey);
+                    const depStage = depIdx >= 0 ? tpl.stages[depIdx] : undefined;
+                    return {
+                      shortRef: depStage
+                        ? formatWorkflowStageShortRef(depStage, depIdx)
+                        : depKey,
+                      fullName: depStage?.name ?? depKey,
+                    };
+                  });
                   return (
                     <div
                       key={st.key}
                       className="flex flex-col gap-0.5 py-2 text-[11px]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">
-                          {st.name}
-                          {depLabels.length > 0 ? (
-                            <span className="ml-1.5 font-normal text-[var(--faint-foreground,var(--gs-text-muted))]">
-                              ← {depLabels.join("、")}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1 flex items-baseline gap-2">
+                          <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">
+                            {st.name}
+                          </span>
+                          {depEntries.length > 0 ? (
+                            <span
+                              title={`前置依赖：${depEntries.map((d) => d.fullName).join("、")}`}
+                              className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                            >
+                              ← {depEntries.map((d) => d.shortRef).join(", ")}
                             </span>
                           ) : null}
-                        </span>
+                        </div>
                         {st.requireGate && (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                          <span className="inline-flex shrink-0 items-center gap-1 pl-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
                             <StatusDot tone="warning" size={5} />
                             <span>拍板点</span>
                           </span>
@@ -594,7 +603,7 @@ export function WorkflowsView() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 gs-hairline-t pt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
+            <div className="mt-auto flex items-center justify-between gap-2 gs-hairline-t pt-2.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
               <span>
                 {tpl.stages.length} 阶段
                 {tpl.stages.some((s) => s.requireGate)
@@ -642,7 +651,10 @@ export function WorkflowsView() {
             }}
           />
         ) : (
-          <div className="gs-p5-card-grid-2">
+          <div
+            className="gs-p5-card-grid-2 !items-stretch"
+            style={{ alignItems: "stretch" }}
+          >
             {visibleRuns.map((run) => {
               const projName =
                 projects.find((p) => p.id === run.projectId)?.name ??
@@ -650,7 +662,7 @@ export function WorkflowsView() {
               return (
                 <div
                   key={run.id}
-                  className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 flex items-center justify-between gap-3 text-[12px]"
+                  className="h-full rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 flex items-center justify-between gap-3 text-[12px]"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">

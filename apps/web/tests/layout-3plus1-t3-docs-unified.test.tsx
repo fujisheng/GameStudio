@@ -546,10 +546,17 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     });
     expect(within(panel).queryByTestId("col2-docs-report-item")).toBeNull();
 
-    // Segmented toggle syncs with workspace docsSegment
-    await user.click(within(panel).getByTestId("col2-docs-seg-wiki"));
+    // Single consolidated borderless filter row (no duplicate col2-docs-seg-* bar)
+    expect(within(panel).queryByTestId("col2-docs-seg-all")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-seg-wiki")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-seg-reports")).toBeNull();
+
+    // Switching via the single dropdown syncs with workspace docsSegment
+    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-wiki"));
     expect(mockSetDocsSegment).toHaveBeenCalledWith("wiki");
-    await user.click(within(panel).getByTestId("col2-docs-seg-reports"));
+    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-reports"));
     expect(mockSetDocsSegment).toHaveBeenCalledWith("reports");
   });
 
@@ -789,7 +796,7 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
 
     // Verify dashed amber underlines & deterministic MM-DD HH:mm formatters across P3 files
     const css = fs.readFileSync(path.join(WEB_ROOT, "src/styles/v3/reports-wiki-v2.css"), "utf8");
-    expect(css).toMatch(/\.gs-annotation-underline-rect\s*\{[^}]*border-bottom:\s*1\.5px dashed/s);
+    expect(css).toMatch(/\.gs-annotation-underline-rect\s*\{[^}]*border-bottom:\s*2px dashed/s);
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).not.toMatch(/(?:text-\[|font-size\s*:\s*)\d+\.\d+px/);
     expect(css).not.toMatch(/text-\[(?:[0-9]|10)px\]/);

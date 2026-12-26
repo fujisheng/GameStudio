@@ -2099,9 +2099,9 @@ export function ProjectTaskReportsView({
                 items={headerMoreMenuItems}
                 onClose={() => setHeaderMoreOpen(false)}
               />
-              {activeTargetOpenAnnotationCount > 0 && (
+              {activeTargetOpenAnnotationCount > 0 && !annotationsOpen && (
                 <Button
-                  variant={annotationsOpen ? "secondary" : "primary"}
+                  variant="primary"
                   size="md"
                   testId="reports-header-convert-btn"
                   onClick={() => {
@@ -2112,7 +2112,7 @@ export function ProjectTaskReportsView({
                     handleOpenAnnotationsDrawer(firstOpen?.id);
                   }}
                 >
-                  转总控 {activeTargetOpenAnnotationCount}
+                  转总控 ({activeTargetOpenAnnotationCount})
                 </Button>
               )}
             </>
@@ -2151,9 +2151,9 @@ export function ProjectTaskReportsView({
                 items={headerMoreMenuItems}
                 onClose={() => setHeaderMoreOpen(false)}
               />
-              {activeTargetOpenAnnotationCount > 0 && (
+              {activeTargetOpenAnnotationCount > 0 && !annotationsOpen && (
                 <Button
-                  variant={annotationsOpen ? "secondary" : "primary"}
+                  variant="primary"
                   size="md"
                   testId="reports-header-convert-btn"
                   onClick={() => {
@@ -2164,7 +2164,7 @@ export function ProjectTaskReportsView({
                     handleOpenAnnotationsDrawer(firstOpen?.id);
                   }}
                 >
-                  转总控 {activeTargetOpenAnnotationCount}
+                  转总控 ({activeTargetOpenAnnotationCount})
                 </Button>
               )}
             </>
@@ -2687,44 +2687,6 @@ export function ProjectTaskReportsView({
         </div>
 
       </aside>
-      )}
-
-      {/* 桌面端按需批注栏（独立于内层 <aside>，默认关闭以保证 Col 3 全宽阅读） */}
-      {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
-        <div
-          data-testid="task-report-annotations-sidebar"
-          data-placement="left"
-          className="gs-left-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
-        >
-          <ReportAnnotationsPanel
-            projectId={projectId}
-            targetKind={activeAnnotationTarget.targetKind}
-            targetKey={activeAnnotationTarget.targetKey}
-            targetTitle={activeAnnotationTarget.targetTitle}
-            sourceTaskId={activeAnnotationTarget.sourceTaskId}
-            placement="left"
-            controller={drawerAnnotationsController}
-            hoveredAnnotationId={hoveredAnnotationId}
-            onHoverAnnotation={setHoveredAnnotationId}
-            focusAnnotationId={drawerFocusAnnotationId}
-            onLocateAnnotation={handleLocateAnnotation}
-            onOpenCoordinatorChat={() =>
-              openProjectView?.(projectId, "comm", {
-                navigationMode: "drill",
-              })
-            }
-            onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
-            onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
-            onAnnotationsChanged={() => {
-              void loadAnnotationCounts();
-              bumpDocsDataVersion(projectId);
-            }}
-            onClose={() => {
-              setAnnotationsOpen(false);
-              setDrawerFocusAnnotationId(null);
-            }}
-          />
-        </div>
       )}
 
       {/* Mobile 44px 单层阅读顶栏（固定在滚动容器外，零双顶栏） */}
@@ -4003,6 +3965,44 @@ export function ProjectTaskReportsView({
           </article>
         )}
       </main>
+
+      {/* 桌面端按需右侧批注抽屉（停靠正文列右侧，默认关闭以保证 Col 3 全宽阅读） */}
+      {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
+        <div
+          data-testid="task-report-annotations-sidebar"
+          data-placement="right"
+          className="gs-right-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
+        >
+          <ReportAnnotationsPanel
+            projectId={projectId}
+            targetKind={activeAnnotationTarget.targetKind}
+            targetKey={activeAnnotationTarget.targetKey}
+            targetTitle={activeAnnotationTarget.targetTitle}
+            sourceTaskId={activeAnnotationTarget.sourceTaskId}
+            placement="right"
+            controller={drawerAnnotationsController}
+            hoveredAnnotationId={hoveredAnnotationId}
+            onHoverAnnotation={setHoveredAnnotationId}
+            focusAnnotationId={drawerFocusAnnotationId}
+            onLocateAnnotation={handleLocateAnnotation}
+            onOpenCoordinatorChat={() =>
+              openProjectView?.(projectId, "comm", {
+                navigationMode: "drill",
+              })
+            }
+            onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+            onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
+            onAnnotationsChanged={() => {
+              void loadAnnotationCounts();
+              bumpDocsDataVersion(projectId);
+            }}
+            onClose={() => {
+              setAnnotationsOpen(false);
+              setDrawerFocusAnnotationId(null);
+            }}
+          />
+        </div>
+      )}
       </div>
 
       {showLeftAnnotationsDrawer && !isLgDesktop && activeAnnotationTarget && (
@@ -4028,7 +4028,7 @@ export function ProjectTaskReportsView({
                 targetKey={activeAnnotationTarget.targetKey}
                 targetTitle={activeAnnotationTarget.targetTitle}
                 sourceTaskId={activeAnnotationTarget.sourceTaskId}
-                placement="left"
+                placement="right"
                 controller={drawerAnnotationsController}
                 hoveredAnnotationId={hoveredAnnotationId}
                 onHoverAnnotation={setHoveredAnnotationId}
