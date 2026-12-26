@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatQuote } from "@gamestudio/protocol";
 import {
   ApiError,
@@ -20,6 +20,10 @@ import type {
 } from "../../lib/right-dock";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { useStudio } from "../../lib/store";
+import {
+  buildEntityChainNodes,
+  type EntityChainKind,
+} from "../../lib/v3/studio-col2-store";
 import { upsertWorkerStreamEntry } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
 import { StatusDot } from "../ui/StatusDot";
@@ -50,12 +54,14 @@ export function WorkerSessionRightDockPane({
 }: RightDockPaneRenderContext<WorkerSessionPanePayload>) {
   const {
     skills,
+    dagByProject,
     sendShortcut,
     openWorkerLiveSession,
     subscribeWorkerStream,
     bumpProjectDispatchVersion,
   } = useStudio();
   const { projectId, project } = useResolvedDockProject(payload.projectId);
+  const tasks = projectId ? (dagByProject?.[projectId]?.tasks ?? []) : [];
   const jobId = payload.jobId;
   const {
     dispatchState,
@@ -86,6 +92,13 @@ export function WorkerSessionRightDockPane({
   const [sending, setSending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [bannerOverflowItems, setBannerOverflowItems] = useState<RightDockOverflowMenuItem[]>([]);
+  const [linkedWorkItem, setLinkedWorkItem] = useState<{
+    id: string;
+    number: number;
+    title: string;
+    legacyTaskId?: string | null;
+    status?: string;
+  } | null>(null);
   const reqSeqRef = useRef(0);
   const expandedInitRef = useRef<string | null>(null);
 
@@ -95,6 +108,52 @@ export function WorkerSessionRightDockPane({
   );
   const ticket = ticketById.get(jobId) ?? null;
   const mergeItem = mergeByTicketId.get(jobId) ?? null;
+
+  useEffect(() => {
+    if (!projectId || typeof api.listWorkItems !== "function") {
+      setLinkedWorkItem(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listWorkItems(projectId)
+      .then((res) => {
+        if (cancelled) return;
+        const match = (res.items ?? []).find(
+          (wi) =>
+            (job?.itemId && wi.id === job.itemId) ||
+            (wi.linkedTickets ?? []).some((t) => t.id === jobId),
+        );
+        setLinkedWorkItem(
+          match
+            ? {
+                id: match.id,
+                number: match.number,
+                title: match.title,
+                legacyTaskId: match.legacyTaskId ?? null,
+                status: match.status,
+              }
+            : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedWorkItem(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [job?.itemId, jobId, projectId]);
+
+  const linkedDagTask = useMemo(
+    () =>
+      tasks.find(
+        (t) =>
+          t.activeRunId === jobId ||
+          t.id === jobId ||
+          (linkedWorkItem?.legacyTaskId && t.id === linkedWorkItem.legacyTaskId),
+      ) ?? null,
+    [jobId, linkedWorkItem?.legacyTaskId, tasks],
+  );
 
   const sortedSessions = useMemo(
     () => sortWorkerSessionsActiveFirst(workerSessions),
@@ -396,11 +455,109 @@ export function WorkerSessionRightDockPane({
     ],
   });
 
+  const entityChainIcon = (kind: EntityChainKind) =>
+    kind === "work_item"
+      ? "kanban"
+      : kind === "dag_task"
+        ? "git-branch"
+        : "terminal";
+
+  const entityChainNodes = buildEntityChainNodes({
+    currentKind: "worker_session",
+    workItem:
+      linkedWorkItem || job?.itemId
+        ? {
+            id: linkedWorkItem?.id ?? job!.itemId!,
+            label: linkedWorkItem
+              ? `#${linkedWorkItem.number} ${linkedWorkItem.title}`
+              : `工作项 ${job!.itemId!.slice(0, 8)}`,
+            status: linkedWorkItem?.status ?? null,
+          }
+        : null,
+    dagTask:
+      linkedDagTask || linkedWorkItem?.legacyTaskId
+        ? {
+            id: linkedDagTask?.id ?? linkedWorkItem!.legacyTaskId!,
+            label:
+              linkedDagTask?.title ??
+              `DAG ${linkedWorkItem!.legacyTaskId!.slice(0, 8)}`,
+            status: linkedDagTask?.status ?? null,
+          }
+        : null,
+    workerSession: {
+      id: jobId,
+      label: job?.taskTitle ?? ticket?.title ?? jobId,
+      status: job?.status ?? ticket?.status ?? null,
+    },
+  });
+
   return (
     <div
       data-testid="drawer-focused-worker-view"
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
+      <nav
+        aria-label="关联实体链"
+        data-testid="right-dock-entity-chain"
+        data-chain-current="worker_session"
+        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-1.5 text-[11px]"
+      >
+        {entityChainNodes.map((node, idx) => (
+          <Fragment key={node.kind}>
+            {idx > 0 ? (
+              <StudioIcon
+                name="chevron-right"
+                size="xs"
+                className="shrink-0 text-[var(--faint-foreground)]"
+              />
+            ) : null}
+            {node.active ? (
+              <span
+                aria-current="step"
+                data-testid={`entity-chain-node-${node.kind}`}
+                data-active="true"
+                title={`${node.shortTag}：${node.label}`}
+                className="inline-flex max-w-[160px] shrink-0 items-center gap-1 rounded-[6px] bg-[var(--surface-selected,var(--gs-surface-hover))] px-1.5 py-0.5 font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <StudioIcon name={entityChainIcon(node.kind)} size="xs" className="shrink-0" />
+                <span className="truncate">{node.label}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                data-testid={`entity-chain-link-${node.kind}`}
+                title={`在右侧栏打开${node.shortTag}：${node.label}`}
+                onClick={() => {
+                  if (node.kind === "work_item") {
+                    openPane({
+                      kind: "work_item",
+                      payload: {
+                        projectId: projectId ?? "",
+                        itemId: node.id,
+                      },
+                      fromRightDock: true,
+                    });
+                  } else if (node.kind === "dag_task") {
+                    openPane({
+                      kind: "dag_task",
+                      payload: {
+                        projectId: projectId ?? null,
+                        taskId: node.id,
+                      },
+                      fromRightDock: true,
+                    });
+                  }
+                }}
+                className="inline-flex max-w-[150px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              >
+                <StudioIcon name={entityChainIcon(node.kind)} size="xs" className="shrink-0" />
+                <span className="truncate">{node.label}</span>
+              </button>
+            )}
+          </Fragment>
+        ))}
+      </nav>
+
       <FocusedTaskHeaderBanner
         projectId={projectId}
         taskId={jobId}
