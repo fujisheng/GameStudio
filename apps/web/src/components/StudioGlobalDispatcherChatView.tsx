@@ -13,7 +13,10 @@ import "../styles/v3/pages.css";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
 import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
+import { Button } from "./ui/Button";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
+import { IconActionButton } from "./ui/IconActionButton";
+import { StatusDot } from "./ui/StatusDot";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { ChatOutlineNav } from "./ChatOutlineNav";
@@ -1104,7 +1107,7 @@ export function StudioGlobalDispatcherChatView({
                                 <span
                                   key={pid}
                                   title={`@${projectNameById.get(pid) ?? pid}`}
-                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-medium"
+                                  className="block max-w-[180px] truncate rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]"
                                 >
                                   @{projectNameById.get(pid) ?? pid}
                                 </span>
@@ -1342,7 +1345,7 @@ export function StudioGlobalDispatcherChatView({
                                       />
                                       <span
                                         title={projLabel}
-                                        className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[11px] font-medium shrink-0"
+                                        className="max-w-[160px] truncate rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] shrink-0"
                                       >
                                         {projLabel}
                                       </span>
@@ -1355,40 +1358,51 @@ export function StudioGlobalDispatcherChatView({
                                         </span>
                                       )}
                                     </button>
-                                    <div className="flex items-center gap-2 shrink-0">
+                                    <div className="flex items-center gap-1.5 shrink-0">
                                       <span
-                                        className={`${getStatusBadgeClass(badgeTone)} px-2 py-0.5 text-[11px]`}
+                                        data-status-class={getStatusBadgeClass(badgeTone)}
+                                        className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                                       >
-                                        {label}
+                                        <StatusDot
+                                          tone={
+                                            badgeTone === "danger"
+                                              ? "danger"
+                                              : badgeTone === "warning"
+                                                ? "warning"
+                                                : badgeTone === "success"
+                                                  ? "success"
+                                                  : "neutral"
+                                          }
+                                          size={5}
+                                        />
+                                        <span>{label}</span>
                                       </span>
-                                      <button
-                                        type="button"
-                                        data-testid={`global-capsule-job-chat-${job.id}`}
-                                        aria-label={`查看 ${job.taskTitle} 对话详情`}
-                                        title="查看对话详情（进入子 Worker 实时会话）"
+                                      <IconActionButton
+                                        icon="message"
+                                        size="sm"
+                                        label={`查看 ${job.taskTitle} 对话详情`}
+                                        tooltip="查看对话详情（进入子 Worker 实时会话）"
+                                        testId={`global-capsule-job-chat-${job.id}`}
                                         onClick={() =>
                                           openWorkerLiveSession(job.id, {
                                             projectId: job.projectId,
                                             returnView: "chat",
                                           })
                                         }
-                                        className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
-                                      >
-                                        <StudioIcon name="message" size="xs" />
-                                      </button>
-                                      <button
-                                        type="button"
+                                      />
+                                      <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        trailingIcon="arrow-up-right"
+                                        title={`进入 ${projLabel}`}
                                         onClick={() =>
                                           openProjectChat(job.projectId, {
                                             navigationMode: "drill",
                                           })
                                         }
-                                        title={`进入 ${projLabel}`}
-                                        className="gs-btn-ghost inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition"
                                       >
-                                        <span>进项目</span>
-                                        <StudioIcon name="arrow-up-right" size="xs" />
-                                      </button>
+                                        进项目
+                                      </Button>
                                     </div>
                                   </div>
                                 );
@@ -1473,10 +1487,10 @@ export function StudioGlobalDispatcherChatView({
                             if (shouldIgnoreCardSelectClick(e)) return;
                             setSelectedCardId(msg.id);
                           }}
-                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-[12px] p-4 ${
                             isPending
-                              ? "gs-editorial-card gs-editorial-card-warning"
-                              : "gs-surface-subtle border opacity-85"
+                              ? "bg-[var(--warning-soft,var(--gs-warning-soft))]/45"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] opacity-90"
                           } ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
@@ -1486,7 +1500,7 @@ export function StudioGlobalDispatcherChatView({
                               {linkedProjectName && (
                                 <span
                                   title={linkedProjectName}
-                                  className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-2 py-0.5 text-[11px] font-semibold"
+                                  className="max-w-[160px] truncate text-[11px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
                                 >
                                   {linkedProjectName}
                                 </span>
@@ -1543,10 +1557,9 @@ export function StudioGlobalDispatcherChatView({
                               error={decisionErrors[msg.id] ?? null}
                             />
                           ) : (
-                            <div className="flex items-center gap-2 min-w-0 text-xs text-[var(--gs-text-secondary)]">
-                              <span className="gs-badge gs-badge-neutral gs-badge-wrap px-2 py-0.5 text-[11px]">
-                                已确认：{msg.decisionChoice || "已处理"}
-                              </span>
+                            <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                              <StatusDot tone="neutral" size={5} />
+                              <span>已确认：{msg.decisionChoice || "已处理"}</span>
                             </div>
                           )}
                           {inlineQuoteTarget?.targetId === msg.id && (
@@ -1627,11 +1640,11 @@ export function StudioGlobalDispatcherChatView({
                             if (shouldIgnoreCardSelectClick(e)) return;
                             setSelectedCardId(msg.id);
                           }}
-                          className={`gs-editorial-card gs-quote-card-selectable ${
+                          className={`gs-quote-card-selectable ${
                             isError
-                              ? "gs-editorial-card-danger"
-                              : "gs-editorial-card-warning"
-                          } min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 space-y-1.5 ${msgQuoteStateClass} ${
+                              ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]/45"
+                              : "bg-[var(--warning-soft,var(--gs-warning-soft))]/45"
+                          } min-w-0 flex-1 rounded-[12px] px-4 py-3 space-y-1.5 ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
                         >
@@ -1673,15 +1686,15 @@ export function StudioGlobalDispatcherChatView({
                                 "coordinator_startup_failed",
                               ].includes(String(msg.payload?.category ?? ""))) && (
                               <div className="mt-2 flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  data-testid="error-open-model-settings-button"
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  leadingIcon="sliders"
+                                  testId="error-open-model-settings-button"
                                   onClick={() => openSettings("models")}
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
                                 >
-                                  <StudioIcon name="sliders" size="xs" />
-                                  <span>前往模型设置</span>
-                                </button>
+                                  前往模型设置
+                                </Button>
                               </div>
                             )}
                           {inlineQuoteTarget?.targetId === msg.id && (
@@ -1737,26 +1750,27 @@ export function StudioGlobalDispatcherChatView({
                             data-testid={`global-created-project-${createdProject.id}`}
                             className="flex flex-wrap items-center gap-2 pt-0.5"
                           >
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-medium">
+                            <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                               {createdProject.name}
                               {createdProject.engineType
                                 ? ` · ${createdProject.engineType}`
                                 : ""}
                             </span>
-                            <button
-                              type="button"
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              trailingIcon="arrow-up-right"
                               onClick={() =>
                                 openProjectChat(createdProject.id, {
                                   navigationMode: "drill",
                                 })
                               }
-                              className="gs-btn-ghost inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition"
                             >
-                              <span>进入项目</span>
-                              <StudioIcon name="arrow-up-right" size="xs" />
-                            </button>
-                            <button
-                              type="button"
+                              进入项目
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
                               onClick={() => {
                                 setSelectedTargetIds((prev) =>
                                   prev.includes(createdProject.id)
@@ -1765,11 +1779,9 @@ export function StudioGlobalDispatcherChatView({
                                 );
                                 inputRef.current?.focus();
                               }}
-                              className="gs-btn-ghost inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition"
                             >
-                              <span className="font-mono font-semibold">@</span>
-                              <span>立即派单</span>
-                            </button>
+                              @ 立即派单
+                            </Button>
                           </div>
                         )}
                         <div className="flex items-center justify-end gap-1.5">
@@ -1833,7 +1845,7 @@ export function StudioGlobalDispatcherChatView({
                           <span
                             key={pid}
                             title={`@${projectNameById.get(pid) ?? pid}`}
-                            className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-medium"
+                            className="block max-w-[180px] truncate rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]"
                           >
                             @{projectNameById.get(pid) ?? pid}
                           </span>
@@ -2074,7 +2086,7 @@ export function StudioGlobalDispatcherChatView({
                         <span
                           key={pid}
                           title={`@${projectNameById.get(pid) ?? pid}`}
-                          className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium"
+                          className="max-w-[180px] inline-flex items-center gap-1 rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]"
                         >
                           <span className="min-w-0 truncate">
                             @{projectNameById.get(pid) ?? pid}

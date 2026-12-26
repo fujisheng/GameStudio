@@ -15,9 +15,12 @@ import {
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { FilterTrigger } from "../ui/FilterTrigger";
 import { IconActionButton } from "../ui/IconActionButton";
 import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { InlineMenu, PageHeader } from "../v3/pages/PageHeader";
 import { MemberTemplateEditorModal } from "./MemberTemplateEditorModal";
@@ -155,52 +158,52 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
           subtitle="管理可复用角色模板与团队预设"
           actions={
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="md"
+                leadingIcon="file-up"
                 onClick={() => setShowImport((v) => !v)}
-                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
-                <StudioIcon name="file-up" size="xs" />
-                <span>导入</span>
-              </button>
-              <button
-                type="button"
-                data-testid="create-member-template-btn"
+                导入
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                leadingIcon="plus"
+                testId="create-member-template-btn"
                 onClick={() => setEditorTarget({ open: true, template: null })}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建模板</span>
-              </button>
+                新建模板
+              </Button>
             </div>
           }
         />
       ) : (
         <div className="flex items-center justify-end gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="file-up"
             onClick={() => setShowImport((v) => !v)}
-            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
-            <StudioIcon name="file-up" size="xs" />
-            <span>导入</span>
-          </button>
-          <button
-            type="button"
-            data-testid="create-member-template-btn"
+            导入
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            leadingIcon="plus"
+            testId="create-member-template-btn"
             onClick={() => setEditorTarget({ open: true, template: null })}
-            className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
           >
-            <StudioIcon name="plus" size="xs" />
-            <span>新建模板</span>
-          </button>
+            新建模板
+          </Button>
         </div>
       )}
 
       <div className={embedded ? "space-y-4" : "gs-v3-page-scroll mx-auto w-full max-w-5xl p-4 sm:p-6 space-y-4"}>
 
       {error && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
+        <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-danger))]">
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)} aria-label="关闭提示">
             <StudioIcon name="close" size="xs" />
@@ -209,7 +212,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
       )}
 
       {notice && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text-secondary)]">
+        <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-xs text-[var(--muted-foreground,var(--gs-text-secondary))]">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">
             <StudioIcon name="close" size="xs" />
@@ -218,8 +221,8 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
       )}
 
       {showImport && (
-        <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2.5">
-          <div className="text-xs font-medium text-[var(--gs-text-strong)]">
+        <div className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2.5">
+          <div className="text-xs font-medium text-[var(--foreground,var(--gs-text-strong))]">
             导入模板包
           </div>
           <textarea
@@ -227,23 +230,15 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
             placeholder="粘贴导出的模板 JSON 内容…"
-            className="gs-input w-full rounded-lg p-2.5 font-mono text-base sm:text-xs"
+            className="gs-input w-full rounded-[7px] p-2.5 font-mono text-base sm:text-xs"
           />
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowImport(false)}
-              className="gs-btn-ghost min-h-[34px] rounded-lg border border-[var(--gs-border)] px-3 text-xs"
-            >
+            <Button variant="ghost" size="lg" onClick={() => setShowImport(false)}>
               取消
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleImport()}
-              className="gs-btn-primary min-h-[34px] rounded-lg px-3 text-xs font-semibold"
-            >
+            </Button>
+            <Button variant="primary" size="lg" onClick={() => void handleImport()}>
               确认导入
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -316,7 +311,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 <div
                   key={tpl.id}
                   data-testid={`template-card-${tpl.slug}`}
-                  className="flex items-start justify-between gap-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4"
+                  className="flex items-start justify-between gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <MemberAvatar
@@ -326,21 +321,22 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                       size="lg"
                     />
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                        <span className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                           {tpl.name}
                         </span>
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {isBot ? "机器人" : "人类"}
                         </span>
                         {tpl.trust === "untrusted" && (
-                          <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[11px]">
-                            未信任
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                            <StatusDot tone="warning" size={5} />
+                            <span>未信任</span>
                           </span>
                         )}
                         {tpl.isArchived && (
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
-                            已归档
+                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            · 已归档
                           </span>
                         )}
                       </div>
@@ -468,7 +464,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
           {orgTemplates.map((ot) => (
             <div
               key={ot.id}
-              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2"
+              className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
@@ -496,7 +492,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
           {archetypes.map((a) => (
             <div
               key={a.id}
-              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-1.5"
+              className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-1.5"
             >
               <div className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
                 {a.name}
@@ -524,20 +520,42 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
         />
       )}
 
-      {addTargetTpl && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          data-testid="template-add-to-project-modal"
-        >
-          <div
-            className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
-            onClick={() => {
-              if (!addingBusy) setAddTargetTpl(null);
-            }}
-          />
-          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3.5 text-xs sm:max-w-md sm:rounded-2xl">
+      <Dialog
+        open={Boolean(addTargetTpl)}
+        onClose={() => {
+          if (!addingBusy) setAddTargetTpl(null);
+        }}
+        title={addTargetTpl ? `将「${addTargetTpl.name}」添加到项目` : ""}
+        description="加入后会作为独立成员出现在项目中，可随时修改头像与人设。"
+        size="sm"
+        testId="template-add-to-project-modal"
+        dismissOnScrim={!addingBusy}
+        dismissOnEscape={!addingBusy}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="lg"
+              disabled={addingBusy}
+              onClick={() => setAddTargetTpl(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              size="lg"
+              loading={addingBusy}
+              disabled={!targetProjectId}
+              testId="template-add-to-project-confirm-btn"
+              onClick={() => void handleAddToProject()}
+            >
+              {addingBusy ? "添加中…" : "确认添加"}
+            </Button>
+          </>
+        }
+      >
+        {addTargetTpl && (
+          <div className="space-y-3.5 text-xs">
             <div className="flex items-center gap-3">
               <MemberAvatar
                 kind={addTargetTpl.kind}
@@ -546,17 +564,17 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 size="lg"
               />
               <div className="min-w-0">
-                <h3 className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
-                  将「{addTargetTpl.name}」添加到项目
-                </h3>
-                <p className="text-[11px] text-[var(--gs-text-muted)]">
-                  加入后会作为独立成员出现在项目中，可随时修改头像与人设。
-                </p>
+                <div className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                  {addTargetTpl.name}
+                </div>
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {formatTemplateCategoryLabel(addTargetTpl.category)} · v{addTargetTpl.templateVersion}
+                </div>
               </div>
             </div>
 
             <div className="space-y-1">
-              <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 目标项目
               </span>
               <StudioSelect
@@ -568,38 +586,19 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
             </div>
 
             <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 在项目中的显示昵称
               </span>
               <input
                 type="text"
                 value={customInstanceName}
                 onChange={(e) => setCustomInstanceName(e.target.value)}
-                className="gs-input w-full rounded-lg px-3 py-2 text-base sm:py-1.5 sm:text-xs"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-base sm:py-1.5 sm:text-xs"
               />
             </label>
-
-            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setAddTargetTpl(null)}
-                className="gs-btn-ghost min-h-[38px] rounded-lg border border-[var(--gs-border)] px-3.5 text-xs sm:min-h-[32px]"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                data-testid="template-add-to-project-confirm-btn"
-                disabled={addingBusy || !targetProjectId}
-                onClick={() => void handleAddToProject()}
-                className="gs-btn-primary min-h-[38px] rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
-              >
-                {addingBusy ? "添加中…" : "确认添加"}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
     </div>
   );
 }

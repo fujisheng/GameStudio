@@ -759,7 +759,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       path.resolve(__dirname, "../src/components/CreateProjectModal.tsx"),
       "utf8",
     );
-    expect(createModalSrc).toContain('data-presentation="sheet"');
+    expect(createModalSrc).toContain("<Dialog");
     expect(CreateProjectModal).toBeTruthy();
   });
 

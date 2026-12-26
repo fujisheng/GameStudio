@@ -7,6 +7,7 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../lib/api";
 import { StudioIcon } from "./icons";
+import { Button } from "./ui/Button";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -147,15 +148,15 @@ export function CapabilityCuiPalette({
     return (
       <div
         data-testid="cui-intake-card"
-        className="mb-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-2.5 text-xs"
+        className="mb-2.5 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface-subtle))] p-3 space-y-2.5 text-xs"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 font-mono text-[11px]">
+              <span className="font-mono text-[11px] font-semibold text-[var(--brand,var(--gs-accent))]">
                 {selectedSkill.cuiSpec?.slashCommand}
               </span>
-              <span className="font-semibold text-[var(--gs-text)]">
+              <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                 {selectedSkill.cuiSpec?.intakeCard?.title ?? selectedSkill.name}
               </span>
             </div>
@@ -231,24 +232,20 @@ export function CapabilityCuiPalette({
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleInsertStructuredTurn}
-            className="gs-btn-ghost rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium"
-          >
+          <Button variant="ghost" size="sm" onClick={handleInsertStructuredTurn}>
             填入对话指令
-          </button>
+          </Button>
           {hasExecutableAction && (
-            <button
-              type="button"
-              data-testid="cui-intake-run-btn"
-              disabled={running}
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="play"
+              loading={running}
+              testId="cui-intake-run-btn"
               onClick={() => void handleRunDirectly()}
-              className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
             >
-              <StudioIcon name={running ? "loader" : "play"} size="xs" spin={running} />
-              <span>{running ? "执行工具中…" : "立即运行工具并预览"}</span>
-            </button>
+              {running ? "执行工具中…" : "立即运行工具并预览"}
+            </Button>
           )}
         </div>
       </div>
@@ -296,27 +293,27 @@ export function CapabilityCuiPalette({
               data-active={isActive ? "true" : "false"}
               onMouseEnter={() => setActiveIndex(idx)}
               onClick={() => handleSelectSkill(sk)}
-              className={`flex min-h-[44px] sm:min-h-0 items-start justify-between gap-2 rounded-lg border px-2.5 py-2 sm:py-1.5 text-left transition ${
+              className={`flex min-h-[44px] sm:min-h-0 items-start justify-between gap-2 rounded-[8px] border-0 px-2.5 py-2 sm:py-1.5 text-left transition-colors ${
                 isActive
-                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)]"
-                  : "border-[var(--gs-hairline)] bg-[var(--gs-surface)] hover:border-[var(--gs-border-strong)]"
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                  : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               }`}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-mono font-semibold text-[11px] text-[var(--gs-text-strong)] shrink-0 whitespace-nowrap">
+                  <span className="font-mono font-semibold text-[11px] text-[var(--foreground,var(--gs-text-strong))] shrink-0 whitespace-nowrap">
                     {sk.cuiSpec?.slashCommand}
                   </span>
-                  <span className="text-[11px] font-medium text-[var(--gs-text)] truncate">
+                  <span className="text-[11px] font-medium text-[var(--foreground,var(--gs-text))] truncate">
                     {sk.name}
                   </span>
                 </div>
-                <div className="text-[11px] gs-text-muted truncate mt-0.5">
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate mt-0.5">
                   {sk.promptLayers?.l0Summary || sk.description}
                 </div>
               </div>
               {sk.ownerRole && (
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] shrink-0">
+                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">
                   {ROLE_LABEL_MAP[sk.ownerRole] ?? sk.ownerRole}
                 </span>
               )}

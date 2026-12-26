@@ -35,8 +35,10 @@ import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "./chat/UnifiedChatHeader";
 import { UNIFIED_USER_BUBBLE_CLASS } from "./chat/UnifiedMessageStream";
 import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
+import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 
 export function DiscussionsView() {
@@ -464,37 +466,31 @@ export function DiscussionsView() {
                   data-testid={`discussion-item-${disc.id}`}
                   title={disc.title}
                   onClick={() => setSelectedDiscussionId(disc.id)}
-                  className={`w-full min-w-0 overflow-hidden rounded-xl border p-3 text-left transition space-y-1.5 ${
+                  className={`w-full min-w-0 overflow-hidden rounded-[8px] border-0 p-3 text-left transition-colors space-y-1.5 ${
                     selected
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface)]"
-                      : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:border-[var(--gs-border)]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                      : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[11px] min-w-0">
-                    <span title={projName} className="min-w-0 truncate rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[var(--gs-text-secondary)]">
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] min-w-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span title={projName} className="min-w-0 truncate">
                       {projName}
                     </span>
-                    <span
-                      className={`shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${
-                        disc.activeRunId
-                          ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
-                          : disc.status === "decided"
-                            ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
-                            : "bg-[var(--gs-surface-subtle)] gs-text-muted"
-                      }`}
-                    >
+                    <span className="shrink-0 inline-flex items-center gap-1.5">
                       {disc.activeRunId && (
-                        <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
+                        <StatusDot tone="success" size={5} pulse />
                       )}
-                      {disc.activeRunId
-                        ? "思考回复中"
-                        : DISCUSSION_STATUS_LABELS[disc.status]}
+                      <span>
+                        {disc.activeRunId
+                          ? "思考回复中"
+                          : DISCUSSION_STATUS_LABELS[disc.status]}
+                      </span>
                     </span>
                   </div>
-                  <div className="text-xs font-semibold text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                  <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text))] line-clamp-2 break-words [overflow-wrap:anywhere]">
                     {disc.title}
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] min-w-0">
                     <span className="truncate">{disc.capabilityIds.length} 个能力包</span>
                     <span className="shrink-0 tabular-nums">{formatTimeShort(disc.updatedAt)}</span>
                   </div>
@@ -940,15 +936,15 @@ export function DiscussionsView() {
                     方案定稿草稿 (Markdown)
                   </span>
                   {canDiscuss && (
-                    <button
-                      type="button"
-                      disabled={savingSummary}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon="save"
+                      loading={savingSummary}
                       onClick={() => void handleSaveSummary()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px] text-[var(--gs-accent)] hover:border-[var(--gs-accent)]"
                     >
-                      <StudioIcon name="save" size="xs" />
-                      <span>{savingSummary ? "保存中" : "保存"}</span>
-                    </button>
+                      {savingSummary ? "保存中" : "保存"}
+                    </Button>
                   )}
                 </div>
                 <textarea
@@ -970,9 +966,12 @@ export function DiscussionsView() {
 
                 {canTaskManage && (
                   <>
-                    <button
-                      type="button"
-                      data-testid="promote-workflow-button"
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      fullWidth
+                      leadingIcon="play"
+                      testId="promote-workflow-button"
                       onClick={() =>
                         setLaunchWorkflowModalState({
                           open: true,
@@ -986,15 +985,16 @@ export function DiscussionsView() {
                           sourceDiscussionId: activeDiscussion.id,
                         })
                       }
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl gs-btn-primary px-3 py-2 font-semibold "
                     >
-                      <StudioIcon name="play" size="sm" />
-                      <span>按工作流流水线启动</span>
-                    </button>
+                      按工作流流水线启动
+                    </Button>
 
-                    <button
-                      type="button"
-                      data-testid="promote-task-button"
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      fullWidth
+                      leadingIcon="check-circle"
+                      testId="promote-task-button"
                       onClick={() => {
                         setPromoteTaskTitle(activeDiscussion.title);
                         setPromoteTaskProjectId(
@@ -1002,17 +1002,18 @@ export function DiscussionsView() {
                         );
                         setPromoteTaskOpen(true);
                       }}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 font-medium text-[var(--gs-text)] hover:border-[var(--gs-accent)]"
                     >
-                      <StudioIcon name="check-circle" size="sm" tone="success" />
-                      <span>转为单个研发任务</span>
-                    </button>
+                      转为单个研发任务
+                    </Button>
                   </>
                 )}
 
                 {canCapManage && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    fullWidth
+                    leadingIcon="bookmark-plus"
                     onClick={() => {
                       setSaveCapName(activeDiscussion.title);
                       setSaveCapSlug(
@@ -1020,11 +1021,9 @@ export function DiscussionsView() {
                       );
                       setSaveCapOpen(true);
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-accent)]"
                   >
-                    <StudioIcon name="bookmark-plus" size="sm" className="text-[var(--gs-accent)]" />
-                    <span>沉淀为能力包</span>
-                  </button>
+                    沉淀为能力包
+                  </Button>
                 )}
 
                 {(activeDiscussion.promotedTaskId ||
@@ -1091,29 +1090,28 @@ export function DiscussionsView() {
       )}
 
       {/* 新建方案讨论弹窗 */}
-      {createOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <form
-            onSubmit={handleCreate}
-            className="gs-surface-elevated gs-modal-panel w-full max-w-lg rounded-2xl border p-5 space-y-3.5 text-xs"
-          >
-            <div className="flex items-center justify-between border-b border-[var(--gs-border)] pb-3">
-              <div className="font-bold text-sm text-[var(--gs-text)]">
-                新建方案讨论室
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1 gs-text-muted hover:bg-[var(--gs-surface-subtle)]"
-              >
-                <StudioIcon name="close" size="md" />
-              </button>
-            </div>
-
+      <Dialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="新建方案讨论室"
+        size="md"
+        footer={
+          <>
+            <Button variant="ghost" size="lg" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="discussion-create-form"
+              variant="primary"
+              size="lg"
+            >
+              进入讨论室
+            </Button>
+          </>
+        }
+      >
+        <form id="discussion-create-form" onSubmit={handleCreate} className="space-y-3.5 text-xs">
             <label className="block space-y-1">
               <span className="text-[11px] gs-text-muted">讨论主题 *</span>
               <input
@@ -1122,7 +1120,7 @@ export function DiscussionsView() {
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="例如：评估冰霜减速塔的叠加逻辑与性能开销"
-                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
               />
             </label>
 
@@ -1163,7 +1161,7 @@ export function DiscussionsView() {
               <div className="text-[11px] gs-text-muted mb-1.5">
                 初始挂载能力包（讨论过程中随时可切换）
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1">
                 {skills.map((sk) => {
                   const active = newCapIds.includes(sk.id);
                   return (
@@ -1177,10 +1175,10 @@ export function DiscussionsView() {
                             : [...prev, sk.id],
                         )
                       }
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] border ${
+                      className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
                         active
-                          ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
-                          : "border-[var(--gs-border)] gs-text-muted"
+                          ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
+                          : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       }`}
                     >
                       {sk.name}
@@ -1198,41 +1196,35 @@ export function DiscussionsView() {
                 rows={3}
                 value={newTopicMd}
                 onChange={(e) => setNewTopicMd(e.target.value)}
-                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
               />
             </label>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--gs-border)]">
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-lg border border-[var(--gs-border)] px-4 py-2 text-[var(--gs-text-secondary)]"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg gs-btn-primary px-5 py-2 font-semibold "
-              >
-                进入讨论室
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+        </form>
+      </Dialog>
 
       {/* 转为单任务弹窗 */}
-      {promoteTaskOpen && activeDiscussion && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <form
-            onSubmit={handlePromoteTask}
-            className="gs-surface-elevated gs-modal-panel w-full max-w-md rounded-2xl border p-5 space-y-3 text-xs"
-          >
-            <div className="font-bold text-[var(--gs-text)]">转为看板正式研发任务</div>
+      <Dialog
+        open={Boolean(promoteTaskOpen && activeDiscussion)}
+        onClose={() => setPromoteTaskOpen(false)}
+        title="转为看板正式研发任务"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="lg" onClick={() => setPromoteTaskOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="discussion-promote-task-form"
+              variant="primary"
+              size="lg"
+            >
+              确认派发到看板
+            </Button>
+          </>
+        }
+      >
+        <form id="discussion-promote-task-form" onSubmit={handlePromoteTask} className="space-y-3 text-xs">
             <div className="space-y-1">
               <span className="text-[11px] gs-text-muted">归属项目 *</span>
               <StudioSelect
@@ -1251,40 +1243,35 @@ export function DiscussionsView() {
                 required
                 value={promoteTaskTitle}
                 onChange={(e) => setPromoteTaskTitle(e.target.value)}
-                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
               />
             </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPromoteTaskOpen(false)}
-                className="rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[var(--gs-text-secondary)]"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
-              >
-                确认派发到看板
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+        </form>
+      </Dialog>
 
       {/* 沉淀为能力包弹窗 */}
-      {saveCapOpen && activeDiscussion && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <form
-            onSubmit={handleSaveCapability}
-            className="gs-surface-elevated gs-modal-panel w-full max-w-md rounded-2xl border p-5 space-y-3 text-xs"
-          >
-            <div className="font-bold text-[var(--gs-text)]">将方案结论沉淀为能力包</div>
+      <Dialog
+        open={Boolean(saveCapOpen && activeDiscussion)}
+        onClose={() => setSaveCapOpen(false)}
+        title="将方案结论沉淀为能力包"
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="lg" onClick={() => setSaveCapOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="discussion-save-cap-form"
+              variant="primary"
+              size="lg"
+            >
+              保存进能力包库
+            </Button>
+          </>
+        }
+      >
+        <form id="discussion-save-cap-form" onSubmit={handleSaveCapability} className="space-y-3 text-xs">
             <label className="block space-y-1">
               <span className="text-[11px] gs-text-muted">能力包名称 *</span>
               <input
@@ -1292,7 +1279,7 @@ export function DiscussionsView() {
                 required
                 value={saveCapName}
                 onChange={(e) => setSaveCapName(e.target.value)}
-                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
               />
             </label>
             <label className="block space-y-1">
@@ -1302,27 +1289,11 @@ export function DiscussionsView() {
                 required
                 value={saveCapSlug}
                 onChange={(e) => setSaveCapSlug(e.target.value)}
-                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 font-mono text-[var(--gs-text)]"
+                className="gs-input w-full rounded-[7px] px-3 py-2 font-mono text-[var(--foreground,var(--gs-text))]"
               />
             </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSaveCapOpen(false)}
-                className="rounded-lg border border-[var(--gs-border)] px-3 py-1.5 text-[var(--gs-text-secondary)]"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
-              >
-                保存进能力包库
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+        </form>
+      </Dialog>
       <MediaLightbox
         open={Boolean(lightboxState)}
         items={lightboxState?.items ?? []}

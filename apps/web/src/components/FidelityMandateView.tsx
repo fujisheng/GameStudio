@@ -66,14 +66,14 @@ export function FidelityMandateView({
     <div className="space-y-2.5 text-[12px] leading-relaxed">
       <section data-testid="mandate-producer-verbatim" className="space-y-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-medium text-[var(--gs-text)]">
+          <span className="text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
             {verbatimTitle}
           </span>
-          <span className="inline-flex items-center rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)]">
-            权威原文
+          <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            · 权威原文
           </span>
         </div>
-        <div className="rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/55 px-2.5 py-2 text-[var(--gs-text)] whitespace-pre-wrap break-words">
+        <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 px-2.5 py-2 text-[var(--foreground,var(--gs-text))] whitespace-pre-wrap break-words">
           {effectiveVerbatim}
         </div>
       </section>
@@ -81,24 +81,24 @@ export function FidelityMandateView({
       {effectiveSummary && (
         <section
           data-testid="mandate-coordinator-summary"
-          className="space-y-1 pt-1.5 border-t border-[var(--gs-hairline)]"
+          className="space-y-1 pt-1.5 gs-hairline-t"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+            <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
               {summaryTitle}
             </span>
-            <span className="text-[11px] text-[var(--gs-text-muted)]">
+            <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               辅助整理 · 冲突时以原话为准
             </span>
           </div>
           {variant === "inspector" ? (
             <MarkdownContent
               content={effectiveSummary}
-              className="gs-wiki-prose text-xs text-[var(--gs-text-secondary)]"
+              className="gs-wiki-prose text-xs text-[var(--muted-foreground,var(--gs-text-secondary))]"
               context={projectId ? { surface: "report", projectId } : undefined}
             />
           ) : (
-            <div className="space-y-1 text-[var(--gs-text-secondary)]">
+            <div className="space-y-1 text-[var(--muted-foreground,var(--gs-text-secondary))]">
               {splitPlainProseParagraphs(effectiveSummary).map((para, idx) => (
                 <p key={idx} className="whitespace-pre-wrap break-words">
                   {para}
@@ -112,7 +112,7 @@ export function FidelityMandateView({
       {effectiveNotices.length > 0 && (
         <section
           data-testid="mandate-fidelity-notice"
-          className="rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2.5 py-1.5 text-[11px] text-[var(--gs-warning)] space-y-0.5"
+          className="rounded-[8px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-2.5 py-1.5 text-[11px] text-[var(--warning,var(--gs-warning))] space-y-0.5"
         >
           {effectiveNotices.map((notice, idx) => (
             <p key={idx} className="whitespace-pre-wrap break-words">

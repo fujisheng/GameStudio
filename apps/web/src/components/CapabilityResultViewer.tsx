@@ -4,6 +4,8 @@ import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
 import { StudioIcon } from "./icons";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import { Button } from "./ui/Button";
+import { StatusDot } from "./ui/StatusDot";
 import {
   EmbeddedIframeScrollRegion,
   EmbeddedScrollRegion,
@@ -61,57 +63,69 @@ export function CapabilityResultViewer({
   return (
     <div
       data-testid="capability-result-viewer"
-      className={`rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] ${
+      className={`rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] ${
         compact ? "p-3 space-y-2.5" : "p-3.5 space-y-3"
       } text-xs`}
     >
       {/* 头部状态与操作 */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`gs-badge ${
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                 result.approvalRequired
-                  ? "gs-badge-warning"
+                  ? "text-[var(--warning,var(--gs-warning))]"
                   : result.ok
-                    ? "gs-badge-success"
-                    : "gs-badge-danger"
-              } px-1.5 py-0.5 text-[11px]`}
+                    ? "text-[var(--success,var(--gs-success))]"
+                    : "text-[var(--destructive,var(--gs-danger))]"
+              }`}
             >
-              {result.approvalRequired
-                ? "待消费估价审批"
-                : result.ok
-                  ? `执行成功 · ${result.durationMs}ms`
-                  : `校验未通过 (exit ${result.exitCode})`}
+              <StatusDot
+                tone={
+                  result.approvalRequired
+                    ? "warning"
+                    : result.ok
+                      ? "success"
+                      : "danger"
+                }
+                size={5}
+              />
+              <span>
+                {result.approvalRequired
+                  ? "待消费估价审批"
+                  : result.ok
+                    ? `执行成功 · ${result.durationMs}ms`
+                    : `校验未通过 (exit ${result.exitCode})`}
+              </span>
             </span>
-            <span className="font-mono text-[11px] gs-text-muted">
+            <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {result.slug}:{result.actionId}
             </span>
           </div>
-          <p className="text-[12px] font-medium text-[var(--gs-text)] leading-relaxed">
+          <p className="text-[12px] font-medium text-[var(--foreground,var(--gs-text))] leading-relaxed">
             {result.summary}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
+        <div className="flex items-center gap-1 shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon={copiedCmd ? "check" : "copy"}
             onClick={copyCommand}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px]"
           >
-            <StudioIcon name={copiedCmd ? "check" : "copy"} size="xs" />
-            <span>{copiedCmd ? "已复制 CLI" : "复制 CLI"}</span>
-          </button>
+            {copiedCmd ? "已复制 CLI" : "复制 CLI"}
+          </Button>
           {onPinToInspector && (
-            <button
-              type="button"
-              data-testid="pin-capability-result-btn"
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="eye"
+              testId="pin-capability-result-btn"
               onClick={onPinToInspector}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px]"
             >
-              <StudioIcon name="eye" size="xs" />
-              <span>右侧栏预览</span>
-            </button>
+              右侧栏预览
+            </Button>
           )}
         </div>
       </div>
@@ -120,21 +134,21 @@ export function CapabilityResultViewer({
       {result.approvalRequired && (
         <div
           data-testid="capability-cost-approval-gate"
-          className="gs-callout gs-callout-warning rounded-xl p-3 space-y-2"
+          className="gs-callout gs-callout-warning rounded-[8px] p-3 space-y-2"
         >
-          <div className="font-semibold text-[var(--gs-text)]">
+          <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
             消费前估价审批（预估 ${result.approvalRequired.estimatedCostUsd.toFixed(2)}）
           </div>
           <p className="text-[12px] leading-relaxed">{result.approvalRequired.message}</p>
           {onApproveCostAndRetry && (
-            <button
-              type="button"
-              data-testid="approve-cost-and-run-btn"
+            <Button
+              variant="primary"
+              size="md"
+              testId="approve-cost-and-run-btn"
               onClick={onApproveCostAndRetry}
-              className="gs-btn-primary rounded-lg px-3 py-1.5 text-[11px] font-semibold"
             >
               确认批准估价并执行
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -143,13 +157,13 @@ export function CapabilityResultViewer({
       {viewer === "vfx_filmstrip" && !result.approvalRequired && (
         <div
           data-testid="viewer-vfx-filmstrip"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-[11px] text-[var(--gs-text)]">
+            <span className="font-semibold text-[11px] text-[var(--foreground,var(--gs-text))]">
               VFX 6 宫格连拍胶片与像素质检
             </span>
-            <div className="inline-flex items-center gap-1 text-[11px]">
+            <div className="inline-flex items-center gap-0.5 text-[11px]">
               {(
                 [
                   ["dark", "暗底"],
@@ -161,10 +175,10 @@ export function CapabilityResultViewer({
                   key={mode}
                   type="button"
                   onClick={() => setFilmstripBg(mode)}
-                  className={`rounded-md px-2 py-0.5 border transition ${
+                  className={`h-[24px] rounded-[6px] border-0 px-2 transition-colors ${
                     filmstripBg === mode
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
-                      : "border-[var(--gs-hairline)] gs-text-muted"
+                      ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text))] font-medium"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   }`}
                 >
                   {lbl}
@@ -191,21 +205,21 @@ export function CapabilityResultViewer({
                 };
                 return (
                   <>
-                    <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[11px]">盲审像素门禁</div>
-                      <div className="font-semibold text-[var(--gs-text)]">{qa.verdict ?? "PASS"}</div>
+                    <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                      <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">盲审像素门禁</div>
+                      <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{qa.verdict ?? "PASS"}</div>
                     </div>
-                    <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[11px]">纯白过曝率</div>
-                      <div className="font-semibold text-[var(--gs-text)]">{qa.overexposurePct ?? 0}%</div>
+                    <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                      <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">纯白过曝率</div>
+                      <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{qa.overexposurePct ?? 0}%</div>
                     </div>
-                    <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[11px]">边界裁切像素</div>
-                      <div className="font-semibold text-[var(--gs-text)]">{qa.edgeClipPixels ?? 0}</div>
+                    <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                      <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">边界裁切像素</div>
+                      <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{qa.edgeClipPixels ?? 0}</div>
                     </div>
-                    <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                      <div className="gs-text-muted text-[11px]">峰值画面占比</div>
-                      <div className="font-semibold text-[var(--gs-text)]">{qa.peakCoveragePct ?? 0}%</div>
+                    <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                      <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">峰值画面占比</div>
+                      <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{qa.peakCoveragePct ?? 0}%</div>
                     </div>
                   </>
                 );
@@ -219,7 +233,7 @@ export function CapabilityResultViewer({
       {viewer === "sprite_slicer" && (
         <div
           data-testid="viewer-sprite-slicer"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2"
         >
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-semibold text-[var(--gs-text)]">
@@ -252,7 +266,7 @@ export function CapabilityResultViewer({
               ).map((s) => (
                 <div
                   key={s.id}
-                  className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums"
+                  className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5 flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums"
                 >
                   <span className="font-semibold text-[var(--gs-text)] truncate">{s.id}</span>
                   <span className="gs-text-muted shrink-0">
@@ -270,31 +284,31 @@ export function CapabilityResultViewer({
       {viewer === "economy_charts" && (
         <div
           data-testid="viewer-economy-charts"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2 tabular-nums"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2 tabular-nums"
         >
-          <div className="font-semibold text-[11px] text-[var(--gs-text)]">
+          <div className="font-semibold text-[11px] text-[var(--foreground,var(--gs-text))]">
             数值 / 商业化 / 心流无头仿真仪表盘
           </div>
           {data.chartKind === "gacha" && (
             <div className="space-y-2">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">均值抽数</div>
-                  <div className="font-semibold text-[var(--gs-text)]">{String(data.meanPulls)}</div>
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">均值抽数</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{String(data.meanPulls)}</div>
                 </div>
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">综合出率</div>
-                  <div className="font-semibold text-[var(--gs-text)]">{String(data.consolidatedRatePct)}%</div>
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">综合出率</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{String(data.consolidatedRatePct)}%</div>
                 </div>
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">P50 / P90</div>
-                  <div className="font-semibold text-[var(--gs-text)]">
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">P50 / P90</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                     {String(data.p50)} / {String(data.p90)}
                   </div>
                 </div>
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">P99 极值</div>
-                  <div className="font-semibold text-[var(--gs-text)]">{String(data.p99)}</div>
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">P99 极值</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{String(data.p99)}</div>
                 </div>
               </div>
               {Array.isArray(data.histogram) && (
@@ -323,19 +337,19 @@ export function CapabilityResultViewer({
           {data.chartKind === "economy" && Array.isArray(data.series) && (
             <div className="space-y-2">
               <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">回收/产出比</div>
-                  <div className="font-semibold text-[var(--gs-text)]">
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">回收/产出比</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                     {Math.round(Number(data.sinkToFaucetRatio || 0) * 1000) / 10}%
                   </div>
                 </div>
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">通胀倍数</div>
-                  <div className="font-semibold text-[var(--gs-text)]">{String(data.inflationRatio)}x</div>
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">通胀倍数</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{String(data.inflationRatio)}x</div>
                 </div>
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                  <div className="gs-text-muted text-[11px]">期末存量</div>
-                  <div className="font-semibold text-[var(--gs-text)]">{String(data.finalStock)}</div>
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">期末存量</div>
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">{String(data.finalStock)}</div>
                 </div>
               </div>
               {(() => {
@@ -351,10 +365,10 @@ export function CapabilityResultViewer({
                   )
                   .join(" ");
                 return (
-                  <svg viewBox="0 0 280 70" className="w-full h-20 rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)]">
+                  <svg viewBox="0 0 280 70" className="w-full h-20 rounded-[6px] bg-[var(--surface,var(--gs-surface))]">
                     <polyline
                       fill="none"
-                      stroke="var(--gs-accent)"
+                      stroke="var(--brand,var(--gs-accent))"
                       strokeWidth="2"
                       points={poly}
                     />
@@ -366,20 +380,20 @@ export function CapabilityResultViewer({
 
           {data.chartKind === "flow" && Array.isArray(data.stages) && (
             <div className="space-y-1.5">
-              <div className="text-[11px] text-[var(--gs-text-secondary)]">
-                心流命中率：<strong className="text-[var(--gs-text)]">{String(data.inFlowPct)}%</strong>（理想通道 C/S ∈ [0.85, 1.25]）
+              <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                心流命中率：<strong className="text-[var(--foreground,var(--gs-text))]">{String(data.inFlowPct)}%</strong>（理想通道 C/S ∈ [0.85, 1.25]）
               </div>
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-1">
                 {(data.stages as Array<{ wave: number; ratio: number; zone: string }>).map((st) => (
                   <div
                     key={st.wave}
                     title={`波次 ${st.wave}: C/S=${st.ratio} (${st.zone})`}
-                    className={`rounded-md p-1 text-center font-mono text-[11px] border ${
+                    className={`rounded-[6px] p-1 text-center font-mono text-[11px] ${
                       st.zone === "flow"
-                        ? "gs-badge-success"
+                        ? "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]"
                         : st.zone === "anxiety"
-                          ? "gs-badge-danger"
-                          : "gs-badge-warning"
+                          ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
+                          : "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
                     }`}
                   >
                     <div>W{st.wave}</div>
@@ -396,9 +410,9 @@ export function CapabilityResultViewer({
       {viewer === "narrative_graph" && Array.isArray(data.nodes) && (
         <div
           data-testid="viewer-narrative-graph"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1.5"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-1.5"
         >
-          <div className="font-semibold text-[11px] text-[var(--gs-text)]">
+          <div className="font-semibold text-[11px] text-[var(--foreground,var(--gs-text))]">
             叙事分支节点拓扑（{String((data.nodes as unknown[]).length)} 节点）
           </div>
           <EmbeddedScrollRegion
@@ -417,7 +431,7 @@ export function CapabilityResultViewer({
             ).map((n) => (
               <div
                 key={n.id}
-                className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2.5 py-1.5 text-[11px]"
+                className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2.5 py-1.5 text-[11px]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-semibold text-[var(--gs-text)]">{n.id}</span>
@@ -436,7 +450,7 @@ export function CapabilityResultViewer({
       {viewer === "decision_room" && (
         <div
           data-testid="viewer-decision-room"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2"
         >
           {Array.isArray(data.ranked) && (
             <div className="space-y-1.5">
@@ -444,7 +458,7 @@ export function CapabilityResultViewer({
                 (item, idx) => (
                   <div
                     key={item.id}
-                    className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                    className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2.5 py-1.5 flex items-center justify-between gap-2"
                   >
                     <span className="text-[11px] font-medium text-[var(--gs-text)] truncate">
                       {idx === 0 ? "★ " : `${idx + 1}. `}
@@ -471,7 +485,7 @@ export function CapabilityResultViewer({
                 ))}
               </div>
               {typeof data.positivePrompt === "string" && (
-                <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[11px] text-[var(--gs-text-secondary)] break-words">
+                <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] p-2 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] break-words">
                   {data.positivePrompt}
                 </div>
               )}
@@ -494,7 +508,7 @@ export function CapabilityResultViewer({
       {viewer === "unity_console" && (
         <div
           data-testid="viewer-unity-console"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2 text-[11px]"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2 text-[11px]"
         >
           {typeof data.sha256 === "string" && (
             <div className="font-mono text-[11px] gs-text-muted break-all">
@@ -506,7 +520,7 @@ export function CapabilityResultViewer({
               {(data.tiers as Array<{ tier: string; name: string; command: string }>).map((t) => (
                 <div
                   key={t.tier}
-                  className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2.5 py-1.5"
+                  className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2.5 py-1.5"
                 >
                   <div className="font-semibold text-[var(--gs-text)]">
                     [{t.tier}] {t.name}
@@ -536,32 +550,32 @@ export function CapabilityResultViewer({
       {viewer === "glb_turntable" && (
         <div
           data-testid="viewer-glb-turntable"
-          className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1.5 text-[11px] tabular-nums"
+          className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-1.5 text-[11px] tabular-nums"
         >
           {typeof data.estimatedTriangles === "number" && (
             <div className="grid grid-cols-3 gap-1.5">
-              <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[11px]">三角面数</div>
-                <div className="font-semibold text-[var(--gs-text)]">
+              <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">三角面数</div>
+                <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   {String(data.estimatedTriangles)} / {String(data.budgetTriangles)}
                 </div>
               </div>
-              <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[11px]">材质 / 骨骼</div>
-                <div className="font-semibold text-[var(--gs-text)]">
+              <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">材质 / 骨骼</div>
+                <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   {String(data.materials ?? 0)} / {String(data.skins ?? 0)}
                 </div>
               </div>
-              <div className="rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-2 py-1.5">
-                <div className="gs-text-muted text-[11px]">预算门禁</div>
-                <div className="font-semibold text-[var(--gs-text)]">
+              <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2 py-1.5">
+                <div className="text-[var(--muted-foreground,var(--gs-text-muted))] text-[11px]">预算门禁</div>
+                <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   {data.withinBudget ? "通过" : "超预算"}
                 </div>
               </div>
             </div>
           )}
           {typeof data.ffmpegNormalizeCmd === "string" && (
-            <code className="block rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-hairline)] p-2 font-mono text-[11px] text-[var(--gs-text-secondary)] break-all">
+            <code className="block rounded-[6px] bg-[var(--surface,var(--gs-surface))] p-2 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] break-all">
               {data.ffmpegNormalizeCmd}
             </code>
           )}
@@ -592,7 +606,7 @@ export function CapabilityResultViewer({
               href={resolveMediaUrl(art.url)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-1 font-mono text-[11px] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+              className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-1 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))] transition-colors"
             >
               <StudioIcon name="file-text" size="xs" />
               <span>{art.name}</span>

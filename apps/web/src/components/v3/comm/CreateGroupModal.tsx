@@ -111,7 +111,7 @@ export function CreateGroupModal({
       footer={
         <>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="lg"
             disabled={submitting}
             onClick={onClose}
@@ -139,8 +139,8 @@ export function CreateGroupModal({
         }}
       >
         <label className="block space-y-1.5">
-          <span className="text-[11px] font-semibold text-[var(--gs-text-secondary)]">
-            群聊名称 <span className="text-[var(--gs-danger)]">*</span>
+          <span className="text-[11px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            群聊名称 <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
           </span>
           <input
             type="text"
@@ -152,12 +152,12 @@ export function CreateGroupModal({
               if (error) setError(null);
             }}
             placeholder="例如：M2 核心战斗协作"
-            className="h-9 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[13px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
+            className="gs-input h-9 w-full rounded-[7px] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] outline-none"
           />
         </label>
 
         <label className="block space-y-1.5">
-          <span className="text-[11px] font-medium text-[var(--gs-text-muted)]">
+          <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
             群说明（可选）
           </span>
           <input
@@ -166,22 +166,22 @@ export function CreateGroupModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="例如：围绕 WI-204 / WI-211 的合成数值与压测联动讨论"
-            className="h-8 w-full rounded-[7px] border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-3 text-[12px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-accent)]"
+            className="gs-input h-8 w-full rounded-[7px] px-3 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none"
           />
         </label>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-[var(--gs-text-secondary)]">
+            <span className="font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]">
               选择成员（已选 {selectedIds.length} / {selectableMembers.length}）
             </span>
           </div>
           {selectableMembers.length === 0 ? (
-            <div className="rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-4 text-center text-[11px] text-[var(--gs-text-muted)]">
+            <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-4 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               当前项目暂无可选成员，请先添加成员或机器人。
             </div>
           ) : (
-            <div className="grid max-h-[220px] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+            <div className="grid max-h-[220px] grid-cols-1 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
               {selectableMembers.map((member) => {
                 const checked = selectedIds.includes(member.memberId);
                 const isBot = isBotMemberKind(member.kind);
@@ -192,10 +192,10 @@ export function CreateGroupModal({
                     aria-pressed={checked}
                     data-testid={`create-group-member-${member.memberId}`}
                     onClick={() => toggleMember(member.memberId)}
-                    className={`flex h-[50px] items-center gap-2.5 rounded-[8px] border px-2.5 text-left transition-colors ${
+                    className={`flex h-[50px] items-center gap-2.5 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
                       checked
-                        ? "border-[var(--gs-accent)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))]"
-                        : "border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] hover:bg-[var(--gs-surface-hover)]"
+                        ? "bg-[var(--surface-selected,var(--gs-surface-active))]"
+                        : "bg-[var(--muted-fill,var(--gs-surface-elevated))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     }`}
                   >
                     <MemberAvatar
@@ -205,10 +205,10 @@ export function CreateGroupModal({
                       size="md"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12px] font-semibold text-[var(--gs-text-strong)]">
+                      <div className="truncate text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                         {member.displayName}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
+                      <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {member.title || (isBot ? "AI 伙伴" : "协作成员")} ·{" "}
                         {isBot ? "Bot" : "人类"}
                       </div>
@@ -217,8 +217,8 @@ export function CreateGroupModal({
                       aria-hidden="true"
                       className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border ${
                         checked
-                          ? "border-[var(--gs-accent)] bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]"
-                          : "border-[var(--gs-border-strong)] bg-transparent"
+                          ? "border-[var(--brand,var(--gs-accent))] bg-[var(--brand,var(--gs-accent))] text-[var(--primary-foreground,var(--gs-accent-fg))]"
+                          : "border-[var(--input-border,var(--gs-border-strong))] bg-transparent"
                       }`}
                     >
                       {checked ? <StudioIcon name="check" size="xs" /> : null}
@@ -230,19 +230,19 @@ export function CreateGroupModal({
           )}
         </div>
 
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] px-3 py-2.5">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-elevated))] px-3 py-2.5">
           <input
             type="checkbox"
             data-testid="create-group-mention-only"
             checked={mentionOnly}
             onChange={(e) => setMentionOnly(e.target.checked)}
-            className="mt-0.5 h-3.5 w-3.5 accent-[var(--gs-accent)]"
+            className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand,var(--gs-accent))]"
           />
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="text-[11px] font-medium text-[var(--gs-text-strong)]">
+            <div className="text-[11px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
               仅在被 @ 提及时通知并触发 Bot 回复
             </div>
-            <div className="text-[11px] leading-4 text-[var(--gs-text-muted)]">
+            <div className="text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
               群聊主持规则：防止多个机器人互相无限回复造成额度浪费。
             </div>
           </div>
@@ -252,7 +252,7 @@ export function CreateGroupModal({
           <div
             role="alert"
             data-testid="create-group-title-limit-hint"
-            className="rounded-[7px] border border-[var(--gs-danger)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] text-[var(--gs-danger)]"
+            className="rounded-[7px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]"
           >
             群聊名称不能超过 120 个字符
           </div>
@@ -262,7 +262,7 @@ export function CreateGroupModal({
           <div
             role="alert"
             data-testid="create-group-error"
-            className="rounded-[7px] border border-[var(--gs-danger)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] text-[var(--gs-danger)]"
+            className="rounded-[7px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]"
           >
             {error}
           </div>
