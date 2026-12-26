@@ -73,22 +73,22 @@ export function PluginUtilityRightDockPane({
     return (
       <div
         data-testid="right-dock-plugin-disabled"
-        className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-[var(--page-canvas,var(--gs-surface))]"
+        className="flex flex-1 min-h-0 flex-col items-center justify-center px-6 py-10 text-center bg-[var(--page-canvas,var(--gs-surface))]"
       >
-        <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-6 space-y-3.5">
-          <span className="gs-empty-medallion mx-auto h-11 w-11">
-            <StudioIcon name="blocks" size="lg" tone="warning" />
+        <div className="max-w-xs w-full space-y-3">
+          <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--warning,var(--gs-warning))]">
+            <StudioIcon name="blocks" size="md" />
           </span>
           <div className="space-y-1">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
-              「{displayName}」插件未安装或已禁用
+            <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              「{displayName}」插件未启用
             </h3>
-            <p className="text-xs gs-text-muted leading-relaxed">
+            <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] leading-5">
               请在设置中心的「插件与扩展」安装并启用 {pluginId}。
             </p>
           </div>
           {targetUrl && (
-            <div className="rounded-xl bg-[var(--gs-surface)] px-3 py-2 text-left text-[11px] font-mono text-[var(--gs-text-secondary)] break-all">
+            <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-left text-[11px] font-mono text-[var(--muted-foreground,var(--gs-text-secondary))] break-all">
               {targetUrl}
             </div>
           )}
@@ -97,7 +97,7 @@ export function PluginUtilityRightDockPane({
               type="button"
               data-testid="right-dock-open-plugin-store"
               onClick={() => openSettings("plugins", "plugin-store")}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+              className="gs-btn-primary inline-flex h-[32px] items-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-medium"
             >
               <StudioIcon name="blocks" size="xs" />
               <span>前往插件商店</span>
@@ -107,7 +107,7 @@ export function PluginUtilityRightDockPane({
                 href={targetUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border-0 px-3 py-1.5 text-xs font-medium"
+                className="gs-btn-ghost inline-flex h-[32px] items-center gap-1.5 rounded-[8px] border-0 px-3 text-[12px] font-medium"
               >
                 <StudioIcon name="external-link" size="xs" />
                 <span>外部打开</span>

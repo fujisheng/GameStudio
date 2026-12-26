@@ -96,6 +96,11 @@ export function KnowledgeDocRightDockPane({
   const [error, setError] = useState<string | null>(null);
   const seqRef = useRef(0);
 
+  const updateTabRef = useRef(updateTab);
+  updateTabRef.current = updateTab;
+  const tabTitleRef = useRef(tab.title);
+  tabTitleRef.current = tab.title;
+
   const loadDoc = useCallback(async () => {
     if (!payload.projectId || !payload.path) {
       setLoading(false);
@@ -115,7 +120,10 @@ export function KnowledgeDocRightDockPane({
         payload.title?.trim() ||
         payload.path.split("/").pop() ||
         "文档";
-      updateTab({ title: docTitle });
+      if (tabTitleRef.current !== docTitle) {
+        tabTitleRef.current = docTitle;
+        updateTabRef.current({ title: docTitle });
+      }
     } catch (err) {
       if (seqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "加载知识文档失败");
@@ -124,7 +132,7 @@ export function KnowledgeDocRightDockPane({
         setLoading(false);
       }
     }
-  }, [payload.path, payload.projectId, payload.title, updateTab]);
+  }, [payload.path, payload.projectId, payload.title]);
 
   useEffect(() => {
     void loadDoc();

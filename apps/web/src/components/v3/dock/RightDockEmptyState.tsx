@@ -130,39 +130,43 @@ export function RightDockEmptyState({
       data-testid="right-dock-empty"
       className="gs-v3-dock-empty flex flex-1 min-h-0 flex-col overflow-y-auto gs-scroll-pane bg-[var(--page-canvas,var(--gs-surface))] px-4 py-5"
     >
-      <div className="mb-4 space-y-1">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-          <StudioIcon name="panel-right-open" size="sm" tone="muted" strokeWidth={1.6} />
-          <span>右侧查看器</span>
-        </div>
-        <p className="text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
-          点击主区任意任务、成员、报告或 Diff 链接即可在此打开。
-        </p>
-      </div>
+      <p className="mb-3.5 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+        快速打开辅助工具，或点击主区任意链接在此查看。
+      </p>
 
       <div className="grid grid-cols-2 gap-2">
-        {visibleCards.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            data-testid={card.testId}
-            onClick={() => onOpenPane(card.buildInput(projectId, projectName))}
-            className="gs-v3-dock-empty-card flex flex-col items-stretch overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] p-3 text-left transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-          >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-              <StudioIcon name={card.icon} size="xs" strokeWidth={1.6} />
-            </span>
-            <span className="mt-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-              {card.label}
-            </span>
-            <span className="mt-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {card.description}
-            </span>
-          </button>
-        ))}
+        {visibleCards.map((card, idx) => {
+          const isTrailingOrphan =
+            visibleCards.length % 2 === 1 && idx === visibleCards.length - 1;
+          return (
+            <button
+              key={card.id}
+              type="button"
+              data-testid={card.testId}
+              onClick={() => onOpenPane(card.buildInput(projectId, projectName))}
+              className={`gs-v3-dock-empty-card gs-ring-hairline flex overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] p-3 text-left transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+                isTrailingOrphan
+                  ? "col-span-2 flex-row items-center gap-3"
+                  : "flex-col items-stretch"
+              }`}
+            >
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text-secondary))]">
+                <StudioIcon name={card.icon} size="xs" strokeWidth={1.6} />
+              </span>
+              <span className={isTrailingOrphan ? "min-w-0 flex-1" : "mt-2 block"}>
+                <span className="block text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                  {card.label}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {card.description}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      <div className="mt-5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+      <div className="mt-5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
         快捷键：{formatModKey(".")} 切换右侧栏 · Esc 收起
       </div>
     </div>

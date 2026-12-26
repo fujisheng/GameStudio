@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { BotTurn } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import {
+  formatTurnOutcomeLabel,
+  formatTurnStatusLabel,
+} from "../../lib/org-labels";
+import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
 } from "../../lib/member-display";
@@ -250,7 +254,7 @@ export function BotTurnReplayRightDockPane({
             return (
               <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium ${st.textClass}`}>
                 <StatusDot tone={st.tone} size={6} />
-                <span>{turn.status} · {turn.outcome}</span>
+                <span>{formatTurnStatusLabel(turn.status)} · {formatTurnOutcomeLabel(turn.outcome)}</span>
               </span>
             );
           })()}

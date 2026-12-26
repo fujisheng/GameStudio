@@ -180,7 +180,7 @@ export function MobileStudioPagesList({
           <div className="px-1 text-[11px] font-semibold text-[var(--gs-text-muted)]">
             {group}
           </div>
-          <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+          <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
             {visibleEntries.filter((entry) => entry.group === group).map((entry) => {
               const badge = badgeFor(entry.id);
               return (

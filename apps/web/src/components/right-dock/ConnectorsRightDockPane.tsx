@@ -176,7 +176,7 @@ export function ConnectorsRightDockPane({
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <div className="shrink-0 flex items-center gap-2 px-3.5 pt-2.5 pb-2">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 gs-ring-hairline">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 gs-ring-hairline">
           <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
           <input
             type="text"
@@ -242,9 +242,10 @@ export function ConnectorsRightDockPane({
                 <button
                   type="button"
                   onClick={() => openSettings("plugins", "plugin-store")}
-                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="inline-flex items-center gap-0.5 border-0 bg-transparent p-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                 >
-                  插件商店
+                  <span>插件商店</span>
+                  <StudioIcon name="chevron-right" size="xs" />
                 </button>
               </div>
               {filteredPlugins.length === 0 ? (
@@ -310,9 +311,10 @@ export function ConnectorsRightDockPane({
                 <button
                   type="button"
                   onClick={() => openSettings("models")}
-                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="inline-flex items-center gap-0.5 border-0 bg-transparent p-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                 >
-                  模型设置
+                  <span>模型设置</span>
+                  <StudioIcon name="chevron-right" size="xs" />
                 </button>
               </div>
               {filteredProviders.length === 0 && filteredAgents.length === 0 ? (
@@ -448,9 +450,10 @@ export function ConnectorsRightDockPane({
                 <button
                   type="button"
                   onClick={() => openSettings("network")}
-                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="inline-flex items-center gap-0.5 border-0 bg-transparent p-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                 >
-                  网络设置
+                  <span>网络设置</span>
+                  <StudioIcon name="chevron-right" size="xs" />
                 </button>
               </div>
               {!lanDiscoveryStatus && !relayConfig && wsStatus === "disconnected" ? (

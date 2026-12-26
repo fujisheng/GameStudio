@@ -138,11 +138,12 @@ export function GlobalQueueRightDockPane({
           正在加载全工作室执行队列…
         </div>
       ) : filteredTasks.length === 0 && filteredReports.length === 0 ? (
-        <div className="py-10 text-center space-y-1.5">
-          <div className="text-xs font-medium text-[var(--gs-text)]">
+        <div className="flex flex-col items-center justify-center py-10 px-4 text-center space-y-2">
+          <StudioIcon name="layers" size="md" tone="muted" strokeWidth={1.5} />
+          <div className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))]">
             全工作室当前暂无运行或待处理工单
           </div>
-          <p className="text-[11px] gs-text-muted">
+          <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             可在「通用调度」或单项目发起需求。
           </p>
         </div>
@@ -194,7 +195,7 @@ export function GlobalQueueRightDockPane({
                             payload: { projectId: task.projectId },
                           });
                         }}
-                        className="border-0 bg-transparent p-0 text-[11px] font-medium truncate max-w-[140px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))] hover:underline"
+                        className="border-0 bg-transparent p-0 text-[11px] font-medium truncate max-w-[140px] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))] hover:underline"
                       >
                         {task.projectName}
                       </button>
@@ -220,7 +221,7 @@ export function GlobalQueueRightDockPane({
                               },
                             });
                           }}
-                          className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md border-0 gs-text-muted transition hover:text-[var(--gs-text)]"
+                          className="gs-icon-btn inline-flex h-6 w-6 items-center justify-center rounded-md border-0 text-[var(--muted-foreground,var(--gs-text-muted))] transition hover:bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:text-[var(--foreground,var(--gs-text))]"
                         >
                           <StudioIcon name="message" size="xs" />
                         </button>

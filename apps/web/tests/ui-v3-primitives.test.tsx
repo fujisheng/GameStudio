@@ -738,6 +738,23 @@ describe("ConfirmDialog", () => {
     expect(screen.getByText("权限不足")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认" })).not.toHaveAttribute("aria-busy", "true");
   });
+
+  it("renders solid destructive confirmation button and warning icon when tone is danger", () => {
+    render(
+      <ConfirmDialog
+        open
+        tone="danger"
+        title="删除项目"
+        confirmLabel="彻底删除"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        testId="danger-confirm"
+      />,
+    );
+    const confirmBtn = screen.getByTestId("danger-confirm-confirm");
+    expect(confirmBtn).toHaveAttribute("data-danger-solid", "true");
+    expect(confirmBtn).toHaveTextContent("彻底删除");
+  });
 });
 
 describe("Source guards for v3 primitives", () => {

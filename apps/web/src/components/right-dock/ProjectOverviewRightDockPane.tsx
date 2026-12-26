@@ -78,10 +78,10 @@ export function ProjectOverviewRightDockPane({
   const workerMenuRefs = useMemo(() => new Map<string, { current: HTMLButtonElement | null }>(), []);
 
   useEffect(() => {
-    if (project?.name) {
-      updateTab({ title: project.name });
+    if (tab.title && tab.title !== "运行中控台" && project?.name && tab.title === project.name) {
+      updateTab({ title: "运行中控台" });
     }
-  }, [project?.name, updateTab]);
+  }, [project?.name, tab.title, updateTab]);
 
   const loadWorkerLogs = useCallback(
     async (jobId: string) => {
@@ -280,8 +280,8 @@ export function ProjectOverviewRightDockPane({
         <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
           <span>
             {overviewData.workItems.length > 0
-              ? `${overviewData.milestone.doneCount}/${overviewData.milestone.totalCount} 项完成`
-              : `${doneCount}/${totalCount} 项完成`}
+              ? `已完成 ${overviewData.milestone.doneCount}/${overviewData.milestone.totalCount} 项（加权）`
+              : `已完成 ${doneCount}/${totalCount} 项`}
           </span>
           <span>
             待拍板 {overviewData.statusCounts.needs_you} · 阻塞 {overviewData.statusCounts.waiting_blocked}
@@ -294,16 +294,14 @@ export function ProjectOverviewRightDockPane({
 
       {/* Job / worker cards (single row click -> worker_session, tail ⋯ menu replaces 7 buttons) */}
       {currentTaskJobs.length === 0 ? (
-        <div className="gs-empty-state gs-stack-section space-y-2.5">
-          <span className="gs-empty-medallion mx-auto">
-            <StudioIcon name="cpu" size="md" />
-          </span>
+        <div className="flex flex-col items-center justify-center py-10 px-4 text-center space-y-2">
+          <StudioIcon name="cpu" size="md" tone="muted" strokeWidth={1.5} />
           <div className="space-y-1">
-            <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
+            <div className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))]">
               暂无当前任务执行记录
             </div>
             <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              当前尚未调起后台 Worker，历史记录请见「任务看板」。
+              当前尚未调起后台 Worker，历史记录请见「工作」视图。
             </p>
           </div>
         </div>

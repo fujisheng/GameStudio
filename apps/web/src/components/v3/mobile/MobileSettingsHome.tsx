@@ -154,7 +154,7 @@ export function MobileSettingsHome({
     >
       <div data-testid="mobile-settings-home" className="flex flex-col gap-3 min-w-0">
         {/* Profile Card */}
-        <div className="flex min-w-0 items-center gap-3 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
           <button
             type="button"
             data-testid="mobile-me-avatar-btn"
@@ -171,7 +171,7 @@ export function MobileSettingsHome({
               displayName={displayName}
               size="lg"
             />
-            <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full gs-ring-hairline bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
               <StudioIcon name="edit" size="xs" />
             </span>
           </button>
@@ -213,7 +213,7 @@ export function MobileSettingsHome({
         </div>
 
         {/* Grouped Quick Status, Search, Quota, Notifications & Studio Pages */}
-        <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
           {mustChangePassword ? (
             <button
               type="button"
@@ -261,7 +261,13 @@ export function MobileSettingsHome({
                 <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                   订阅额度与用量
                 </div>
-                <div className="mt-0.5 truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                <div
+                  className={`mt-0.5 truncate text-[12px] tabular-nums ${
+                    remainingPct === 0
+                      ? "text-[var(--warning,var(--gs-warning))]"
+                      : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  }`}
+                >
                   {quotaSummary}
                   {remainingPct !== null ? ` · 剩余约 ${remainingPct}%` : ""}
                 </div>
@@ -309,10 +315,10 @@ export function MobileSettingsHome({
                 </span>
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                    工作室页面
+                    全部项目与工作室
                   </div>
                   <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    全局调度 · 收件箱 · 讨论 · 工作流 · 创作 · 节点
+                    全部项目 · 全局调度 · 通用能力库 · 角色模板 · 节点
                   </div>
                 </div>
               </div>
@@ -332,7 +338,7 @@ export function MobileSettingsHome({
             <div className="px-1 text-[11px] font-semibold tracking-wide text-[var(--muted-foreground,var(--gs-text-muted))]">
               {group.label}
             </div>
-            <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+            <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
               {group.sectionIds.map((sectionId) => {
                 const item = SETTINGS_SECTION_BY_ID[sectionId];
                 return (
@@ -366,7 +372,7 @@ export function MobileSettingsHome({
         ))}
 
         {/* System Actions & Sign Out */}
-        <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
           {showMemberTemplates && onOpenMemberTemplates ? (
             <button
               type="button"
@@ -376,7 +382,7 @@ export function MobileSettingsHome({
             >
               <span className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
                 <StudioIcon name="users" size="sm" tone="muted" />
-                <span>成员模板与能力</span>
+                <span>角色模板库</span>
               </span>
               <StudioIcon name="chevron-right" size="sm" tone="muted" />
             </button>
@@ -421,7 +427,7 @@ export function MobileSettingsHome({
           </button>
         </div>
 
-        <div className="py-2 text-center text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
+        <div className="py-2 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
           GameStudio{serverVersion ? ` v${serverVersion.replace(/^v/, "")}` : ""} ·{" "}
           {connectionLabel}
         </div>

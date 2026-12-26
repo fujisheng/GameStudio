@@ -79,6 +79,16 @@ const EFFORT_OPTIONS = [
   { value: "high", label: "深度（high）" },
 ];
 
+const WORK_ITEM_STATUS_LABELS: Record<string, string> = {
+  planned: "待办",
+  in_progress: "进行中",
+  waiting: "等待外部",
+  needs_you: "待拍板",
+  blocked: "受阻",
+  done: "已完成",
+  canceled: "已取消",
+};
+
 const PERMISSION_KEYS = Object.keys(ORG_PERMISSION_LABELS) as Array<keyof OrgProjectPermissionsMap>;
 
 export function MemberProfileRightDockPane({
@@ -650,7 +660,7 @@ export function MemberProfileRightDockPane({
       data-testid="member-profile-right-dock-pane"
     >
       {/* Person-like Profile Header */}
-      <div className="border-b border-[var(--gs-hairline)] px-3.5 pt-3 pb-0 space-y-2.5">
+      <div className={`border-b border-[var(--border,var(--gs-hairline))] px-3.5 pt-3 space-y-2.5 ${isBot ? "pb-0" : "pb-2"}`}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative shrink-0">
             <button
@@ -742,7 +752,7 @@ export function MemberProfileRightDockPane({
           </Suspense>
         )}
 
-        {/* Quiet underline Tabs */}
+        {/* Quiet underline Tabs (hide redundant single-tab underline for human profiles) */}
         <QuietTabs
           variant="underline"
           height="compact"
@@ -750,7 +760,11 @@ export function MemberProfileRightDockPane({
           testId="profile-tabs"
           value={tab}
           onChange={setTab}
-          className="overflow-x-auto"
+          className={
+            isBot
+              ? "overflow-x-auto"
+              : "overflow-x-auto [&_[role=tab]>span[aria-hidden=true]]:hidden [&_[role=tab]]:cursor-default"
+          }
           items={
             isBot
               ? [
@@ -780,10 +794,10 @@ export function MemberProfileRightDockPane({
 
         {tab === "profile" && (
           <div className="space-y-3.5">
-            {/* Identity fields */}
+            {/* Identity fields (uniform stacked 2x2 grid) */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   显示名称
                 </span>
                 <input
@@ -792,11 +806,11 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={displayNameDraft}
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base disabled:opacity-60 sm:text-xs"
+                  className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[13px] disabled:opacity-70"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   岗位头衔
                 </span>
                 <input
@@ -805,11 +819,11 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base disabled:opacity-60 sm:text-xs"
+                  className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[13px] disabled:opacity-70"
                 />
               </label>
               <div className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   项目角色
                 </span>
                 <StudioSelect
@@ -817,6 +831,11 @@ export function MemberProfileRightDockPane({
                   onChange={setOrgRoleDraft}
                   disabled={!canManageOrg || projectMember?.orgRole === "owner" || saving}
                   size="sm"
+                  className={
+                    projectMember?.orgRole === "owner"
+                      ? "w-full !h-8 !rounded-[7px] !bg-[var(--page-canvas,var(--gs-bg))] !border !border-[var(--border,var(--gs-border))] !text-[var(--muted-foreground,var(--gs-text-muted))] !opacity-90 !cursor-default [&_.gs-chevron-flip]:!hidden"
+                      : "w-full !h-8 !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border !border-transparent hover:!bg-[var(--gs-surface-hover)]"
+                  }
                   options={[
                     ...(projectMember?.orgRole === "owner"
                       ? [{ value: "owner", label: "项目拥有者" }]
@@ -831,7 +850,7 @@ export function MemberProfileRightDockPane({
                 />
               </div>
               <div className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   汇报给
                 </span>
                 <StudioSelect
@@ -839,6 +858,7 @@ export function MemberProfileRightDockPane({
                   onChange={setReportsToDraft}
                   disabled={!canManageOrg || saving}
                   size="sm"
+                  className="w-full !h-8 !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border !border-transparent hover:!bg-[var(--gs-surface-hover)]"
                   options={reportsToOptions}
                   testId="profile-reports-to-select"
                 />
@@ -847,19 +867,19 @@ export function MemberProfileRightDockPane({
 
             {profile ? (
               <>
-                <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[11px] text-[var(--gs-text-secondary)] space-y-1">
+                <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))] space-y-0.5">
                   <div>
-                    协作风格：<strong className="text-[var(--gs-text)]">{formatBehaviorProfileLabel(profile.behaviorProfile)}</strong>{" "}
-                    · 自治级别：<strong className="text-[var(--gs-text)]">{formatAutonomyLabel(profile.autonomy)}</strong>{" "}
-                    · 阅读范围：<strong className="text-[var(--gs-text)]">{formatReadScopeLabel(profile.readScope.tier, true)}</strong>
+                    协作风格：<strong className="text-[var(--foreground,var(--gs-text))]">{formatBehaviorProfileLabel(profile.behaviorProfile)}</strong>{" "}
+                    · 自治级别：<strong className="text-[var(--foreground,var(--gs-text))]">{formatAutonomyLabel(profile.autonomy)}</strong>{" "}
+                    · 阅读范围：<strong className="text-[var(--foreground,var(--gs-text))]">{formatReadScopeLabel(profile.readScope.tier, true)}</strong>
                   </div>
-                  <div className="text-[var(--gs-text-muted)]">
+                  <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">
                     安全边界：只读上下文与任务调度，修改代码会派发独立 Worker 执行。
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                    人设与章程（SOUL）
+                  <label className="block text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
+                    人设与章程
                   </label>
                   <textarea
                     rows={6}
@@ -868,11 +888,11 @@ export function MemberProfileRightDockPane({
                     value={charterDraft}
                     onChange={(e) => setCharterDraft(e.target.value)}
                     placeholder="描述这位伙伴的职责、沟通语气、判断原则与汇报方式…"
-                    className="gs-input w-full rounded-xl p-2.5 text-base leading-relaxed disabled:opacity-60 sm:text-xs"
+                    className="gs-input w-full resize-none rounded-[8px] p-2.5 text-[13px] leading-relaxed disabled:opacity-60 sm:text-[12px]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                  <label className="block text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
                     行为红线清单（每行一条）
                   </label>
                   <textarea
@@ -881,7 +901,7 @@ export function MemberProfileRightDockPane({
                     value={neverRulesDraft}
                     onChange={(e) => setNeverRulesDraft(e.target.value)}
                     placeholder="例如：不要跳过测试直接标记完成"
-                    className="gs-input w-full rounded-xl p-2.5 text-base disabled:opacity-60 sm:text-xs"
+                    className="gs-input w-full resize-none rounded-[8px] p-2.5 text-[13px] disabled:opacity-60 sm:text-[12px]"
                   />
                 </div>
                 {canEditCharter || canManageOrg ? (
@@ -891,7 +911,7 @@ export function MemberProfileRightDockPane({
                       value={changeReason}
                       onChange={(e) => setChangeReason(e.target.value)}
                       placeholder="变更说明（可选）"
-                      className="gs-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                      className="gs-input h-8 min-w-0 flex-1 rounded-[7px] px-2.5 text-[13px] sm:text-[12px]"
                     />
                     <Button
                       variant="ghost"
@@ -907,28 +927,28 @@ export function MemberProfileRightDockPane({
                       data-testid="charter-save-btn"
                       disabled={saving}
                       onClick={() => void handleSaveIdentityAndCharter()}
-                      className="gs-btn-primary min-h-[36px] shrink-0 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
+                      className="gs-btn-primary min-h-[36px] shrink-0 rounded-[7px] px-3.5 text-[12px] font-semibold disabled:opacity-50 sm:min-h-[32px]"
                     >
-                      {saving ? "保存中…" : "保存资料与人设"}
+                      {saving ? "保存中…" : "保存资料"}
                     </button>
                   </div>
                 ) : (
-                  <div className="text-[11px] text-[var(--gs-text-muted)]">
+                  <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     当前账号仅可只读查看该成员档案。
                   </div>
                 )}
               </>
             ) : (
               <div className="space-y-2.5">
-                <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-3.5 text-[11px] text-[var(--gs-text-muted)]">
-                  人类成员无需机器人人设章程；你可以在上方更新其岗位头衔与汇报关系。
+                <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  人类成员无需配置人设章程，可在上方调整头衔与汇报对象。
                 </div>
                 {canManageOrg && (
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => void handleSaveIdentityAndCharter()}
-                    className="gs-btn-primary min-h-[34px] rounded-lg px-3.5 text-xs font-semibold"
+                    className="gs-btn-primary min-h-[36px] rounded-[7px] px-3.5 text-[12px] font-semibold sm:min-h-[32px]"
                   >
                     保存资料
                   </button>
@@ -937,12 +957,12 @@ export function MemberProfileRightDockPane({
             )}
 
             {/* Assigned active work items */}
-            <div className="space-y-1.5 border-t border-[var(--gs-hairline)] pt-3">
-              <div className="text-[11px] font-semibold text-[var(--gs-text)]">
+            <div className="space-y-1.5 border-t border-[var(--border,var(--gs-hairline))] pt-3">
+              <div className="text-[11px] font-semibold text-[var(--foreground,var(--gs-text))]">
                 当前负责的进行中任务（{assignedItems.length}）
               </div>
               {assignedItems.length === 0 ? (
-                <div className="text-[11px] text-[var(--gs-text-muted)]">暂无指派任务。</div>
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无指派任务。</div>
               ) : (
                 <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {assignedItems.map((wi) => (
@@ -958,8 +978,10 @@ export function MemberProfileRightDockPane({
                       }
                       className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
-                      <span className="truncate font-medium text-[var(--gs-text)]">{wi.title}</span>
-                      <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">{wi.status}</span>
+                      <span className="truncate font-medium text-[var(--foreground,var(--gs-text))]">{wi.title}</span>
+                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {WORK_ITEM_STATUS_LABELS[wi.status] ?? wi.status}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -972,8 +994,8 @@ export function MemberProfileRightDockPane({
           <div className="space-y-4">
             {profile && (
               <>
-                <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+                <div className="space-y-2.5 border-t border-[var(--border,var(--gs-hairline))] pt-3.5 first:border-t-0 first:pt-0">
+                  <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     模型与调度偏好
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1065,8 +1087,8 @@ export function MemberProfileRightDockPane({
                   </div>
                 </div>
 
-                <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+                <div className="space-y-2.5 border-t border-[var(--border,var(--gs-hairline))] pt-3.5">
+                  <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     协作风格、权限范围与预算护栏
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1144,8 +1166,8 @@ export function MemberProfileRightDockPane({
             )}
 
             {projectMember && (
-              <div className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="space-y-2 border-t border-[var(--border,var(--gs-hairline))] pt-3.5">
+                <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   项目权限
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1252,7 +1274,7 @@ export function MemberProfileRightDockPane({
                   revisions.map((rev) => (
                     <div
                       key={rev.id}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
+                      className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 first:border-t-0 first:pt-0 space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-[var(--gs-text)]">
@@ -1287,7 +1309,7 @@ export function MemberProfileRightDockPane({
                 audit.slice(0, 40).map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px]"
+                    className="flex items-start justify-between gap-2 border-t border-[var(--border,var(--gs-hairline))] py-1.5 first:border-t-0 text-[11px]"
                   >
                     <span className="font-medium text-[var(--gs-text)]">
                       {formatMemoryAuditActionLabel(entry.action)}
