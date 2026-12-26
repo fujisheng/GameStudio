@@ -10,6 +10,7 @@ import {
 import { isModelSelectedInPool } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
+import "../styles/v3/settings-global-v2.css";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
 import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
@@ -29,7 +30,6 @@ import {
   CHAT_ASSISTANT_AVATAR_CLASS,
   CHAT_CANVAS_MAX_WIDTH_CLASS,
   CHAT_CANVAS_SCROLL_CLASS,
-  CHAT_LOAD_OLDER_PILL_CLASS,
   CHAT_USER_BUBBLE_CANVAS_CLASS,
 } from "../lib/chat-surface";
 import { useScrollFeather } from "../lib/use-scroll-feather";
@@ -898,7 +898,7 @@ export function StudioGlobalDispatcherChatView({
   return (
     <div
       data-testid="studio-global-dispatcher-chat"
-      className="relative flex-1 min-h-0 flex bg-[var(--gs-bg)] overflow-hidden"
+      className="relative flex-1 min-h-0 flex bg-[var(--page-canvas,var(--gs-bg))] overflow-hidden"
     >
       {/* 主对话滚动流 + 底部吸底输入框 */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
@@ -931,7 +931,7 @@ export function StudioGlobalDispatcherChatView({
                     type="button"
                     onClick={() => void handleLoadOlder()}
                     disabled={loadingOlder}
-                    className={CHAT_LOAD_OLDER_PILL_CLASS}
+                    className="inline-flex h-[28px] items-center gap-1.5 rounded-[7px] border-0 bg-transparent px-3 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-50"
                   >
                     {loadingOlder ? (
                       <StudioIcon name="loader" size="xs" spin />
@@ -964,12 +964,12 @@ export function StudioGlobalDispatcherChatView({
                   <span>正在连接工作室通用调度会话…</span>
                 </div>
               ) : messages.length === 0 && !pendingTurn ? (
-                <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
+                <div className="@container w-full mx-auto max-w-[760px] py-8 sm:py-16 text-center space-y-5">
                   <div className="mx-auto flex h-11 w-11 items-center justify-center gs-brand-mark">
                     <StudioIcon name="brand-mark" size="2xl" weight="bold" />
                   </div>
                   <div className="space-y-2">
-                    <div className="flex items-center justify-center gap-2 text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+                    <div className="flex items-center justify-center gap-2 text-[17px] font-semibold tracking-[-0.02em] text-[var(--foreground,var(--gs-text-strong))]">
                       <span>工作室通用调度台</span>
                       <StudioHelpTip
                         title={UI_HELP_COPY.acp.title}
@@ -979,15 +979,15 @@ export function StudioGlobalDispatcherChatView({
                     <p className="sm:hidden text-xs gs-text-muted">
                       直接发指令，或点下方项目快速 @
                     </p>
-                    <p className="hidden sm:block mx-auto max-w-md text-[13px] leading-relaxed gs-text-muted">
+                    <p className="hidden sm:block mx-auto max-w-[520px] text-[13px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
                       用自然语言跨项目派单，可用{" "}
-                      <code className="font-mono text-[var(--gs-text-strong)]">@</code>{" "}
-                      指定目标项目，或由总控自动路由。
+                      <code className="font-mono text-[var(--foreground,var(--gs-text-strong))]">@</code>{" "}
+                      指定目标项目，或交由总控自动路由。
                     </p>
                   </div>
                   {projects.length > 0 && (
                     <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
-                      {projects.slice(0, 4).map((p) => (
+                      {projects.slice(0, 3).map((p) => (
                         <button
                           key={p.id}
                           type="button"
@@ -997,7 +997,7 @@ export function StudioGlobalDispatcherChatView({
                             );
                             inputRef.current?.focus();
                           }}
-                          className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-2xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                          className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-[10px] gs-ring-hairline px-4 py-3 text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                         >
                           <span className="truncate">@ {p.name}</span>
                           <span className="text-[11px] gs-text-muted uppercase shrink-0">
@@ -1008,14 +1008,14 @@ export function StudioGlobalDispatcherChatView({
                       <button
                         type="button"
                         onClick={() => setText("/status")}
-                        className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-2xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                        className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-[10px] gs-ring-hairline px-4 py-3 text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
                         <span>/status 全工作室巡检</span>
                         <StudioIcon
                           name="arrow-right"
                           size="xs"
                           tone="muted"
-                          className="shrink-0 opacity-50 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100"
+                          className="shrink-0 opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100"
                         />
                       </button>
                     </div>
@@ -1237,7 +1237,7 @@ export function StudioGlobalDispatcherChatView({
                             if (shouldIgnoreCardSelectClick(e)) return;
                             setSelectedCardId(msg.id);
                           }}
-                          className={`gs-card gs-stack-tight gs-quote-card-selectable min-w-0 flex-1 rounded-2xl border p-4 space-y-3 ${msgQuoteStateClass} ${
+                          className={`gs-stack-tight gs-quote-card-selectable min-w-0 flex-1 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3 ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
                         >
@@ -1268,7 +1268,7 @@ export function StudioGlobalDispatcherChatView({
                           )}
 
                           {jobs.length > 0 && (
-                            <div className="space-y-1.5">
+                            <div className="gs-hairline-t divide-y divide-[var(--border,var(--gs-border-subtle))] pt-1">
                               {jobs.map((job) => {
                                 const tone = getWorkerStatusTone(job.status);
                                 const jobSignal = resolveWorkerJobSignal(job.status, {
@@ -1317,7 +1317,7 @@ export function StudioGlobalDispatcherChatView({
                                         isCard: true,
                                       })
                                     }
-                                    className={`gs-list-item gs-quote-card-selectable flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] px-3 py-2 ${
+                                    className={`gs-quote-card-selectable flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2 px-1.5 rounded-[8px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
                                       selectedCardId === `${msg.id}:${job.id}`
                                         ? "gs-quote-card-selected"
                                         : ""
@@ -1338,18 +1338,14 @@ export function StudioGlobalDispatcherChatView({
                                       }
                                       className="min-w-0 flex-1 flex items-center gap-2 text-left"
                                     >
-                                      <StatusSignalIndicator
-                                        signal={jobSignal}
-                                        size="sm"
-                                        showQuietIcon
-                                      />
                                       <span
                                         title={projLabel}
-                                        className="max-w-[160px] truncate rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] shrink-0"
+                                        className="max-w-[160px] truncate text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] shrink-0"
                                       >
                                         {projLabel}
                                       </span>
-                                      <span className="text-xs font-medium text-[var(--gs-text)] truncate">
+                                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))] shrink-0">·</span>
+                                      <span className="text-xs font-medium text-[var(--foreground,var(--gs-text))] truncate">
                                         {job.taskTitle}
                                       </span>
                                       {job.roleLabel && (
@@ -1469,10 +1465,10 @@ export function StudioGlobalDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-0 ${
                             isPending
-                              ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
-                              : "gs-surface-subtle border-[var(--gs-border)] gs-text-muted"
+                              ? "bg-[var(--warning-soft,var(--gs-warning-soft))] gs-status-text-warning"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] gs-text-muted"
                           }`}
                         >
                           <StudioIcon
@@ -1623,10 +1619,10 @@ export function StudioGlobalDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-0 ${
                             isError
-                              ? "bg-[var(--gs-danger-soft)] border-[var(--gs-danger-border)] gs-status-text-danger"
-                              : "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
+                              ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] gs-status-text-danger"
+                              : "bg-[var(--warning-soft,var(--gs-warning-soft))] gs-status-text-warning"
                           }`}
                         >
                           <StudioIcon
@@ -2194,15 +2190,13 @@ export function StudioGlobalDispatcherChatView({
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2">
-                              <span
-                                className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px] ${
-                                  active
-                                    ? "border-[var(--brand)] bg-[var(--brand)] text-[var(--primary-foreground)]"
-                                    : "border-[var(--input-border)]"
-                                }`}
-                              >
-                                {active && <StudioIcon name="check" size="xs" />}
-                              </span>
+                              <input
+                                type="checkbox"
+                                readOnly
+                                tabIndex={-1}
+                                checked={active}
+                                className="gs-checkbox pointer-events-none"
+                              />
                               <span className="truncate font-medium">{p.name}</span>
                             </div>
                             <span className="shrink-0 text-[11px] text-[var(--muted-foreground)] uppercase">

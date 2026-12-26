@@ -629,20 +629,17 @@ export function StudioCenterCol2Panel({
                     title={disc.title}
                     meta={
                       <>
+                        {disc.activeRunId ? (
+                          <StatusDot tone="success" size={5} pulse />
+                        ) : null}
+                        <span className="shrink-0">{statusLabel}</span>
+                        <span aria-hidden="true">·</span>
                         <span className="min-w-0 truncate">{projName}</span>
                         <span aria-hidden="true">·</span>
                         <span className="shrink-0 tabular-nums">
                           {formatTimeShort(disc.updatedAt)}
                         </span>
                       </>
-                    }
-                    trailing={
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
-                        {disc.activeRunId ? (
-                          <StatusDot tone="success" size={5} pulse />
-                        ) : null}
-                        <span className="truncate">{statusLabel}</span>
-                      </span>
                     }
                     onClick={() => studio?.setSelectedDiscussionId(disc.id)}
                   />

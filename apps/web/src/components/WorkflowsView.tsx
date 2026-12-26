@@ -16,11 +16,13 @@ import {
 import { useStudio } from "../lib/store";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { EmptyState } from "./ui/EmptyState";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
+import "../styles/v3/settings-global-v2.css";
 
 export function LaunchWorkflowModal() {
   const {
@@ -433,22 +435,39 @@ export function WorkflowsView() {
           ) : undefined
         }
       />
-      <div className="gs-v3-page-scroll space-y-5 p-4 sm:p-6">
+      <div className="gs-v3-page-scroll gs-p5-container p-4 sm:p-6">
+        <div className="mx-auto w-full max-w-[1120px] space-y-5">
 
       {banner && (
-        <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-[12px] gs-status-text-success">
+        <div className="gs-callout gs-callout-success rounded-[8px] px-3 py-2 text-[12px] gs-status-text-success">
           {banner}
         </div>
       )}
       {errorMsg && !editorOpen && (
-        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[12px] gs-status-text-danger">
+        <div className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-[12px] gs-status-text-danger">
           {errorMsg}
         </div>
       )}
 
       {/* 工作流模板列表 */}
       {workflowTab === "templates" && (
-      <div className="grid gap-3 lg:grid-cols-2">
+      workflowTemplates.length === 0 ? (
+        <EmptyState
+          icon="git-branch"
+          title="暂无工作流模板"
+          description="创建自动化研发流程模板，串联策划、编码、美术与 QA 验收。"
+          primaryAction={
+            canManage
+              ? {
+                  label: "新建模板",
+                  icon: "plus",
+                  onClick: () => openNewTemplate(),
+                }
+              : undefined
+          }
+        />
+      ) : (
+      <div className="gs-p5-card-grid-2">
         {workflowTemplates.map((tpl) => (
           <div
             key={tpl.id}
@@ -463,66 +482,130 @@ export function WorkflowsView() {
                       {tpl.name}
                     </span>
                     {tpl.isBuiltin && (
-                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">
                         内置推荐
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {tpl.description}
                   </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {canRun && (
+                    <IconActionButton
+                      icon="play"
+                      label="启动工作流"
+                      onClick={() =>
+                        setLaunchWorkflowModalState({
+                          open: true,
+                          projectId:
+                            selectedProjectId !== "all"
+                              ? selectedProjectId
+                              : undefined,
+                          templateId: tpl.id,
+                        })
+                      }
+                    />
+                  )}
+                  {canManage && (
+                    <InlineMenu
+                      align="end"
+                      trigger={(tp) => (
+                        <IconActionButton
+                          {...tp}
+                          icon="more-horizontal"
+                          label={`更多模板操作 ${tpl.name}`}
+                        />
+                      )}
+                      items={[
+                        {
+                          id: "clone",
+                          label: "复制另存",
+                          icon: "copy",
+                          onSelect: () => openNewTemplate(tpl),
+                        },
+                        ...(!tpl.isBuiltin
+                          ? [
+                              {
+                                id: "edit",
+                                label: "编辑模板",
+                                icon: "edit" as const,
+                                onSelect: () => openEditTemplate(tpl),
+                              },
+                              {
+                                id: "delete",
+                                label: "删除模板",
+                                icon: "trash" as const,
+                                tone: "danger" as const,
+                                dividerBefore: true,
+                                onSelect: () => void handleDeleteTemplate(tpl),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )}
                 </div>
               </div>
 
               {/* 阶段流程图（平铺细线分隔，去嵌套框） */}
-              <div className="gs-hairline-t pt-2 divide-y divide-[var(--border,var(--gs-hairline))]">
-                {tpl.stages.map((st) => (
-                  <div
-                    key={st.key}
-                    className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-[var(--foreground,var(--gs-text))]">
-                        {st.name}
-                      </span>
-                      {st.dependsOn.length > 0 && (
-                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          ← 依赖 {st.dependsOn.join(", ")}
+              <div className="gs-hairline-t pt-1 divide-y divide-[var(--border,var(--gs-hairline))]">
+                {tpl.stages.map((st) => {
+                  const stageCaps =
+                    st.capabilityIds.length > 0
+                      ? st.capabilityIds.map(
+                          (id) => skills.find((s) => s.id === id)?.name ?? id,
+                        )
+                      : st.capabilitySlugs;
+                  const depLabels = st.dependsOn.map(
+                    (depKey) =>
+                      tpl.stages.find((s) => s.key === depKey)?.name ?? depKey,
+                  );
+                  return (
+                    <div
+                      key={st.key}
+                      className="flex flex-col gap-0.5 py-2 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">
+                          {st.name}
+                          {depLabels.length > 0 ? (
+                            <span className="ml-1.5 font-normal text-[var(--faint-foreground,var(--gs-text-muted))]">
+                              ← {depLabels.join("、")}
+                            </span>
+                          ) : null}
                         </span>
+                        {st.requireGate && (
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                            <StatusDot tone="warning" size={5} />
+                            <span>拍板点</span>
+                          </span>
+                        )}
+                      </div>
+                      {stageCaps.length > 0 && (
+                        <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                          {stageCaps.join(" · ")}
+                        </div>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      {(st.capabilityIds.length > 0
-                        ? st.capabilityIds.map(
-                            (id) =>
-                              skills.find((s) => s.id === id)?.name ?? id,
-                          )
-                        : st.capabilitySlugs
-                      ).map((label) => (
-                        <span
-                          key={label}
-                          className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                        >
-                          {label}
-                        </span>
-                      ))}
-                      {st.requireGate && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
-                          <StatusDot tone="warning" size={5} />
-                          <span>拍板点</span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-1 border-t border-[var(--gs-hairline)] pt-2">
+            <div className="flex items-center justify-between gap-2 gs-hairline-t pt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
+              <span>
+                {tpl.stages.length} 阶段
+                {tpl.stages.some((s) => s.requireGate)
+                  ? ` · ${tpl.stages.filter((s) => s.requireGate).length} 拍板点`
+                  : ""}
+              </span>
               {canRun && (
-                <IconActionButton
-                  icon="play"
-                  label="启动工作流"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon="play"
                   onClick={() =>
                     setLaunchWorkflowModalState({
                       open: true,
@@ -533,68 +616,33 @@ export function WorkflowsView() {
                       templateId: tpl.id,
                     })
                   }
-                />
-              )}
-              {canManage && (
-                <InlineMenu
-                  align="end"
-                  trigger={(tp) => (
-                    <IconActionButton
-                      {...tp}
-                      icon="more-horizontal"
-                      label={`更多模板操作 ${tpl.name}`}
-                    />
-                  )}
-                  items={[
-                    {
-                      id: "clone",
-                      label: "复制另存",
-                      icon: "copy",
-                      onSelect: () => openNewTemplate(tpl),
-                    },
-                    ...(!tpl.isBuiltin
-                      ? [
-                          {
-                            id: "edit",
-                            label: "编辑模板",
-                            icon: "edit" as const,
-                            onSelect: () => openEditTemplate(tpl),
-                          },
-                          {
-                            id: "delete",
-                            label: "删除模板",
-                            icon: "trash" as const,
-                            tone: "danger" as const,
-                            dividerBefore: true,
-                            onSelect: () => void handleDeleteTemplate(tpl),
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
+                >
+                  启动
+                </Button>
               )}
             </div>
           </div>
         ))}
       </div>
+      )
       )}
 
       {/* 流水线实例列表 */}
       {workflowTab === "runs" && (
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[14px] font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
-            <StudioIcon name="git-branch" size="md" className="text-[var(--gs-accent)]" />
-            <span>最近运行的流水线 ({visibleRuns.length})</span>
-          </h2>
-        </div>
-
+      <div className="space-y-3">
         {visibleRuns.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-6 text-center text-[12px] gs-text-muted">
-            还没有启动过工作流，点击上方任一模板的「一键启动」即可自动拆解 DAG 并派发执行。
-          </div>
+          <EmptyState
+            icon="git-branch"
+            title="还没有启动过工作流"
+            description="切换到「模板」选择一个流水线即可自动拆解 DAG 并派发执行。"
+            primaryAction={{
+              label: "查看模板",
+              variant: "ghost",
+              onClick: () => setWorkflowTab("templates"),
+            }}
+          />
         ) : (
-          <div className="grid gap-2.5 md:grid-cols-2">
+          <div className="gs-p5-card-grid-2">
             {visibleRuns.map((run) => {
               const projName =
                 projects.find((p) => p.id === run.projectId)?.name ??
@@ -616,20 +664,25 @@ export function WorkflowsView() {
                       <span
                         className={`inline-flex items-center gap-1.5 font-medium ${
                           run.status === "active"
-                            ? "text-[var(--success,var(--gs-success))]"
-                            : run.status === "failed"
-                              ? "text-[var(--destructive,var(--gs-danger))]"
-                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                            ? "text-[var(--brand,var(--gs-accent))]"
+                            : run.status === "completed"
+                              ? "text-[var(--success,var(--gs-success))]"
+                              : run.status === "failed"
+                                ? "text-[var(--destructive,var(--gs-danger))]"
+                                : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                         }`}
                       >
                         <StatusDot
                           tone={
                             run.status === "active"
-                              ? "success"
-                              : run.status === "failed"
-                                ? "danger"
-                                : "neutral"
+                              ? "accent"
+                              : run.status === "completed"
+                                ? "success"
+                                : run.status === "failed"
+                                  ? "danger"
+                                  : "neutral"
                           }
+                          pulse={run.status === "active"}
                           size={5}
                         />
                         <span>{WORKFLOW_RUN_STATUS_LABELS[run.status]}</span>
@@ -672,6 +725,7 @@ export function WorkflowsView() {
         )}
       </div>
       )}
+        </div>
 
       {/* 可视化工作流编辑器弹窗 */}
       <Dialog
