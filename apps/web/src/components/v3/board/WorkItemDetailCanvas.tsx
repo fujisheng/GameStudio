@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type {
   BotTurn,
   OrgMemberSummary,
@@ -218,6 +218,19 @@ function formatDateTimeWithSec(ts: number | null | undefined): string {
   const min = String(d.getMinutes()).padStart(2, "0");
   const sec = String(d.getSeconds()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${min}:${sec}`;
+}
+
+function normalizeWorkItemDescription(
+  raw: string | null | undefined,
+  item: Pick<WorkItem, "number"> | null | undefined,
+): string {
+  if (!raw) return "";
+  const canonicalKey = item ? formatWorkItemKey(item) : null;
+  let out = raw.replace(/\bitem:(\d+)\b/g, "WI-$1");
+  if (canonicalKey) {
+    out = out.replace(/（设计稿编号\s+(?:WI-\d+|M\d+)）/g, `（编号 ${canonicalKey}）`);
+  }
+  return out;
 }
 
 const REPORT_BADGE_LABELS: Record<string, string> = {
@@ -754,7 +767,9 @@ export function WorkItemDetailCanvas({
     const url =
       typeof window !== "undefined"
         ? `${window.location.origin}/?project=${encodeURIComponent(project.id)}&item=${encodeURIComponent(itemId)}`
-        : `#${currentItem?.number ?? itemId}`;
+        : currentItem
+          ? formatWorkItemKey(currentItem)
+          : itemId;
     void navigator.clipboard?.writeText(url).catch(() => undefined);
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 1800);
@@ -876,10 +891,15 @@ export function WorkItemDetailCanvas({
 
   const traceCount = traceTicketList.length + (detail?.events.length ?? 0);
 
+  const normalizedDescriptionMd = useMemo(
+    () => normalizeWorkItemDescription(currentItem?.descriptionMd, currentItem),
+    [currentItem],
+  );
+
   const planMarkdown = useMemo(() => {
     const parts: string[] = [];
-    if (currentItem?.descriptionMd?.trim()) {
-      parts.push(currentItem.descriptionMd.trim());
+    if (normalizedDescriptionMd.trim()) {
+      parts.push(normalizedDescriptionMd.trim());
     }
     if (structuredReport?.architecture?.overview?.trim()) {
       parts.push(`## 架构与演进\n\n${structuredReport.architecture.overview.trim()}`);
@@ -903,8 +923,8 @@ export function WorkItemDetailCanvas({
     }
     return parts.join("\n\n");
   }, [
-    currentItem?.descriptionMd,
     currentItem?.doneMeans,
+    normalizedDescriptionMd,
     structuredReport?.architecture?.overview,
     structuredReport?.decisions,
     structuredReport?.technicalChoices,
@@ -941,6 +961,19 @@ export function WorkItemDetailCanvas({
     },
     [primaryTaskId, structuredReport?.title],
   );
+
+  const hasNeedsYouCard =
+    activeSubTab === "detail" &&
+    currentItem?.status === "needs_you" &&
+    Boolean(currentItem.needsYouPayload);
+  const hasPendingReasonBar = activeSubTab === "detail" && Boolean(pendingStatus);
+  const hasEmptyPrimaryCta =
+    (!loading && !currentItem) || (activeSubTab === "report" && !primaryTaskId);
+  const hasInlinePrimaryCta =
+    (reviewPanelOpen && Boolean(detail?.item)) ||
+    hasNeedsYouCard ||
+    hasPendingReasonBar ||
+    hasEmptyPrimaryCta;
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
   const assigneeDisplay = currentItem?.assigneeMemberId
@@ -980,7 +1013,7 @@ export function WorkItemDetailCanvas({
             pulse={currentItem?.status === "in_progress"}
           />
           <span className="shrink-0 font-mono text-[13px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-            #{currentItem?.number ?? "—"}
+            {currentItem ? formatWorkItemKey(currentItem) : "—"}
           </span>
           <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
             /
@@ -1007,9 +1040,10 @@ export function WorkItemDetailCanvas({
             onClick={handleCopyLink}
           />
           <Button
-            variant="primary"
+            variant={hasInlinePrimaryCta ? "secondary" : "primary"}
             size="md"
             testId="work-detail-review-btn"
+            aria-expanded={reviewPanelOpen}
             disabled={!detail?.item}
             onClick={() => setReviewPanelOpen((v) => !v)}
           >
@@ -1214,7 +1248,7 @@ export function WorkItemDetailCanvas({
                       className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-2.5 text-[12px] outline-none"
                     />
                     <Button
-                      variant="primary"
+                      variant={reviewPanelOpen ? "secondary" : "primary"}
                       size="md"
                       disabled={busy}
                       onClick={() => void handleAnswer()}
@@ -1250,6 +1284,7 @@ export function WorkItemDetailCanvas({
                     onChange={(v) => void handlePatch({ priority: v as WorkItemPriority })}
                     options={[...PRIORITY_OPTIONS]}
                     size="sm"
+                    className="gs-work-detail-priority-select"
                     disabled={busy || !detail?.item}
                   />
                 </div>
@@ -1329,6 +1364,7 @@ export function WorkItemDetailCanvas({
                     step={5}
                     value={currentItem.progressPct}
                     disabled={!detail?.item}
+                    style={{ "--gs-range-pct": `${currentItem.progressPct}%` } as CSSProperties}
                     onChange={(e) => void handlePatch({ progressPct: Number(e.target.value) })}
                     className="gs-work-progress-range h-[28px] w-full"
                   />
@@ -1352,7 +1388,7 @@ export function WorkItemDetailCanvas({
                       取消
                     </Button>
                     <Button
-                      variant="primary"
+                      variant={reviewPanelOpen ? "secondary" : "primary"}
                       size="sm"
                       disabled={!reasonDraft.trim()}
                       onClick={() => void handleTransition(pendingStatus, reasonDraft)}
@@ -1373,10 +1409,10 @@ export function WorkItemDetailCanvas({
                   <span>·</span>
                   <span>更新于 {formatDateTimeShort(currentItem.updatedAt)}</span>
                 </div>
-                {currentItem.descriptionMd ? (
+                {normalizedDescriptionMd ? (
                   <div className="gs-report-prose">
                     <MarkdownContent
-                      content={currentItem.descriptionMd}
+                      content={normalizedDescriptionMd}
                       context={{
                         surface: "generic",
                         projectId: project.id,
@@ -1481,7 +1517,7 @@ export function WorkItemDetailCanvas({
                     variant="ghost"
                     size="md"
                     disabled={!checklistInput.trim()}
-                    className={checklistInput.trim() ? "gs-work-detail-send-active" : ""}
+                    className={`gs-work-detail-inline-submit ${checklistInput.trim() ? "gs-work-detail-send-active" : ""}`.trim()}
                     onClick={() =>
                       void api
                         .addWorkItemChecklist(project.id, itemId, checklistInput.trim())
@@ -1566,7 +1602,7 @@ export function WorkItemDetailCanvas({
                                 前置依赖
                               </span>
                               <span className="truncate text-[var(--foreground,var(--gs-text))]">
-                                {info?.number ? `#${info.number} ` : ""}
+                                {info?.number ? `${formatWorkItemKey({ number: info.number })} ` : ""}
                                 {info?.title ?? dep.dependsOnItemId}
                               </span>
                             </span>
@@ -1593,7 +1629,7 @@ export function WorkItemDetailCanvas({
                                 阻塞后续
                               </span>
                               <span className="truncate text-[var(--foreground,var(--gs-text))]">
-                                {info?.number ? `#${info.number} ` : ""}
+                                {info?.number ? `${formatWorkItemKey({ number: info.number })} ` : ""}
                                 {info?.title ?? dep.itemId}
                               </span>
                             </span>
@@ -1636,7 +1672,7 @@ export function WorkItemDetailCanvas({
                     leadingIcon="send"
                     testId="work-detail-comment-submit"
                     disabled={!commentInput.trim()}
-                    className={commentInput.trim() ? "gs-work-detail-send-active" : ""}
+                    className={`gs-work-detail-inline-submit ${commentInput.trim() ? "gs-work-detail-send-active" : ""}`.trim()}
                     onClick={() =>
                       void api
                         .addWorkItemComment(project.id, itemId, commentInput.trim())

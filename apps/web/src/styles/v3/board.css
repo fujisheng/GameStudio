@@ -147,9 +147,12 @@
   }
 }
 
-/* Visible unfilled progress tracks inside Overview & List (without altering shared ProgressBar.tsx) */
+/* Visible unfilled progress tracks inside Overview & List (synced with theme-aware token) */
 .gs-board-progress-track [role="progressbar"] {
-  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, transparent);
+  background-color: var(
+    --gs-progress-track-bg,
+    color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)
+  );
 }
 
 .gs-v3-board-page {
@@ -240,6 +243,10 @@
 .gs-v2-board-scroll-wrap {
   container-type: inline-size;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -291,11 +298,32 @@
 }
 
 @media (min-width: 768px) {
+  /* Bridge non-editable ProjectTaskKanbanBoard wrappers into full-height flex chain */
+  .gs-board-view-host[data-board-view="kanban"] > .gs-kanban-container,
+  .gs-board-view-host[data-board-view="dependency"] > .gs-kanban-container {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+
+  .gs-board-view-host[data-board-view="kanban"] > .gs-kanban-container > div:has(> .gs-v2-board-scroll-wrap) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-height: 0;
+    margin-top: 0;
+  }
+
   .gs-v2-board-scroll {
     flex-direction: row;
+    flex: 1 1 0%;
+    min-height: 0;
     align-items: stretch;
     overflow-x: auto;
-    padding: 2px 2px 12px;
+    overflow-y: hidden;
+    padding: 2px 2px 6px;
   }
 }
 
@@ -318,6 +346,9 @@
     width: 280px;
     min-width: 280px;
     flex: 0 0 280px;
+    min-height: 0;
+    max-height: 100%;
+    overflow-y: auto;
   }
 
   .gs-v2-board-column[data-empty-compact="true"],
@@ -340,10 +371,12 @@
   .gs-v2-board-scroll {
     display: grid;
     grid-template-columns: repeat(5, minmax(244px, 1fr));
+    grid-template-rows: minmax(0, 1fr);
     gap: 10px;
     align-items: stretch;
     overflow-x: auto;
-    padding: 2px 0 12px;
+    overflow-y: hidden;
+    padding: 2px 0 6px;
   }
 
   .gs-v2-board-scroll[data-done-folded="true"] {
@@ -446,6 +479,78 @@
   background: var(--surface-hover, var(--gs-surface-hover));
 }
 
+/* Container-aware ProjectBoardListView for narrow Col 3 (e.g. 1280x800 + RightDock 360px) */
+.gs-board-list-wrap {
+  container-type: inline-size;
+}
+
+.gs-board-list-table {
+  width: 100%;
+  min-width: 0;
+}
+
+@container (max-width: 859px) {
+  .gs-bl-phase-tag {
+    display: none;
+  }
+}
+
+@container (max-width: 759px) {
+  .gs-bl-col-due {
+    display: none;
+  }
+
+  .gs-bl-phase-tag {
+    display: none;
+  }
+
+  .gs-board-list-table th,
+  .gs-board-list-table td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .gs-bl-col-key {
+    width: 60px;
+  }
+
+  .gs-bl-col-status {
+    width: 108px;
+  }
+
+  .gs-bl-col-priority {
+    width: 52px;
+  }
+
+  .gs-bl-col-assignee {
+    width: 92px;
+  }
+
+  .gs-bl-col-progress {
+    width: 88px;
+  }
+}
+
+@container (max-width: 620px) {
+  .gs-bl-col-progress {
+    display: none;
+  }
+
+  .gs-bl-col-status {
+    width: 120px;
+  }
+
+  .gs-bl-col-assignee {
+    width: 108px;
+  }
+}
+
+@container (max-width: 459px) {
+  .gs-bl-col-assignee {
+    display: none;
+  }
+}
+
 .gs-v3-search-mark {
   border-radius: 3px;
   background: var(--warning-soft, var(--gs-warning-soft));
@@ -470,7 +575,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 244px;
+  width: 260px;
   padding: 10px 12px;
   border: 0;
   border-radius: var(--radius-board-card, 8px);

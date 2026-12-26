@@ -532,13 +532,22 @@ describe("Card / Badge / CountBadge / StatusDot / ProgressBar", () => {
     expect(dot.style.height).toBe("8px");
   });
 
-  it("renders ProgressBar with progressbar semantics and clamped width", () => {
+  it("renders ProgressBar with progressbar semantics, clamped width, and theme-aware track contrast token", () => {
     render(<ProgressBar value={140} label="里程碑进度" tone="accent" />);
     const bar = screen.getByRole("progressbar", { name: "里程碑进度" });
     expect(bar).toHaveAttribute("aria-valuenow", "100");
     expect(bar).toHaveAttribute("aria-valuemin", "0");
     expect(bar).toHaveAttribute("aria-valuemax", "100");
+    expect(bar.style.backgroundColor).toContain("--gs-progress-track-bg");
+    expect(bar.style.backgroundColor).toContain("13%");
     expect(screen.getByTestId("ui-progress-fill").style.width).toBe("100%");
+
+    const layoutCss = fs.readFileSync(
+      path.join(WEB_ROOT, "src/styles/layout-3plus1.css"),
+      "utf8",
+    );
+    expect(layoutCss).toContain("--gs-progress-track-bg:");
+    expect(layoutCss).toMatch(/html\[data-theme="dark"\][\s\S]*?--gs-progress-track-bg:[^;]*17%/);
   });
 });
 

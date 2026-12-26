@@ -2,6 +2,7 @@ import type {
   MilestoneSummaryData,
   ProjectOverviewStatusCounts,
 } from "../../../lib/v3/use-project-overview-data";
+import { StudioIcon } from "../../icons";
 import { Card } from "../../ui/Card";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -93,7 +94,16 @@ export function MilestoneSummaryCard({
               }`}
             >
               <span className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                <StatusDot tone={tile.tone} size={6} />
+                {tile.key === "done" ? (
+                  <StudioIcon
+                    name="check-circle"
+                    size="xs"
+                    className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                    aria-hidden
+                  />
+                ) : (
+                  <StatusDot tone={tile.tone} size={6} />
+                )}
                 <span className="truncate">{tile.label}</span>
               </span>
               <span className="text-[16px] font-semibold leading-6 tabular-nums text-[var(--foreground,var(--gs-text-strong))]">

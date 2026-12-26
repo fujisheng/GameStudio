@@ -602,9 +602,14 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(screen.getByTestId("col2-work-filter-popover-btn")).toBeInTheDocument();
     expect(screen.getByTestId("sidebar-collapse-button")).toBeInTheDocument();
 
-    // Milestone strip + expandLinkedTickets icon toggle
+    // Milestone strip + expandLinkedTickets chevron toggle (no cryptic terminal >_)
     expect(screen.getByTestId("col2-work-milestone-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-work-expand-tickets-toggle")).toBeInTheDocument();
+    const expandToggle = screen.getByTestId("col2-work-expand-tickets-toggle");
+    expect(expandToggle.querySelector('svg[data-studio-icon="terminal"]')).toBeNull();
+    expect(expandToggle.querySelector('svg[data-studio-icon="chevron-right"]')).not.toBeNull();
+    await user.click(expandToggle);
+    expect(expandToggle.querySelector('svg[data-studio-icon="chevron-down"]')).not.toBeNull();
+    await user.click(expandToggle);
 
     // 6 focus filters
     for (const key of ["all", "needs_you", "running", "due_soon", "unassigned", "stale"]) {
@@ -622,11 +627,14 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     const doneGroup = screen.getByTestId("col2-work-group-done");
     expect(within(doneGroup).getByRole("button", { expanded: false })).toBeInTheDocument();
     expect(within(doneGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
+    expect(doneGroup.querySelector(".gs-dot-success")).toBeNull();
+    expect(doneGroup.querySelector('svg[data-studio-icon="check-circle"]')).not.toBeNull();
 
-    // Row anatomy: P1 monospace, #1215, Kiro, 5/8
+    // Row anatomy: P1 monospace, WI-1215, Kiro, 5/8
     const row = screen.getByTestId("col2-work-item-wi-1215");
     expect(row.textContent).toContain("P1");
-    expect(row.textContent).toContain("#1215");
+    expect(row.textContent).toContain("WI-1215");
+    expect(row.textContent).not.toContain("#1215");
     expect(row.textContent).toContain("Kiro");
     expect(within(row).getByTestId("col2-work-item-subcount-wi-1215")).toHaveTextContent("5/8");
 
@@ -660,7 +668,8 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
 
     const header = screen.getByTestId("work-detail-header");
     expect(header.className).toContain("h-[48px]");
-    expect(header.textContent).toContain("#1215");
+    expect(header.textContent).toContain("WI-1215");
+    expect(header.textContent).not.toContain("#1215");
     expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
     expect(within(header).getByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
     expect(within(header).getByTestId("work-detail-copy-link-btn")).toBeInTheDocument();
@@ -711,17 +720,30 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(await screen.findByTestId("work-detail-pane-trace")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-trace-ticket-job-1215")).toBeInTheDocument();
 
-    // Enabled comment 发送 keeps variant="ghost" (single primary 审阅) while gaining high-contrast active styling
+    // Disabled & enabled comment 发送 and 添加 keep variant="ghost" and readable inline-submit styling
     await user.click(within(subtabs).getByTestId("work-detail-tab-detail"));
-    const commentInput = await screen.findByPlaceholderText("添加评论…");
-    await user.type(commentInput, "确认方案基线");
+    const prioSelect = await screen.findByRole("combobox", { name: "工作项优先级" });
+    expect(prioSelect.className).toContain("gs-work-detail-priority-select");
+    expect(prioSelect).toHaveAttribute("data-value", "p1");
     const sendBtn = screen.getByTestId("work-detail-comment-submit");
     expect(sendBtn).toHaveAttribute("data-variant", "ghost");
+    expect(sendBtn).toBeDisabled();
+    expect(sendBtn.className).toContain("gs-work-detail-inline-submit");
+    const addChecklistBtn = screen.getByRole("button", { name: "添加" });
+    expect(addChecklistBtn.className).toContain("gs-work-detail-inline-submit");
+    const commentInput = await screen.findByPlaceholderText("添加评论…");
+    await user.type(commentInput, "确认方案基线");
     expect(sendBtn).not.toBeDisabled();
     expect(sendBtn.className).toContain("gs-work-detail-send-active");
 
-    // Review button opens bar with explicit Chinese verbs
+    // Review button opens bar and demotes itself so at most 1 solid primary CTA is visible
+    expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "primary");
     await user.click(screen.getByTestId("work-detail-review-btn"));
+    expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "secondary");
+    expect(screen.getByTestId("work-detail-review-approve")).toHaveAttribute("data-variant", "primary");
+    expect(
+      screen.getByTestId("work-item-detail-canvas").querySelectorAll('[data-variant="primary"]').length,
+    ).toBeLessThanOrEqual(1);
     expect(screen.getByTestId("work-detail-review-approve")).toHaveTextContent("批准通过");
     expect(screen.getByTestId("work-detail-review-revise")).toHaveTextContent("请求修订");
     await user.click(screen.getByTestId("work-detail-review-approve"));

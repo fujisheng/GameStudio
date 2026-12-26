@@ -7,6 +7,7 @@ import type {
 } from "@gamestudio/protocol";
 import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { ProgressBar } from "../ui/ProgressBar";
 import { HighlightedText } from "../ui/HighlightedText";
@@ -92,7 +93,7 @@ export function ProjectBoardListView({
 
   return (
     <div
-      className="gs-v2-board-surface gs-squircle overflow-hidden"
+      className="gs-v2-board-surface gs-board-list-wrap gs-squircle overflow-hidden"
       data-testid="board-list-view"
     >
       {/* Mobile (<768px) compact card rows */}
@@ -135,11 +136,20 @@ export function ProjectBoardListView({
                   </div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <StatusDot
-                    tone={STATUS_TONE[item.status] ?? "neutral"}
-                    size={6}
-                    pulse={item.status === "in_progress"}
-                  />
+                  {item.status === "done" ? (
+                    <StudioIcon
+                      name="check-circle"
+                      size="xs"
+                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      aria-hidden
+                    />
+                  ) : (
+                    <StatusDot
+                      tone={STATUS_TONE[item.status] ?? "neutral"}
+                      size={6}
+                      pulse={item.status === "in_progress"}
+                    />
+                  )}
                   <span>{statusLabel}</span>
                 </span>
               </div>
@@ -174,16 +184,16 @@ export function ProjectBoardListView({
       ) : (
       /* Desktop table */
       <div className="hidden overflow-x-auto md:block">
-      <table className="w-full min-w-[740px] table-fixed border-collapse text-left text-[12px] leading-4">
+      <table className="gs-board-list-table w-full table-fixed border-collapse text-left text-[12px] leading-4">
         <thead>
           <tr className="gs-hairline-b bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <th className="w-[74px] whitespace-nowrap px-3 py-2.5">编号</th>
-            <th className="whitespace-nowrap px-3 py-2.5">标题</th>
-            <th className="w-[128px] whitespace-nowrap px-3 py-2.5">状态</th>
-            <th className="w-[72px] whitespace-nowrap px-3 py-2.5">优先级</th>
-            <th className="w-[136px] whitespace-nowrap px-3 py-2.5">执行人</th>
-            <th className="w-[108px] whitespace-nowrap px-3 py-2.5">截止日期</th>
-            <th className="w-[132px] whitespace-nowrap px-3 py-2.5 text-right">进度</th>
+            <th className="gs-bl-col-key w-[68px] whitespace-nowrap px-3 py-2.5">编号</th>
+            <th className="gs-bl-col-title min-w-[160px] whitespace-nowrap px-3 py-2.5">标题</th>
+            <th className="gs-bl-col-status w-[124px] whitespace-nowrap px-3 py-2.5">状态</th>
+            <th className="gs-bl-col-priority w-[64px] whitespace-nowrap px-3 py-2.5">优先级</th>
+            <th className="gs-bl-col-assignee w-[124px] whitespace-nowrap px-3 py-2.5">执行人</th>
+            <th className="gs-bl-col-due w-[104px] whitespace-nowrap px-3 py-2.5">截止日期</th>
+            <th className="gs-bl-col-progress w-[124px] whitespace-nowrap px-3 py-2.5 text-right">进度</th>
           </tr>
         </thead>
         <tbody>
@@ -198,11 +208,11 @@ export function ProjectBoardListView({
                 key={item.id}
                 className={`gs-v2-board-list-row group ${isClosed ? "opacity-75" : ""}`}
               >
-                <td className="h-[42px] px-3 py-1.5 align-middle font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <td className="gs-bl-col-key h-[42px] px-3 py-1.5 align-middle font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {formatWorkItemKey(item)}
                 </td>
-                <td className="h-[42px] px-3 py-1.5 align-middle">
-                  <div className="flex min-w-0 items-center gap-2">
+                <td className="gs-bl-col-title h-[42px] min-w-[160px] px-3 py-1.5 align-middle">
+                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
                     {item.isMilestone ? (
                       <span
                         title="里程碑"
@@ -214,7 +224,7 @@ export function ProjectBoardListView({
                     <button
                       type="button"
                       onClick={() => onOpen(item.id)}
-                      className={`min-w-0 truncate text-left text-[13px] font-medium leading-[18px] hover:text-[var(--brand,var(--gs-accent-text))] ${
+                      className={`min-w-0 flex-1 truncate text-left text-[13px] font-medium leading-[18px] hover:text-[var(--brand,var(--gs-accent-text))] ${
                         isClosed
                           ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
                           : "text-[var(--foreground,var(--gs-text-strong))]"
@@ -223,19 +233,28 @@ export function ProjectBoardListView({
                       <HighlightedText text={item.title} query={searchQuery} />
                     </button>
                     {showPhase ? (
-                      <span className="shrink-0 whitespace-nowrap text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      <span className="gs-bl-phase-tag max-w-[136px] shrink-0 truncate whitespace-nowrap text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         ◇ {item.phaseName}
                       </span>
                     ) : null}
                   </div>
                 </td>
-                <td className="h-[42px] px-3 py-1.5 align-middle">
-                  <div className="flex w-[104px] items-center gap-1.5">
-                    <StatusDot
-                      tone={STATUS_TONE[item.status] ?? "neutral"}
-                      size={6}
-                      pulse={item.status === "in_progress"}
-                    />
+                <td className="gs-bl-col-status h-[42px] px-3 py-1.5 align-middle">
+                  <div className="flex w-full min-w-0 items-center gap-1.5">
+                    {item.status === "done" ? (
+                      <StudioIcon
+                        name="check-circle"
+                        size="xs"
+                        className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        aria-hidden
+                      />
+                    ) : (
+                      <StatusDot
+                        tone={STATUS_TONE[item.status] ?? "neutral"}
+                        size={6}
+                        pulse={item.status === "in_progress"}
+                      />
+                    )}
                     <div className="min-w-0 flex-1">
                       <StudioSelect
                         value={item.status}
@@ -247,13 +266,13 @@ export function ProjectBoardListView({
                     </div>
                   </div>
                 </td>
-                <td className="h-[42px] px-3 py-1.5 align-middle">
+                <td className="gs-bl-col-priority h-[42px] px-3 py-1.5 align-middle">
                   <PriorityMicroText
                     priority={item.priority}
                     className={isClosed ? "opacity-60" : ""}
                   />
                 </td>
-                <td className="h-[42px] px-3 py-1.5 align-middle">
+                <td className="gs-bl-col-assignee h-[42px] px-3 py-1.5 align-middle">
                   {item.assignee || item.assigneeMemberId ? (
                     (() => {
                       const resolved = item.assigneeMemberId
@@ -309,7 +328,7 @@ export function ProjectBoardListView({
                   )}
                 </td>
                 <td
-                  className={`h-[42px] whitespace-nowrap px-3 py-1.5 align-middle text-[12px] leading-4 tabular-nums ${
+                  className={`gs-bl-col-due h-[42px] whitespace-nowrap px-3 py-1.5 align-middle text-[12px] leading-4 tabular-nums ${
                     overdue
                       ? "font-medium text-[var(--destructive,var(--gs-danger))]"
                       : "text-[var(--muted-foreground,var(--gs-text-secondary))]"
@@ -317,7 +336,7 @@ export function ProjectBoardListView({
                 >
                   {fmtDate(item.dueAt)}
                 </td>
-                <td className="gs-board-progress-track h-[42px] px-3 py-1.5 align-middle text-right tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                <td className="gs-bl-col-progress gs-board-progress-track h-[42px] px-3 py-1.5 align-middle text-right tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   <ProgressBar
                     value={item.progressPct}
                     size="sm"

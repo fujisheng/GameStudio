@@ -409,7 +409,7 @@ export function ProjectBoardGanttView({
                     className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-2 text-left text-[12px] leading-4 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span className="truncate font-medium text-[var(--gs-text)]">
-                      {row.number ? `#${row.number} ` : ""}
+                      {row.number ? `WI-${row.number} ` : ""}
                       {row.title}
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums text-[var(--gs-text-muted)]">
@@ -589,7 +589,7 @@ export function ProjectBoardGanttView({
                       <span className="truncate text-[var(--foreground,var(--gs-text))]">
                         {r.number ? (
                           <span className="mr-1 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            #{r.number}
+                            WI-{r.number}
                           </span>
                         ) : null}
                         {r.title}
@@ -939,7 +939,7 @@ export function ProjectBoardGanttView({
                     onClick={() => onOpenWorkItem(row.id)}
                     className="truncate text-[var(--gs-text)] hover:text-[var(--gs-accent)]"
                   >
-                    {row.number ? `#${row.number} ` : ""}
+                    {row.number ? `WI-${row.number} ` : ""}
                     {row.title}
                   </button>
                   <button

@@ -201,12 +201,12 @@ export function BoardKanbanView({
         ref={scrollWrapRef}
         data-can-scroll-left={scrollEdges.left ? "true" : "false"}
         data-can-scroll-right={scrollEdges.right ? "true" : "false"}
-        className="gs-v2-board-scroll-wrap"
+        className="gs-v2-board-scroll-wrap flex min-h-0 flex-1 flex-col"
       >
       <div
         ref={scrollTrackRef}
         onScroll={syncScrollEdges}
-        className="gs-v2-board-scroll"
+        className="gs-v2-board-scroll min-h-0 flex-1"
       >
         {KANBAN_FIVE_COLUMNS.map((col) => {
           if (mobileLane !== "all" && mobileLane !== col.key) return null;
@@ -295,8 +295,8 @@ export function BoardKanbanView({
 
               <div
                 data-testid={useVirtualContainer ? "kanban-done-virtual-viewport" : undefined}
-                className={`flex min-h-0 flex-1 flex-col gap-2 pt-1 ${
-                  useVirtualContainer ? "max-h-[560px] overflow-y-auto" : ""
+                className={`flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-1 ${
+                  useVirtualContainer ? "max-h-[560px]" : ""
                 }`}
               >
                 {totalCount === 0 ? (

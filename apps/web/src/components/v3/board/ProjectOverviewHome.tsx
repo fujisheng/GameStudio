@@ -124,7 +124,7 @@ export function ProjectOverviewHome({
     return data.workItems.filter((item) => {
       if (item.archivedAt != null) return false;
       if (q) {
-        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        const hay = `#${item.number} WI-${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (effectiveQuickFilter === "needs_you" && item.status !== "needs_you") return false;
