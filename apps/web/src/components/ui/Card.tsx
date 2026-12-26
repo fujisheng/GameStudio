@@ -15,9 +15,9 @@ const PADDING_CLASS: Record<CardPadding, string> = {
 };
 
 const VARIANT_CLASS: Record<CardVariant, string> = {
-  default: "border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))]",
-  subtle: "border-transparent bg-[var(--gs-surface-subtle)]",
-  outline: "border-[var(--gs-border)] bg-transparent",
+  default: "border-[var(--surface-border,var(--gs-border))] bg-[var(--surface,var(--gs-card,var(--gs-surface-elevated)))]",
+  subtle: "border-transparent bg-[var(--muted-fill,var(--gs-surface-subtle))]",
+  outline: "border-[var(--border,var(--gs-border))] bg-transparent",
 };
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
@@ -52,7 +52,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
         interactive
           ? "cursor-pointer transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
           : ""
-      } ${selected ? "border-[color-mix(in_srgb,var(--gs-accent)_42%,transparent)]" : ""} ${className}`.trim()}
+      } ${selected ? "bg-[var(--surface-selected,var(--gs-surface-hover))] border-[var(--border,var(--gs-border))]" : ""} ${className}`.trim()}
       {...rest}
     >
       {children}

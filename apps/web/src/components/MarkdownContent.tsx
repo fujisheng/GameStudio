@@ -275,7 +275,7 @@ function MarkdownBlockquote({
     );
   }
   return (
-    <blockquote className="my-3 border-l-2 border-[var(--gs-border-strong)] pl-3.5 py-0.5 text-[var(--gs-text-secondary)]">
+    <blockquote className="my-3 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2 text-[var(--muted-foreground,var(--gs-text-secondary))]">
       {children}
     </blockquote>
   );

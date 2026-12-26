@@ -262,9 +262,9 @@ function BorderlessToolRow({
 
   const accentClass =
     emphasizeMode === "failed"
-      ? "border-l-2 border-[var(--gs-border)] pl-2.5 pr-1 py-0.5 rounded-r-md hover:bg-[var(--gs-surface-subtle)]/70"
+      ? "bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2.5 py-0.5 rounded-md hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
       : emphasizeMode === "live" || desc.status === "running"
-        ? "border-l-2 border-[var(--gs-border-strong)] pl-2.5 pr-1 py-0.5"
+        ? "bg-[var(--muted-fill,var(--gs-surface-subtle))]/50 px-2.5 py-0.5 rounded-md"
         : "px-1.5 -mx-1.5 py-0.5 rounded-md hover:bg-[var(--gs-surface-subtle)]/70";
 
   return (
@@ -1625,7 +1625,7 @@ export function WorkerLiveChatPanel({
                       ? "gs-callout gs-callout-danger rounded-xl px-4 py-3 space-y-1.5"
                       : isWarningReport
                         ? "gs-callout gs-callout-warning rounded-xl px-4 py-3 space-y-1.5"
-                        : "border-l-2 border-[var(--gs-border-strong)] pl-3.5 py-0.5 space-y-1.5";
+                        : "rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))]/45 px-3.5 py-2 space-y-1.5";
 
                     return (
                       <div

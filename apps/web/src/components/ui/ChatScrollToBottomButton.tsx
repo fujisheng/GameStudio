@@ -34,7 +34,7 @@ export function ChatScrollToBottomButton({
       aria-label={ariaLabel}
       title={resolvedTitle}
       onClick={onClick}
-      className={`gs-floating gs-chat-scroll-bottom-btn absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--gs-glass-border)] text-[var(--gs-text-muted)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition ${className}`.trim()}
+      className={`gs-floating gs-chat-scroll-bottom-btn absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] transition ${className}`.trim()}
     >
       <StudioIcon name="arrow-down" size="xs" />
     </button>

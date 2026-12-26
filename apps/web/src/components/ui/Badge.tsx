@@ -19,7 +19,7 @@ const BADGE_SIZE_CLASS: Record<BadgeSize, string> = {
 };
 
 const ACCENT_BADGE_CLASS =
-  "gs-badge border-transparent bg-[var(--gs-accent-soft)] text-[var(--gs-accent-text,var(--gs-accent))]";
+  "gs-badge border-0 bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text,var(--gs-accent)))]";
 
 export interface BadgeProps {
   tone?: BadgeTone;
@@ -46,7 +46,7 @@ export function Badge({
       data-testid={testId}
       data-tone={tone}
       title={title}
-      className={`${toneClass} ${BADGE_SIZE_CLASS[size]} min-w-0 truncate ${className}`.trim()}
+      className={`${toneClass} rounded-[4px] border-0 ${BADGE_SIZE_CLASS[size]} min-w-0 truncate ${className}`.trim()}
     >
       {icon ? <StudioIcon name={icon} size="xs" aria-hidden /> : null}
       {children}

@@ -80,6 +80,9 @@ export const STATIC_GATE_PATTERNS = Object.freeze({
   fractionalFontSize: /(?:text-\[|font-size\s*:\s*)\d+\.\d+px/g,
   subMinFontSize: /text-\[(?:[0-9]|10)px\]|font-size\s*:\s*(?:[0-9]|10)px\b/g,
   backdropFilter: /backdrop-filter/gi,
+  leftAccentBorderTw: /\bborder-l-(?:[2-9]|\[[2-9](?:\.\d+)?px\]|\[1\.[5-9]\d*px\])\b/g,
+  leftAccentBorderCss: /border-left\s*:\s*(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\b/g,
+  leftInsetBarCss: /inset\s+(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\s+0(?:px)?\s+0(?:px)?\b/g,
 });
 
 export const CHAT_COMPOSER_SCENES = Object.freeze([
@@ -2514,8 +2517,10 @@ function pageAudit(cfg) {
     fractionalFontSizes: [],
     subMinFontSizes: [],
     backdropFilterHits: [],
+    leftAccentBars: [],
     headerButtons: [],
     longBoxedButtons: [],
+    strayBoxedButtons: [],
     unlabeledIconButtons: [],
     numericBadges: [],
     rightDockVisible: false,
@@ -2660,9 +2665,25 @@ function pageAudit(cfg) {
     if (s === "transparent") return true;
     const m = /^rgba?\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/.exec(s);
     if (m) return parseFloat(m[1]) <= 0.02;
-    const m2 = /\/\s*([\d.]+)%?\s*\)$/.exec(s);
-    if (m2) return parseFloat(m2[1]) <= 0.02;
+    const m2 = /\/\s*([\d.]+)(%?)\s*\)$/.exec(s);
+    if (m2) return (m2[2] === "%" ? parseFloat(m2[1]) / 100 : parseFloat(m2[1])) <= 0.02;
     return false;
+  };
+  const parseColorChroma = (colorStr) => {
+    if (!colorStr || colorStr === "transparent") return { alpha: 0, colorful: false };
+    const ok = /oklch\(\s*([\d.]+)\s+([\d.]+)\s+[\d.]+(?:\s*\/\s*([\d.]+)(%?))?\s*\)/i.exec(colorStr);
+    if (ok) {
+      const alpha = ok[3] !== undefined ? (ok[4] === "%" ? Number(ok[3]) / 100 : Number(ok[3])) : 1;
+      return { alpha, colorful: Number(ok[2]) > 0.04 && alpha > 0.2 };
+    }
+    const rgb = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)/i.exec(colorStr);
+    if (rgb) {
+      const [r, g, b] = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+      const alpha = rgb[4] !== undefined ? (rgb[5] === "%" ? Number(rgb[4]) / 100 : Number(rgb[4])) : 1;
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      return { alpha, colorful: spread > 28 && alpha > 0.2 };
+    }
+    return { alpha: 1, colorful: false };
   };
   const hasVisibleBorder = (cs) => {
     let sides = 0;
@@ -2675,6 +2696,49 @@ function pageAudit(cfg) {
     }
     return sides >= 3;
   };
+  const hasVisibleRingShadow = (cs) => {
+    const sh = cs.boxShadow || "";
+    if (!sh || sh === "none") return false;
+    const ringRe = /(oklch\([^)]+\)|rgba?\([^)]+\))\s+0px\s+0px\s+0px\s+([\d.]+)px(?:\s+inset)?/gi;
+    let m;
+    while ((m = ringRe.exec(sh)) !== null) {
+      const spread = parseFloat(m[2]) || 0;
+      if (spread >= 0.5 && !isTransparentColor(m[1])) return true;
+    }
+    return false;
+  };
+  const isPrimarySolidCta = (el, cs) => {
+    if (el.getAttribute("data-variant") === "primary" || el.getAttribute("data-danger-solid") === "true") return true;
+    if (el.matches(".gs-btn-primary, .gs-v2-btn-pri, .gs-v2-ib-btn-pri, .gs-v2-rw-header-btn-primary, .btn")) return true;
+    return false;
+  };
+  const isConfirmDialogFinal = (el) => {
+    const dlg = el.closest('[role="alertdialog"], [role="dialog"]');
+    if (!dlg) return false;
+    const tid = el.getAttribute("data-testid") || "";
+    return (
+      tid.endsWith("-confirm") ||
+      el.getAttribute("data-danger-solid") === "true" ||
+      el.getAttribute("data-variant") === "primary" ||
+      el.getAttribute("data-variant") === "danger"
+    );
+  };
+  const strayBoxedExclude = [
+    "input",
+    "select",
+    "textarea",
+    '[role="switch"]',
+    '[role="checkbox"]',
+    '[role="radio"]',
+    '[role="combobox"]',
+    '[role="tab"]',
+    '[role="menuitem"]',
+    '[role="option"]',
+    '[aria-haspopup="listbox"]',
+    ".gs-select-trigger",
+    ".gs-switch-control",
+    ".gs-switch-track",
+  ].join(", ");
   const countHan = (s) => (s.match(/[\u4e00-\u9fff]/g) || []).length;
   const hasReadableChar = (s) => /[A-Za-z0-9\u4e00-\u9fff]/.test(s);
   const longBtnExclude = [
@@ -2715,6 +2779,42 @@ function pageAudit(cfg) {
       out.backdropFilterHits.push(`${bf !== "none" ? bf : wbf} @ ${describe(el)}`);
     }
 
+    const blw = parseFloat(cs.borderLeftWidth) || 0;
+    const btw = parseFloat(cs.borderTopWidth) || 0;
+    const brw = parseFloat(cs.borderRightWidth) || 0;
+    const blColor = parseColorChroma(cs.borderLeftColor);
+    const rad = parseFloat(cs.borderTopLeftRadius) || 0;
+    if (
+      blw >= 1.5 &&
+      cs.borderLeftStyle !== "none" &&
+      blw > btw + 0.4 &&
+      blw > brw + 0.4 &&
+      blColor.alpha > 0.15 &&
+      !el.matches(".gs-checkbox")
+    ) {
+      out.leftAccentBars.push(`border-left ${blw}px r=${rad}px ${cs.borderLeftColor} @ ${describe(el)}`);
+    }
+    const shStr = cs.boxShadow || "";
+    if (shStr && shStr !== "none") {
+      const trailingInsetRe = /(oklch\([^)]+\)|rgba?\([^)]+\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/gi;
+      let im;
+      while ((im = trailingInsetRe.exec(shStr)) !== null) {
+        const w = parseFloat(im[2]);
+        const c = parseColorChroma(im[1]);
+        if (w >= 1.5 && c.alpha > 0.15) {
+          out.leftAccentBars.push(`inset-shadow ${w}px r=${rad}px ${im[1]} @ ${describe(el)}`);
+        }
+      }
+      const leadingInsetRe = /inset\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+(oklch\([^)]+\)|rgba?\([^)]+\))/gi;
+      while ((im = leadingInsetRe.exec(shStr)) !== null) {
+        const w = parseFloat(im[1]);
+        const c = parseColorChroma(im[2]);
+        if (w >= 1.5 && c.alpha > 0.15) {
+          out.leftAccentBars.push(`inset-shadow ${w}px r=${rad}px ${im[2]} @ ${describe(el)}`);
+        }
+      }
+    }
+
     if (el.matches('button, [role="button"]')) {
       const r = el.getBoundingClientRect();
       const rawText = (el.textContent || "").trim().replace(/\s+/g, " ");
@@ -2741,6 +2841,16 @@ function pageAudit(cfg) {
         (hasVisibleBorder(cs) || !isTransparentColor(cs.backgroundColor))
       ) {
         out.longBoxedButtons.push(`${countHan(rawText)}字 @ ${describe(el)}`);
+      }
+      if (
+        r.height >= 20 &&
+        r.height <= 40 &&
+        !el.matches(strayBoxedExclude) &&
+        (hasVisibleBorder(cs) || hasVisibleRingShadow(cs)) &&
+        !isPrimarySolidCta(el, cs) &&
+        !isConfirmDialogFinal(el)
+      ) {
+        out.strayBoxedButtons.push(`${rawText.slice(0, 24) || "<icon>"} @ ${describe(el)}`);
       }
     }
   }
@@ -2851,22 +2961,33 @@ const BANNED_HEX_ALLOWLIST = new Set([
   "apps/web/src/lib/bot-avatars.ts",
 ]);
 
-/** Static source-text scanner for UI v3 iron laws (Gates 1 & 2). */
+function stripAllowedCheckboxCheckmarkBlock(content) {
+  return content.replace(/\.gs-checkbox:checked::after\s*\{[^}]*\}/g, (m) => " ".repeat(m.length));
+}
+
+/** Static source-text scanner for UI v3 iron laws (Gates 1 & 2 + anti-left-bar). */
 export function auditStaticSourceText(content, filePath = "<memory>") {
   const hits = [];
   const normalizedPath = String(filePath).replace(/\\/g, "/");
-  const pushMatches = (rule, regex) => {
+  const pushMatches = (text, rule, regex) => {
     const re = new RegExp(regex.source, regex.flags);
     let m;
-    while ((m = re.exec(content)) !== null) {
+    while ((m = re.exec(text)) !== null) {
       hits.push({ rule, match: m[0], filePath });
     }
   };
-  pushMatches("typography:no-fractional-font-size", STATIC_GATE_PATTERNS.fractionalFontSize);
-  pushMatches("typography:min-font-size", STATIC_GATE_PATTERNS.subMinFontSize);
-  pushMatches("style:no-backdrop-filter", STATIC_GATE_PATTERNS.backdropFilter);
+  pushMatches(content, "typography:no-fractional-font-size", STATIC_GATE_PATTERNS.fractionalFontSize);
+  pushMatches(content, "typography:min-font-size", STATIC_GATE_PATTERNS.subMinFontSize);
+  pushMatches(content, "style:no-backdrop-filter", STATIC_GATE_PATTERNS.backdropFilter);
+  pushMatches(content, "style:no-left-accent-border-tw", STATIC_GATE_PATTERNS.leftAccentBorderTw);
+  pushMatches(
+    stripAllowedCheckboxCheckmarkBlock(content),
+    "style:no-left-accent-border-css",
+    STATIC_GATE_PATTERNS.leftAccentBorderCss,
+  );
+  pushMatches(content, "style:no-left-inset-bar", STATIC_GATE_PATTERNS.leftInsetBarCss);
   if (!BANNED_HEX_ALLOWLIST.has(normalizedPath)) {
-    pushMatches("color:banned-hex", BANNED_HEX_RE);
+    pushMatches(content, "color:banned-hex", BANNED_HEX_RE);
   }
   return { ok: hits.length === 0, hits };
 }
@@ -3228,6 +3349,20 @@ export function evaluateAudit(
     badgeOk
       ? `${badges.length} numeric badge (allowed=${allowedBadgeId})`
       : badges.slice(0, 6).map((b) => `${b.testId || "<no-testid>"}=${b.text} @ ${b.sample}`).join(" | "),
+  );
+
+  const leftBars = audit.leftAccentBars ?? [];
+  push(
+    "style:no-left-accent-bar",
+    leftBars.length === 0 ? "PASS" : "FAIL",
+    leftBars.length ? leftBars.slice(0, 6).join(" | ") : "0 left accent bars",
+  );
+
+  const strayBtns = audit.strayBoxedButtons ?? [];
+  push(
+    "button:no-stray-boxed-controls",
+    strayBtns.length === 0 ? "PASS" : "FAIL",
+    strayBtns.length ? strayBtns.slice(0, 6).join(" | ") : "0 stray boxed buttons",
   );
 
   if (expectColdStartDockClosed) {
@@ -3740,6 +3875,9 @@ main{flex:1;min-width:0;background:var(--page-canvas);padding:16px}
 .bad-glass{backdrop-filter:blur(8px);background:var(--surface);padding:4px}
 .bad-frac{font-size:11.5px}
 .bad-tiny{font-size:10px}
+.bad-left-bar{border-radius:6px;background:var(--surface-selected);box-shadow:inset 2px 0 0 var(--brand);padding:6px 10px;margin-top:8px}
+.bad-left-border{border-left:2px solid var(--warning);padding-left:10px;margin-top:8px}
+.bad-boxed-btn{height:28px;border:1px solid var(--gs-border-strong);border-radius:6px;background:var(--surface);color:var(--foreground);padding:0 10px;font-size:12px}
 [data-testid=execution-inspector-drawer]{width:382px;flex:none;background:var(--sidebar);border-left:1px solid var(--sidebar-border)}
 [data-testid=project-rail]{width:56px;flex:none;background:var(--sidebar)}
 [data-testid=right-dock-utility-rail]{width:40px;flex:none;background:var(--sidebar)}
@@ -3789,7 +3927,7 @@ ${bad ? "<script>console.error('self-test: intentional console error');</script>
       <main>
         <div class="title" data-v3-title-row><h1>任务看板</h1><span>M2 冲刺</span>${bad ? `<span>项目总管</span>` : ""}</div>
         <div class="card"><span class="dot"></span> 进行中 · WI-211 战斗手感调优</div>
-        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="bad-glass">blur</div><div class="bad-frac">11.5px text</div><div class="bad-tiny">10px text</div>` : ""}
+        ${bad ? `<div class="card"><span>143/144</span></div><div class="neon">neon</div><div class="offtoken">off-token</div><div class="bad-glass">blur</div><div class="bad-frac">11.5px text</div><div class="bad-tiny">10px text</div><div class="bad-left-bar">left inset bar</div><div class="bad-left-border">left border bar</div><button type="button" class="bad-boxed-btn">刷新</button>` : ""}
       </main>
     </div>
     <section data-testid="execution-inspector-drawer" data-right-dock="true"></section>
@@ -3858,9 +3996,11 @@ const EXPECTED_BAD_FAILURES = Object.freeze([
   "typography:no-fractional-font-size",
   "typography:min-font-size",
   "style:no-backdrop-filter",
+  "style:no-left-accent-bar",
   "header:button-heights",
   "header:button-center-y-spread",
   "button:no-long-boxed-l4",
+  "button:no-stray-boxed-controls",
   "a11y:icon-button-aria-label",
   "badge:unique-numeric-inbox",
 ]);
@@ -3945,9 +4085,21 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
     }
 
     const staticOk = auditStaticSourceText(".x{font-size:12px;color:var(--foreground);}");
+    const staticCheckboxOk = auditStaticSourceText(".gs-checkbox:checked::after { border-left: 1.75px solid var(--gs-accent-fg); }");
     const staticBad = auditStaticSourceText(".x{font-size:11.5px;font-size:10px;backdrop-filter:blur(4px);color:#38bdf8;}");
-    if (!staticOk.ok || staticBad.ok || staticBad.hits.length < 4) {
-      failures.push(`static gate pure self-check failed (hits=${staticBad.hits.length})`);
+    const staticLeftBarBad = auditStaticSourceText('className="border-l-2" border-left: 2px solid red; box-shadow: inset 2px 0 0 var(--brand);');
+    const leftBarRules = new Set(staticLeftBarBad.hits.map((h) => h.rule));
+    if (
+      !staticOk.ok ||
+      !staticCheckboxOk.ok ||
+      staticBad.ok ||
+      staticBad.hits.length < 4 ||
+      staticLeftBarBad.ok ||
+      !leftBarRules.has("style:no-left-accent-border-tw") ||
+      !leftBarRules.has("style:no-left-accent-border-css") ||
+      !leftBarRules.has("style:no-left-inset-bar")
+    ) {
+      failures.push(`static gate pure self-check failed (hits=${staticBad.hits.length}, leftBarRules=${Array.from(leftBarRules).join(",")})`);
     }
     console.log(`\n▸ extra gate hooks  (dock-closed=${closedCheck?.status}/${openCheck?.status} · composer-parity=${parityOk.status}/${parityBad.status} · static-scan=${staticOk.ok}/${!staticBad.ok})`);
 
