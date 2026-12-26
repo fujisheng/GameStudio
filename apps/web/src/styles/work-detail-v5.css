@@ -103,9 +103,9 @@
 .gs-work-col2-focus-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 6px;
+  gap: 2px;
+  height: 22px;
+  padding: 0 5px;
   border: 0;
   border-radius: 6px;
   background-color: transparent;
@@ -134,8 +134,15 @@
   width: 100%;
   height: 4px;
   border-radius: 9999px;
-  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, transparent);
+  background-color: var(
+    --gs-progress-track-bg,
+    color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)
+  );
   overflow: hidden;
+}
+
+html[data-theme="dark"] .gs-work-col2-milestone-track {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 17%, transparent);
 }
 
 .gs-work-col2-milestone-fill {
@@ -146,8 +153,64 @@
 }
 
 .gs-work-progress-range {
-  accent-color: var(--foreground, var(--gs-text-strong));
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
   cursor: pointer;
+  outline: none;
+}
+
+.gs-work-progress-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--brand, var(--gs-accent)) 0%,
+    var(--brand, var(--gs-accent)) var(--gs-range-pct, 0%),
+    var(--gs-progress-track-bg, color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)) var(--gs-range-pct, 0%),
+    var(--gs-progress-track-bg, color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)) 100%
+  );
+}
+
+.gs-work-progress-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  border: 2px solid var(--brand, var(--gs-accent));
+  background-color: var(--page-canvas, var(--gs-surface));
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground, var(--gs-text)) 18%, transparent);
+  transition: transform 110ms ease;
+}
+
+.gs-work-progress-range:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.gs-work-progress-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(
+    --gs-progress-track-bg,
+    color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)
+  );
+}
+
+.gs-work-progress-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--brand, var(--gs-accent));
+}
+
+.gs-work-progress-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  border: 2px solid var(--brand, var(--gs-accent));
+  background-color: var(--page-canvas, var(--gs-surface));
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground, var(--gs-text)) 18%, transparent);
 }
 
 .gs-work-progress-range:disabled {
@@ -222,15 +285,49 @@
   border-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent) !important;
 }
 
+.gs-work-detail-inline-submit {
+  background-color: var(--surface-selected, var(--gs-surface-subtle)) !important;
+  color: var(--muted-foreground, var(--gs-text-secondary)) !important;
+  border: 0;
+  box-shadow: none;
+  opacity: 0.78 !important;
+}
+
+html[data-theme="dark"] .gs-work-detail-inline-submit:disabled {
+  background-color: var(--surface-raised, var(--gs-surface-subtle)) !important;
+  color: var(--muted-foreground, var(--gs-text-secondary)) !important;
+  opacity: 0.78 !important;
+}
+
 .gs-work-detail-send-active {
   background-color: var(--surface-selected, var(--gs-surface-hover)) !important;
   color: var(--foreground, var(--gs-text-strong)) !important;
   font-weight: 600;
+  opacity: 1 !important;
   box-shadow: none;
 }
 
 .gs-work-detail-send-active:hover:not(:disabled) {
   background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, var(--surface-selected, var(--gs-surface-hover))) !important;
+}
+
+.gs-work-detail-priority-select[data-value="p0"] {
+  color: var(--destructive, var(--gs-danger)) !important;
+  font-weight: 600;
+}
+
+.gs-work-detail-priority-select[data-value="p1"] {
+  color: var(--priority-high, var(--gs-warning)) !important;
+  font-weight: 600;
+}
+
+.gs-work-detail-priority-select[data-value="p2"] {
+  color: var(--muted-foreground, var(--gs-text-muted)) !important;
+  font-weight: 500;
+}
+
+.gs-work-detail-priority-select[data-value="p3"] {
+  color: var(--faint-foreground, var(--gs-text-subtle)) !important;
 }
 
 /* =====================================================================

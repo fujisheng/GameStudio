@@ -673,7 +673,7 @@ export function ProjectBoardHome() {
     const q = filterState.searchQuery.trim().toLowerCase();
     const matchedItems = activeWorkItems.filter((item) => {
       if (q) {
-        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        const hay = `#${item.number} WI-${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (
@@ -1255,7 +1255,13 @@ export function ProjectBoardHome() {
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+      <div
+        className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden ${
+          effectiveBoardView === "kanban" || effectiveBoardView === "dependency"
+            ? "overflow-y-auto md:overflow-y-hidden"
+            : "overflow-y-auto"
+        }`}
+      >
         {effectiveBoardView === "overview" ? (
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
             <ProjectOverviewHome
@@ -1267,7 +1273,16 @@ export function ProjectBoardHome() {
             />
           </Suspense>
         ) : (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col px-3 py-2.5 lg:px-4 lg:py-3">
+          <div
+            data-board-view={effectiveBoardView}
+            className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col px-3 lg:px-4 ${
+              effectiveBoardView === "kanban"
+                ? "pt-2.5 pb-0 lg:pt-3 lg:pb-0"
+                : effectiveBoardView === "dependency"
+                  ? "py-2.5 lg:py-3"
+                  : "py-2.5 lg:py-3"
+            }`}
+          >
             <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
               <ProjectTaskKanbanBoard
                 projectId={project.id}

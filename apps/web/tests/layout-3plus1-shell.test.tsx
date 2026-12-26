@@ -417,6 +417,25 @@ describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
     expect(exp1920.col1AutoCollapsed).toBe(false);
     expect(exp1920.col3Width).toBe(1000);
 
+    // 1280 compact 3+1: default Col 4 converges to 360px (52 + 260 + 608 + 360)
+    const default1280 = resolveSpatialLayoutV5({
+      viewportWidth: 1280,
+      state: setCol4OpenState(base, true),
+    });
+    expect(default1280.col1Width).toBe(52);
+    expect(default1280.col2Width).toBe(260);
+    expect(default1280.col4Width).toBe(360);
+    expect(default1280.col3Width).toBe(608);
+
+    // Windows frameless default (440) at 1280 also converges to 360 (>= 340)
+    const winDefault1280 = resolveSpatialLayoutV5({
+      viewportWidth: 1280,
+      state: setCol4OpenState({ ...base, col4DesiredWidth: 440 }, true),
+      isWinFrameless: true,
+    });
+    expect(winDefault1280.col4Width).toBe(360);
+    expect(winDefault1280.col3Width).toBe(608);
+
     // 1280 compact 3+1: shrinks Col 2 / Col 4 to protect Col 3 >= 520
     const c1280 = resolveSpatialLayoutV5({
       viewportWidth: 1280,
