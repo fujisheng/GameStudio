@@ -1081,7 +1081,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <span className="hidden sm:inline">
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↑↓</kbd> 选择 ·{" "}
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↵</kbd> 打开 ·{" "}
-            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">{formatModKey("Enter")}</kbd> 右侧栏 ·{" "}
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">{formatModKey("Enter")}</kbd> 右侧栏打开 ·{" "}
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">Esc</kbd> 关闭
           </span>
           <span className="sm:hidden truncate">

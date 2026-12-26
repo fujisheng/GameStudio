@@ -1121,7 +1121,7 @@ export function ProjectCapabilitiesView({
         }`}
       >
         <StatusDot
-          tone={s === "deprecated" ? "warning" : s === "active" ? "success" : "neutral"}
+          tone={s === "deprecated" ? "warning" : "neutral"}
           size={6}
         />
         <span>{SKILL_STATUS_LABEL[s]}</span>

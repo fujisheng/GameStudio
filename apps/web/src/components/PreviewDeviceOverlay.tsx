@@ -85,7 +85,7 @@ export function PreviewDeviceOverlay({
             }}
           >
             <span
-              className={`absolute right-2 rounded-[6px] border border-[var(--border,var(--gs-border))] bg-[var(--card,var(--gs-surface))]/90 px-1.5 py-0.5 font-mono text-[11px] leading-none text-[var(--foreground,var(--gs-text))] shadow-xs tabular-nums ${
+              className={`absolute right-2 rounded-[6px] border border-[var(--border,var(--gs-border))] bg-[var(--card,var(--gs-surface))]/90 px-1.5 py-0.5 font-mono text-[11px] leading-none text-[var(--foreground,var(--gs-text))] tabular-nums ${
                 ov.safeTop > 0 ? "top-2" : "top-10"
               }`}
             >

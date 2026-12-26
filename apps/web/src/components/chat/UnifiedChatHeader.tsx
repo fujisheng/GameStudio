@@ -75,9 +75,9 @@ export function UnifiedChatHeader({
                 </span>
               </>
             ) : null}
-            <h2 className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
+            <h1 className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
               {title}
-            </h2>
+            </h1>
             {subtitle ? (
               <span className="hidden min-w-0 truncate text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))] md:inline">
                 · {subtitle}

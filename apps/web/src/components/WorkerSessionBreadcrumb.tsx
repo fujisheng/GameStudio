@@ -379,7 +379,7 @@ export function WorkerSessionBreadcrumb({
       <span
         data-tauri-drag-region
         data-testid={`${testIdPrefix}-status`}
-        className="ml-1.5 mr-1.5 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-medium"
+        className="ml-1 mr-1 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px] font-medium"
       >
         <StatusSignalIndicator signal={signal} showQuietIcon />
         <span className={statusMeta.textClass}>{statusMeta.label}</span>

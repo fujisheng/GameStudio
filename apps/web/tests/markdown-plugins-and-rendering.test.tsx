@@ -357,6 +357,27 @@ describe("2. Architecture Diagrams Plugin (Mermaid Flowchart / State / Sequence 
     expect(svgs[3]?.textContent).toContain("Web 工作台");
   });
 
+  it("parses sequenceDiagram lazy participant IDs before -->> without phantom trailing hyphen participants", () => {
+    const md = [
+      "```mermaid",
+      "sequenceDiagram",
+      "  Pool-->>Sim: 回收对象",
+      "  game-pool-->>sim-core: 回传结果",
+      "```",
+    ].join("\n");
+
+    render(<MarkdownContent content={md} />);
+    const svg = screen.getByTestId("markdown-diagram-svg");
+    expect(svg.textContent).toContain("Pool");
+    expect(svg.textContent).toContain("Sim");
+    expect(svg.textContent).toContain("回收对象");
+    expect(svg.textContent).toContain("game-pool");
+    expect(svg.textContent).toContain("sim-core");
+    expect(svg.textContent).not.toContain("Pool-");
+    expect(svg.textContent).not.toContain("game-pool-");
+    expect(svg.querySelectorAll('line[stroke-dasharray]').length).toBeGreaterThanOrEqual(2);
+  });
+
   it("degrades malformed diagram syntax gracefully with readable source fallback", () => {
     render(
       <MarkdownContent content={"```mermaid\nflowchart TB\n   \n```"} />,

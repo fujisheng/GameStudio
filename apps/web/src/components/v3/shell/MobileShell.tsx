@@ -34,6 +34,9 @@ function resolveMobileViewLabel(headerProps: MobileAppHeaderProps): string | nul
   }
   if (headerProps.activeTab === "chat") {
     switch (headerProps.projectViewMode) {
+      case "comm":
+      case "chat":
+        return "会话";
       case "reports":
         return "任务报告";
       case "knowledge":

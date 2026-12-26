@@ -798,7 +798,7 @@ export function NodesAndGovernanceView() {
                         <div className="flex flex-wrap gap-1.5">
                           {Object.entries(r.resourcePools).map(
                             ([poolName, cap]) => {
-                              const used = locks.locks.filter(
+                              const used = (locks?.locks ?? []).filter(
                                 (lk) =>
                                   lk.runnerId === r.id &&
                                   lk.resourceName === poolName,
@@ -835,18 +835,18 @@ export function NodesAndGovernanceView() {
             <div className="flex items-center gap-2">
               <StudioIcon name="lock" size="sm" className="text-[var(--muted-foreground,var(--gs-text-muted))]" />
               <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
-                两级资源锁与等待队列 (持有 {locks.locks.length} · 排队{" "}
-                {locks.waitQueue.length})
+                两级资源锁与等待队列 (持有 {(locks?.locks ?? []).length} · 排队{" "}
+                {(locks?.waitQueue ?? []).length})
               </h3>
             </div>
-            {locks.locks.length === 0 ? (
+            {(locks?.locks ?? []).length === 0 ? (
               <div className="flex items-center gap-2 py-2 text-[12px] text-[var(--faint-foreground,var(--gs-text-muted))]">
                 <StatusDot tone="success" size={6} />
                 <span>当前无活跃独占锁，所有资源槽位空闲。</span>
               </div>
             ) : (
               <div className="divide-y divide-[var(--border,var(--gs-border-subtle))]">
-                {locks.locks.map((lock) => (
+                {(locks?.locks ?? []).map((lock) => (
                   <div
                     key={lock.id}
                     data-testid={`lock-row-${lock.lockKey}`}
@@ -892,12 +892,12 @@ export function NodesAndGovernanceView() {
               </div>
             )}
 
-            {locks.waitQueue.length > 0 && (
+            {(locks?.waitQueue ?? []).length > 0 && (
               <div className="space-y-1.5 pt-2 border-t border-[var(--gs-border)]">
                 <h4 className="text-xs font-medium text-[var(--gs-text-secondary)]">
                   锁等待队列
                 </h4>
-                {locks.waitQueue.map((item) => (
+                {(locks?.waitQueue ?? []).map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--gs-text-secondary)]"

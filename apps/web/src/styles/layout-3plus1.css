@@ -90,6 +90,10 @@
   pointer-events: none;
 }
 
+.gs-v5-col1[data-expanded="false"] .gs-v5-rail-badge {
+  box-shadow: 0 0 0 2px var(--app-shell, var(--gs-bg));
+}
+
 /* Col 2: Unified Contextual Master List (260px default, 220..320px resize) */
 .gs-v5-col2 {
   width: var(--gs-v5-col2-w, 260px);

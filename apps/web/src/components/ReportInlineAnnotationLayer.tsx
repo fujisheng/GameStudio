@@ -84,13 +84,10 @@ function clampCardLeft(
 
 function formatShortTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -156,9 +153,9 @@ export function ReportInlineAnnotationLayer({
     const cRect = container.getBoundingClientRect();
     if (cRect.width > 0) {
       setContainerWidth(cRect.width);
-      const parentWidth = container.parentElement?.getBoundingClientRect().width ?? 0;
-      const roomOnSides = parentWidth > 0 ? parentWidth - cRect.width : 0;
-      setHasOuterMargin(roomOnSides >= 96);
+      const parentRect = container.parentElement?.getBoundingClientRect();
+      const rightRoom = parentRect ? parentRect.right - cRect.right : 0;
+      setHasOuterMargin(rightRoom >= 56);
     }
     const nextLayouts = resolveAnnotationLayouts(
       container,
@@ -193,6 +190,9 @@ export function ReportInlineAnnotationLayer({
         ? new ResizeObserver(() => scheduleRecompute())
         : null;
     resizeObserver?.observe(container);
+    if (container.parentElement) {
+      resizeObserver?.observe(container.parentElement);
+    }
 
     const mutationObserver =
       typeof MutationObserver !== "undefined"

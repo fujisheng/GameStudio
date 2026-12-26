@@ -3462,13 +3462,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await screen.findByTestId("game-creator-studio"),
     ).toBeInTheDocument();
     expect(
-      await screen.findByText(/① 游戏调研与总概念方案/),
+      await screen.findByText(/[①1]\.?\s*游戏调研与总概念方案/),
     ).toBeInTheDocument();
     await user.click(screen.getByTestId("confirm-concept-button"));
 
     // 3. 审阅技术/美术/玩法/QA 四份专项方案并确认生成任务表
     expect(
-      await screen.findByText(/② 专项设计方案细化/),
+      await screen.findByText(/[②2]\.?\s*专项设计方案细化/),
     ).toBeInTheDocument();
     await user.click(screen.getByTestId("spec-subtab-art"));
     expect(await screen.findByText(/冰蓝减速高光特效/)).toBeInTheDocument();
@@ -3483,7 +3483,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // 5. 进入自动执行阶段，中途随时修改方案并补充具体实现
     expect(
-      await screen.findByText(/④ AI 正在按任务表自动制作/),
+      await screen.findByText(/[④4]\.?\s*AI 正在按任务表自动制作/),
     ).toBeInTheDocument();
     await user.click(screen.getByTestId("open-midflight-revise-button"));
     const revModal = await screen.findByTestId("midflight-revise-modal");
@@ -4190,7 +4190,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const rightPanel = await screen.findByTestId("execution-inspector-drawer");
     const strip = await within(rightPanel).findByTestId("dock-overview-milestone-summary");
     expect(strip).toHaveTextContent("29%");
-    expect(strip).toHaveTextContent("2/7 项完成");
+    expect(strip).toHaveTextContent("已完成 2/7 项");
     await user.keyboard("{Control>}.{/Control}");
 
     // 2. Switch to Project Task Kanban Board

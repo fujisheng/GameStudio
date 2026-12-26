@@ -246,7 +246,7 @@ export function ProjectOverviewRightDockPane({
     <div
       ref={scrollRef}
       data-testid="right-dock-project-overview-pane"
-      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 space-y-3 bg-[var(--page-canvas,var(--gs-surface))]"
+      className="gs-stack-section flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 bg-[var(--page-canvas,var(--gs-surface))]"
     >
       {actionError && (
         <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[12px]">

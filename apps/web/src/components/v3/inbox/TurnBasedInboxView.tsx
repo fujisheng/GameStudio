@@ -1509,6 +1509,8 @@ export function TurnBasedInboxView({
               )}
             </div>
           </section>
+            </>
+          )}
 
           {recentResolved.length > 0 ? (
             <section data-testid="triage-recent-resolved" aria-label="最近已处理">
@@ -1535,8 +1537,6 @@ export function TurnBasedInboxView({
               </div>
             </section>
           ) : null}
-            </>
-          )}
         </div>
       </div>
 

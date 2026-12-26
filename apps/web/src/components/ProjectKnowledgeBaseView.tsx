@@ -2422,7 +2422,7 @@ export function ProjectKnowledgeBaseView({
                 setMobilePane("list");
               }
             }}
-            className="gs-v3-mobile-back-btn"
+            className="gs-v3-mobile-back-btn lg:hidden"
           >
             <StudioIcon name="chevron-left" size="sm" />
             <span>返回</span>

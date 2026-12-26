@@ -1278,6 +1278,12 @@ export function AppShell() {
     activeTab === "triage" ||
     activeTab === "inbox" ||
     activeTab === "capabilities" ||
+    activeTab === "studio" ||
+    activeTab === "discussions" ||
+    activeTab === "workflows" ||
+    activeTab === "member_templates" ||
+    activeTab === "nodes" ||
+    activeTab === "users" ||
     (!isMobileViewport && activeTab === "settings");
 
   const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(activeTab, mobileMeOpen);
@@ -1403,8 +1409,8 @@ export function AppShell() {
       !mobileMeOpen &&
       !mobileStudioPagesOpen &&
       activeTab === "chat" &&
-      projectViewMode === "reports" &&
-      reportsMobilePane === "reader" &&
+      ((projectViewMode === "reports" && reportsMobilePane === "reader") ||
+        (projectViewMode === "knowledge" && knowledgeMobilePane === "reader")) &&
       !inWorkerLiveSession,
   );
   const mobileMode: "board" | "comm" =
