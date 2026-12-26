@@ -77,7 +77,7 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "planned", label: "待办" },
   { value: "in_progress", label: "进行中" },
   { value: "waiting", label: "等待外部" },
-  { value: "needs_you", label: "待拍板" },
+  { value: "needs_you", label: "待我拍板" },
   { value: "blocked", label: "阻塞" },
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
@@ -92,7 +92,7 @@ const PRIORITY_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
 
 const STATUS_TONE: Record<WorkItemStatus, StatusDotTone> = {
   planned: "neutral",
-  in_progress: "accent",
+  in_progress: "info",
   waiting: "neutral",
   needs_you: "warning",
   blocked: "danger",
@@ -208,6 +208,40 @@ function formatDateTimeShort(ts: number | null | undefined): string {
   const min = String(d.getMinutes()).padStart(2, "0");
   return `${mm}-${dd} ${hh}:${min}`;
 }
+
+function formatDateTimeWithSec(ts: number | null | undefined): string {
+  if (!ts) return "—";
+  const d = new Date(ts);
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  const sec = String(d.getSeconds()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${min}:${sec}`;
+}
+
+const REPORT_BADGE_LABELS: Record<string, string> = {
+  pass: "通过",
+  fail: "未通过",
+  conditional_pass: "有条件放行",
+  passed: "门禁通过",
+  failed: "门禁失败",
+};
+
+const EVENT_KIND_TONE: Record<string, StatusDotTone> = {
+  created: "neutral",
+  comment: "info",
+  status: "warning",
+  claim: "info",
+  assign: "info",
+  link: "info",
+  checklist: "success",
+  dependency: "warning",
+  ask: "warning",
+  answer: "success",
+  archive: "neutral",
+  restore: "success",
+};
 
 /**
  * IssueStudio-style 5-sub-tab Task Detail Canvas mounted in Col 3 when `selectedWorkItemId` is set.
@@ -878,7 +912,12 @@ export function WorkItemDetailCanvas({
 
   const reportQaVerdict = structuredReport?.typedData?.qa?.verdict;
   const reportGateStatus = structuredReport?.gateReport?.status;
-  const reportBadgeText = reportQaVerdict ?? (reportGateStatus && reportGateStatus !== "skipped" ? reportGateStatus : null);
+  const rawReportBadge =
+    reportQaVerdict ??
+    (reportGateStatus && reportGateStatus !== "skipped" ? reportGateStatus : null);
+  const reportBadgeText = rawReportBadge
+    ? (REPORT_BADGE_LABELS[rawReportBadge.toLowerCase()] ?? rawReportBadge)
+    : null;
   const reportTone: StatusDotTone =
     reportQaVerdict === "pass" || (!reportQaVerdict && reportGateStatus === "passed")
       ? "success"
@@ -887,6 +926,21 @@ export function WorkItemDetailCanvas({
         : reportQaVerdict === "conditional_pass"
           ? "warning"
           : "neutral";
+
+  const formatEventBody = useCallback(
+    (ev: { kind: string; bodyMd?: string | null }) => {
+      const raw = ev.bodyMd?.trim() ?? "";
+      if (!raw) return "";
+      if (ev.kind === "link" && primaryTaskId && raw === primaryTaskId && structuredReport?.title) {
+        return `关联报告：${structuredReport.title}`;
+      }
+      if (ev.kind === "status" && raw.toLowerCase() === "ui-v3 demo seed") {
+        return "初始化演示状态";
+      }
+      return raw;
+    },
+    [primaryTaskId, structuredReport?.title],
+  );
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
   const assigneeDisplay = currentItem?.assigneeMemberId
@@ -1019,7 +1073,7 @@ export function WorkItemDetailCanvas({
                 <StudioIcon name={tab.icon} size="xs" strokeWidth={1.6} aria-hidden />
                 <span>{tab.label}</span>
                 {count > 0 ? (
-                  <span className="font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span className="gs-work-detail-subtab-count font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {count}
                   </span>
                 ) : null}
@@ -1171,8 +1225,8 @@ export function WorkItemDetailCanvas({
                 </section>
               ) : null}
 
-              {/* Quiet properties grid (borderless labels, standard form controls) */}
-              <section className="gs-hairline-b grid grid-cols-2 gap-x-6 gap-y-3 pb-5 sm:grid-cols-3">
+              {/* Quiet container-aware properties grid (borderless labels, uniform 28px controls) */}
+              <section className="gs-hairline-b gs-work-detail-meta-grid pb-5">
                 <div className="space-y-1">
                   <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     状态
@@ -1284,7 +1338,7 @@ export function WorkItemDetailCanvas({
               {pendingStatus ? (
                 <section className="space-y-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
                   <div className="text-[12px] text-[var(--foreground,var(--gs-text))]">
-                    切换到「{pendingStatus}」需填写原因：
+                    切换到「{STATUS_OPTIONS.find((o) => o.value === pendingStatus)?.label ?? pendingStatus}」需填写原因：
                   </div>
                   <input
                     type="text"
@@ -1362,7 +1416,7 @@ export function WorkItemDetailCanvas({
                       <label className="flex min-w-0 cursor-pointer items-center gap-2 text-[13px]">
                         <input
                           type="checkbox"
-                          className="gs-checkbox"
+                          className="gs-checkbox gs-work-detail-checkbox"
                           checked={cl.isDone}
                           onChange={(e) =>
                             void api
@@ -1390,6 +1444,7 @@ export function WorkItemDetailCanvas({
                         size="sm"
                         label="删除子任务"
                         tooltip="删除子任务"
+                        className="-mr-1"
                         onClick={() =>
                           void api
                             .deleteWorkItemChecklist(project.id, itemId, cl.id)
@@ -1407,13 +1462,26 @@ export function WorkItemDetailCanvas({
                     type="text"
                     value={checklistInput}
                     onChange={(e) => setChecklistInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && checklistInput.trim()) {
+                        e.preventDefault();
+                        void api
+                          .addWorkItemChecklist(project.id, itemId, checklistInput.trim())
+                          .then(() => {
+                            setChecklistInput("");
+                            notifyChanged();
+                            return loadDetail();
+                          });
+                      }
+                    }}
                     placeholder="添加子任务检查项…"
-                    className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none"
+                    className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))]"
                   />
                   <Button
                     variant="ghost"
                     size="md"
                     disabled={!checklistInput.trim()}
+                    className={checklistInput.trim() ? "gs-work-detail-send-active" : ""}
                     onClick={() =>
                       void api
                         .addWorkItemChecklist(project.id, itemId, checklistInput.trim())
@@ -1446,8 +1514,8 @@ export function WorkItemDetailCanvas({
                   </Button>
                 </div>
                 {traceTicketList.length === 0 ? (
-                  <p className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    暂无关联执行工单。
+                  <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    暂无关联执行工单，点击右上角「派发」可创建 CLI 执行任务。
                   </p>
                 ) : (
                   <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
@@ -1481,35 +1549,55 @@ export function WorkItemDetailCanvas({
                     <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                       {(detail?.dependencies ?? []).map((dep) => {
                         const info = itemIndexById[dep.dependsOnItemId];
+                        const linked = workItems.find((w) => w.id === dep.dependsOnItemId);
                         return (
                           <button
                             key={`up-${dep.dependsOnItemId}`}
                             type="button"
                             onClick={() => openWorkItemInCol4(dep.dependsOnItemId)}
-                            className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                            className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-0 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:px-1.5"
                           >
-                            <span className="truncate">
-                              前置 · {info?.number ? `#${info.number} ` : ""}
-                              {info?.title ?? dep.dependsOnItemId}
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <StatusDot
+                                tone={linked ? STATUS_TONE[linked.status] : "neutral"}
+                                size={6}
+                              />
+                              <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                前置依赖
+                              </span>
+                              <span className="truncate text-[var(--foreground,var(--gs-text))]">
+                                {info?.number ? `#${info.number} ` : ""}
+                                {info?.title ?? dep.dependsOnItemId}
+                              </span>
                             </span>
-                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0 opacity-60" aria-hidden />
+                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]" aria-hidden />
                           </button>
                         );
                       })}
                       {(detail?.dependents ?? []).map((dep) => {
                         const info = itemIndexById[dep.itemId];
+                        const linked = workItems.find((w) => w.id === dep.itemId);
                         return (
                           <button
                             key={`down-${dep.itemId}`}
                             type="button"
                             onClick={() => openWorkItemInCol4(dep.itemId)}
-                            className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                            className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-0 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:px-1.5"
                           >
-                            <span className="truncate">
-                              阻塞 · {info?.number ? `#${info.number} ` : ""}
-                              {info?.title ?? dep.itemId}
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <StatusDot
+                                tone={linked ? STATUS_TONE[linked.status] : "neutral"}
+                                size={6}
+                              />
+                              <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                阻塞后续
+                              </span>
+                              <span className="truncate text-[var(--foreground,var(--gs-text))]">
+                                {info?.number ? `#${info.number} ` : ""}
+                                {info?.title ?? dep.itemId}
+                              </span>
                             </span>
-                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0 opacity-60" aria-hidden />
+                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]" aria-hidden />
                           </button>
                         );
                       })}
@@ -1528,8 +1616,19 @@ export function WorkItemDetailCanvas({
                     type="text"
                     value={commentInput}
                     onChange={(e) => setCommentInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && commentInput.trim()) {
+                        e.preventDefault();
+                        void api
+                          .addWorkItemComment(project.id, itemId, commentInput.trim())
+                          .then(() => {
+                            setCommentInput("");
+                            return loadDetail();
+                          });
+                      }
+                    }}
                     placeholder="添加评论…"
-                    className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none"
+                    className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))]"
                   />
                   <Button
                     variant="ghost"
@@ -1537,6 +1636,7 @@ export function WorkItemDetailCanvas({
                     leadingIcon="send"
                     testId="work-detail-comment-submit"
                     disabled={!commentInput.trim()}
+                    className={commentInput.trim() ? "gs-work-detail-send-active" : ""}
                     onClick={() =>
                       void api
                         .addWorkItemComment(project.id, itemId, commentInput.trim())
@@ -1568,9 +1668,9 @@ export function WorkItemDetailCanvas({
                           </span>
                           <span className="tabular-nums">{formatDateTimeShort(ev.createdAt)}</span>
                         </div>
-                        {ev.bodyMd ? (
+                        {formatEventBody(ev) ? (
                           <div className="mt-1 text-[13px] leading-5 text-[var(--foreground,var(--gs-text))]">
-                            {ev.bodyMd}
+                            {formatEventBody(ev)}
                           </div>
                         ) : null}
                       </div>
@@ -1615,16 +1715,6 @@ export function WorkItemDetailCanvas({
                     ) : null}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  data-testid="work-detail-plan-annotation-badge"
-                  data-has-open={openAnnotationCount > 0 ? "true" : "false"}
-                  onClick={() => setAnnotationsOpen((v) => !v)}
-                  className="gs-work-annotation-count-btn"
-                >
-                  <StudioIcon name="annotate" size="xs" aria-hidden />
-                  <span>{totalAnnotationCount}</span>
-                </button>
               </div>
 
               <div ref={planContentRef} className="relative min-w-0">
@@ -1658,26 +1748,39 @@ export function WorkItemDetailCanvas({
               </div>
 
               {annotationsController.annotations.length > 0 ? (
-                <div className="space-y-1.5 pt-2">
-                  {annotationsController.annotations.slice(0, 3).map((ann) => (
+                <section className="gs-hairline-t space-y-2 pt-3">
+                  <div className="flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span>待处理批注 ({annotationsController.annotations.length})</span>
                     <button
-                      key={ann.id}
                       type="button"
                       onClick={() => setAnnotationsOpen(true)}
-                      className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                     >
-                      <span
-                        data-active={hoveredAnnotationId === ann.id ? "true" : "false"}
-                        className="gs-work-amber-underline truncate text-[var(--foreground,var(--gs-text))]"
-                      >
-                        {ann.anchor.quoteText || ann.commentMd}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--warning,var(--gs-warning))]">
-                        💬 {ann.status === "open" ? "待处理" : "已处理"}
-                      </span>
+                      查看全部
                     </button>
-                  ))}
-                </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {annotationsController.annotations.slice(0, 3).map((ann) => (
+                      <button
+                        key={ann.id}
+                        type="button"
+                        onClick={() => setAnnotationsOpen(true)}
+                        className="flex w-full items-center justify-between gap-3 rounded-[6px] border-0 bg-transparent px-1.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      >
+                        <span
+                          data-active={hoveredAnnotationId === ann.id ? "true" : "false"}
+                          className="gs-work-amber-underline truncate text-[var(--foreground,var(--gs-text))]"
+                        >
+                          {ann.anchor.quoteText || ann.commentMd}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--warning,var(--gs-warning))]">
+                          <StudioIcon name="annotate" size="xs" aria-hidden />
+                          <span>{ann.status === "open" ? "待处理" : "已处理"}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
               ) : null}
 
               {annotationsOpen ? (
@@ -1713,7 +1816,17 @@ export function WorkItemDetailCanvas({
                         {structuredReport?.title || primaryJob?.taskTitle || "交付报告"}
                       </span>
                       {reportBadgeText ? (
-                        <span className="font-mono text-[11px] uppercase tabular-nums">
+                        <span
+                          className={`shrink-0 text-[11px] font-medium tabular-nums ${
+                            reportTone === "success"
+                              ? "text-[var(--success,var(--gs-success))]"
+                              : reportTone === "danger"
+                                ? "text-[var(--destructive,var(--gs-danger))]"
+                                : reportTone === "warning"
+                                  ? "text-[var(--warning,var(--gs-warning))]"
+                                  : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          }`}
+                        >
                           {reportBadgeText}
                         </span>
                       ) : null}
@@ -1771,9 +1884,9 @@ export function WorkItemDetailCanvas({
                 <EmptyState
                   icon="clipboard-check"
                   title="暂无任务交付报告"
-                  description="该工作项尚未关联执行工单报告。派发 CLI 执行或等待任务完成后，报告与批注会自动汇总于此。"
+                  description="该工作项尚未关联执行工单报告。派发执行或等待任务完成后，报告与批注会自动汇总于此。"
                   primaryAction={{
-                    label: "派发 CLI 执行",
+                    label: "派发执行",
                     icon: "play",
                     onClick: () => void handleDispatchTicket(),
                   }}
@@ -1788,11 +1901,18 @@ export function WorkItemDetailCanvas({
                     <div className="flex items-center gap-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       <StudioIcon name="file-diff" size="xs" aria-hidden />
                       <span className="font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                        改动文件 ({reconciledDiffFiles.length})
+                        代码变更 · {reconciledDiffFiles.length} 个文件
                       </span>
-                      {diffManifest?.totals ? (
+                      {!diffManifest?.unavailableReason &&
+                      diffManifest?.totals &&
+                      (diffManifest.totals.additions > 0 || diffManifest.totals.deletions > 0) ? (
                         <span className="font-mono text-[11px] tabular-nums">
-                          +{diffManifest.totals.additions} -{diffManifest.totals.deletions}
+                          <span className="text-[var(--success,var(--gs-success))]">
+                            +{diffManifest.totals.additions}
+                          </span>{" "}
+                          <span className="text-[var(--destructive,var(--gs-danger))]">
+                            -{diffManifest.totals.deletions}
+                          </span>
                         </span>
                       ) : null}
                     </div>
@@ -1800,13 +1920,14 @@ export function WorkItemDetailCanvas({
                       variant="ghost"
                       size="sm"
                       leadingIcon="panel-right-open"
+                      disabled={Boolean(diffManifest?.unavailableReason)}
                       testId="work-detail-diff-open-dock"
                       onClick={() => {
                         const targetPath = selectedDiffPath ?? reconciledDiffFiles[0]!.path;
                         openDiffInCol4(targetPath, primaryTaskId);
                       }}
                     >
-                      在右栏对照 Diff
+                      在右栏对照变更
                     </Button>
                   </div>
 
@@ -1855,6 +1976,48 @@ export function WorkItemDetailCanvas({
                 />
               ) : (
                 <>
+                  <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 pb-3">
+                    <div className="flex items-center gap-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <StudioIcon name="activity" size="xs" aria-hidden />
+                      <span className="font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                        执行轨迹 · {traceCount} 条记录
+                      </span>
+                    </div>
+                    {primaryTaskId && traceTicketList.length > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="panel-right-open"
+                        onClick={() => openTraceInCol4(primaryTaskId)}
+                      >
+                        在右栏查看轨迹
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {traceTicketList.length === 0 && relatedBotTurns.length === 0 && !loadingTurns ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 px-4 py-3.5">
+                      <div className="space-y-0.5">
+                        <div className="text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                          暂无 Agent 运行轨迹
+                        </div>
+                        <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          派发执行工单后，回合输出与工具调用记录会实时汇总到此。
+                        </div>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="play"
+                        disabled={busy || !detail?.item}
+                        className="gs-work-detail-send-active"
+                        onClick={() => void handleDispatchTicket()}
+                      >
+                        派发执行
+                      </Button>
+                    </div>
+                  ) : null}
+
                   {traceTicketList.length > 0 ? (
                     <section className="space-y-2">
                       <h2 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -1985,23 +2148,40 @@ export function WorkItemDetailCanvas({
                         {(detail?.events ?? [])
                           .slice()
                           .reverse()
-                          .map((ev) => (
-                            <div key={ev.id} className="py-2 text-[12px]">
-                              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                                <span>
-                                  {EVENT_KIND_LABEL[ev.kind] ?? ev.kind}
-                                </span>
-                                <span className="font-mono tabular-nums">
-                                  {formatDateTimeShort(ev.createdAt)}
+                          .map((ev) => {
+                            const body = formatEventBody(ev);
+                            const actor = resolveMemberDisplay(ev.actorMemberId, memberMap, {
+                              preferredName: ev.actorDisplayName,
+                              fallbackLabel: "系统",
+                              currentMemberId: studio?.currentMemberId ?? null,
+                            }).displayName;
+                            return (
+                              <div key={ev.id} className="flex items-start justify-between gap-4 py-2.5 text-[12px]">
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <StatusDot
+                                    tone={EVENT_KIND_TONE[ev.kind] ?? "neutral"}
+                                    size={6}
+                                    className="mt-1.5 shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    {body ? (
+                                      <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                                        {body}
+                                      </div>
+                                    ) : null}
+                                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                      <span>{actor}</span>
+                                      <span>·</span>
+                                      <span>{EVENT_KIND_LABEL[ev.kind] ?? ev.kind}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                                  {formatDateTimeWithSec(ev.createdAt)}
                                 </span>
                               </div>
-                              {ev.bodyMd ? (
-                                <div className="mt-0.5 text-[12px] text-[var(--foreground,var(--gs-text))]">
-                                  {ev.bodyMd}
-                                </div>
-                              ) : null}
-                            </div>
-                          ))}
+                            );
+                          })}
                       </div>
                     </section>
                   ) : null}

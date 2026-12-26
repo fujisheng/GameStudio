@@ -72,12 +72,23 @@
   }
 
   .gs-board-view-tab[data-active="true"] {
+    width: auto;
+    height: 28px;
+    padding: 0 9px;
+    gap: 5px;
     background-color: var(--surface-selected, var(--gs-sidebar-active));
     color: var(--foreground, var(--gs-text-strong));
+    box-shadow: none;
   }
 
   .gs-board-view-tab-label {
     display: none;
+  }
+
+  .gs-board-view-tab[data-active="true"] .gs-board-view-tab-label {
+    display: inline;
+    font-size: 12px;
+    line-height: 16px;
   }
 
   .gs-board-view-tab-underline {
@@ -121,9 +132,9 @@
 
 .gs-work-col2-milestone-track {
   width: 100%;
-  height: 3px;
+  height: 4px;
   border-radius: 9999px;
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, transparent);
   overflow: hidden;
 }
 
@@ -191,6 +202,37 @@
   box-shadow: none;
 }
 
+.gs-work-detail-subtab[data-active="true"] .gs-work-detail-subtab-count {
+  color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
+.gs-work-detail-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+@container (min-width: 600px) {
+  .gs-work-detail-meta-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gs-work-detail-checkbox {
+  border-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent) !important;
+}
+
+.gs-work-detail-send-active {
+  background-color: var(--surface-selected, var(--gs-surface-hover)) !important;
+  color: var(--foreground, var(--gs-text-strong)) !important;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.gs-work-detail-send-active:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, var(--surface-selected, var(--gs-surface-hover))) !important;
+}
+
 /* =====================================================================
  * 4. Amber dashed annotation styling + quiet 💬 N button
  * ===================================================================== */
@@ -199,6 +241,7 @@
 .gs-work-amber-underline {
   border-radius: 0;
   background-color: transparent;
+  padding-bottom: 2px;
   border-bottom: 2px dashed color-mix(in oklab, var(--warning, var(--gs-warning)) 76%, transparent);
 }
 
@@ -248,6 +291,11 @@
 .gs-work-annotation-count-btn[data-active="true"] {
   background-color: var(--surface-selected, var(--gs-sidebar-active));
   color: var(--foreground, var(--gs-text-strong));
+}
+
+/* Keep FilterPopover checkbox border crisp in both Dark & Light */
+.gs-v3-board-filter-popover .gs-checkbox {
+  border-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent);
 }
 
 /* =====================================================================

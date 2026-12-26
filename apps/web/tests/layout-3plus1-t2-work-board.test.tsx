@@ -615,7 +615,10 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(screen.getByTestId("col2-work-running-workers")).toBeInTheDocument();
     expect(screen.getByTestId("col2-work-running-worker-job-1215")).toBeInTheDocument();
 
-    // 5 status groups; done collapsed by default
+    // 5 status groups; done collapsed by default; needs_you aligned with Kanban 待我拍板 (r2-adv-02)
+    const needsYouGroup = screen.getByTestId("col2-work-group-needs_you");
+    expect(needsYouGroup.textContent).toContain("待我拍板");
+    expect(needsYouGroup.textContent).not.toContain("待验收");
     const doneGroup = screen.getByTestId("col2-work-group-done");
     expect(within(doneGroup).getByRole("button", { expanded: false })).toBeInTheDocument();
     expect(within(doneGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
@@ -707,6 +710,15 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     await user.click(within(subtabs).getByTestId("work-detail-tab-trace"));
     expect(await screen.findByTestId("work-detail-pane-trace")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-trace-ticket-job-1215")).toBeInTheDocument();
+
+    // Enabled comment 发送 keeps variant="ghost" (single primary 审阅) while gaining high-contrast active styling
+    await user.click(within(subtabs).getByTestId("work-detail-tab-detail"));
+    const commentInput = await screen.findByPlaceholderText("添加评论…");
+    await user.type(commentInput, "确认方案基线");
+    const sendBtn = screen.getByTestId("work-detail-comment-submit");
+    expect(sendBtn).toHaveAttribute("data-variant", "ghost");
+    expect(sendBtn).not.toBeDisabled();
+    expect(sendBtn.className).toContain("gs-work-detail-send-active");
 
     // Review button opens bar with explicit Chinese verbs
     await user.click(screen.getByTestId("work-detail-review-btn"));
