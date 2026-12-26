@@ -8,6 +8,7 @@ import type { CommMemberPrefs } from "../../../lib/v3/workspace-state";
 import { MemberAvatar } from "../../MemberAvatar";
 import { StudioIcon } from "../../icons";
 import { CountBadge } from "../../ui/Badge";
+import { StatusDot } from "../../ui/StatusDot";
 import { useMemberContextMenu } from "./MemberContextMenu";
 
 const MEMBER_WINDOW_LIMIT = 50;
@@ -52,6 +53,7 @@ interface MemberRowItemProps {
   onTogglePin: (memberId: string, nextPinned: boolean) => void;
   onToggleMute: (memberId: string, nextMuted: boolean) => void;
   onRemoveMember?: (member: ProjectOrgMember) => void;
+  unreadDisplay?: "dot" | "count";
 }
 
 function MemberRowItem({
@@ -68,6 +70,7 @@ function MemberRowItem({
   onTogglePin,
   onToggleMute,
   onRemoveMember,
+  unreadDisplay = "count",
 }: MemberRowItemProps) {
   const isBot = isBotMemberKind(member.kind);
   const isExpanded = Boolean(prefs.expanded);
@@ -132,9 +135,13 @@ function MemberRowItem({
             ev.stopPropagation();
             onToggleExpand(member.memberId, !isExpanded);
           }}
-          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[11px] text-[var(--gs-text-subtle)] hover:bg-[var(--gs-surface-elevated)] hover:text-[var(--gs-text)]"
+          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-subtle))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-elevated))] hover:text-[var(--foreground,var(--gs-text))]"
         >
-          <span aria-hidden="true">{isExpanded ? "▾" : "▸"}</span>
+          <StudioIcon
+            name={isExpanded ? "chevron-down" : "chevron-right"}
+            size="xs"
+            aria-hidden
+          />
         </button>
 
         <MemberAvatar
@@ -147,7 +154,11 @@ function MemberRowItem({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1">
-            <span className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
+            <span
+              className={`truncate text-[12px] text-[var(--foreground,var(--gs-text-strong))] ${
+                isMemberSelected ? "font-semibold" : "font-medium"
+              }`}
+            >
               {member.displayName}
             </span>
             {isPinned ? (
@@ -192,13 +203,21 @@ function MemberRowItem({
             </button>
           </div>
           {!isMuted && totalUnread > 0 ? (
-            <CountBadge
-              count={totalUnread}
-              tone="accent"
-              size="sm"
-              label={`${member.displayName} 未读`}
-              testId={`comm-member-unread-${member.memberId}`}
-            />
+            unreadDisplay === "dot" ? (
+              <StatusDot
+                tone="accent"
+                size={6}
+                testId={`comm-member-unread-dot-${member.memberId}`}
+              />
+            ) : (
+              <CountBadge
+                count={totalUnread}
+                tone="accent"
+                size="sm"
+                label={`${member.displayName} 未读`}
+                testId={`comm-member-unread-${member.memberId}`}
+              />
+            )
           ) : null}
         </div>
       </div>
@@ -228,10 +247,10 @@ function MemberRowItem({
                   data-testid={`comm-session-row-${session.id}`}
                   data-active={isSessionActive ? "true" : undefined}
                   onClick={() => onSelectMember(member.memberId, session.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] border-0 px-2 py-1.5 text-left transition-colors ${
                     isSessionActive
-                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                      : "text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -249,12 +268,20 @@ function MemberRowItem({
                     </div>
                   </div>
                   {!isMuted && (session.unreadCount ?? 0) > 0 ? (
-                    <CountBadge
-                      count={session.unreadCount ?? 0}
-                      tone="accent"
-                      size="sm"
-                      testId={`comm-session-unread-${session.id}`}
-                    />
+                    unreadDisplay === "dot" ? (
+                      <StatusDot
+                        tone="accent"
+                        size={6}
+                        testId={`comm-session-unread-dot-${session.id}`}
+                      />
+                    ) : (
+                      <CountBadge
+                        count={session.unreadCount ?? 0}
+                        tone="accent"
+                        size="sm"
+                        testId={`comm-session-unread-${session.id}`}
+                      />
+                    )
                   ) : null}
                 </button>
               );
@@ -290,6 +317,8 @@ export interface MemberSessionListProps {
   onTogglePin: (memberId: string, nextPinned: boolean) => void;
   onToggleMute: (memberId: string, nextMuted: boolean) => void;
   onRemoveMember?: (member: ProjectOrgMember) => void;
+  /** Default "count" preserves legacy CommSidebar/unit tests; Col 2 Chat passes "dot". */
+  unreadDisplay?: "dot" | "count";
 }
 
 /**
@@ -309,6 +338,7 @@ export function MemberSessionList({
   onTogglePin,
   onToggleMute,
   onRemoveMember,
+  unreadDisplay = "count",
 }: MemberSessionListProps) {
   const [showAll, setShowAll] = useState(false);
 
@@ -318,7 +348,7 @@ export function MemberSessionList({
         data-testid="comm-member-list-empty"
         className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-3 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))]"
       >
-        暂无其他成员，可点击「+ 添加」邀请
+        暂无协作成员
       </div>
     );
   }
@@ -347,6 +377,7 @@ export function MemberSessionList({
           onTogglePin={onTogglePin}
           onToggleMute={onToggleMute}
           onRemoveMember={onRemoveMember}
+          unreadDisplay={unreadDisplay}
         />
       ))}
       {hiddenCount > 0 ? (
