@@ -83,7 +83,7 @@ const VIEWPORT_PRESETS: ReadonlyArray<{
     orientation: "landscape",
     label: "iPad 横屏",
     meta: "2752×2064 · 4:3",
-    icon: "rotate-cw",
+    icon: "layers",
   },
   {
     id: "responsive",
@@ -338,7 +338,13 @@ export function PreviewCol2Panel({
               trailing={
                 active ? (
                   <StatusDot
-                    tone={previewState.liveActive ? "success" : "neutral"}
+                    tone={
+                      previewState.liveActive
+                        ? "success"
+                        : previewState.canPreview === false
+                          ? "warning"
+                          : "neutral"
+                    }
                     size={6}
                   />
                 ) : null

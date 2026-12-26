@@ -114,7 +114,54 @@
 }
 
 .gs-v2-preview-root .gs-preview-bezel:not(.rounded-none) {
-  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border-strong)), var(--surface-shadow, none);
+}
+
+.gs-v2-preview-start-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-button-sm, 6px);
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border-strong));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.gs-v2-preview-start-btn[data-tone="primary"] {
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  box-shadow: none;
+}
+
+.gs-v2-preview-start-btn[data-tone="primary"]:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.gs-v2-preview-start-btn:hover:not(:disabled):not([data-tone="primary"]) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-preview-start-btn:disabled {
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--muted-foreground, var(--gs-text-muted));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.gs-v2-preview-start-btn svg {
+  color: currentColor;
+  opacity: 1;
 }
 
 .gs-v2-preview-card {
@@ -638,7 +685,7 @@ button.gs-v2-inset-row:hover {
   border-radius: 7px;
   background-color: var(--surface-raised, var(--gs-surface-elevated));
   color: var(--foreground, var(--gs-text));
-  box-shadow: var(--menu-shadow, var(--gs-shadow-floating));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--menu-shadow, var(--gs-shadow-floating));
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease;
 }
@@ -655,10 +702,11 @@ button.gs-v2-inset-row:hover {
 .gs-v2-org-mode-option {
   border: 0;
   border-radius: var(--radius, 8px);
-  background-color: transparent;
+  background-color: var(--surface, var(--gs-card));
   color: var(--foreground, var(--gs-text));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
 .gs-v2-org-mode-option:hover:not(:disabled) {
@@ -668,14 +716,107 @@ button.gs-v2-inset-row:hover {
 .gs-v2-org-mode-option[data-active="true"] {
   background-color: var(--surface-selected, var(--gs-accent-soft));
   color: var(--foreground, var(--gs-text-strong));
+  box-shadow: 0 0 0 1px var(--foreground, var(--gs-text-strong));
   font-weight: 600;
 }
 
 .gs-v2-org-mode-option:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: not-allowed;
+}
+
+.gs-v2-std-mode-btn {
+  border: 0;
+  background-color: var(--surface, var(--gs-card));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+.gs-v2-std-mode-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-std-mode-btn[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-accent-soft));
+  box-shadow: 0 0 0 1px var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v2-danger-card {
+  background-color: color-mix(in oklab, var(--destructive, var(--gs-danger)) 5%, var(--surface, var(--gs-card)));
+  color: var(--foreground, var(--gs-text));
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--destructive, var(--gs-danger)) 28%, var(--surface-border, var(--gs-border))), var(--surface-shadow, none);
+}
+
+.gs-v2-org-select-locked {
+  background-color: transparent;
+  box-shadow: none;
+  border-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: default;
+  justify-content: flex-end;
+  padding-right: 0;
+}
+
+.gs-v2-org-select-locked:hover {
+  background-color: transparent;
+}
+
+.gs-v2-org-select-locked .gs-chevron-flip {
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gs-v2-org-select-locked-soft .gs-chevron-flip {
+  opacity: 0.25;
 }
 
 .gs-v2-cap-reader-only {
   background-color: var(--page-canvas, var(--gs-surface));
+  container-type: inline-size;
+  container-name: cap-reader;
+}
+
+.gs-v2-cap-shell .gs-cap-meta-strip {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container cap-reader (min-width: 560px) {
+  .gs-v2-cap-shell .gs-cap-meta-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container cap-reader (min-width: 820px) {
+  .gs-v2-cap-shell .gs-cap-meta-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gs-v2-cap-shell .gs-cap-meta-row-span {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container cap-reader (min-width: 560px) and (max-width: 819px) {
+  .gs-v2-cap-shell .gs-cap-meta-third {
+    grid-column: 1 / -1;
+  }
+
+  .gs-v2-cap-shell .gs-cap-meta-row-span {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container cap-reader (min-width: 820px) {
+  .gs-v2-cap-shell .gs-cap-meta-row-span {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .gs-v2-cap-shell .gs-cap-meta-upstream {
+    grid-column: span 2 / span 2;
+  }
 }

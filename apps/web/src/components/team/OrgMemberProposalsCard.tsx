@@ -6,9 +6,19 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import "../../styles/v3/preview-team-v2.css";
+
+const ARCHETYPE_LABELS: Record<string, string> = {
+  audio_specialist: "音效制作师",
+  level_designer: "关卡策划",
+  gameplay_engineer: "玩法程序",
+  qa_reviewer: "QA 盲审",
+  art_director: "美术指导",
+  technical_artist: "技术美术",
+};
 
 interface OrgMemberProposalsCardProps {
   projectId: string;
@@ -92,30 +102,43 @@ export function OrgMemberProposalsCard({
 
   const renderProposal = (p: OrgMemberProposal) => {
     const meta = STATUS_META[p.status] ?? STATUS_META.pending!;
+    const nameHasBot = /\bbot\b|机器人/i.test(p.displayName);
+    const kindLabel = p.kind === "bot" ? "机器人" : "人类";
+    const metaRole = p.title || p.orgRole;
     return (
       <div
         key={p.id}
         data-testid={`org-proposal-${p.id}`}
-        className="space-y-1.5 py-3"
+        className="gs-v2-surface-card space-y-2.5 p-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">{p.displayName}</span>
-            <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {p.kind === "bot" ? "Bot" : "人类"} · {p.title || p.orgRole}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <StudioIcon name={p.kind === "bot" ? "bot" : "user"} size="sm" />
             </span>
-            <span
-              className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${meta.textCls}`}
-            >
-              <StatusDot tone={meta.dotTone} size={6} />
-              <span>{meta.label}</span>
-            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="truncate text-[13px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                  {p.displayName}
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium ${meta.textCls}`}
+                >
+                  <StatusDot tone={meta.dotTone} size={6} />
+                  <span>{meta.label}</span>
+                </span>
+              </div>
+              <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {nameHasBot ? metaRole : `${kindLabel} · ${metaRole}`}
+              </div>
+            </div>
           </div>
           {p.status === "pending" && canManageOrg && (
             <div className="flex shrink-0 items-center gap-1.5">
               <Button
-                variant="primary"
+                variant="secondary"
                 size="md"
+                leadingIcon="check"
                 testId={`proposal-approve-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "approved")}
@@ -123,8 +146,9 @@ export function OrgMemberProposalsCard({
                 批准创建
               </Button>
               <Button
-                variant="ghost"
+                variant="danger"
                 size="md"
+                leadingIcon="close"
                 testId={`proposal-reject-${p.id}`}
                 disabled={busyId === p.id}
                 onClick={() => void handleDecide(p.id, "rejected")}
@@ -135,9 +159,11 @@ export function OrgMemberProposalsCard({
           )}
         </div>
         {p.purposeMd && (
-          <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] break-words">{p.purposeMd}</div>
+          <div className="pl-11 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))] break-words">
+            {p.purposeMd}
+          </div>
         )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-11 text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <span>
             提议人：
             {resolveMemberDisplay(p.proposedByMemberId, memberMap, {
@@ -146,9 +172,24 @@ export function OrgMemberProposalsCard({
               currentMemberId: studio?.currentMemberId ?? null,
             }).displayName}
           </span>
-          {p.templateIdOrSlug && <span className="font-mono">模板：{p.templateIdOrSlug}</span>}
-          {p.archetypeId && <span className="font-mono">原型：{p.archetypeId}</span>}
-          {p.decisionNote && <span>批注：{p.decisionNote}</span>}
+          {p.templateIdOrSlug && (
+            <>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span className="font-mono">模板：{p.templateIdOrSlug}</span>
+            </>
+          )}
+          {p.archetypeId && (
+            <>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>原型：{ARCHETYPE_LABELS[p.archetypeId] ?? p.archetypeId}</span>
+            </>
+          )}
+          {p.decisionNote && (
+            <>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>批注：{p.decisionNote}</span>
+            </>
+          )}
         </div>
       </div>
     );
@@ -160,12 +201,17 @@ export function OrgMemberProposalsCard({
       className="space-y-3 text-[12px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border,var(--gs-border))] pb-2.5">
-        <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
-          成员组建提议审批（待处理 {pending.length}）
+        <div className="flex items-center gap-2">
+          <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
+            成员组建提议审批
+          </div>
+          <span className="text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+            待处理 {pending.length}
+          </span>
         </div>
         {!canManageOrg && (
           <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            需要 `manage_org` 权限方可审批
+            需要组织管理权限方可审批
           </span>
         )}
       </div>
@@ -177,15 +223,15 @@ export function OrgMemberProposalsCard({
       )}
 
       {pending.length === 0 ? (
-        <div className="py-6 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-          暂无待审批成员提议（Bot 只能提出提议，须人类审批后才会创建成员）
+        <div className="py-8 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          暂无待审批成员提议，机器人提议须由人类审批后才会创建成员
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border,var(--gs-border))]">{pending.map(renderProposal)}</div>
+        <div className="space-y-3">{pending.map(renderProposal)}</div>
       )}
 
       {decided.length > 0 && (
-        <div className="space-y-2 border-t border-[var(--border,var(--gs-border))] pt-2">
+        <div className="space-y-3 border-t border-[var(--border,var(--gs-border))] pt-3">
           <button
             type="button"
             onClick={() => setShowDecided((v) => !v)}
@@ -193,7 +239,7 @@ export function OrgMemberProposalsCard({
           >
             {showDecided ? "收起" : "展开"}历史记录（{decided.length}）
           </button>
-          {showDecided && <div className="divide-y divide-[var(--border,var(--gs-border))]">{decided.map(renderProposal)}</div>}
+          {showDecided && <div className="space-y-2.5">{decided.map(renderProposal)}</div>}
         </div>
       )}
     </div>
