@@ -5,6 +5,7 @@ import { StatusDot } from "../../ui/StatusDot";
 export interface MobileStudioPagesListProps {
   onNavigate?: (tab: StudioTab) => void;
   onBack?: () => void;
+  canManageUsers?: boolean;
   needsYouCount?: number;
   discussionsCount?: number;
   workflowsCount?: number;
@@ -16,74 +17,82 @@ interface StudioPageEntry {
   label: string;
   description: string;
   icon: StudioIconName;
-  group: "协作" | "生产";
+  group: "跨项目协作" | "平台与治理";
 }
 
 const STUDIO_PAGE_ENTRIES: ReadonlyArray<StudioPageEntry> = [
   {
+    id: "global_board",
+    label: "全部项目总览",
+    description: "跨项目脉冲卡片、活跃进度与全局概览",
+    icon: "grid-overview",
+    group: "跨项目协作",
+  },
+  {
     id: "global_chat",
-    label: "全局调度对话",
-    description: "跨项目 AI 总调度与全局任务队列",
+    label: "全局调度",
+    description: "跨项目 AI 总调度与全局任务统筹",
     icon: "message",
-    group: "协作",
-  },
-  {
-    id: "triage",
-    label: "收件箱与待我拍板",
-    description: "集中处理审批决策、指派与待认领事项",
-    icon: "inbox",
-    group: "协作",
-  },
-  {
-    id: "discussions",
-    label: "方案讨论室",
-    description: "跨项目方案对齐与决策记录沉淀",
-    icon: "users",
-    group: "协作",
-  },
-  {
-    id: "workflows",
-    label: "工作流编排",
-    description: "多阶段自动化流水线与触发记录",
-    icon: "git-branch",
-    group: "生产",
+    group: "跨项目协作",
   },
   {
     id: "studio",
     label: "创作工作室",
     description: "从灵感到玩法蓝图与试玩制作流程",
     icon: "sparkles",
-    group: "生产",
+    group: "跨项目协作",
   },
   {
-    id: "nodes",
-    label: "节点与治理",
-    description: "执行器节点、资源锁与权限治理",
-    icon: "server",
-    group: "生产",
+    id: "discussions",
+    label: "方案讨论室",
+    description: "跨项目方案对齐与决策记录沉淀",
+    icon: "lightbulb",
+    group: "跨项目协作",
   },
   {
-    id: "users",
-    label: "用户与权限",
-    description: "账号、角色与访问控制管理",
-    icon: "shield-check",
-    group: "生产",
+    id: "workflows",
+    label: "工作流编排",
+    description: "多阶段自动化流水线与触发记录",
+    icon: "git-branch",
+    group: "平台与治理",
+  },
+  {
+    id: "capabilities",
+    label: "通用能力库",
+    description: "跨项目共享 Skills、MCP 与内置工具包",
+    icon: "blocks",
+    group: "平台与治理",
   },
   {
     id: "member_templates",
     label: "角色模板库",
     description: "可复用的 Bot 与成员人设模板",
     icon: "bot",
-    group: "生产",
+    group: "平台与治理",
+  },
+  {
+    id: "nodes",
+    label: "节点与治理",
+    description: "执行器节点、资源锁与配额治理",
+    icon: "server",
+    group: "平台与治理",
+  },
+  {
+    id: "users",
+    label: "用户与权限",
+    description: "账号、角色与访问控制管理",
+    icon: "shield-check",
+    group: "平台与治理",
   },
 ];
 
 /**
- * UI v3 移动端工作室级页面入口（ext-m-global-workspace）。
+ * UI v3 / 3+1 移动端工作室级工具入口（完整 9 项，含通用能力库）。
  */
 export function MobileStudioPagesList({
   onNavigate,
   onBack,
+  canManageUsers,
   needsYouCount,
   discussionsCount,
   workflowsCount,
@@ -95,6 +104,14 @@ export function MobileStudioPagesList({
   const resolvedNodesOnline =
     nodesOnlineCount ??
     (studio?.runners ? studio.runners.filter((r) => r.status === "online").length : 0);
+  const resolvedCanManageUsers =
+    canManageUsers ?? (typeof studio?.can === "function" ? studio.can("user_manage") : true);
+  const showMemberTemplates = studio?.orgFeatureFlags?.org_member_templates_v1 !== false;
+  const visibleEntries = STUDIO_PAGE_ENTRIES.filter((entry) => {
+    if (entry.id === "users") return resolvedCanManageUsers;
+    if (entry.id === "member_templates") return showMemberTemplates;
+    return true;
+  });
 
   const badgeFor = (id: StudioTab): { text: string; tone: "warning" | "neutral" | "success" } | null => {
     if (id === "triage" && resolvedNeedsYou > 0) {
@@ -120,7 +137,7 @@ export function MobileStudioPagesList({
     studio?.setActiveTab(tab, { navigationMode: "peer" });
   };
 
-  const groups: ReadonlyArray<"协作" | "生产"> = ["协作", "生产"];
+  const groups: ReadonlyArray<"跨项目协作" | "平台与治理"> = ["跨项目协作", "平台与治理"];
 
   return (
     <div
@@ -141,22 +158,30 @@ export function MobileStudioPagesList({
             </button>
           ) : null}
           <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
-            工作室工具
+            全部项目与工作室
           </h1>
         </div>
         <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-          {STUDIO_PAGE_ENTRIES.length} 项
+          {visibleEntries.length} 项
         </span>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-4 py-3">
       {groups.map((group) => (
-        <section key={group} className="space-y-1.5 min-w-0">
+        <section
+          key={group}
+          data-testid={
+            group === "跨项目协作"
+              ? "mobile-studio-group-collab"
+              : "mobile-studio-group-platform"
+          }
+          className="space-y-1.5 min-w-0"
+        >
           <div className="px-1 text-[11px] font-semibold text-[var(--gs-text-muted)]">
             {group}
           </div>
           <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
-            {STUDIO_PAGE_ENTRIES.filter((entry) => entry.group === group).map((entry) => {
+            {visibleEntries.filter((entry) => entry.group === group).map((entry) => {
               const badge = badgeFor(entry.id);
               return (
                 <button

@@ -51,8 +51,8 @@ export interface MobileTabBarProps {
 }
 
 /**
- * Multica UI v2 移动端底部导航：
- * 4 个直达 Tab（收件箱［唯一数字角标］ / 看板 / 会话 / 预览）+「更多」锚定浮层触发器。
+ * Unified UI v3 / 3+1 移动端底部导航：
+ * 4 个直达 Tab（收件箱［唯一数字角标］ / 工作［路由保持看板/任务］ / 会话 / 预览）+「更多」锚定浮层触发器。
  * 取消旧 26px 顶部额度细条；当从设置页触发额度 Sheet 时按需挂载 SubscriptionQuotaEntry portal。
  */
 export function MobileTabBar({
@@ -146,6 +146,7 @@ export function MobileTabBar({
       activeStudioTab === "discussions" ||
       activeStudioTab === "workflows" ||
       activeStudioTab === "studio" ||
+      activeStudioTab === "capabilities" ||
       activeStudioTab === "nodes" ||
       activeStudioTab === "users" ||
       activeStudioTab === "member_templates"
@@ -355,7 +356,7 @@ export function MobileTabBar({
           <Suspense
             fallback={
               <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                正在加载工作室工具…
+                正在加载全部项目与工作室…
               </div>
             }
           >
@@ -365,6 +366,10 @@ export function MobileTabBar({
               onNavigate={(tab) => {
                 closeMobileStudioPagesOverlay();
                 clearMeOverlayIfNeeded();
+                if (!studio && tab === "global_board") {
+                  onSelectTab("overview");
+                  return;
+                }
                 studio?.setActiveTab(tab, { navigationMode: "drill" });
               }}
             />
@@ -414,6 +419,7 @@ export function MobileTabBar({
             {needsYouCount > 0 ? (
               <span
                 data-testid="mobile-tab-inbox-badge"
+                data-badge-role="v1-nav-inbox-badge"
                 className="gs-mob-tab-badge tabular-nums"
               >
                 {formattedBadge}
@@ -434,7 +440,7 @@ export function MobileTabBar({
               size="md"
               weight={isBoardActive ? "bold" : "regular"}
             />
-            <span className="truncate">看板</span>
+            <span className="truncate">工作</span>
           </button>
 
           <button
@@ -462,7 +468,7 @@ export function MobileTabBar({
             className="gs-mob-tab"
           >
             <StudioIcon
-              name="play"
+              name="gamepad"
               size="md"
               weight={isPreviewActive ? "bold" : "regular"}
             />

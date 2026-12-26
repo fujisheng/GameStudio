@@ -268,7 +268,7 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Multica v2 bottom 4-Tab + More bar (收件箱/看板/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
+  it("renders Multica v2 bottom 4-Tab + More bar (收件箱/工作/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
     const onSelectMulticaTab = vi.fn();
@@ -301,7 +301,7 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     const tabs = within(bar).getAllByRole("button");
     expect(tabs.map((el) => el.textContent?.replace(/\d+/g, "").trim())).toEqual([
       "收件箱",
-      "看板",
+      "工作",
       "会话",
       "预览",
       "更多",

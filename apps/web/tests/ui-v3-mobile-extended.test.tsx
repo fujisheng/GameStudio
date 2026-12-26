@@ -228,11 +228,12 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(screen.getByTestId("mobile-me-avatar-btn")).toBeTruthy();
   });
 
-  it("renders MobileStudioPagesList with all 6 studio pages and handles navigation", () => {
+  it("renders MobileStudioPagesList with all 9 studio pages including capabilities and handles navigation", () => {
     const onNavigate = vi.fn();
     const onBack = vi.fn();
     render(
       <MobileStudioPagesList
+        canManageUsers={true}
         needsYouCount={4}
         discussionsCount={2}
         workflowsCount={1}
@@ -243,11 +244,21 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     );
 
     expect(screen.getByTestId("mobile-studio-pages-list")).toBeTruthy();
-    for (const id of ["global_chat", "triage", "discussions", "workflows", "studio", "nodes"]) {
+    for (const id of [
+      "global_board",
+      "global_chat",
+      "studio",
+      "discussions",
+      "workflows",
+      "capabilities",
+      "member_templates",
+      "nodes",
+      "users",
+    ]) {
       expect(screen.getByTestId(`mobile-studio-page-${id}`)).toBeTruthy();
     }
-    fireEvent.click(screen.getByTestId("mobile-studio-page-triage"));
-    expect(onNavigate).toHaveBeenCalledWith("triage");
+    fireEvent.click(screen.getByTestId("mobile-studio-page-capabilities"));
+    expect(onNavigate).toHaveBeenCalledWith("capabilities");
     fireEvent.click(screen.getByTestId("mobile-studio-pages-back"));
     expect(onBack).toHaveBeenCalledTimes(1);
   });
