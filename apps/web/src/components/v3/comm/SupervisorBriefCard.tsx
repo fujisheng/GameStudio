@@ -10,6 +10,7 @@ import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot } from "../../ui/StatusDot";
 import "../../../styles/v3/comm.css";
 
@@ -171,42 +172,43 @@ export function SupervisorBriefCard({
       {digest ? (
         <section data-testid="supervisor-digest-bar">
           <div className="gs-v2-digest-row">
-            <button
-              type="button"
-              data-testid="supervisor-brief-toggle"
-              aria-expanded={!collapsed}
-              onClick={() => setCollapsed((v) => !v)}
-              className="gs-v2-digest-toggle"
-            >
-              <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-                <span className="gs-v2-sup-dot-run" aria-hidden="true" />
-                <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                  <span>今日简报 · </span>
-                  <span className="sm:hidden tabular-nums">{shortDateKey}</span>
-                  <span className="hidden sm:inline tabular-nums">{digest.dateKey}</span>
-                </span>
-                {progressPct !== null ? (
-                  <span
-                    data-testid="supervisor-brief-progress-pct"
-                    className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
-                  >
-                    · {progressPct}%
+              <button
+                type="button"
+                data-testid="supervisor-brief-toggle"
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? "展开简报" : "收起简报"}
+                title={collapsed ? "展开简报" : "收起简报"}
+                onClick={() => setCollapsed((v) => !v)}
+                className="gs-v2-digest-toggle"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                  <span className="gs-v2-sup-dot-run" aria-hidden="true" />
+                  <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                    <span>今日简报 · </span>
+                    <span className="sm:hidden tabular-nums">{shortDateKey}</span>
+                    <span className="hidden sm:inline tabular-nums">{digest.dateKey}</span>
                   </span>
-                ) : null}
-                <span className="hidden sm:inline shrink-0 tabular-nums">
-                  · 完成 {completedCount} · {inProgressCount} 运行中
-                  {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
+                  {progressPct !== null ? (
+                    <span
+                      data-testid="supervisor-brief-progress-pct"
+                      className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
+                    >
+                      · {progressPct}%
+                    </span>
+                  ) : null}
+                  <span className="hidden sm:inline shrink-0 tabular-nums">
+                    · 完成 {completedCount} · {inProgressCount} 运行中
+                    {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
+                  </span>
                 </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                <span>{collapsed ? "展开简报" : "收起"}</span>
-                <StudioIcon
-                  name="chevron-down"
-                  size="xs"
-                  className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
-                />
-              </span>
-            </button>
+                <span className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <StudioIcon
+                    name="chevron-down"
+                    size="xs"
+                    className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
+                  />
+                </span>
+              </button>
             {effectiveNeedsYou.length > 0 ? (
               <button
                 type="button"
@@ -304,24 +306,24 @@ export function SupervisorBriefCard({
                   ) : null}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    variant="ghost"
+                <div className="flex shrink-0 items-center gap-1">
+                  <IconActionButton
+                    icon="refresh"
                     size="sm"
-                    leadingIcon="refresh"
+                    label="刷新简报"
+                    tooltip="刷新简报"
                     onClick={() => void loadBrief()}
-                  >
-                    刷新
-                  </Button>
-                  <Button
-                    variant="ghost"
+                  />
+                  <IconActionButton
+                    icon="inbox"
                     size="sm"
-                    testId="supervisor-digest-deliver-btn"
+                    label="推送至收件箱"
+                    tooltip="推送至收件箱"
                     loading={busyDeliver}
+                    testId="supervisor-digest-deliver-btn"
+                    data-variant="ghost"
                     onClick={() => void handleDeliverDigest()}
-                  >
-                    推送至收件箱
-                  </Button>
+                  />
                 </div>
               </div>
 

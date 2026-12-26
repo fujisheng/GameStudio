@@ -1,36 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  OrgInboxMessageItem,
-  OrgMemberProposal,
-  WorkItem,
-} from "@gamestudio/protocol";
 import { api, type ProjectDispatchThread } from "../../../lib/api";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
 import {
-  addPendingHiddenInboxId,
   buildTurnBasedInbox,
   countTurnBasedInbox,
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
   removePendingHiddenInboxId,
-  snoozeInboxItem,
-  unsnoozeInboxItem,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxContextTarget,
-  type InboxRecentReportLike,
-  type InboxRunningJobLike,
-  type InboxScope,
-  type InboxSortMode,
   type TurnBasedInboxItem,
 } from "../../../lib/v3/inbox-sections";
 import {
+  reconcileResolvedIds,
+  registerInboxCol3Mount,
+  restoreSnoozedInboxItem,
+  scheduleInboxUndoAction,
+  setInboxError,
+  setInboxScope,
+  setInboxSortMode,
+  setSelectedInboxItemId,
+  syncInboxRemoteData,
+  undoInboxAction,
+  useInboxCol2Store,
+} from "../../../lib/v3/inbox-col2-store";
+import {
   buildNeedsYouQueue,
   type NeedsYouItem,
+  type NeedsYouSource,
 } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { StudioIcon } from "../../icons";
 import { FilterTrigger } from "../../ui/FilterTrigger";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot } from "../../ui/StatusDot";
@@ -38,28 +41,12 @@ import { StudioHelpTip } from "../../ui/StudioHelpTip";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { InlineMenu } from "../pages/PageHeader";
 import { InboxCardsView } from "../pages/InboxCardsView";
+import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import "../../../styles/v3/inbox.css";
 
 export interface TurnBasedInboxViewProps {
   fromInboxAlias?: boolean;
   undoWindowMs?: number;
-}
-
-interface PendingUndoAction {
-  id: string;
-  item: TurnBasedInboxItem;
-  kind: "respond" | "snooze";
-  label: string;
-  choice?: string;
-  freeText?: string;
-}
-
-interface PersonalInboxState {
-  needsYouItems: WorkItem[];
-  assignedToMeItems: WorkItem[];
-  deliveries: OrgInboxMessageItem[];
-  directorDigests: OrgInboxMessageItem[];
-  pendingMemberProposals: OrgMemberProposal[];
 }
 
 function formatRelativeClock(ts: number): string {
@@ -139,6 +126,42 @@ function openInboxContextInDock(
   }
 }
 
+function getDefaultPrimaryLabel(item: TurnBasedInboxItem): string {
+  if (
+    item.sourceKind === "gate" ||
+    item.sourceKind === "org_proposal" ||
+    item.sourceKind === "evolution"
+  ) {
+    return "批准";
+  }
+  return "确认处理";
+}
+
+function getSectionLabel(section: TurnBasedInboxItem["section"]): string {
+  switch (section) {
+    case "needs_me":
+      return "轮到你";
+    case "working":
+      return "推进中";
+    case "updates":
+      return "新交付";
+    case "waiting":
+      return "稍后";
+  }
+}
+
+function matchesSearchAndSource(
+  item: TurnBasedInboxItem,
+  queryLower: string,
+  sourceFilter: "all" | NeedsYouSource,
+): boolean {
+  if (sourceFilter !== "all" && item.sourceKind !== sourceFilter) return false;
+  if (!queryLower) return true;
+  return `${item.title} ${item.summary} ${item.projectName} ${item.itemKey ?? ""} ${item.sourceLabel}`
+    .toLowerCase()
+    .includes(queryLower);
+}
+
 export function TurnBasedInboxView({
   fromInboxAlias = false,
   undoWindowMs = INBOX_UNDO_WINDOW_MS,
@@ -146,6 +169,7 @@ export function TurnBasedInboxView({
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
+  const inboxStore = useInboxCol2Store();
 
   const projects = studio?.projects ?? [];
   const selectedProjectId = studio?.selectedProjectId ?? "all";
@@ -176,58 +200,25 @@ export function TurnBasedInboxView({
     return map;
   }, [projects]);
 
-  const [scope, setScope] = useState<InboxScope>("all");
-  const [sortMode, setSortMode] = useState<InboxSortMode>("newest");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [expandedReplyIds, setExpandedReplyIds] = useState<Record<string, boolean>>({});
-  const [resolvedIds, setResolvedIds] = useState<Set<string>>(() => new Set());
-  const [recentResolved, setRecentResolved] = useState<
-    Array<{ id: string; title: string; label: string; projectName: string; resolvedAt: number }>
-  >([]);
-  const [pendingUndo, setPendingUndo] = useState<PendingUndoAction | null>(null);
-
-  const [personalInbox, setPersonalInbox] = useState<PersonalInboxState>({
-    needsYouItems: [],
-    assignedToMeItems: [],
-    deliveries: [],
-    directorDigests: [],
-    pendingMemberProposals: [],
-  });
-  const [runningJobs, setRunningJobs] = useState<InboxRunningJobLike[]>([]);
-  const [recentReports, setRecentReports] = useState<InboxRecentReportLike[]>([]);
 
   const snoozedIds = useSnoozedInboxIds();
   const pendingHiddenIdsExternal = usePendingHiddenInboxIds();
-  const pendingUndoRef = useRef<PendingUndoAction | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
+    const unregister = registerInboxCol3Mount();
     return () => {
       mountedRef.current = false;
-      if (undoTimerRef.current !== null) {
-        window.clearTimeout(undoTimerRef.current);
-        undoTimerRef.current = null;
-      }
-      const pending = pendingUndoRef.current;
-      pendingUndoRef.current = null;
-      if (pending && pending.kind === "respond" && pending.item.respond) {
-        void Promise.resolve(
-          pending.item.respond(pending.choice ?? "", pending.freeText),
-        ).catch(() => {
-          removePendingHiddenInboxId(pending.id);
-        });
-      }
+      unregister();
     };
   }, []);
 
   const loadInboxData = useCallback(async () => {
     if (!mountedRef.current || !studio) return;
-    setLoading(true);
-    setError(null);
+    syncInboxRemoteData({ loading: true, error: null });
     try {
       const [orgRes, boardRes] = await Promise.all([
         typeof api.getPersonalOrgInbox === "function"
@@ -238,8 +229,9 @@ export function TurnBasedInboxView({
           : Promise.resolve(null),
       ]);
       if (!mountedRef.current) return;
+      const patch: Parameters<typeof syncInboxRemoteData>[0] = {};
       if (orgRes && typeof orgRes === "object") {
-        setPersonalInbox({
+        patch.personalInbox = {
           needsYouItems: Array.isArray(orgRes.needsYouItems) ? orgRes.needsYouItems : [],
           assignedToMeItems: Array.isArray(orgRes.assignedToMeItems) ? orgRes.assignedToMeItems : [],
           deliveries: Array.isArray(orgRes.deliveries) ? orgRes.deliveries : [],
@@ -247,19 +239,20 @@ export function TurnBasedInboxView({
           pendingMemberProposals: Array.isArray(orgRes.pendingMemberProposals)
             ? orgRes.pendingMemberProposals
             : [],
-        });
+        };
       }
       if (boardRes && typeof boardRes === "object") {
-        setRunningJobs(Array.isArray(boardRes.tasks) ? boardRes.tasks : []);
-        setRecentReports(Array.isArray(boardRes.recentReports) ? boardRes.recentReports : []);
+        patch.runningJobs = Array.isArray(boardRes.tasks) ? boardRes.tasks : [];
+        patch.recentReports = Array.isArray(boardRes.recentReports) ? boardRes.recentReports : [];
       }
+      syncInboxRemoteData(patch);
     } catch (err) {
       if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : "加载收件箱失败");
+        setInboxError(err instanceof Error ? err.message : "加载收件箱失败");
       }
     } finally {
       if (mountedRef.current) {
-        setLoading(false);
+        syncInboxRemoteData({ loading: false });
       }
     }
   }, [studio]);
@@ -267,6 +260,8 @@ export function TurnBasedInboxView({
   useEffect(() => {
     void loadInboxData();
   }, [loadInboxData, orgInboxVersion, globalBoardVersion]);
+
+  const { personalInbox, runningJobs, recentReports, scope, sortMode, searchQuery, sourceFilter, selectedItemId, resolvedIds, recentResolved, pendingUndo, loading, error } = inboxStore;
 
   const localNeedsYouItems = useMemo<NeedsYouItem[]>(() => {
     const safeDispatch = dispatchOverview ?? {
@@ -427,29 +422,16 @@ export function TurnBasedInboxView({
   // Clear resolvedIds once upstream stops returning them.
   useEffect(() => {
     const aliveIds = new Set(combinedNeedsYouItems.map((item) => item.id));
-    setResolvedIds((prev) => {
-      if (prev.size === 0) return prev;
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (aliveIds.has(id)) {
-          next.add(id);
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    reconcileResolvedIds(aliveIds);
     if (pendingHiddenIdsExternal.length > 0) {
-      const activeUndoId =
-        pendingUndoRef.current?.kind === "respond" ? pendingUndoRef.current.id : null;
+      const activeUndoId = pendingUndo?.kind === "respond" ? pendingUndo.id : null;
       for (const id of pendingHiddenIdsExternal) {
         if (!aliveIds.has(id) && id !== activeUndoId) {
           removePendingHiddenInboxId(id);
         }
       }
     }
-  }, [combinedNeedsYouItems, pendingHiddenIdsExternal]);
+  }, [combinedNeedsYouItems, pendingHiddenIdsExternal, pendingUndo]);
 
   const hiddenPendingIds = useMemo(() => {
     const next = new Set<string>(resolvedIds);
@@ -493,9 +475,28 @@ export function TurnBasedInboxView({
     [allSections, currentProjectId, scope],
   );
 
+  const queryLower = searchQuery.trim().toLowerCase();
+  const filteredScopedSections = useMemo(
+    () => ({
+      needs_me: scopedSections.needs_me.filter((item) =>
+        matchesSearchAndSource(item, queryLower, sourceFilter),
+      ),
+      working: scopedSections.working.filter((item) =>
+        matchesSearchAndSource(item, queryLower, sourceFilter),
+      ),
+      updates: scopedSections.updates.filter((item) =>
+        matchesSearchAndSource(item, queryLower, sourceFilter),
+      ),
+      waiting: scopedSections.waiting.filter((item) =>
+        matchesSearchAndSource(item, queryLower, sourceFilter),
+      ),
+    }),
+    [queryLower, scopedSections, sourceFilter],
+  );
+
   const scopedCounts = useMemo(
-    () => countTurnBasedInbox(scopedSections),
-    [scopedSections],
+    () => countTurnBasedInbox(filteredScopedSections),
+    [filteredScopedSections],
   );
 
   const richProjectFilter =
@@ -517,127 +518,33 @@ export function TurnBasedInboxView({
   const visibleNeedsMeItems = useMemo(
     () =>
       hasRichGateOrBlockerCards
-        ? scopedSections.needs_me.filter(
+        ? filteredScopedSections.needs_me.filter(
             (item) => item.sourceKind !== "gate" && item.sourceKind !== "blocker",
           )
-        : scopedSections.needs_me,
-    [hasRichGateOrBlockerCards, scopedSections.needs_me],
+        : filteredScopedSections.needs_me,
+    [filteredScopedSections.needs_me, hasRichGateOrBlockerCards],
   );
 
-  const commitPendingAction = useCallback(async (pending: PendingUndoAction) => {
-    if (pending.kind !== "respond") return;
-    const { item, choice, freeText } = pending;
-    if (mountedRef.current) {
-      setResolvedIds((prev) => {
-        const next = new Set(prev);
-        next.add(item.id);
-        return next;
-      });
-    }
-    try {
-      await item.respond?.(choice ?? "", freeText);
-      if (mountedRef.current) {
-        setRecentResolved((prev) =>
-          [
-            {
-              id: item.id,
-              title: item.title,
-              label: pending.label || choice || "已处理",
-              projectName: item.projectName,
-              resolvedAt: Date.now(),
-            },
-            ...prev.filter((entry) => entry.id !== item.id),
-          ].slice(0, 5),
-        );
-        setReplyDrafts((prev) => {
-          if (!(item.id in prev)) return prev;
-          const copy = { ...prev };
-          delete copy[item.id];
-          return copy;
-        });
-      }
-    } catch (err) {
-      removePendingHiddenInboxId(item.id);
-      if (mountedRef.current) {
-        setResolvedIds((prev) => {
-          if (!prev.has(item.id)) return prev;
-          const next = new Set(prev);
-          next.delete(item.id);
-          return next;
-        });
-        setError(err instanceof Error ? err.message : "提交操作失败，请重试");
-      }
-    }
-  }, []);
+  const selectedItem = useMemo<TurnBasedInboxItem | null>(() => {
+    if (!selectedItemId) return null;
+    const pool = [
+      ...scopedSections.needs_me,
+      ...scopedSections.working,
+      ...scopedSections.updates,
+      ...scopedSections.waiting,
+      ...allSections.needs_me,
+      ...allSections.working,
+      ...allSections.updates,
+      ...allSections.waiting,
+    ];
+    return pool.find((entry) => entry.id === selectedItemId) ?? null;
+  }, [allSections, scopedSections, selectedItemId]);
 
-  const flushActiveUndo = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    const prev = pendingUndoRef.current;
-    pendingUndoRef.current = null;
-    if (mountedRef.current) {
-      setPendingUndo(null);
-    }
-    if (prev && prev.kind === "respond") {
-      void commitPendingAction(prev);
-    }
-  }, [commitPendingAction]);
-
-  const scheduleUndoAction = useCallback(
-    (next: PendingUndoAction) => {
-      flushActiveUndo();
-      if (next.kind === "snooze") {
-        snoozeInboxItem(next.item.id);
-      } else if (next.kind === "respond") {
-        addPendingHiddenInboxId(next.item.id);
-      }
-      pendingUndoRef.current = next;
-      setPendingUndo(next);
-      setError(null);
-      undoTimerRef.current = window.setTimeout(() => {
-        undoTimerRef.current = null;
-        const current = pendingUndoRef.current;
-        if (!current || current.id !== next.id) return;
-        pendingUndoRef.current = null;
-        setPendingUndo(null);
-        if (current.kind === "respond") {
-          void commitPendingAction(current);
-        }
-      }, undoWindowMs);
-    },
-    [commitPendingAction, flushActiveUndo, undoWindowMs],
-  );
-
-  const handleUndo = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    const current = pendingUndoRef.current;
-    pendingUndoRef.current = null;
-    setPendingUndo(null);
-    if (!current) return;
-    if (current.kind === "snooze") {
-      unsnoozeInboxItem(current.item.id);
-    } else if (current.kind === "respond") {
-      removePendingHiddenInboxId(current.item.id);
-    }
-  }, []);
-
-  const handleRestoreSnoozed = useCallback((itemId: string) => {
-    const current = pendingUndoRef.current;
-    if (current && current.kind === "snooze" && current.item.id === itemId) {
-      if (undoTimerRef.current !== null) {
-        window.clearTimeout(undoTimerRef.current);
-        undoTimerRef.current = null;
-      }
-      pendingUndoRef.current = null;
-      setPendingUndo(null);
-    }
-    unsnoozeInboxItem(itemId);
-  }, []);
+  const advanceSelectionAfterAction = (actedId: string) => {
+    if (selectedItemId !== actedId) return;
+    const nextCandidate = scopedSections.needs_me.find((entry) => entry.id !== actedId);
+    setSelectedInboxItemId(nextCandidate?.id ?? null);
+  };
 
   const handleTriggerAction = (
     item: TurnBasedInboxItem,
@@ -646,28 +553,52 @@ export function TurnBasedInboxView({
     explicitFreeText?: string,
   ) => {
     const draft = (explicitFreeText ?? replyDrafts[item.id] ?? "").trim();
+    const previousSelectedId = selectedItemId;
     if (!item.canUndoAction || item.sourceKind === "blocker") {
       void item.respond?.(choice, draft || undefined);
       return;
     }
-    scheduleUndoAction({
-      id: item.id,
-      item,
-      kind: "respond",
-      label,
-      choice,
-      freeText: draft || undefined,
-    });
+    advanceSelectionAfterAction(item.id);
+    scheduleInboxUndoAction(
+      {
+        id: item.id,
+        item,
+        kind: "respond",
+        label,
+        choice,
+        freeText: draft || undefined,
+        previousSelectedId,
+      },
+      undoWindowMs,
+    );
+    if (draft) {
+      setReplyDrafts((prev) => {
+        if (!(item.id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[item.id];
+        return copy;
+      });
+    }
   };
 
   const handleSnooze = (item: TurnBasedInboxItem) => {
-    scheduleUndoAction({
-      id: item.id,
-      item,
-      kind: "snooze",
-      label: "已移至稍后",
-    });
+    const previousSelectedId = selectedItemId;
+    advanceSelectionAfterAction(item.id);
+    scheduleInboxUndoAction(
+      {
+        id: item.id,
+        item,
+        kind: "snooze",
+        label: "已移至稍后",
+        previousSelectedId,
+      },
+      undoWindowMs,
+    );
   };
+
+  const handleRestoreSnoozed = useCallback((itemId: string) => {
+    restoreSnoozedInboxItem(itemId);
+  }, []);
 
   const handleOpenContext = (target: InboxContextTarget) => {
     if (rightDock) {
@@ -691,7 +622,7 @@ export function TurnBasedInboxView({
       );
       await Promise.allSettled([loadInboxData(), v3?.refreshOrgInbox?.()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "标记已读失败");
+      setInboxError(err instanceof Error ? err.message : "标记已读失败");
     }
   };
 
@@ -711,15 +642,321 @@ export function TurnBasedInboxView({
         ? `仅 ${currentProject.name}`
         : "仅当前项目";
 
+  const renderUndoToast = () =>
+    pendingUndo ? (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="inbox-undo-toast"
+        className="gs-v2-ib-toast"
+      >
+        <span className="truncate">
+          {pendingUndo.kind === "snooze"
+            ? `已暂缓「${pendingUndo.item.title}」`
+            : `已选择「${pendingUndo.label}」· ${pendingUndo.item.title}`}
+        </span>
+        <button
+          type="button"
+          data-testid="inbox-undo-button"
+          onClick={() => undoInboxAction()}
+          className="gs-v2-ib-toast-undo"
+        >
+          撤销
+        </button>
+      </div>
+    ) : null;
+
+  if (selectedItem) {
+    const options = selectedItem.options ?? [];
+    const primaryOpt = options[0] ?? {
+      label: getDefaultPrimaryLabel(selectedItem),
+      value: "confirm",
+      tone: "primary" as const,
+    };
+    const otherOpts = options.slice(1);
+    const isNeedsMe = selectedItem.section === "needs_me";
+    const supportsReply =
+      selectedItem.sourceKind === "work_item" ||
+      selectedItem.sourceKind === "dispatch_decision" ||
+      selectedItem.sourceKind === "org_message" ||
+      selectedItem.sourceKind === "org_proposal";
+    const detailDraft = replyDrafts[selectedItem.id] ?? "";
+    const priorityText = selectedItem.priority ? selectedItem.priority.toUpperCase() : null;
+
+    return (
+      <div data-testid="turn-based-inbox-view" className="gs-v2-inbox-page">
+        <header
+          data-testid="inbox-page-header"
+          data-v2-page-header="true"
+          data-v3-title-row="true"
+          className="gs-v2-inbox-header h-[48px]"
+        >
+          <div className="gs-v2-inbox-header-left min-w-0">
+            <Col2RestoreTrigger slotMode="inline" />
+            <IconActionButton
+              icon="arrow-left"
+              size="md"
+              label="返回收件箱列表"
+              tooltip="返回收件箱列表"
+              testId="inbox-detail-back-btn"
+              onClick={() => setSelectedInboxItemId(null)}
+            />
+            <span className="hidden shrink-0 text-[13px] text-[var(--muted-foreground)] sm:inline">
+              收件箱
+            </span>
+            <span
+              aria-hidden="true"
+              className="hidden shrink-0 text-[13px] text-[var(--faint-foreground)] sm:inline"
+            >
+              /
+            </span>
+            <h1 className="min-w-0 truncate">{selectedItem.title}</h1>
+          </div>
+
+          <div className="gs-v2-inbox-header-right gap-1">
+            <IconActionButton
+              icon="external-link"
+              size="md"
+              label="在右侧栏对照打开"
+              tooltip="在右侧栏对照打开"
+              testId="inbox-detail-open-dock-btn"
+              onClick={() => handleOpenContext(selectedItem.contextTarget)}
+            />
+            <RightDockUtilityCluster showDivider />
+          </div>
+        </header>
+
+        <div className="gs-v2-inbox-scroll">
+          <article
+            data-testid="inbox-detail-canvas"
+            data-selected-item-id={selectedItem.id}
+            className="gs-v2-ib-detail"
+          >
+            {error ? (
+              <div
+                role="alert"
+                data-testid="inbox-error-banner"
+                className="gs-callout gs-callout-danger rounded-[10px] px-3 py-2 text-[12px]"
+              >
+                {error}
+              </div>
+            ) : null}
+
+            <div className="gs-v2-ib-meta">
+              <StatusDot
+                tone={
+                  selectedItem.section === "needs_me"
+                    ? "warning"
+                    : selectedItem.section === "working"
+                      ? "accent"
+                      : selectedItem.section === "updates"
+                        ? "info"
+                        : "neutral"
+                }
+                size={6}
+                pulse={selectedItem.section === "working"}
+              />
+              <span>{getSectionLabel(selectedItem.section)}</span>
+              <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+              <span>{selectedItem.projectName}</span>
+              {selectedItem.itemKey ? (
+                <>
+                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+                  <span className="font-mono tabular-nums text-[var(--muted-foreground)]">
+                    {selectedItem.itemKey}
+                  </span>
+                </>
+              ) : null}
+              <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+              <span>{selectedItem.sourceLabel}</span>
+              {priorityText ? (
+                <>
+                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--foreground)]">
+                    {priorityText}
+                  </span>
+                </>
+              ) : null}
+              {selectedItem.timestamp > 0 ? (
+                <>
+                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+                  <span className="tabular-nums text-[var(--faint-foreground)]">
+                    {formatRelativeClock(selectedItem.timestamp)}
+                  </span>
+                </>
+              ) : null}
+            </div>
+
+            <h2 className="m-0 text-[20px] font-semibold leading-[28px] text-[var(--foreground)]">
+              {selectedItem.title}
+            </h2>
+
+            <div className="gs-v2-ib-detail-card gs-squircle">
+              <p className="m-0 whitespace-pre-wrap text-[14px] leading-[22px] text-[var(--foreground)]">
+                {selectedItem.summary || "点击右上角可在右侧栏对照查看关联上下文。"}
+              </p>
+            </div>
+
+            {isNeedsMe ? (
+              <div className="flex flex-col gap-3">
+                {supportsReply ? (
+                  <input
+                    type="text"
+                    data-testid="inbox-detail-reply-input"
+                    value={detailDraft}
+                    onChange={(ev) =>
+                      setReplyDrafts((prev) => ({
+                        ...prev,
+                        [selectedItem.id]: ev.target.value,
+                      }))
+                    }
+                    placeholder="补充说明或拍板理由（可选）…"
+                    className="gs-v2-ib-reply-input h-[34px] w-full"
+                  />
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-variant="primary"
+                    data-testid="inbox-detail-action-primary"
+                    onClick={() =>
+                      handleTriggerAction(selectedItem, primaryOpt.value, primaryOpt.label)
+                    }
+                    className={`gs-v2-ib-btn h-[28px] px-3 text-[12px] ${
+                      primaryOpt.tone === "danger"
+                        ? "gs-v2-ib-btn-danger"
+                        : "gs-v2-ib-btn-pri"
+                    }`}
+                  >
+                    {primaryOpt.label}
+                  </button>
+
+                  {otherOpts.map((opt, idx) => (
+                    <button
+                      key={`${opt.value}-${idx}`}
+                      type="button"
+                      data-testid={
+                        idx === 0
+                          ? "inbox-detail-action-secondary"
+                          : `inbox-detail-action-${opt.value}`
+                      }
+                      onClick={() => handleTriggerAction(selectedItem, opt.value, opt.label)}
+                      className={`gs-v2-ib-btn h-[28px] px-3 text-[12px] ${
+                        opt.tone === "danger"
+                          ? "gs-v2-ib-btn-danger"
+                          : "gs-v2-ib-btn-ghost-plain"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    data-testid="inbox-detail-snooze-btn"
+                    onClick={() => handleSnooze(selectedItem)}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
+                  >
+                    <StudioIcon name="clock" size="xs" />
+                    <span>稍后</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {selectedItem.section === "working" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-variant="primary"
+                  data-testid="inbox-detail-open-working-context"
+                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
+                  className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
+                >
+                  {selectedItem.contextTarget.kind === "worker_session"
+                    ? "在右侧栏查看会话"
+                    : "在右侧栏查看工单"}
+                </button>
+              </div>
+            ) : null}
+
+            {selectedItem.section === "updates" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-variant="primary"
+                  data-testid="inbox-detail-open-update-context"
+                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
+                  className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
+                >
+                  在右侧栏查看报告
+                </button>
+                {selectedItem.diffTarget ? (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenContext(selectedItem.diffTarget!)}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
+                  >
+                    <StudioIcon name="file-diff" size="xs" />
+                    <span>查看 Diff</span>
+                  </button>
+                ) : null}
+                {selectedItem.previewTarget ? (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenContext(selectedItem.previewTarget!)}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
+                  >
+                    <StudioIcon name="gamepad" size="xs" />
+                    <span>伴随预览</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {selectedItem.section === "waiting" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedItem.isSnoozed ? (
+                  <button
+                    type="button"
+                    data-variant="primary"
+                    data-testid="inbox-detail-restore-btn"
+                    onClick={() => handleRestoreSnoozed(selectedItem.id)}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
+                  >
+                    恢复至待处理
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
+                  className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
+                >
+                  <StudioIcon name="external-link" size="xs" />
+                  <span>查看详情</span>
+                </button>
+              </div>
+            ) : null}
+          </article>
+        </div>
+
+        {renderUndoToast()}
+      </div>
+    );
+  }
+
   return (
     <div data-testid="turn-based-inbox-view" className="gs-v2-inbox-page">
       {/* 48px Multica PageHeader */}
       <header
         data-testid="inbox-page-header"
+        data-v2-page-header="true"
         data-v3-title-row="true"
         className="gs-v2-inbox-header h-[48px]"
       >
         <div className="gs-v2-inbox-header-left">
+          <Col2RestoreTrigger slotMode="inline" />
           <h1>收件箱</h1>
           {fromInboxAlias ? (
             <span
@@ -745,24 +982,24 @@ export function TurnBasedInboxView({
                 id: "scope-all",
                 label: scope === "all" ? "✓ 全部项目" : "全部项目",
                 testId: "inbox-scope-all",
-                onSelect: () => setScope("all"),
+                onSelect: () => setInboxScope("all"),
               },
               {
                 id: "scope-current",
                 label: scope === "current_project" ? "✓ 仅当前项目" : "仅当前项目",
                 testId: "inbox-scope-current",
-                onSelect: () => setScope("current_project"),
+                onSelect: () => setInboxScope("current_project"),
               },
               {
                 id: "sort-newest",
                 label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
                 dividerBefore: true,
-                onSelect: () => setSortMode("newest"),
+                onSelect: () => setInboxSortMode("newest"),
               },
               {
                 id: "sort-priority",
                 label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
-                onSelect: () => setSortMode("priority"),
+                onSelect: () => setInboxSortMode("priority"),
               },
             ]}
           />
@@ -853,7 +1090,7 @@ export function TurnBasedInboxView({
               visibleNeedsMeItems.map((item) => {
                 const options = item.options ?? [];
                 const primaryOpt = options[0] ?? {
-                  label: "确认处理",
+                  label: getDefaultPrimaryLabel(item),
                   value: "confirm",
                   tone: "primary" as const,
                 };
@@ -1063,10 +1300,10 @@ export function TurnBasedInboxView({
               </span>
             </div>
             <div className="gs-v2-ib-list-box">
-              {scopedSections.working.length === 0 ? (
+              {filteredScopedSections.working.length === 0 ? (
                 <div className="gs-v2-ib-empty">暂无运行中任务</div>
               ) : (
-                scopedSections.working.map((item) => (
+                filteredScopedSections.working.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -1121,10 +1358,10 @@ export function TurnBasedInboxView({
               ) : null}
             </div>
             <div className="gs-v2-ib-list-box">
-              {scopedSections.updates.length === 0 ? (
+              {filteredScopedSections.updates.length === 0 ? (
                 <div className="gs-v2-ib-empty">暂无新交付报告或构建</div>
               ) : (
-                scopedSections.updates.map((item) => (
+                filteredScopedSections.updates.map((item) => (
                   <div
                     key={item.id}
                     data-testid={`inbox-item-${item.id}`}
@@ -1187,10 +1424,10 @@ export function TurnBasedInboxView({
               </span>
             </div>
             <div className="gs-v2-ib-list-box">
-              {scopedSections.waiting.length === 0 ? (
+              {filteredScopedSections.waiting.length === 0 ? (
                 <div className="gs-v2-ib-empty">暂无暂缓或等待前置的事项</div>
               ) : (
-                scopedSections.waiting.map((item) => (
+                filteredScopedSections.waiting.map((item) => (
                   <div
                     key={item.id}
                     data-testid={`inbox-item-${item.id}`}
@@ -1263,29 +1500,7 @@ export function TurnBasedInboxView({
         </div>
       </div>
 
-      {/* 2.5s Undo Toast */}
-      {pendingUndo ? (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="inbox-undo-toast"
-          className="gs-v2-ib-toast"
-        >
-          <span className="truncate">
-            {pendingUndo.kind === "snooze"
-              ? `已暂缓「${pendingUndo.item.title}」`
-              : `已选择「${pendingUndo.label}」· ${pendingUndo.item.title}`}
-          </span>
-          <button
-            type="button"
-            data-testid="inbox-undo-button"
-            onClick={handleUndo}
-            className="gs-v2-ib-toast-undo"
-          >
-            撤销
-          </button>
-        </div>
-      ) : null}
+      {renderUndoToast()}
     </div>
   );
 }

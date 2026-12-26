@@ -649,7 +649,8 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     await waitFor(() => {
       expect(screen.queryByTestId("dispatch-chat-scroll-container")).toBeNull();
     });
-    await user.click(screen.getByTestId("v1-nav-supervisor"));
+    await user.click(screen.getByTestId("rail-nav-comm"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await screen.findByText(msgsB[11]!.contentMd);
     const scrollB2 = screen.getByTestId("dispatch-chat-scroll-container");
     expect(scrollB2).toBeInTheDocument();

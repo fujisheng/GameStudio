@@ -20,7 +20,7 @@ import {
 } from "../../../lib/v3/native-notifications";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
-import { Button, IconButton } from "../../ui/Button";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 import { useIsCompactViewport } from "../../ui/Sheet";
 
@@ -61,8 +61,9 @@ export interface NotificationCenterProps {
 }
 
 /**
- * UI v3 通知中心浮层（由底部状态栏铃铛打开）。
- * 聚合运行时通知、待我拍板条目、@ 提及与 LAN 配对请求，支持全部/未读过滤与一键已读。
+ * UI v3 通知中心浮层（由底脚/主轨铃铛打开）。
+ * 仅承载瞬时系统事件（运行时通知、@ 提及、LAN 配对请求），不重复堆积长决策表单；
+ * 未读仅亮 6px 圆点，提供图标化 [CheckCheck] 全部已读与 [inbox] 跳转收件箱。
  */
 export function NotificationCenter({
   open,
@@ -118,8 +119,9 @@ export function NotificationCenter({
         storeItems: store.items,
         readExternalIds: store.readExternalIds,
         extraItems,
-        needsYouItems: v3?.needsYouItems,
-        orgInbox: v3?.orgInbox,
+        orgInbox: v3?.orgInbox?.deliveries
+          ? { deliveries: v3.orgInbox.deliveries }
+          : null,
         pendingLanPairings: studio?.pendingLanPairings,
       }),
     [
@@ -127,8 +129,7 @@ export function NotificationCenter({
       store.items,
       store.readExternalIds,
       studio?.pendingLanPairings,
-      v3?.needsYouItems,
-      v3?.orgInbox,
+      v3?.orgInbox?.deliveries,
     ],
   );
 
@@ -200,6 +201,17 @@ export function NotificationCenter({
     markAllNotificationsRead(externalIds);
   };
 
+  const handleJumpToInbox = () => {
+    if (v3?.setActiveDomain) {
+      v3.setActiveDomain("inbox");
+    } else if (studio?.setActiveTab) {
+      studio.setActiveTab("triage", { navigationMode: "peer" });
+    } else {
+      onOpenNeedsYouDock?.();
+    }
+    onClose();
+  };
+
   const handleItemClick = (item: NotificationEntry) => {
     markNotificationRead(item.id, item.source === "external");
     if (onNavigateItem) {
@@ -207,9 +219,8 @@ export function NotificationCenter({
       onClose();
       return;
     }
-    if (item.category === "needs_you" && onOpenNeedsYouDock) {
-      onOpenNeedsYouDock();
-      onClose();
+    if (item.category === "needs_you") {
+      handleJumpToInbox();
       return;
     }
     if (item.category === "pairing" && studio?.openSettings) {
@@ -285,25 +296,41 @@ export function NotificationCenter({
             通知中心
           </span>
           {unreadItems.length > 0 ? (
-            <span
-              data-testid="notification-center-unread-count"
-              className="text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
-            >
-              {unreadItems.length}
-            </span>
+            <StatusDot
+              tone="accent"
+              size={6}
+              testId="notification-center-unread-dot"
+            />
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="notification-center-mark-all-read"
+        <div className="flex shrink-0 items-center gap-0.5">
+          {onOpenNeedsYouDock || v3?.setActiveDomain || studio?.setActiveTab ? (
+            <IconActionButton
+              icon="inbox"
+              size="md"
+              label="前往收件箱"
+              tooltip="前往收件箱"
+              dotTone={(v3?.needsYouCount ?? 0) > 0 ? "warning" : null}
+              testId="notification-center-open-needs-you"
+              onClick={handleJumpToInbox}
+            />
+          ) : null}
+          <IconActionButton
+            icon="check-check"
+            size="md"
+            label="全部标为已读"
+            tooltip="全部标为已读"
             disabled={unreadItems.length === 0}
+            testId="notification-center-mark-all-read"
             onClick={handleMarkAllRead}
-          >
-            全部已读
-          </Button>
-          <IconButton icon="close" label="关闭通知中心" size="sm" onClick={onClose} />
+          />
+          <IconActionButton
+            icon="close"
+            size="md"
+            label="关闭通知中心"
+            tooltip="关闭通知中心"
+            onClick={onClose}
+          />
         </div>
       </div>
 
@@ -316,11 +343,11 @@ export function NotificationCenter({
             onClick={() => setFilter("all")}
             className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
               filter === "all"
-                ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
+                ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-semibold"
                 : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
-            全部 ({mergedItems.length})
+            全部
           </button>
           <button
             type="button"
@@ -328,27 +355,13 @@ export function NotificationCenter({
             onClick={() => setFilter("unread")}
             className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
               filter === "unread"
-                ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
+                ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-semibold"
                 : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
-            未读 ({unreadItems.length})
+            未读
           </button>
         </div>
-
-        {onOpenNeedsYouDock ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="notification-center-open-needs-you"
-            onClick={() => {
-              onOpenNeedsYouDock();
-              onClose();
-            }}
-          >
-            打开待拍板
-          </Button>
-        ) : null}
       </div>
 
       {/* Native local notification bar (G-14, no APNs/FCM remote push) */}
@@ -429,7 +442,7 @@ export function NotificationCenter({
               {filter === "unread" ? "暂无未读通知" : "暂无通知记录"}
             </div>
             <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              新的待拍板事项、提及与系统提醒会汇集在此处。
+              系统提醒、@ 提及与配对请求会汇集在此处。
             </p>
           </div>
         ) : (
@@ -457,7 +470,7 @@ export function NotificationCenter({
                   </span>
                 </div>
                 {item.description ? (
-                  <p className="line-clamp-2 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="line-clamp-1 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {item.description}
                   </p>
                 ) : null}

@@ -830,7 +830,10 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     ).toBeInTheDocument();
 
     // 9. Switch back to Chat view -> TurnExecutionStatusCard task chip opens report drawer, chat button opens live canvas, AND progress capsule opens Worker (2)
-    await user.click(screen.getByTestId("v1-nav-supervisor"));
+    await user.click(screen.getByTestId("rail-nav-comm"));
+    if (screen.queryByTestId("v1-nav-supervisor")) {
+      await user.click(screen.getByTestId("v1-nav-supervisor"));
+    }
     const turnWorkerChip = await screen.findByTestId(
       "turn-status-worker-chip-tkt-combat",
     );

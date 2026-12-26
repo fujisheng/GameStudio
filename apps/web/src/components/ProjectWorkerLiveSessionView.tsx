@@ -4,6 +4,7 @@ import { IconActionButton } from "./ui/IconActionButton";
 import { RightDockUtilityCluster } from "./right-dock/RightDockUtilityCluster";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
+import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import {
   api,
   ApiError,
@@ -638,6 +639,7 @@ export function ProjectWorkerLiveSessionView({
         data-v3-title-row="true"
         className="gs-v2-page-header gs-hairline-b flex h-[44px] lg:h-[48px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3 lg:px-4"
       >
+        <Col2RestoreTrigger slotMode="inline" />
         {navigationBackTarget?.activeTab === "global_board" && goBackNavigation && (
           <button
             type="button"
@@ -705,17 +707,17 @@ export function ProjectWorkerLiveSessionView({
 
         <div className="flex shrink-0 items-center gap-1">
           {!canStop && canRetry && (
-            <button
-              type="button"
+            <IconActionButton
+              icon="play"
+              size="md"
+              label="增量续跑"
+              tooltip="增量续跑"
               data-tauri-drag-region="false"
-              data-testid="worker-topbar-retry"
+              loading={busyAction}
               disabled={busyAction}
+              testId="worker-topbar-retry"
               onClick={() => void headerActionsRef.current.onRetry?.()}
-              className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium disabled:opacity-50"
-            >
-              <StudioIcon name="retry" size="xs" />
-              <span>续跑</span>
-            </button>
+            />
           )}
           <IconActionButton
             icon="panel-right-open"

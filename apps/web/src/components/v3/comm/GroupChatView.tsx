@@ -45,7 +45,7 @@ import {
   UnifiedMessageStream,
 } from "../../chat/UnifiedMessageStream";
 import { ComposerPendingLinksBar } from "../../composer/ComposerPendingLinksBar";
-import { StudioIcon } from "../../icons";
+import { StudioIcon, type StudioIconName } from "../../icons";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { Button } from "../../ui/Button";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -71,11 +71,12 @@ const MSG_TYPE_OPTIONS: ReadonlyArray<{
   value: "chat" | "question" | "status" | "handoff";
   label: string;
   shortLabel: string;
+  icon: StudioIconName;
 }> = [
-  { value: "chat", label: "对话", shortLabel: "对话" },
-  { value: "question", label: "提问", shortLabel: "提问" },
-  { value: "status", label: "进度（不唤醒 Bot）", shortLabel: "进度" },
-  { value: "handoff", label: "移交", shortLabel: "移交" },
+  { value: "chat", label: "对话", shortLabel: "对话", icon: "message" },
+  { value: "question", label: "提问", shortLabel: "提问", icon: "lightbulb" },
+  { value: "status", label: "进度（不唤醒 Bot）", shortLabel: "进度", icon: "activity" },
+  { value: "handoff", label: "移交", shortLabel: "移交", icon: "zap" },
 ];
 
 const MENTION_TOKEN_RE =
@@ -384,6 +385,7 @@ export function GroupChatView({
   const msgTypeItems: MenuItem[] = MSG_TYPE_OPTIONS.map((opt) => ({
     id: opt.value,
     label: opt.label,
+    icon: opt.icon,
     checked: msgType === opt.value,
     testId: `group-msg-type-${opt.value}`,
     onSelect: () => {
@@ -845,35 +847,23 @@ export function GroupChatView({
           },
           modeControl: (
             <>
-              {msgType === "chat" ? (
-                <IconActionButton
-                  ref={msgTypeBtnRef}
-                  icon="message"
-                  size="md"
-                  label="消息类型：对话"
-                  tooltip="消息类型"
-                  tooltipPlacement="top"
-                  active={msgTypeMenuOpen}
-                  testId="group-msg-type-trigger"
-                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
-                />
-              ) : (
-                <button
-                  ref={msgTypeBtnRef}
-                  type="button"
-                  data-testid="group-msg-type-trigger"
-                  aria-label={`消息类型：${currentMsgTypeMeta.label}`}
-                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-[var(--surface-selected)] px-2 text-[12px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)]"
-                >
-                  <span>{currentMsgTypeMeta.shortLabel}</span>
-                  <StudioIcon name="chevron-down" size="xs" />
-                </button>
-              )}
+              <IconActionButton
+                ref={msgTypeBtnRef}
+                icon={currentMsgTypeMeta.icon}
+                size="md"
+                label={`消息类型：${currentMsgTypeMeta.label}`}
+                tooltip={`消息类型：${currentMsgTypeMeta.shortLabel}`}
+                tooltipPlacement="top"
+                active={msgTypeMenuOpen || msgType !== "chat"}
+                dotTone={msgType !== "chat" ? "brand" : null}
+                testId="group-msg-type-trigger"
+                onClick={() => setMsgTypeMenuOpen((v) => !v)}
+              />
               <Menu
                 open={msgTypeMenuOpen}
                 items={msgTypeItems}
                 anchorRef={msgTypeBtnRef}
+                ignoreOutsideRefs={[msgTypeBtnRef]}
                 ariaLabel="选择消息类型"
                 testId="group-msg-type-menu"
                 onClose={() => setMsgTypeMenuOpen(false)}

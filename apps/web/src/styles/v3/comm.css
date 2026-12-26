@@ -32,7 +32,7 @@
 }
 
 .gs-comm-session-rail {
-  border-left: 1px solid var(--gs-border);
+  border-left: 0;
 }
 
 .gs-comm-warning-card {

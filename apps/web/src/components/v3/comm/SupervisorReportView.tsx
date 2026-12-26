@@ -118,9 +118,10 @@ export function SupervisorReportView({
               />
               {directorMember ? (
                 <IconActionButton
-                  icon="user"
+                  icon="user-cog"
                   size="md"
-                  label="成员资料"
+                  label="成员档案"
+                  tooltip="成员档案"
                   testId="supervisor-open-director-profile"
                   onClick={() =>
                     rightDock?.openRightDockPane({
