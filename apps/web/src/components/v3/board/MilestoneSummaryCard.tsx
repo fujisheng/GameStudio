@@ -24,7 +24,7 @@ const STATUS_TILES: ReadonlyArray<{
   tone: StatusDotTone;
 }> = [
   { key: "planned", label: "待办", tone: "neutral" },
-  { key: "in_progress", label: "进行中", tone: "accent" },
+  { key: "in_progress", label: "进行中", tone: "info" },
   { key: "needs_you", label: "待我拍板", tone: "warning" },
   { key: "waiting_blocked", label: "阻塞/等待", tone: "danger" },
   { key: "done", label: "已完成", tone: "success" },
@@ -66,14 +66,16 @@ export function MilestoneSummaryCard({
         </div>
       </div>
 
-      <ProgressBar
-        value={milestone.progressPct}
-        tone="accent"
-        size="md"
-        label={milestone.title}
-      />
+      <div className="gs-board-progress-track">
+        <ProgressBar
+          value={milestone.progressPct}
+          tone="accent"
+          size="md"
+          label={milestone.title}
+        />
+      </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="gs-milestone-kpi-grid">
         {STATUS_TILES.map((tile) => {
           const count = statusCounts[tile.key];
           const clickable = Boolean(onSelectStatus);
@@ -84,7 +86,7 @@ export function MilestoneSummaryCard({
               disabled={!clickable}
               data-testid={`milestone-status-${tile.key}`}
               onClick={() => onSelectStatus?.(tile.key)}
-              className={`gs-squircle flex min-w-0 flex-col items-stretch overflow-hidden gap-1 rounded-[var(--radius-board-card,8px)] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3 py-2.5 text-left shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+              className={`gs-squircle gs-milestone-kpi-tile flex min-w-0 flex-col items-stretch overflow-hidden rounded-[var(--radius-board-card,8px)] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] text-left shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
                 clickable
                   ? "cursor-pointer hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   : "cursor-default"

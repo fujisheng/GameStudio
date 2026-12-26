@@ -15,10 +15,10 @@ export interface KeyTasksListProps {
 
 const STATUS_META: Record<string, { label: string; tone: StatusDotTone }> = {
   planned: { label: "待办", tone: "neutral" },
-  in_progress: { label: "进行中", tone: "accent" },
+  in_progress: { label: "进行中", tone: "info" },
   waiting: { label: "等待外部", tone: "neutral" },
-  needs_you: { label: "待拍板", tone: "warning" },
-  blocked: { label: "受阻", tone: "danger" },
+  needs_you: { label: "待我拍板", tone: "warning" },
+  blocked: { label: "阻塞", tone: "danger" },
   done: { label: "已完成", tone: "success" },
   canceled: { label: "已取消", tone: "neutral" },
 };
@@ -104,10 +104,18 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                     ) : null}
                   </div>
                 </div>
-                <div className="hidden w-24 shrink-0 sm:block">
+                <div className="gs-keytask-progress gs-board-progress-track">
                   <ProgressBar
                     value={item.progressPct}
-                    tone={item.status === "blocked" ? "danger" : "accent"}
+                    tone={
+                      item.status === "blocked"
+                        ? "danger"
+                        : item.status === "done"
+                          ? "success"
+                          : item.status === "needs_you"
+                            ? "warning"
+                            : "accent"
+                    }
                     size="sm"
                     label={`${item.title} 进度`}
                     showValue
@@ -115,18 +123,18 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                 </div>
                 {due ? (
                   <span
-                    className={`hidden w-16 shrink-0 text-right text-[11px] leading-[15px] tabular-nums md:inline ${
+                    className={`gs-keytask-due text-[11px] leading-[15px] tabular-nums ${
                       overdue ? "font-medium text-[var(--destructive,var(--gs-danger))]" : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                     }`}
                   >
                     截止 {due}
                   </span>
                 ) : (
-                  <span className="hidden w-16 shrink-0 text-right text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))] md:inline">
+                  <span className="gs-keytask-due text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     未排期
                   </span>
                 )}
-                <div className="hidden w-20 shrink-0 items-center justify-end gap-1.5 lg:flex">
+                <div className="gs-keytask-assignee">
                   {assignee ? (
                     <>
                       <MemberAvatar
@@ -135,16 +143,25 @@ export function KeyTasksList({ items, onOpenWorkItem, onViewAll }: KeyTasksListP
                         avatarUrl={readAvatarField(assignee.avatar, ["customUrl", "avatarUrl", "url"])}
                         displayName={assignee.displayName}
                         size="xs"
+                        className="shrink-0"
                       />
-                      <span className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                      <span className="min-w-0 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         {assignee.displayName}
                       </span>
                     </>
                   ) : (
-                    <span className="text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">未指派</span>
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
+                      />
+                      <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        未指派
+                      </span>
+                    </>
                   )}
                 </div>
-                <span className="shrink-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] sm:hidden">
+                <span className="gs-keytask-status-mobile text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {st.label}
                 </span>
               </button>

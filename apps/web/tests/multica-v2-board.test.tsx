@@ -697,11 +697,10 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       />,
     );
     const msCard = screen.getByTestId("kanban-work-item-card-wi-milestone-unassigned");
-    const msChipRow = within(msCard).getByTestId("work-item-chip-row-wi-milestone-unassigned");
+    // Self-referencing milestone chip (phaseName === milestone title) is deduplicated on the card face
+    expect(within(msCard).queryByTestId("work-item-chip-row-wi-milestone-unassigned")).toBeNull();
     const msMetaRow = within(msCard).getByTestId("work-item-meta-row-wi-milestone-unassigned");
-    expect(msChipRow.parentElement).toBe(msMetaRow.parentElement);
-    expect(msChipRow.textContent).toContain("M2 核心战斗闭环");
-    expect(msChipRow.textContent).not.toContain("认领");
+    expect(msMetaRow.textContent).not.toContain("认领");
     expect(within(msCard).queryByTestId("work-item-claim-wi-milestone-unassigned")).toBeNull();
     expect(within(msCard).queryByTestId("work-item-complete-wi-milestone-unassigned")).toBeNull();
     expect(msMetaRow.textContent).not.toContain("M2 核心战斗闭环");

@@ -421,6 +421,21 @@ export function ProjectTaskKanbanBoard({
   onMarkJobCompletionSeen,
 }: ProjectTaskKanbanBoardProps) {
   const studio = useOptionalStudio();
+  const kanbanScrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const kanbanScrollRef = useRef<HTMLDivElement | null>(null);
+  const [kanbanScrollEdges, setKanbanScrollEdges] = useState<{
+    left: boolean;
+    right: boolean;
+  }>({ left: false, right: false });
+  const syncKanbanScrollEdges = useCallback(() => {
+    const el = kanbanScrollRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setKanbanScrollEdges((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
   const effectiveCurrentMemberId = currentMemberId ?? studio?.currentMemberId ?? null;
   const hasActiveJob = useMemo(
     () =>
@@ -457,6 +472,20 @@ export function ProjectTaskKanbanBoard({
         ? "dep_graph"
         : v3.boardView
       : localViewMode;
+  useEffect(() => {
+    if (viewMode !== "kanban") return;
+    const raf = window.requestAnimationFrame(() => syncKanbanScrollEdges());
+    const el = kanbanScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(raf);
+    }
+    const ro = new ResizeObserver(() => syncKanbanScrollEdges());
+    ro.observe(el);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [dagTasks.length, jobs.length, syncKanbanScrollEdges, viewMode, workItems.length]);
   const setViewMode = useCallback(
     (next: "kanban" | "list" | "gantt" | "dep_graph") => {
       setLocalViewMode(next);
@@ -2669,8 +2698,15 @@ export function ProjectTaskKanbanBoard({
               grouped.waiting_blocked.jobs.length + grouped.waiting_blocked.dagTasks.length + groupedWorkItems.waiting_blocked.length === 0 &&
               grouped.done.jobs.length + grouped.done.dagTasks.length + groupedWorkItems.done.length > 0;
             return (
-          <div className="gs-v2-board-scroll-wrap">
           <div
+            ref={kanbanScrollWrapRef}
+            data-can-scroll-left={kanbanScrollEdges.left ? "true" : "false"}
+            data-can-scroll-right={kanbanScrollEdges.right ? "true" : "false"}
+            className="gs-v2-board-scroll-wrap"
+          >
+          <div
+            ref={kanbanScrollRef}
+            onScroll={syncKanbanScrollEdges}
             data-all-completed={allActiveColsEmpty ? "true" : "false"}
             data-done-folded={!isDoneExpanded ? "true" : "false"}
             className="gs-v2-board-scroll"

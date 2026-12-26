@@ -55,13 +55,13 @@ const WEEK_MS = 7 * 86_400_000;
 const STATUS_GROUP_META: ReadonlyArray<{
   key: WorkStatusGroupKey;
   label: string;
-  dotTone: "accent" | "warning" | "neutral" | "danger" | "success";
+  dotTone: "accent" | "info" | "warning" | "neutral" | "danger" | "success";
   defaultOpen: boolean;
 }> = [
-  { key: "in_progress", label: "进行中", dotTone: "accent", defaultOpen: true },
-  { key: "needs_you", label: "待验收", dotTone: "warning", defaultOpen: true },
   { key: "planned", label: "待办", dotTone: "neutral", defaultOpen: true },
-  { key: "blocked", label: "阻塞", dotTone: "danger", defaultOpen: true },
+  { key: "in_progress", label: "进行中", dotTone: "info", defaultOpen: true },
+  { key: "needs_you", label: "待我拍板", dotTone: "warning", defaultOpen: true },
+  { key: "blocked", label: "阻塞/等待", dotTone: "danger", defaultOpen: true },
   { key: "done", label: "已完成", dotTone: "success", defaultOpen: false },
 ];
 
@@ -469,7 +469,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         title="工作项"
         count={filteredWorkItems.length}
         onCollapse={onCollapse}
-        searchPlaceholder="搜索标题、编号或执行人..."
+        searchPlaceholder="搜索标题、编号或执行人…"
         searchValue={filterState.searchQuery}
         onSearchChange={(next) => {
           if (safeProjectId) setBoardSearchQuery(safeProjectId, next);
@@ -556,9 +556,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
           </>
         }
         subStripSlot={
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             {/* Compact milestone progress strip + expandLinkedTickets icon toggle */}
-            <div data-testid="col2-work-milestone-strip" className="flex flex-col gap-1">
+            <div data-testid="col2-work-milestone-strip" className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span className="truncate text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -566,7 +566,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span
+                    title={`已完成 ${overview.milestone.doneCount} / 共 ${overview.milestone.totalCount} 项（里程碑进度 ${overview.milestone.progressPct}%）`}
+                    className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                  >
                     {overview.milestone.doneCount}/{overview.milestone.totalCount} ·{" "}
                     {overview.milestone.progressPct}%
                   </span>
@@ -630,8 +633,14 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                     className="gs-work-col2-focus-btn"
                   >
                     <span>{opt.label}</span>
-                    {typeof opt.count === "number" && opt.count > 0 ? (
-                      <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                    {typeof opt.count === "number" ? (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          opt.count > 0
+                            ? "text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                            : "text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-60"
+                        }`}
+                      >
                         {opt.count}
                       </span>
                     ) : null}
@@ -753,6 +762,14 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                           <span className="shrink-0 font-mono tabular-nums">
                             #{item.number}
                           </span>
+                          {item.isMilestone ? (
+                            <span
+                              title="里程碑"
+                              className="shrink-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent-text))]"
+                            >
+                              ◆
+                            </span>
+                          ) : null}
                           <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {assigneeShort}
                           </span>

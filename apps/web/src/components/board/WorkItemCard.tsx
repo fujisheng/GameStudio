@@ -40,8 +40,8 @@ const STATUS_LABELS: Record<WorkItemStatus, string> = {
   planned: "待办",
   in_progress: "进行中",
   waiting: "等待外部",
-  needs_you: "待拍板",
-  blocked: "受阻",
+  needs_you: "待我拍板",
+  blocked: "阻塞",
   done: "已完成",
   canceled: "已取消",
 };
@@ -226,12 +226,16 @@ export function WorkItemCard({
   const atRisk = Boolean(item.healthFlags?.includes("at_risk"));
   const dueLabel = formatDueShort(item.dueAt);
   const displayLabels = visibleWorkItemLabels(item.labels);
-  const singleChip =
+  const rawSingleChip =
     item.phaseName?.trim() ||
     displayLabels.find(
       (lb) => lb.trim().toLowerCase() !== "重点" && lb.trim().toLowerCase() !== "focus",
     ) ||
     null;
+  const singleChip =
+    item.isMilestone && rawSingleChip && rawSingleChip === item.title.trim()
+      ? null
+      : rawSingleChip;
   const focusItem = isFocusWorkItem(item);
   const activeJobCount = linkedJobs.filter(
     (j) => j.status === "running" || j.status === "starting",
@@ -338,7 +342,10 @@ export function WorkItemCard({
       {/* L1: Borderless monospace P0..P3 + WI-# + <=1 quiet semantic text; hover actions are absolute-positioned (0 layout shift) */}
       <div className="flex min-h-[20px] items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <PriorityMicroText priority={item.priority} />
+          <PriorityMicroText
+            priority={item.priority}
+            className={isClosed ? "opacity-55" : ""}
+          />
           <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {formatWorkItemKey(item)}
           </span>
@@ -425,9 +432,9 @@ export function WorkItemCard({
         />
       </div>
 
-      {/* L2: Title (<=2 lines) */}
+      {/* L2: Title (<=2 lines, pretty CJK wrapping) */}
       <div
-        className={`line-clamp-2 text-[13px] font-medium leading-[18px] ${
+        className={`gs-v2-board-card-title line-clamp-2 text-[13px] font-medium leading-[18px] ${
           isClosed
             ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
             : "text-[var(--foreground,var(--gs-text-strong))]"
@@ -470,7 +477,7 @@ export function WorkItemCard({
             <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               <span
                 aria-hidden="true"
-                className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-dashed border-[var(--border,var(--gs-border-strong))]"
+                className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
               />
               <span data-testid="work-item-member-name" className="truncate">
                 未指派
@@ -479,7 +486,7 @@ export function WorkItemCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 text-[11px] leading-[15px] font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
+        <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
           {checklistTotal > 0 ? (
             <span
               data-testid={`work-item-subcount-${item.id}`}
@@ -498,7 +505,8 @@ export function WorkItemCard({
               <StudioIcon name="git-branch" size="xs" aria-hidden />
               <span>{item.childCount}</span>
             </span>
-          ) : dueLabel ? (
+          ) : null}
+          {dueLabel ? (
             <span
               className={
                 overdue
@@ -511,7 +519,7 @@ export function WorkItemCard({
               {overdue ? "逾期 " : ""}
               {dueLabel}
             </span>
-          ) : item.progressPct > 0 && item.progressPct < 100 ? (
+          ) : checklistTotal === 0 && (item.childCount ?? 0) === 0 && item.progressPct > 0 && item.progressPct < 100 ? (
             <span>{Math.min(100, item.progressPct)}%</span>
           ) : null}
         </div>
