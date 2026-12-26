@@ -6,6 +6,7 @@ import {
   type MatrixColumnMeta,
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 
 export interface DispatchTagSandboxBarProps {
   columns: ReadonlyArray<MatrixColumnMeta>;
@@ -76,7 +77,11 @@ export function DispatchTagSandboxBar({
                 data-testid={`matrix-sandbox-tag-${col.id}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onToggleTag(col.id)}
-                className="gs-matrix-chip"
+                className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 shadow-none px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]"
+                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                }`}
               >
                 {col.label}
               </button>
@@ -115,7 +120,11 @@ export function DispatchTagSandboxBar({
             data-testid="matrix-sandbox-images"
             data-active={hasImages ? "true" : "false"}
             onClick={onToggleImages}
-            className="gs-matrix-chip"
+            className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 shadow-none px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              hasImages
+                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]"
+                : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            }`}
           >
             <StudioIcon name="image" size="xs" />
             <span>带图</span>
@@ -133,10 +142,14 @@ export function DispatchTagSandboxBar({
                 ? `模拟冷却主池 ${baselinePrimaryPoolKey}`
                 : "暂无可模拟冷却的主池"
             }
-            className="gs-matrix-chip disabled:opacity-45 disabled:cursor-not-allowed"
+            className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 shadow-none px-2 text-[11px] font-medium whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+              coolPrimaryPool
+                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]"
+                : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            }`}
           >
             <StudioIcon name="clock" size="xs" />
-            <span>模拟主池冷却</span>
+            <span>主池冷却</span>
           </button>
         </div>
       </div>
@@ -148,8 +161,12 @@ export function DispatchTagSandboxBar({
         >
           {decision.resolved && decision.selected ? (
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span className="gs-matrix-preview-pill" data-kind="primary">
-                #1 首选
+              <span
+                data-kind="primary"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]"
+              >
+                <StatusDot tone="accent" size={6} />
+                <span>#1 首选</span>
               </span>
               <span className="font-medium text-[var(--gs-text-strong)] truncate">
                 {decision.selected.poolRank ? `#${decision.selected.poolRank} ` : ""}
@@ -161,7 +178,10 @@ export function DispatchTagSandboxBar({
               {decision.fallbackPreview[0] && (
                 <>
                   <span className="text-[var(--gs-text-subtle)]">·</span>
-                  <span className="gs-matrix-preview-pill" data-kind="fallback">
+                  <span
+                    data-kind="fallback"
+                    className="text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                  >
                     #2 回退
                   </span>
                   <span className="text-[var(--gs-text-secondary)] truncate">

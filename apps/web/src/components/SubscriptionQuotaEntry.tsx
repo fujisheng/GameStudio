@@ -15,6 +15,7 @@ import {
 } from "@gamestudio/protocol";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { useScrollFeather } from "../lib/use-scroll-feather";
+import { Button } from "./ui/Button";
 import { Sheet, useIsCompactViewport } from "./ui/Sheet";
 import type { WsConnectionStatus } from "../lib/ws";
 import {
@@ -608,14 +609,15 @@ export function SubscriptionQuotaEntry({
               <StudioIcon name="alert-circle" size="xs" tone="muted" className="mt-0.5 shrink-0" />
               <span>{error}</span>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="md"
+              fullWidth
+              leadingIcon="refresh"
               onClick={() => void handleManualRefresh()}
-              className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px] font-medium"
             >
-              <StudioIcon name="refresh" size="xs" />
-              <span>重试拉取</span>
-            </button>
+              重试拉取
+            </Button>
           </div>
         ) : !usage || (usage.items.length === 0 && (usage.quotaCooldowns?.length ?? 0) === 0) ? (
           <div
@@ -628,17 +630,19 @@ export function SubscriptionQuotaEntry({
             <p className="text-[11px] gs-text-muted leading-relaxed">
               请在设置中心检查订阅 CLI 或登记周期预算上限。
             </p>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="sliders"
+              aria-label="前往额度与订阅"
+              title="前往额度与订阅"
               onClick={() => {
                 closeAll();
                 onOpenQuotaSettings();
               }}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-medium"
             >
-              <StudioIcon name="sliders" size="xs" tone="on-accent" />
-              <span>前往额度与订阅</span>
-            </button>
+              前往配置
+            </Button>
           </div>
         ) : (
           <div>
@@ -725,10 +729,11 @@ export function SubscriptionQuotaEntry({
                           </div>
                         </div>
                         {onClearCooldown && (
-                          <button
-                            type="button"
-                            data-testid={`quota-cooldown-reset-${cd.quotaPoolKey}`}
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             disabled={clearingPoolKey === cd.quotaPoolKey}
+                            testId={`quota-cooldown-reset-${cd.quotaPoolKey}`}
                             onClick={async () => {
                               setClearingPoolKey(cd.quotaPoolKey);
                               try {
@@ -737,12 +742,11 @@ export function SubscriptionQuotaEntry({
                                 setClearingPoolKey(null);
                               }
                             }}
-                            className="gs-btn-ghost shrink-0 rounded border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-medium disabled:opacity-50"
                           >
                             {clearingPoolKey === cd.quotaPoolKey
                               ? "重置中…"
                               : "重置冷却"}
-                          </button>
+                          </Button>
                         )}
                       </div>
                     );
@@ -932,28 +936,28 @@ export function SubscriptionQuotaEntry({
           bodyClassName="px-0 pb-0"
           footer={
             <div className="flex w-full items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="quota-popover-refresh-button"
-                disabled={refreshing || loading}
+              <Button
+                variant="ghost"
+                size="lg"
+                leadingIcon="refresh"
+                loading={refreshing || loading}
+                testId="quota-popover-refresh-button"
                 onClick={() => void handleManualRefresh()}
-                className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-3 text-[12px] font-medium disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
-                <span>刷新</span>
-              </button>
-              <button
-                type="button"
-                data-testid="quota-popover-settings-button"
+                刷新
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                trailingIcon="chevron-right"
+                testId="quota-popover-settings-button"
                 onClick={() => {
                   closeAll();
                   onOpenQuotaSettings();
                 }}
-                className="gs-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium"
               >
-                <span>额度配置</span>
-                <StudioIcon name="chevron-right" size="xs" tone="on-accent" />
-              </button>
+                额度配置
+              </Button>
             </div>
           }
         >

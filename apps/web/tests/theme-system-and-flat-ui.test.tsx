@@ -419,8 +419,8 @@ describe("4. Flat / No-Box UI & Visual Polish Regression Guards", () => {
     expect(extractCssBlock(indexCss, ".gs-starter-card")).toContain(
       "border: 1px solid transparent;",
     );
-    expect(extractCssBlock(indexCss, ".gs-badge-neutral")).toContain(
-      "border-color: transparent;",
+    expect(extractCssBlock(indexCss, ".gs-badge")).toContain(
+      "border: 0;",
     );
     expect(extractCssBlock(indexCss, ".gs-btn-ghost")).toContain(
       "border-color: transparent;",

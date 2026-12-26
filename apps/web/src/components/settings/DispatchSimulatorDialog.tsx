@@ -23,6 +23,8 @@ import {
 } from "../../lib/capability-dispatch-ui";
 import { getMatrixColumns } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { SettingsSwitch } from "./SettingsControls";
 
@@ -288,7 +290,11 @@ export default function DispatchSimulatorDialog({
                           : [...prev, col.id],
                       )
                     }
-                    className="gs-matrix-chip"
+                    className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 shadow-none px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]"
+                        : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                    }`}
                   >
                     {col.label}
                   </button>
@@ -334,20 +340,17 @@ export default function DispatchSimulatorDialog({
               />
               <span className="text-[12px]">模拟超每日预算</span>
             </div>
-            <button
-              type="button"
-              data-testid="simulator-run-button"
-              disabled={loading}
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="play"
+              loading={loading}
+              testId="simulator-run-button"
               onClick={() => void runSimulation()}
-              className="gs-btn-primary ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-medium disabled:opacity-50"
+              className="ml-auto"
             >
-              {loading ? (
-                <StudioIcon name="loader" size="xs" spin />
-              ) : (
-                <StudioIcon name="play" size="xs" />
-              )}
-              <span>运行模拟</span>
-            </button>
+              运行模拟
+            </Button>
           </div>
 
           {discoveredPools.length > 0 && (
@@ -422,13 +425,13 @@ export default function DispatchSimulatorDialog({
               className="gs-callout gs-callout-danger flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
             >
               <span>{error}</span>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => void runSimulation()}
-                className="gs-btn-ghost rounded-md px-2 py-0.5 text-[11px] font-medium"
               >
                 重试
-              </button>
+              </Button>
             </div>
           )}
 
@@ -444,7 +447,7 @@ export default function DispatchSimulatorDialog({
               {decision.resolved && decision.selected ? (
                 <div className="rounded-lg bg-[var(--gs-surface-subtle)] p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                       <span className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                         {formatProviderShortLabel(decision.selected.providerId, providers)}
                         {" / "}
@@ -453,55 +456,76 @@ export default function DispatchSimulatorDialog({
                           decision.selected.modelId,
                         )}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
+                      <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                      <span className="text-[11px] gs-text-secondary">
                         {MODEL_TIER_LABELS[decision.selected.effectiveTier]}档
                       </span>
                       {decision.selected.effort && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                          推理 {decision.selected.effort}
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span className="text-[11px] gs-text-muted">
+                            推理 {decision.selected.effort}
+                          </span>
+                        </>
                       )}
                       {(decision.selected.imageGenVia === "cli_tool" ||
                         decision.selected.viaImageTool) && (
-                        <span
-                          title={decision.selected.imageGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
-                        >
-                          CLI 生图工具
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span
+                            title={decision.selected.imageGenSource ?? undefined}
+                            className="text-[11px] gs-text-muted"
+                          >
+                            CLI 生图工具
+                          </span>
+                        </>
                       )}
                       {decision.selected.poolRank && (
-                        <span className="gs-matrix-preview-pill" data-kind="primary">
-                          #{decision.selected.poolRank}
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]">
+                            <StatusDot tone="accent" size={6} />
+                            <span>#{decision.selected.poolRank}</span>
+                          </span>
+                        </>
                       )}
                       {decision.selected.imageGenVia === "native_model" && (
-                        <span
-                          title={decision.selected.imageGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
-                        >
-                          原生生图模型
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span
+                            title={decision.selected.imageGenSource ?? undefined}
+                            className="text-[11px] gs-text-muted"
+                          >
+                            原生生图模型
+                          </span>
+                        </>
                       )}
                       {decision.selected.videoGenVia === "native_model" && (
-                        <span
-                          title={decision.selected.videoGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
-                        >
-                          原生生视频模型
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span
+                            title={decision.selected.videoGenSource ?? undefined}
+                            className="text-[11px] gs-text-muted"
+                          >
+                            原生生视频模型
+                          </span>
+                        </>
                       )}
                       {decision.selected.videoGenVia === "cli_tool" && (
-                        <span
-                          title={decision.selected.videoGenSource ?? undefined}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]"
-                        >
-                          CLI 视频工具
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">·</span>
+                          <span
+                            title={decision.selected.videoGenSource ?? undefined}
+                            className="text-[11px] gs-text-muted"
+                          >
+                            CLI 视频工具
+                          </span>
+                        </>
                       )}
                     </div>
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                      {DISPATCH_SOURCE_LABELS[decision.selectionSource]}
+                    <span className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted">
+                      <StatusDot tone="success" size={6} />
+                      <span>{DISPATCH_SOURCE_LABELS[decision.selectionSource]}</span>
                     </span>
                   </div>
 
@@ -509,15 +533,13 @@ export default function DispatchSimulatorDialog({
                     {decision.reasonSummary}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] gs-text-muted">
                     <span className="font-mono">{decision.selected.poolKey}</span>
                     <span>· 最低档位 {MODEL_TIER_LABELS[decision.effectiveRequirement.minTier]}</span>
                     {decision.effectiveRequirement.requiredCapabilities.map((cap) => (
-                      <span
-                        key={cap}
-                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
-                      >
-                        需:{getModelCapabilityShortLabel(cap)}
+                      <span key={cap} className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true">·</span>
+                        <span>需:{getModelCapabilityShortLabel(cap)}</span>
                       </span>
                     ))}
                   </div>
@@ -542,14 +564,21 @@ export default function DispatchSimulatorDialog({
                   <div className="text-[11px] font-medium gs-text-muted">
                     后续备选顺位
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] gs-text-secondary tabular-nums">
                     {decision.fallbackPreview.map((fb, idx) => (
                       <span
                         key={`${fb.providerId}-${fb.modelId}-${idx}`}
-                        className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
+                        className="inline-flex items-center gap-1.5"
                       >
-                        #{idx + 1} {formatProviderShortLabel(fb.providerId, providers)}/
-                        {modelDisplayName(fb.providerId, fb.modelId)}
+                        {idx > 0 && (
+                          <span aria-hidden="true" className="gs-text-subtle">
+                            ·
+                          </span>
+                        )}
+                        <span>
+                          #{idx + 1} {formatProviderShortLabel(fb.providerId, providers)}/
+                          {modelDisplayName(fb.providerId, fb.modelId)}
+                        </span>
                       </span>
                     ))}
                   </div>
@@ -593,11 +622,14 @@ export default function DispatchSimulatorDialog({
                             </span>
                           </div>
                           <span
-                            className={`gs-badge px-1.5 py-0 text-[11px] shrink-0 ${
-                              isDanger ? "gs-badge-danger" : "gs-badge-warning"
+                            className={`inline-flex items-center gap-1 text-[11px] shrink-0 ${
+                              isDanger
+                                ? "text-[var(--destructive,var(--gs-danger))]"
+                                : "text-[var(--warning,var(--gs-warning))]"
                             }`}
                           >
-                            {DISPATCH_SKIP_REASON_LABELS[item.reason] ?? item.reason}
+                            <StatusDot tone={isDanger ? "danger" : "warning"} size={6} />
+                            <span>{DISPATCH_SKIP_REASON_LABELS[item.reason] ?? item.reason}</span>
                           </span>
                         </div>
                       );
