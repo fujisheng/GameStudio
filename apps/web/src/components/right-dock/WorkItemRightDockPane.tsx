@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type {
   OrgMemberSummary,
   ProjectOrgMember,
@@ -21,6 +21,10 @@ import { Button } from "../ui/Button";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "../board/WorkItemCard";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
+import {
+  buildEntityChainNodes,
+  type EntityChainKind,
+} from "../../lib/v3/studio-col2-store";
 import { MarkdownContent } from "../MarkdownContent";
 import { StatusDot } from "../ui/StatusDot";
 import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
@@ -31,6 +35,7 @@ export interface WorkItemDetailBodyProps {
   tabId?: string;
   layout?: "dock" | "page";
   onOpenTicket?: (jobId: string) => void;
+  onOpenDagTask?: (taskId: string) => void;
   onOpenWorkItem?: (itemId: string) => void;
   onOpenMember?: (memberId: string) => void;
   onOpenKnowledgeDoc?: (path: string) => void;
@@ -80,6 +85,13 @@ export function WorkItemRightDockPane({
           fromRightDock: true,
         })
       }
+      onOpenDagTask={(taskId) =>
+        openPane({
+          kind: "dag_task",
+          payload: { projectId: payload.projectId, taskId },
+          fromRightDock: true,
+        })
+      }
       onOpenWorkItem={(nextItemId) =>
         openPane({
           kind: "work_item",
@@ -113,6 +125,7 @@ export function WorkItemDetailBody({
   tabId,
   layout = "dock",
   onOpenTicket,
+  onOpenDagTask,
   onOpenWorkItem,
   onOpenMember,
   onOpenKnowledgeDoc,
@@ -399,6 +412,42 @@ export function WorkItemDetailBody({
     }
   };
 
+  const entityChainIcon = (kind: EntityChainKind) =>
+    kind === "work_item"
+      ? "kanban"
+      : kind === "dag_task"
+        ? "git-branch"
+        : "terminal";
+
+  const linkedDagLink = detail.links.find(
+    (l) => String(l.kind) === "dag_task" || String(l.kind) === "task",
+  );
+  const linkedDagTaskId = item.legacyTaskId ?? linkedDagLink?.ref ?? null;
+  const primaryLinkedTicket =
+    detail.linkedTickets.find(
+      (t) => t.status === "running" || t.status === "queued",
+    ) ??
+    detail.linkedTickets[0] ??
+    null;
+  const entityChainNodes = buildEntityChainNodes({
+    currentKind: "work_item",
+    workItem: {
+      id: item.id,
+      label: `${formatWorkItemKey(item)} ${item.title}`,
+      status: item.status,
+    },
+    dagTask: linkedDagTaskId
+      ? { id: linkedDagTaskId, label: `DAG ${linkedDagTaskId.slice(0, 8)}` }
+      : null,
+    workerSession: primaryLinkedTicket
+      ? {
+          id: primaryLinkedTicket.id,
+          label: primaryLinkedTicket.title,
+          status: primaryLinkedTicket.status,
+        }
+      : null,
+  });
+
   return (
     <div
       className={`flex h-full flex-col overflow-y-auto p-4 space-y-4 text-xs ${
@@ -407,6 +456,56 @@ export function WorkItemDetailBody({
       data-testid="work-item-right-dock-pane"
       data-layout={layout}
     >
+      {layout === "dock" && (
+        <nav
+          aria-label="关联实体链"
+          data-testid="right-dock-entity-chain"
+          data-chain-current="work_item"
+          className="-mx-4 -mt-4 flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-1.5 text-[11px]"
+        >
+          {entityChainNodes.map((node, idx) => (
+            <Fragment key={node.kind}>
+              {idx > 0 ? (
+                <StudioIcon
+                  name="chevron-right"
+                  size="xs"
+                  className="shrink-0 text-[var(--faint-foreground)]"
+                />
+              ) : null}
+              {node.active ? (
+                <span
+                  aria-current="step"
+                  data-testid={`entity-chain-node-${node.kind}`}
+                  data-active="true"
+                  title={`${node.shortTag}：${node.label}`}
+                  className="inline-flex max-w-[160px] shrink-0 items-center gap-1 rounded-[6px] bg-[var(--surface-selected,var(--gs-surface-hover))] px-1.5 py-0.5 font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name={entityChainIcon(node.kind)} size="xs" className="shrink-0" />
+                  <span className="truncate">{node.label}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-testid={`entity-chain-link-${node.kind}`}
+                  title={`在右侧栏打开${node.shortTag}：${node.label}`}
+                  onClick={() => {
+                    if (node.kind === "dag_task") {
+                      onOpenDagTask?.(node.id);
+                    } else if (node.kind === "worker_session") {
+                      onOpenTicket?.(node.id);
+                    }
+                  }}
+                  className="inline-flex max-w-[150px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                >
+                  <StudioIcon name={entityChainIcon(node.kind)} size="xs" className="shrink-0" />
+                  <span className="truncate">{node.label}</span>
+                </button>
+              )}
+            </Fragment>
+          ))}
+        </nav>
+      )}
+
       {/* Header */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">

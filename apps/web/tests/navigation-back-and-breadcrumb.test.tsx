@@ -951,7 +951,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    await user.click(screen.getByTestId("project-view-tab-reports"));
+    await user.click(await screen.findByTestId("rail-nav-docs"));
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
     await screen.findByTestId("task-reports-rollup-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
@@ -992,10 +993,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     // 3. Drill from Task Report -> Wiki doc -> back returns to exact Task Report (not lost/rollup)
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
-    await user.click(await screen.findByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("rail-nav-docs"));
     await user.click(await screen.findByTestId("project-view-tab-reports"));
     await screen.findByTestId("task-reports-rollup-view");
-    const reportRow = (await screen.findAllByTestId("task-report-item")).find(
+    const reportRow = (await screen.findAllByTestId("col2-docs-report-item")).find(
       (el) => el.getAttribute("data-task-id") === "tkt-alpha-1",
     )!;
     await user.click(reportRow);
@@ -1042,8 +1043,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     ).toBeInTheDocument();
 
     // Simulate browser popstate back -> pops peer entries back through proj-alpha overview to global_board
-    fireEvent(window, new PopStateEvent("popstate", { state: null }));
-    if (!screen.queryByTestId("global-overview-view")) {
+    for (let i = 0; i < 4 && !screen.queryByTestId("global-overview-view"); i += 1) {
       fireEvent(window, new PopStateEvent("popstate", { state: null }));
     }
     await screen.findByTestId("global-overview-view");

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateProjectModal } from "../src/components/CreateProjectModal";
-import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { ProjectTeamPanel } from "../src/components/team/ProjectTeamPanel";
 import {
   api,
   type ProjectKnowledgeListing,
@@ -23,8 +23,8 @@ const mockSetProjectKnowledgeCount = vi.fn();
 const mockOpenExecutionDrawer = vi.fn();
 const mockOpenProjectView = vi.fn();
 
-vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
+vi.mock("../src/lib/store", () => {
+  const makeMock = () => ({
     createProjectModalOpen: true,
     setCreateProjectModalOpen: mockSetCreateProjectModalOpen,
     createProjectModalTab: "import",
@@ -42,8 +42,12 @@ vi.mock("../src/lib/store", () => ({
     openExecutionDrawer: mockOpenExecutionDrawer,
     openProjectView: mockOpenProjectView,
     dispatchVersionByProject: {},
-  }),
-}));
+  });
+  return {
+    useStudio: makeMock,
+    useOptionalStudio: makeMock,
+  };
+});
 
 const MOCK_UNSTANDARDIZED_AUDIT: ProjectStructureAudit = {
   workspaceRoot: "/Volumes/FData/LegacyTD",
@@ -362,18 +366,19 @@ describe("Project Onboarding Standardization UI", () => {
       .spyOn(api, "rollbackProjectStandardization")
       .mockResolvedValue({ result: rollbackResult });
 
-    render(
-      <ProjectKnowledgeBaseView projectId="proj-legacy-1" projectName="LegacyTD" />,
-    );
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members: [],
+      orgSettings: { orgMode: "solo", autoCreateItemForL1Tickets: false },
+      effectivePermissions: {},
+    } as never);
+    vi.spyOn(api, "listOrgMemberProposals").mockResolvedValue({ proposals: [] } as never);
+    render(<ProjectTeamPanel projectId="proj-legacy-1" />);
 
+    await user.click(await screen.findByTestId("team-overflow-menu-trigger"));
+    await user.click(await screen.findByTestId("team-open-project-settings-btn"));
     await waitFor(() => {
       expect(getAuditSpy).toHaveBeenCalledWith("proj-legacy-1");
     });
-    await user.click(await screen.findByTestId("wiki-governance-menu-trigger"));
-    const trigger = await screen.findByTestId("wiki-structure-health-trigger");
-    expect(trigger.textContent).toContain("25");
-
-    await user.click(trigger);
     const panel = await screen.findByTestId("wiki-structure-panel");
     expect(panel.querySelectorAll(".gs-doc-entry")).toHaveLength(0);
     expect(within(panel).getByTestId("structure-mode-non_destructive").className).not.toContain("gs-ring-hairline");

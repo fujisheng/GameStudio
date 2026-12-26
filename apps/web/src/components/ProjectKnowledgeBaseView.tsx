@@ -24,7 +24,6 @@ import {
   type KnowledgeSortBy,
   type ProjectKnowledgeItem,
   type ProjectKnowledgeListing,
-  type ProjectStructureAudit,
   type ReportAnnotation,
   type ReportAnnotationCountEntry,
 } from "../lib/api";
@@ -60,7 +59,17 @@ import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { WikiFilterPopover } from "./WikiFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
+import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
+import {
+  bumpDocsDataVersion,
+  resetDocsWikiFilters,
+  syncDocsWikiActivePathFromCol3,
+  toggleDocsWikiCanonicalOnly,
+  updateDocsWikiFilter,
+  useDocsCol2State,
+  useIsDocsCol2Mounted,
+} from "../lib/v3/docs-col2-store";
 import { formatModKey } from "../lib/platform-shortcuts";
 import {
   MobileActionOverflowMenu,
@@ -78,9 +87,7 @@ import {
   type CoalescedRefresher,
 } from "../lib/stable-refresh";
 import {
-  areWikiFiltersEqual,
   countActiveWikiFilters,
-  DEFAULT_WIKI_FILTERS,
   estimateReadingMinutes,
   filterAndSortWikiItems,
   hasActiveWikiFilters,
@@ -88,12 +95,10 @@ import {
   partitionWikiItems,
   pickPreferredWikiDoc,
   readPersistedWikiActivePath,
-  readPersistedWikiFilters,
   resolveWikiDocStatus,
   resolveWikiDocType,
   stripMarkdownFrontmatter,
   writePersistedWikiActivePath,
-  writePersistedWikiFilters,
   type WikiDocTypeFilter,
   type WikiFilterState,
   type WikiStatusFilter,
@@ -105,7 +110,6 @@ import {
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
-import { ProjectStructureStandardizationPanel } from "./ProjectStructureStandardizationPanel";
 import {
   getCachedKnowledgeFile,
   getCachedKnowledgeListing,
@@ -312,7 +316,7 @@ function renderLedgerIcon(icon: "constraints" | "map" | "digest") {
 
 export function ProjectKnowledgeBaseView({
   projectId,
-  projectName,
+  projectName: _projectName,
 }: ProjectKnowledgeBaseViewProps) {
   const {
     selectedKnowledgePath,
@@ -396,9 +400,10 @@ export function ProjectKnowledgeBaseView({
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
-  const [filters, setFilters] = useState<WikiFilterState>(() =>
-    readPersistedWikiFilters(projectId),
-  );
+  const docsState = useDocsCol2State(projectId);
+  const docsCol2Mounted = useIsDocsCol2Mounted();
+  const isLgDesktop = useIsLgDesktop();
+  const filters = docsState.wikiFilters;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
@@ -452,10 +457,6 @@ export function ProjectKnowledgeBaseView({
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [structurePanelOpen, setStructurePanelOpen] = useState(false);
-  const [structureAudit, setStructureAudit] =
-    useState<ProjectStructureAudit | null>(null);
-  const [loadingStructure, setLoadingStructure] = useState(false);
   const [localMobilePane, setLocalMobilePane] = useState<"list" | "reader">(
     "list",
   );
@@ -475,12 +476,10 @@ export function ProjectKnowledgeBaseView({
   );
   const safeKnowledgeNavNonce = knowledgeNavNonce ?? 0;
   useBackOverlay(createOpen, () => setCreateOpen(false), "kb-create");
-  useBackOverlay(
-    structurePanelOpen,
-    () => setStructurePanelOpen(false),
-    "kb-structure",
-  );
   const lastHandledNavNonceRef = useRef(safeKnowledgeNavNonce);
+  const lastHandledCol2WikiNonceRef = useRef(docsState.wikiSelectionNonce);
+  const lastHandledCol2CreateNonceRef = useRef(docsState.createWikiNonce);
+  const lastSeenDataVersionRef = useRef(docsState.dataVersion);
   const [newCategory, setNewCategory] = useState<KnowledgeCategory>("design");
   const [newDocType, setNewDocType] = useState<KnowledgeDocType>("gdd");
   const [newFileName, setNewFileName] = useState("");
@@ -524,46 +523,17 @@ export function ProjectKnowledgeBaseView({
     void loadAnnotationCounts();
   }, [loadAnnotationCounts, dispatchVersion]);
 
-  const applyFilterUpdate = useCallback(
-    (updater: (prev: WikiFilterState) => WikiFilterState) => {
+  const updateFilter = useCallback(
+    <K extends keyof WikiFilterState>(key: K, value: WikiFilterState[K]) => {
       pendingFilterAutoPickRef.current = true;
-      setFilters((prev) => {
-        const next = updater(prev);
-        if (!areWikiFiltersEqual(prev, next)) {
-          writePersistedWikiFilters(projectId, next);
-        }
-        return next;
-      });
+      updateDocsWikiFilter(projectId, key, value);
     },
     [projectId],
   );
 
-  const updateFilter = useCallback(
-    <K extends keyof WikiFilterState>(key: K, value: WikiFilterState[K]) => {
-      applyFilterUpdate((prev) => ({ ...prev, [key]: value }));
-    },
-    [applyFilterUpdate],
-  );
-
   const resetFilters = useCallback(() => {
-    applyFilterUpdate(() => ({ ...DEFAULT_WIKI_FILTERS }));
-  }, [applyFilterUpdate]);
-
-  const loadStructureAudit = useCallback(async () => {
-    const targetProjectId = projectId;
-    setLoadingStructure(true);
-    try {
-      const res = await api.getProjectStandardization(targetProjectId);
-      if (activeProjectIdRef.current === targetProjectId) {
-        setStructureAudit(res.audit);
-      }
-    } catch {
-      // 忽略暂不可用的结构审计（不影响既有 Wiki 阅读体验）
-    } finally {
-      if (activeProjectIdRef.current === targetProjectId) {
-        setLoadingStructure(false);
-      }
-    }
+    pendingFilterAutoPickRef.current = true;
+    resetDocsWikiFilters(projectId);
   }, [projectId]);
 
   const loadedKnowledgeProjectRef = useRef<string | null>(
@@ -646,20 +616,10 @@ export function ProjectKnowledgeBaseView({
     };
   }, []);
 
-  useEffect(() => {
-    setStructurePanelOpen(false);
-    setStructureAudit(null);
-    void loadStructureAudit();
-  }, [loadStructureAudit]);
-
   // 切换项目时：隔离恢复该项目的持久化筛选与上次阅读文档，绝不跨项目串联
   useEffect(() => {
     const switchedProject = prevProjectIdRef.current !== projectId;
     prevProjectIdRef.current = projectId;
-    const restoredFilters = readPersistedWikiFilters(projectId);
-    setFilters((prev) =>
-      areWikiFiltersEqual(prev, restoredFilters) ? prev : restoredFilters,
-    );
 
     if (switchedProject) {
       const cachedNext = getCachedKnowledgeListing(projectId);
@@ -667,6 +627,9 @@ export function ProjectKnowledgeBaseView({
       loadedKnowledgeProjectRef.current = cachedNext ? projectId : null;
       knowledgeReqSeqRef.current += 1;
       pendingFilterAutoPickRef.current = false;
+      lastHandledCol2WikiNonceRef.current = docsState.wikiSelectionNonce;
+      lastHandledCol2CreateNonceRef.current = docsState.createWikiNonce;
+      lastSeenDataVersionRef.current = docsState.dataVersion;
       setListingProjectId(cachedNext ? projectId : null);
       setListing(cachedNext);
       setAnnotationCountsMap(getCachedReportAnnotationCounts(projectId) ?? {});
@@ -682,7 +645,13 @@ export function ProjectKnowledgeBaseView({
       setMobilePane("list");
       setActivePath(restoredPath);
     }
-  }, [projectId, setMobilePane]);
+  }, [
+    projectId,
+    setMobilePane,
+    docsState.wikiSelectionNonce,
+    docsState.createWikiNonce,
+    docsState.dataVersion,
+  ]);
 
   const knowledgeEffectProjectRef = useRef<string | null>(null);
   useEffect(() => {
@@ -715,7 +684,6 @@ export function ProjectKnowledgeBaseView({
     setActivePath(selectedKnowledgePath);
     writePersistedWikiActivePath(projectId, selectedKnowledgePath);
     setCreateOpen(false);
-    setStructurePanelOpen(false);
     if (
       nonceChanged ||
       (typeof window !== "undefined" && window.innerWidth < 1024)
@@ -724,8 +692,21 @@ export function ProjectKnowledgeBaseView({
     }
   }, [selectedKnowledgePath, safeKnowledgeNavNonce, projectId, setMobilePane]);
 
-  // Raycast 风格快捷聚焦搜索框：按 "/" 时自动聚焦 Wiki 搜索框
+  // Reload listing & annotation counts when Col 2 / Reports triggers a data change
   useEffect(() => {
+    if (docsState.dataVersion === lastSeenDataVersionRef.current) {
+      return;
+    }
+    lastSeenDataVersionRef.current = docsState.dataVersion;
+    getKnowledgeRefresher().trigger();
+    void loadAnnotationCounts();
+  }, [docsState.dataVersion, getKnowledgeRefresher, loadAnnotationCounts]);
+
+  // Raycast 风格快捷聚焦搜索框（桌面 >=1024px 由 Col 2 DocsCol2Panel 统一接管）
+  useEffect(() => {
+    if (isLgDesktop) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
         return;
@@ -747,7 +728,7 @@ export function ProjectKnowledgeBaseView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [isLgDesktop]);
 
   const items = useMemo(
     () => (listingProjectId === projectId ? (listing?.items ?? []) : []),
@@ -819,13 +800,8 @@ export function ProjectKnowledgeBaseView({
   const filtersActive = hasActiveWikiFilters(filters);
 
   const handleToggleCanonicalOnly = () => {
-    applyFilterUpdate((prev) => ({
-      ...prev,
-      status:
-        prev.status === "active" || prev.status === "canonical"
-          ? "all"
-          : "active",
-    }));
+    pendingFilterAutoPickRef.current = true;
+    toggleDocsWikiCanonicalOnly(projectId);
   };
 
   const handleRefreshLedgers = async () => {
@@ -833,6 +809,7 @@ export function ProjectKnowledgeBaseView({
     try {
       await api.refreshProjectLedgers(projectId);
       await loadKnowledge();
+      bumpDocsDataVersion(projectId);
     } finally {
       setRefreshingLedgers(false);
     }
@@ -851,6 +828,7 @@ export function ProjectKnowledgeBaseView({
       );
       setFileContent(updated.content);
       await loadKnowledge();
+      bumpDocsDataVersion(projectId);
     } finally {
       setUpdatingStatus(false);
     }
@@ -864,6 +842,7 @@ export function ProjectKnowledgeBaseView({
     try {
       await api.updateKnowledgeDocAdmission(projectId, docPath, admitted);
       await loadKnowledge();
+      bumpDocsDataVersion(projectId);
       if (admitted) {
         handleSelectDoc(docPath);
       }
@@ -879,7 +858,6 @@ export function ProjectKnowledgeBaseView({
       setActivePath(docPath);
       writePersistedWikiActivePath(projectId, docPath);
       setCreateOpen(false);
-      setStructurePanelOpen(false);
       setEditingDoc(false);
       setEditDraft("");
       setEditError(null);
@@ -951,6 +929,24 @@ export function ProjectKnowledgeBaseView({
     items.find((item) => item.path === activePath) ??
     pickPreferredWikiDoc(filteredItems) ??
     null;
+
+  // Keep Col 2 highlighted doc in sync with Col 3 active item
+  useEffect(() => {
+    syncDocsWikiActivePathFromCol3(projectId, activeItem?.path ?? null);
+  }, [activeItem?.path, projectId]);
+
+  // React to explicit doc selections from Col 2 DocsCol2Panel
+  useEffect(() => {
+    if (
+      docsState.wikiSelectionNonce === lastHandledCol2WikiNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledCol2WikiNonceRef.current = docsState.wikiSelectionNonce;
+    if (docsState.wikiActivePath) {
+      handleSelectDoc(docsState.wikiActivePath);
+    }
+  }, [docsState.wikiActivePath, docsState.wikiSelectionNonce, handleSelectDoc]);
 
   const activeItemOutsideFilter = Boolean(
     filtersActive &&
@@ -1049,7 +1045,6 @@ export function ProjectKnowledgeBaseView({
   const handleStartInlineEdit = useCallback(() => {
     if (!activeItem || !EDITABLE_WIKI_KINDS.has(activeItem.kind)) return;
     setCreateOpen(false);
-    setStructurePanelOpen(false);
     setAnnotationsOpen(false);
     setEditDraft(fileContent ?? "");
     setEditError(null);
@@ -1089,6 +1084,7 @@ export function ProjectKnowledgeBaseView({
       setEditDraft("");
       setEditPreviewOpen(false);
       await loadKnowledge();
+      bumpDocsDataVersion(projectId);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "保存文档失败");
     } finally {
@@ -1108,19 +1104,83 @@ export function ProjectKnowledgeBaseView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editingDoc, handleSaveInlineEdit]);
 
+  // React to explicit [+ 新建] trigger from Col 2 DocsCol2Panel
+  useEffect(() => {
+    if (
+      docsState.createWikiNonce === lastHandledCol2CreateNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledCol2CreateNonceRef.current = docsState.createWikiNonce;
+    if (editDirtyRef.current) {
+      setPendingDiscardAction(() => () => {
+        handleExitInlineEdit();
+        setCreateOpen(true);
+        setMobilePane("reader");
+      });
+      return;
+    }
+    setEditingDoc(false);
+    setCreateOpen(true);
+    setMobilePane("reader");
+  }, [docsState.createWikiNonce, handleExitInlineEdit, setMobilePane]);
+
   const handleConfirmDeleteDoc = useCallback(async () => {
     if (!activeItem || activeItem.isLedger) return;
     const targetPath = activeItem.path;
-    await api.deleteProjectKnowledgeFile(projectId, targetPath);
-    setDeleteConfirmOpen(false);
-    setEditingDoc(false);
-    setEditDraft("");
-    setEditError(null);
-    setFileContent(null);
-    await loadKnowledge();
-    setActivePath((prev) => (prev === targetPath ? null : prev));
-    writePersistedWikiActivePath(projectId, null);
+    try {
+      await api.deleteProjectKnowledgeFile(projectId, targetPath);
+      setDeleteConfirmOpen(false);
+      setEditingDoc(false);
+      setEditDraft("");
+      setEditError(null);
+      setFileContent(null);
+      await loadKnowledge();
+      bumpDocsDataVersion(projectId);
+      setActivePath((prev) => (prev === targetPath ? null : prev));
+      writePersistedWikiActivePath(projectId, null);
+    } catch (err) {
+      setDeleteConfirmOpen(false);
+      const message =
+        err instanceof Error ? err.message : "删除文档失败，请稍后重试。";
+      if (/PROTECTED_LEDGER_FILE|403/i.test(message)) {
+        setFileError("核心三账本受保护，禁止删除。");
+      } else {
+        setFileError(message);
+      }
+    }
   }, [activeItem, loadKnowledge, projectId]);
+
+  const handleDownloadActiveDoc = useCallback(() => {
+    if (!activeItem || typeof document === "undefined") return;
+    if (EDITABLE_WIKI_KINDS.has(activeItem.kind) && typeof Blob !== "undefined") {
+      const content = editingDoc ? editDraft : (fileContent ?? "");
+      const mime =
+        activeItem.kind === "json"
+          ? "application/json;charset=utf-8"
+          : activeItem.kind === "markdown"
+            ? "text/markdown;charset=utf-8"
+            : "text/plain;charset=utf-8";
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = activeItem.name || "document.md";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return;
+    }
+    if (activeItem.rawUrl) {
+      const link = document.createElement("a");
+      link.href = resolveMediaUrl(activeItem.rawUrl);
+      link.download = activeItem.name || "asset";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+  }, [activeItem, editDraft, editingDoc, fileContent]);
 
   const displayMarkdown = useMemo(() => {
     if (!fileContent) return "";
@@ -1208,6 +1268,7 @@ export function ProjectKnowledgeBaseView({
       setNewFileName("");
       setNewContent("");
       await loadKnowledge();
+      bumpDocsDataVersion(projectId);
       handleSelectDoc(saved.item.path);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "保存 Wiki 文档失败");
@@ -1308,10 +1369,7 @@ export function ProjectKnowledgeBaseView({
     );
   };
 
-  const isLgDesktop = useIsLgDesktop();
-  const canAnnotateActiveDoc = Boolean(
-    activeItem && !createOpen && !structurePanelOpen,
-  );
+  const canAnnotateActiveDoc = Boolean(activeItem && !createOpen);
   const activeWikiAnnotationTarget = useMemo(
     () =>
       canAnnotateActiveDoc && activeItem
@@ -1328,7 +1386,10 @@ export function ProjectKnowledgeBaseView({
     projectId,
     target: activeWikiAnnotationTarget,
     refreshTrigger: dispatchVersion,
-    onCountsChanged: () => void loadAnnotationCounts(),
+    onCountsChanged: () => {
+      void loadAnnotationCounts();
+      bumpDocsDataVersion(projectId);
+    },
   });
 
   const activeDocCounts = activeItem
@@ -1409,7 +1470,7 @@ export function ProjectKnowledgeBaseView({
   const handleOpenWikiArticleContextMenu = (
     e: ReactMouseEvent<HTMLElement>,
   ) => {
-    if (!activeItem || createOpen || structurePanelOpen) return;
+    if (!activeItem || createOpen) return;
     if (isEditableEventTarget(e.target)) return;
     const sel = typeof window !== "undefined" ? window.getSelection() : null;
     if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
@@ -1506,12 +1567,9 @@ export function ProjectKnowledgeBaseView({
   };
 
   const isEditableActiveDoc = Boolean(
-    activeItem &&
-      !createOpen &&
-      !structurePanelOpen &&
-      EDITABLE_WIKI_KINDS.has(activeItem.kind),
+    activeItem && !createOpen && EDITABLE_WIKI_KINDS.has(activeItem.kind),
   );
-  const canDeleteActiveDoc = Boolean(activeItem && !createOpen && !structurePanelOpen);
+  const canDeleteActiveDoc = Boolean(activeItem && !createOpen);
   const showHistoricalSection =
     historicalExpanded ||
     Boolean(filters.query.trim()) ||
@@ -1573,7 +1631,7 @@ export function ProjectKnowledgeBaseView({
 
   const wikiMoreMenuItems = useMemo<MenuItem[]>(() => {
     const menuItems: MenuItem[] = [];
-    if (activeItem && !createOpen && !structurePanelOpen) {
+    if (activeItem && !createOpen) {
       const docTitle = activeItem.title || activeItem.name || activeItem.path;
       const hasTextContent =
         EDITABLE_WIKI_KINDS.has(activeItem.kind) && Boolean(fileContent);
@@ -1649,36 +1707,21 @@ export function ProjectKnowledgeBaseView({
       }
     }
 
-    menuItems.push(
-      {
-        id: "structure-health",
-        label: structureAudit
-          ? `目录标准化体检 (${structureAudit.complianceScore} 分)`
-          : "目录标准化体检",
-        icon: "shield-check",
-        dividerBefore: menuItems.length > 0,
-        testId: "wiki-structure-health-trigger",
-        onSelect: () => {
-          setCreateOpen(false);
-          setEditingDoc(false);
-          setStructurePanelOpen((v) => {
-            const next = !v;
-            if (next) setMobilePane("reader");
-            return next;
-          });
-        },
-      },
-      {
-        id: "refresh-ledgers",
-        label: refreshingLedgers ? "刷新账本中…" : "0-Token 刷新三账本",
-        icon: "refresh",
-        disabled: refreshingLedgers,
-        testId: "kb-refresh-ledgers-button",
-        onSelect: () => void handleRefreshLedgers(),
-      },
-    );
+    menuItems.push({
+      id: "refresh-ledgers",
+      label: refreshingLedgers ? "刷新账本中…" : "0-Token 刷新三账本",
+      icon: "refresh",
+      dividerBefore: menuItems.length > 0,
+      disabled: refreshingLedgers,
+      testId: "kb-refresh-ledgers-button",
+      onSelect: () => void handleRefreshLedgers(),
+    });
 
-    if (listing?.governance && listing.governance.excludedCount > 0) {
+    if (
+      !docsCol2Mounted &&
+      listing?.governance &&
+      listing.governance.excludedCount > 0
+    ) {
       menuItems.push({
         id: "governance-audit",
         label: `已隔离过程产物审计 (${listing.governance.excludedCount})`,
@@ -1720,24 +1763,20 @@ export function ProjectKnowledgeBaseView({
     copiedCode,
     copiedPath,
     createOpen,
+    docsCol2Mounted,
     fileContent,
     handleOpenTaskReportInRightDock,
     listing?.governance,
     loadKnowledge,
     projectId,
     refreshingLedgers,
-    setMobilePane,
-    structureAudit,
-    structurePanelOpen,
     updatingAdmissionPath,
     updatingStatus,
   ]);
 
-  const breadcrumbLeafTitle = structurePanelOpen
-    ? "目录标准化体检"
-    : createOpen
-      ? "新建文档"
-      : activeItem?.title ?? null;
+  const breadcrumbLeafTitle = createOpen
+    ? "新建文档"
+    : activeItem?.title ?? null;
 
   return (
     <div
@@ -1748,9 +1787,12 @@ export function ProjectKnowledgeBaseView({
       {/* Desktop (>=1024) 48px v3 PageHeader */}
       <header
         data-testid="wiki-page-header"
-        className="gs-v2-page-header gs-v2-rw-page-header hidden lg:flex"
+        className="gs-v2-page-header gs-v2-rw-page-header gs-v5-col3-header hidden lg:flex"
       >
         <div className="gs-v2-rw-crumb min-w-0">
+          {hasRightDockUtilityCluster && (
+            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          )}
           <span className="gs-v2-rw-crumb-title shrink-0">Wiki 文档</span>
           {breadcrumbLeafTitle && (
             <>
@@ -1800,6 +1842,14 @@ export function ProjectKnowledgeBaseView({
             </>
           ) : (
             <>
+              {activeItem?.isLedger && !createOpen && (
+                <IconActionButton
+                  testId="kb-ledger-lock-btn"
+                  icon="lock"
+                  label="核心账本受保护，禁止删除"
+                  disabled
+                />
+              )}
               {isEditableActiveDoc && (
                 <IconActionButton
                   testId="kb-edit-doc-btn"
@@ -1808,7 +1858,15 @@ export function ProjectKnowledgeBaseView({
                   onClick={handleStartInlineEdit}
                 />
               )}
-              {activeItem && !createOpen && !structurePanelOpen && (
+              {activeItem && !createOpen && (
+                <IconActionButton
+                  testId="kb-download-doc-btn"
+                  icon="download"
+                  label="下载文档"
+                  onClick={handleDownloadActiveDoc}
+                />
+              )}
+              {activeItem && !createOpen && (
                 <IconActionButton
                   testId="wiki-doc-annotations-toggle"
                   icon="annotate"
@@ -1830,10 +1888,9 @@ export function ProjectKnowledgeBaseView({
                 testId="wiki-governance-menu-trigger"
                 icon="more-horizontal"
                 label="更多操作与治理"
-                active={governanceMenuOpen || structurePanelOpen || governanceOpen}
+                active={governanceMenuOpen || governanceOpen}
                 dotTone={
-                  (listing?.governance?.excludedCount ?? 0) > 0 ||
-                  (structureAudit && structureAudit.complianceScore < 80)
+                  !docsCol2Mounted && (listing?.governance?.excludedCount ?? 0) > 0
                     ? "warning"
                     : null
                 }
@@ -1859,14 +1916,12 @@ export function ProjectKnowledgeBaseView({
                   if (editDirtyRef.current) {
                     setPendingDiscardAction(() => () => {
                       handleExitInlineEdit();
-                      setStructurePanelOpen(false);
                       setCreateOpen(true);
                       setMobilePane("reader");
                     });
                     return;
                   }
                   setEditingDoc(false);
-                  setStructurePanelOpen(false);
                   setCreateOpen((v) => {
                     const next = !v;
                     if (next) {
@@ -1888,13 +1943,45 @@ export function ProjectKnowledgeBaseView({
         data-testid="wiki-v3-layout"
         className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden"
       >
-      {/* 左侧 Wiki 树栏（248px 极简零按钮墙） */}
+      {/* 移动端 (<1024px) Wiki 树栏；桌面 >=1024px 统一由 Col 2 DocsCol2Panel 承载 */}
+      {!isLgDesktop && (
       <aside
-        className={`gs-wiki-sidebar gs-split-aside gs-v2-wiki-aside relative w-full lg:w-[248px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 ${
-          mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
+        className={`gs-wiki-sidebar gs-split-aside gs-v2-wiki-aside relative w-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:hidden ${
+          mobilePane === "reader" ? "hidden" : "flex flex-1"
         }`}
       >
         <div className="gs-wiki-header gs-v2-rw-aside-header px-3 pt-2.5 pb-2 lg:px-3 lg:pt-3 lg:pb-2 flex flex-col gap-2 min-w-0">
+          {/* 移动端文档视图切换（任务报告 | 项目 Wiki） */}
+          <div
+            role="tablist"
+            aria-label="文档视图切换"
+            data-testid="mobile-docs-domain-switcher"
+            className="flex items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5 lg:hidden"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              data-testid="mobile-docs-switch-reports"
+              data-active="false"
+              onClick={() => openProjectView?.(projectId, "reports", { navigationMode: "peer" })}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="file-text" size="xs" aria-hidden />
+              <span>任务报告</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              data-testid="mobile-docs-switch-wiki"
+              data-active="true"
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface-selected,var(--page-canvas))] px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+            >
+              <StudioIcon name="book-open" size="xs" aria-hidden />
+              <span>项目 Wiki</span>
+            </button>
+          </div>
           {/* 第 1 行：标题 + 篇数 + 极简圆形 + 与 ↻ */}
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -1913,7 +2000,6 @@ export function ProjectKnowledgeBaseView({
                 label="新建文档"
                 onClick={() => {
                   setEditingDoc(false);
-                  setStructurePanelOpen(false);
                   setCreateOpen(true);
                   setMobilePane("reader");
                 }}
@@ -1938,7 +2024,7 @@ export function ProjectKnowledgeBaseView({
               data-testid="kb-search-input"
               value={filters.query}
               onChange={(e) => updateFilter("query", e.target.value)}
-              placeholder="搜索标题、路径或正文…"
+              placeholder="搜索 Wiki 文档、路径或正文…"
               className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
             />
             {filters.query ? (
@@ -2212,42 +2298,48 @@ export function ProjectKnowledgeBaseView({
           )}
         </div>
 
-        {showLeftAnnotationsDrawer &&
-          isLgDesktop &&
-          activeWikiAnnotationTarget && (
-            <div
-              data-testid="wiki-annotations-sidebar"
-              data-placement="left"
-              className="gs-left-annotations-drawer absolute inset-0 z-20 flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
-            >
-              <ReportAnnotationsPanel
-                projectId={projectId}
-                targetKind={activeWikiAnnotationTarget.targetKind}
-                targetKey={activeWikiAnnotationTarget.targetKey}
-                targetTitle={activeWikiAnnotationTarget.targetTitle}
-                sourceTaskId={activeWikiAnnotationTarget.sourceTaskId}
-                placement="left"
-                controller={annotationsController}
-                hoveredAnnotationId={hoveredAnnotationId}
-                onHoverAnnotation={setHoveredAnnotationId}
-                focusAnnotationId={drawerFocusAnnotationId}
-                onLocateAnnotation={handleLocateWikiAnnotation}
-                onOpenCoordinatorChat={() =>
-                  openProjectView?.(projectId, "comm", {
-                    navigationMode: "drill",
-                  })
-                }
-                onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
-                onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
-                onAnnotationsChanged={() => void loadAnnotationCounts()}
-                onClose={() => {
-                  setAnnotationsOpen(false);
-                  setDrawerFocusAnnotationId(null);
-                }}
-              />
-            </div>
-          )}
       </aside>
+      )}
+
+      {/* 桌面端按需批注栏（独立于内层 <aside>，默认关闭以保证 Col 3 全宽阅读） */}
+      {showLeftAnnotationsDrawer &&
+        isLgDesktop &&
+        activeWikiAnnotationTarget && (
+          <div
+            data-testid="wiki-annotations-sidebar"
+            data-placement="left"
+            className="gs-left-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
+          >
+            <ReportAnnotationsPanel
+              projectId={projectId}
+              targetKind={activeWikiAnnotationTarget.targetKind}
+              targetKey={activeWikiAnnotationTarget.targetKey}
+              targetTitle={activeWikiAnnotationTarget.targetTitle}
+              sourceTaskId={activeWikiAnnotationTarget.sourceTaskId}
+              placement="left"
+              controller={annotationsController}
+              hoveredAnnotationId={hoveredAnnotationId}
+              onHoverAnnotation={setHoveredAnnotationId}
+              focusAnnotationId={drawerFocusAnnotationId}
+              onLocateAnnotation={handleLocateWikiAnnotation}
+              onOpenCoordinatorChat={() =>
+                openProjectView?.(projectId, "comm", {
+                  navigationMode: "drill",
+                })
+              }
+              onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
+              onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
+              onAnnotationsChanged={() => {
+                void loadAnnotationCounts();
+                bumpDocsDataVersion(projectId);
+              }}
+              onClose={() => {
+                setAnnotationsOpen(false);
+                setDrawerFocusAnnotationId(null);
+              }}
+            />
+          </div>
+        )}
 
       {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
       <main
@@ -2264,7 +2356,6 @@ export function ProjectKnowledgeBaseView({
             className="lg:hidden"
             onClick={() => {
               setCreateOpen(false);
-              setStructurePanelOpen(false);
               if (typeof exitMobileSubPane === "function") {
                 exitMobileSubPane("knowledge");
               } else {
@@ -2273,7 +2364,7 @@ export function ProjectKnowledgeBaseView({
             }}
           />
 
-          {activeItem && !createOpen && !structurePanelOpen ? (
+          {activeItem && !createOpen ? (
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -2349,29 +2440,10 @@ export function ProjectKnowledgeBaseView({
           ) : null}
         </div>
         <div
-          key={
-            structurePanelOpen
-              ? "structure"
-              : createOpen
-                ? "create"
-                : (activeItem?.path ?? "empty")
-          }
+          key={createOpen ? "create" : (activeItem?.path ?? "empty")}
           className="gs-view-enter flex-1 min-w-0 flex flex-col"
         >
-          {structurePanelOpen ? (
-            <ProjectStructureStandardizationPanel
-              projectId={projectId}
-              projectName={projectName}
-              audit={structureAudit}
-              loading={loadingStructure}
-              onRefresh={loadStructureAudit}
-              onApplied={async (nextAudit) => {
-                setStructureAudit(nextAudit);
-                await loadKnowledge();
-              }}
-              onClose={() => setStructurePanelOpen(false)}
-            />
-          ) : createOpen ? (
+          {createOpen ? (
             <form
               data-testid="kb-create-form"
               onSubmit={handleCreateDoc}
@@ -2740,6 +2812,36 @@ export function ProjectKnowledgeBaseView({
                         const idx = wikiGalleryItems.findIndex(
                           (g) => g.sourcePath === activeItem.path,
                         );
+                        const resolvedItem =
+                          (idx >= 0 ? wikiGalleryItems[idx] : null) ?? {
+                            id: `wiki-stage:${activeItem.path}`,
+                            src: resolveMediaUrl(activeItem.rawUrl!),
+                            alt: activeItem.title || activeItem.name,
+                            title: activeItem.name,
+                            sourcePath: activeItem.path,
+                            sourceLabel: CATEGORY_LABEL_MAP[activeItem.category],
+                            sizeBytes: activeItem.sizeBytes,
+                          };
+                        if (typeof openRightDockPane === "function") {
+                          openRightDockPane({
+                            kind: "image_viewer",
+                            singletonKey: `image:${resolvedItem.sourcePath ?? resolvedItem.id}`,
+                            title: resolvedItem.title || resolvedItem.alt || "图片预览",
+                            payload: {
+                              src: resolvedItem.src,
+                              rawSrc: resolvedItem.src,
+                              alt: resolvedItem.alt,
+                              title: resolvedItem.title,
+                              sourcePath: resolvedItem.sourcePath,
+                              sourceLabel: resolvedItem.sourceLabel,
+                              gallery:
+                                wikiGalleryItems.length > 0
+                                  ? wikiGalleryItems
+                                  : [resolvedItem],
+                            },
+                          });
+                          return;
+                        }
                         setWikiLightboxIdx(idx >= 0 ? idx : 0);
                       }}
                     />
@@ -2958,7 +3060,10 @@ export function ProjectKnowledgeBaseView({
                 }
                 onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
                 onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
-                onAnnotationsChanged={() => void loadAnnotationCounts()}
+                onAnnotationsChanged={() => {
+                  void loadAnnotationCounts();
+                  bumpDocsDataVersion(projectId);
+                }}
                 onClose={() => {
                   setAnnotationsOpen(false);
                   setDrawerFocusAnnotationId(null);

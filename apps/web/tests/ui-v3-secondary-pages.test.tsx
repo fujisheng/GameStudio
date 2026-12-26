@@ -410,17 +410,31 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
       });
     vi.spyOn(api, "getProjectStandardization").mockRejectedValue(new Error("skip"));
 
-    const { unmount } = render(
-      <ProjectKnowledgeBaseView projectId="p-star-empty" projectName="星际幸存者" />,
-    );
-    expect(await screen.findByTestId("wiki-v3-layout")).toBeTruthy();
-    expect(await screen.findByTestId("wiki-empty-state")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("知识库");
-    unmount();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+    try {
+      const { unmount } = render(
+        <ProjectKnowledgeBaseView projectId="p-star-empty" projectName="星际幸存者" />,
+      );
+      expect(await screen.findByTestId("wiki-v3-layout")).toBeTruthy();
+      expect(await screen.findByTestId("wiki-empty-state")).toBeTruthy();
+      expect(document.body.textContent).not.toContain("知识库");
+      unmount();
 
-    getKbSpy.mockRejectedValue(new Error("读取文档失败"));
-    render(<ProjectKnowledgeBaseView projectId="p-star-err" projectName="星际幸存者" />);
-    expect(await screen.findByTestId("wiki-error-state")).toBeTruthy();
+      getKbSpy.mockRejectedValue(new Error("读取文档失败"));
+      render(<ProjectKnowledgeBaseView projectId="p-star-err" projectName="星际幸存者" />);
+      expect(await screen.findByTestId("wiki-error-state")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
   });
 
   it("3. ProjectTaskReportsView renders empty state and API error state with retry", async () => {
@@ -451,15 +465,29 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
         },
       } as never);
 
-    const { unmount } = render(
-      <ProjectTaskReportsView projectId="p-rep-empty" projectName="星际幸存者" />,
-    );
-    expect(await screen.findByTestId("reports-empty-state")).toBeTruthy();
-    unmount();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+    try {
+      const { unmount } = render(
+        <ProjectTaskReportsView projectId="p-rep-empty" projectName="星际幸存者" />,
+      );
+      expect(await screen.findByTestId("reports-empty-state")).toBeTruthy();
+      unmount();
 
-    listSpy.mockRejectedValue(new Error("网络异常"));
-    render(<ProjectTaskReportsView projectId="p-rep-err" projectName="星际幸存者" />);
-    expect(await screen.findByTestId("reports-error-state")).toBeTruthy();
+      listSpy.mockRejectedValue(new Error("网络异常"));
+      render(<ProjectTaskReportsView projectId="p-rep-err" projectName="星际幸存者" />);
+      expect(await screen.findByTestId("reports-error-state")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
   });
 
   it("4. ProjectTeamPanel drops threads tab and '团队与机器人', exposes go-to-comm button, org graph tab, and turns-cost trend tab", async () => {

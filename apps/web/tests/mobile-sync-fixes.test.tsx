@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DecisionCardReplyControls } from "../src/components/DecisionCardReplyControls";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { api } from "../src/lib/api";
@@ -16,7 +16,22 @@ vi.mock("../src/lib/store", () => ({
 }));
 
 describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input)", () => {
+  const originalWidth = window.innerWidth;
+
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+  });
+
   afterEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalWidth,
+    });
     vi.restoreAllMocks();
   });
 
@@ -65,8 +80,8 @@ describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input
     expect(aside).toBeTruthy();
     expect(aside!.className).not.toContain("max-h-[44dvh]");
     expect(aside!.className).not.toContain("max-h-[42dvh]");
-    // Desktop layout remains untouched
-    expect(aside!.className).toContain("lg:w-[248px]");
+    // Full-height mobile list pane stays isolated below lg breakpoint
+    expect(aside!.className).toContain("lg:hidden");
 
     // Clicking a doc switches mobile pane to reader
     const docBtn = await screen.findByTestId("kb-doc-item");

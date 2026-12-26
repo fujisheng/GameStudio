@@ -816,47 +816,46 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     render(<App />);
 
     await user.click(await screen.findByTestId("project-view-tab-board"));
+    await screen.findByTestId("project-overview-home");
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
+    const rail = within(sidebar).getByTestId("primary-icon-rail");
     const peerButtons = [
-      screen.getByTestId("v1-nav-supervisor"),
-      within(sidebar).getByTestId("project-view-tab-board"),
-      within(sidebar).getByTestId("project-view-tab-kb"),
-      within(sidebar).getByTestId("project-view-tab-skills"),
+      within(rail).getByTestId("rail-nav-comm"),
+      within(rail).getByTestId("project-view-tab-board"),
+      within(rail).getByTestId("rail-nav-docs"),
+      within(rail).getByTestId("project-view-tab-team"),
     ];
     for (const btn of peerButtons) {
       expect(btn).toBeInTheDocument();
     }
-    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
+    expect(within(rail).getByTestId("v1-nav-preview")).toBeInTheDocument();
 
     // Open right inspector: adaptive browser-like tab bar replaces fixed 3-tab chrome, NO skills/preview tabs
-    await user.keyboard("{Control>}.{/Control}");
+    await user.click(await screen.findByTestId("header-tool-dock-toggle"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-tab-skills")).toBeNull();
     expect(within(drawer).queryByTestId("drawer-tab-preview")).toBeNull();
 
-    // Clicking left tree「项目能力」opens full-canvas project capabilities view (isolating project-private skills from global studio skills)
-    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
-    const capView = await screen.findByTestId("project-capabilities-view");
+    // Clicking Team -> 项目能力与插件 opens full-canvas project capabilities view (isolating project-private skills from global studio skills)
+    await user.click(within(rail).getByTestId("project-view-tab-team"));
+    const projectSkillsBtn = await within(sidebar).findByTestId("project-view-tab-skills");
+    // Project skills sub-item uses clean label without permanent numeric count badge (unread indicator only on new changes)
+    expect(projectSkillsBtn).toHaveTextContent("项目能力库");
+    expect(projectSkillsBtn.textContent).not.toMatch(/\(\d+\)/);
+    await user.click(projectSkillsBtn);
+    await screen.findByTestId("project-capabilities-view");
     expect(
-      within(capView).getByTestId("capability-card-star-runner-combat"),
+      await within(sidebar).findByTestId("col2-cap-item-star-runner-combat"),
     ).toBeInTheDocument();
     // Studio-global skill is separated out of project default view and lives in Global「通用能力库」
-    expect(within(capView).queryByTestId("capability-card-studio-ui-polish")).toBeNull();
+    expect(within(sidebar).queryByTestId("col2-cap-item-studio-ui-polish")).toBeNull();
     // Other project's private skill must not bleed in
-    expect(within(capView).queryByTestId("capability-card-godot-gdscript-lint")).toBeNull();
+    expect(within(sidebar).queryByTestId("col2-cap-item-godot-gdscript-lint")).toBeNull();
 
-    // Project skills sub-item uses clean label without permanent numeric count badge (unread indicator only on new changes)
-    const projectSkillsBtn = within(sidebar).getByTestId("project-view-tab-skills");
-    expect(projectSkillsBtn.textContent?.trim()).toBe("项目能力与插件");
-    expect(projectSkillsBtn).toHaveAttribute("data-unread", "false");
-
-    // Clicking Global「全部项目」opens GlobalOverview with studio tools menu containing「角色模板」
+    // Clicking Global「工作室中心」opens Col 2 Studio tools containing「角色模板库」
     await user.click(screen.getByTestId("v1-nav-all-projects"));
-    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
-    const globalTools = await screen.findByTestId("global-studio-tools-menu");
-    const globalCapBtn = within(globalTools).getByTestId("global-tool-templates");
+    const globalCapBtn = await screen.findByTestId("col2-studio-tool-member_templates");
     expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
     const globalCapView =

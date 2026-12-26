@@ -391,7 +391,6 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     expect(within(composer).queryByText(/默认模型/)).toBeNull();
     expect(within(composer).queryByText(/总控就绪/)).toBeNull();
 
-    expect(within(composer).queryByTestId("chat-outline-toggle")).toBeNull();
     expect(screen.getByTestId("chat-outline-toggle")).toBeInTheDocument();
 
     const textarea = within(composer).getByTestId("dispatch-chat-input");
@@ -505,6 +504,9 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
 
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-p-b"));
+    if (!screen.queryByTestId("v1-nav-supervisor")) {
+      await user.click(screen.getByTestId("rail-nav-comm"));
+    }
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe("");
@@ -513,6 +515,9 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
 
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-p-a"));
+    if (!screen.queryByTestId("v1-nav-supervisor")) {
+      await user.click(screen.getByTestId("rail-nav-comm"));
+    }
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect((screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement).value).toBe(
@@ -520,13 +525,13 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
       );
     });
 
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(screen.getByTestId("project-view-tab-kb"));
+    await user.click(screen.getByTestId("rail-nav-docs"));
+    await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
 
     await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     await user.click(await screen.findByTestId("palette-item-triage"));
-    await screen.findByText("确认 UI 配色方案");
+    expect((await screen.findAllByText("确认 UI 配色方案")).length).toBeGreaterThan(0);
     await user.click(screen.getByTestId("inbox-open-context-dispatch:dec-1"));
 
     await waitFor(() => {
@@ -534,6 +539,9 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     });
     await user.click(screen.getByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-p-b"));
+    if (!screen.queryByTestId("v1-nav-supervisor")) {
+      await user.click(screen.getByTestId("rail-nav-comm"));
+    }
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
 
     await waitFor(() => {
@@ -695,9 +703,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
 
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-p-3"));
-    await user.click(screen.getByTestId("project-view-tab-board"));
     const sidebar = screen.getByTestId("desktop-sidebar");
-    await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
+    await user.click(within(sidebar).getByTestId("rail-nav-docs"));
+    await user.click(await within(sidebar).findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
   });
@@ -752,14 +760,14 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(screen.getByTestId("project-view-tab-kb"));
+    await user.click(screen.getByTestId("rail-nav-docs"));
+    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
 
     expect(within(kbView).queryByTestId("wiki-governance-bar")).toBeNull();
     const menuTrigger = within(kbView).getByTestId("wiki-governance-menu-trigger");
     await user.click(menuTrigger);
-    expect(screen.getByTestId("wiki-structure-health-trigger")).toBeInTheDocument();
+    expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
     expect(screen.getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
     expect(screen.getByTestId("wiki-governance-toggle")).toBeInTheDocument();
   });
@@ -832,9 +840,8 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(screen.getByTestId("v1-section-bots-toggle"));
-    await user.click(screen.getByTestId("project-view-tab-skills"));
+    await user.click(screen.getByTestId("project-view-tab-team"));
+    await user.click(await screen.findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
 
     expect(within(capView).queryByTestId("cap-scope-filter-studio")).toBeNull();
@@ -845,7 +852,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(within(capView).getByTestId("capabilities-filter-trigger")).toBeInTheDocument();
     expect(within(capView).getByTestId("capabilities-doctor-pill")).toBeInTheDocument();
 
-    const card = within(capView).getByTestId("capability-card-gamestudio-ui-design");
+    const card = await screen.findByTestId("col2-cap-item-gamestudio-ui-design");
     expect(within(card).getByText("GameStudio UI 设计与视觉规范")).toBeInTheDocument();
   });
 
@@ -856,13 +863,12 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
       messagesByProject: { [proj.id]: makeMessages(proj.id, 1) },
     });
     const origImpl = fetchSpy.getMockImplementation()!;
-    let failOnce = false;
+    let shouldFailReports = false;
     fetchSpy.mockImplementation(async (input, init) => {
       const rawUrl = typeof input === "string" ? input : input.toString();
       const url = new URL(rawUrl, "http://localhost");
       if (url.pathname === `/api/projects/${proj.id}/task-reports`) {
-        if (failOnce) {
-          failOnce = false;
+        if (shouldFailReports) {
           return jsonResponse(
             { error: "String must contain at most 400 character(s)" },
             400,
@@ -892,9 +898,9 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("第 1 条总控回复");
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    failOnce = true;
-    await user.click(screen.getByTestId("project-view-tab-reports"));
+    shouldFailReports = true;
+    await user.click(screen.getByTestId("rail-nav-docs"));
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
     const repView = await screen.findByTestId("project-task-reports-view");
 
     await waitFor(() => {
@@ -905,6 +911,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(within(repView).queryByRole("button", { name: /^Wiki$/ })).toBeNull();
     expect(within(repView).queryByRole("button", { name: /查看核心 Wiki/ })).toBeNull();
 
+    shouldFailReports = false;
     await user.click(within(repView).getByTestId("task-reports-retry-button"));
     await waitFor(() => {
       expect(within(repView).queryByTestId("task-reports-retry-button")).toBeNull();
@@ -992,7 +999,8 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 1 条总控回复");
 
-    await user.click(screen.getByTestId("subscription-quota-trigger"));
+    await user.click(await screen.findByTestId("account-menu-trigger"));
+    await user.click(await screen.findByTestId("subscription-quota-trigger"));
     const popover = await screen.findByTestId("subscription-quota-popover");
     expect(within(popover).queryByText("今日消耗")).toBeNull();
 
@@ -1062,10 +1070,9 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
-    expect(within(morePopover).getByTestId("mobile-more-item-reports")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-wiki")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-docs")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-overview")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-studio_pages")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
   });
 

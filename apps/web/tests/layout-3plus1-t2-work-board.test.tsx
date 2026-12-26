@@ -1,0 +1,790 @@
+import fs from "node:fs";
+import path from "node:path";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DAY_MS,
+  type BoardTimelineResponse,
+  type Project,
+  type ProjectOrgMember,
+  type WorkItem,
+  type WorkItemDetail,
+} from "@gamestudio/protocol";
+
+const mockV3State: {
+  boardView: "overview" | "kanban" | "list" | "gantt" | "dependency";
+  selectedWorkItemId: string | null;
+  listeners: Set<() => void>;
+} = {
+  boardView: "kanban",
+  selectedWorkItemId: null,
+  listeners: new Set(),
+};
+
+const emitV3 = () => {
+  for (const listener of mockV3State.listeners) listener();
+};
+
+const mockSetBoardView = vi.fn((next: "overview" | "kanban" | "list" | "gantt" | "dependency") => {
+  mockV3State.boardView = next;
+  emitV3();
+});
+
+const mockSetSelectedWorkItemId = vi.fn((next: string | null) => {
+  mockV3State.selectedWorkItemId = next;
+  emitV3();
+});
+
+const mockEnterProjectComm = vi.fn();
+
+vi.mock("../src/lib/v3/workspace-context", async () => {
+  const React = await import("react");
+  return {
+    useOptionalWorkspaceV3: () => {
+      const boardView = React.useSyncExternalStore(
+        (cb) => {
+          mockV3State.listeners.add(cb);
+          return () => mockV3State.listeners.delete(cb);
+        },
+        () => mockV3State.boardView,
+        () => mockV3State.boardView,
+      );
+      const selectedWorkItemId = React.useSyncExternalStore(
+        (cb) => {
+          mockV3State.listeners.add(cb);
+          return () => mockV3State.listeners.delete(cb);
+        },
+        () => mockV3State.selectedWorkItemId,
+        () => mockV3State.selectedWorkItemId,
+      );
+      return {
+        activeDomain: "work",
+        boardView,
+        setBoardView: mockSetBoardView,
+        selectedWorkItemId,
+        setSelectedWorkItemId: mockSetSelectedWorkItemId,
+        enterProjectComm: mockEnterProjectComm,
+        enterProjectBoard: vi.fn(),
+        openGlobalOverview: vi.fn(),
+        globalFilter: "all",
+        needsYouCount: 0,
+        pinnedProjectIds: [],
+      };
+    },
+  };
+});
+
+import { api, type WorkerJob } from "../src/lib/api";
+import { RightDockActionsContext } from "../src/lib/right-dock";
+import { StudioContext, type StudioContextValue } from "../src/lib/store";
+import {
+  clearProjectOverviewCache,
+  resetBoardUiState,
+} from "../src/lib/v3/use-project-overview-data";
+import {
+  getWorkCol2State,
+  getWorkDetailSubTab,
+  resetWorkCol2Store,
+  setWorkCol2SortBy,
+  setWorkDetailSubTab,
+  toggleWorkItemBookmark,
+} from "../src/lib/v3/work-col2-store";
+import { WorkCol2Panel } from "../src/components/v3/shell/col2/WorkCol2Panel";
+import { ProjectBoardHome } from "../src/components/v3/board/ProjectBoardHome";
+import { WorkItemCard } from "../src/components/board/WorkItemCard";
+
+const NOW = 1_766_800_000_000;
+
+const PROJECT: Project = {
+  id: "p-bubble",
+  name: "3DBubbleShoter",
+  slug: "3d-bubble-shoter",
+  description: "3D 泡泡射击",
+  engineType: "unity",
+  priority: 95,
+  status: "active",
+  defaultWorkspaceMode: "git_worktree",
+  baseBranch: "main",
+  gitRemote: "origin",
+  artifactRetentionDays: 30,
+  settings: {},
+  createdAt: NOW - 10 * DAY_MS,
+  updatedAt: NOW,
+};
+
+const KIRO_SUMMARY = {
+  id: "m-kiro",
+  kind: "bot" as const,
+  displayName: "Kiro",
+  slug: "kiro",
+  userId: null,
+  avatar: {},
+};
+
+const MEMBERS: ProjectOrgMember[] = [
+  {
+    id: "pm-kiro",
+    projectId: PROJECT.id,
+    memberId: "m-kiro",
+    kind: "bot",
+    slug: "kiro",
+    displayName: "Kiro",
+    userId: null,
+    orgRole: "member",
+    title: "玩法程序",
+    reportsToMemberId: null,
+    permissions: {} as ProjectOrgMember["permissions"],
+    notifyPrefs: {},
+    avatar: {},
+    sourceTemplateId: null,
+    sourceTemplateVersion: null,
+    templateSnapshot: {},
+    overrides: {},
+    enabled: true,
+    isActive: true,
+    joinedAt: NOW,
+  },
+];
+
+function makeItem(overrides: Partial<WorkItem> & { id: string; number: number }): WorkItem {
+  return {
+    projectId: PROJECT.id,
+    parentItemId: null,
+    milestoneId: null,
+    originMessageId: null,
+    legacyTaskId: null,
+    title: `工作项 ${overrides.number}`,
+    descriptionMd: "主物理步进使用固定 60Hz 定点累加器。",
+    doneMeans: "184 帧零漂移。",
+    itemType: "task",
+    status: "planned",
+    priority: "p2",
+    labels: [],
+    phaseName: "M2",
+    ownerMemberId: "m-kiro",
+    assigneeMemberId: "m-kiro",
+    claimedAt: null,
+    requesterMemberId: null,
+    reviewerMemberId: null,
+    needsYouMemberId: null,
+    needsYouPayload: null,
+    startAt: NOW - DAY_MS,
+    dueAt: NOW + 2 * DAY_MS,
+    actualStartAt: null,
+    completedAt: null,
+    estimateHours: 8,
+    actualHours: null,
+    isMilestone: false,
+    progressPct: 50,
+    progressMode: "manual",
+    waitingNote: null,
+    waitingWakeRef: null,
+    checkbackAt: null,
+    blockedReason: null,
+    version: 1,
+    archivedAt: null,
+    archivedReason: null,
+    createdAt: NOW - 5 * DAY_MS,
+    updatedAt: NOW,
+    assignee: KIRO_SUMMARY,
+    owner: KIRO_SUMMARY,
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<WorkerJob> = {}): WorkerJob {
+  return {
+    id: "job-1215",
+    projectId: PROJECT.id,
+    itemId: "wi-1215",
+    dispatchMessageId: null,
+    orcaDispatchId: null,
+    taskTitle: "PhysicsBounceSolver 校准",
+    roleLabel: "玩法程",
+    agentId: "codex",
+    modelId: "codex-5.2",
+    worktreeMode: "isolated_worktree",
+    skillIds: [],
+    specMd: "校准阻尼",
+    dependsOnJobIds: [],
+    attemptNo: 1,
+    maxAutoHealRounds: 2,
+    status: "running",
+    lastError: null,
+    resultSummary: null,
+    previewUrl: null,
+    createdAt: NOW - 3600_000,
+    updatedAt: NOW - 60_000,
+    finishedAt: null,
+    ...overrides,
+  };
+}
+
+const ITEMS: WorkItem[] = [
+  makeItem({
+    id: "wi-1215",
+    number: 1215,
+    title: "气泡弹射物理轨迹回放校准",
+    status: "in_progress",
+    priority: "p1",
+    checklistDone: 5,
+    checklistTotal: 8,
+    updatedAt: NOW - 60_000,
+  }),
+  makeItem({
+    id: "wi-1203",
+    number: 1203,
+    title: "碰撞盒边缘穿模回归",
+    status: "needs_you",
+    priority: "p0",
+    updatedAt: NOW - 120_000,
+  }),
+  makeItem({
+    id: "wi-1220",
+    number: 1220,
+    title: "新手引导字幕节奏调整",
+    status: "planned",
+    priority: "p2",
+    assigneeMemberId: null,
+    assignee: null,
+    dueAt: NOW + 15 * DAY_MS,
+    updatedAt: NOW - 180_000,
+  }),
+  makeItem({
+    id: "wi-1214",
+    number: 1214,
+    title: "Android 签名证书等待",
+    status: "blocked",
+    priority: "p3",
+    healthFlags: ["overdue"],
+    dueAt: NOW - 2 * DAY_MS,
+    updatedAt: NOW - 240_000,
+  }),
+  makeItem({
+    id: "wi-1190",
+    number: 1190,
+    title: "音效混音母带校准",
+    status: "done",
+    priority: "p2",
+    progressPct: 100,
+    updatedAt: NOW - 3600_000,
+  }),
+];
+
+const DETAIL_1215: WorkItemDetail = {
+  item: ITEMS[0]!,
+  checklists: [
+    {
+      id: "cl-1",
+      itemId: "wi-1215",
+      title: "固定 60Hz 步进验证",
+      isDone: true,
+      assigneeMemberId: "m-kiro",
+      sortOrder: 0,
+      doneAt: NOW,
+      doneByMemberId: "m-kiro",
+      createdAt: NOW,
+    },
+  ],
+  dependencies: [],
+  dependents: [],
+  watcherMemberIds: [],
+  events: [
+    {
+      id: "ev-1",
+      itemId: "wi-1215",
+      actorMemberId: "m-kiro",
+      actorUserId: null,
+      actorDisplayName: "Kiro",
+      kind: "comment",
+      bodyMd: "已将阻尼从 0.96 调整至 0.94。",
+      payload: {},
+      createdAt: NOW - 30_000,
+    },
+  ],
+  links: [
+    {
+      id: "lnk-1",
+      itemId: "wi-1215",
+      kind: "task_report",
+      ref: "job-1215",
+      meta: {},
+      createdAt: NOW,
+    },
+  ],
+  linkedTickets: [
+    {
+      id: "job-1215",
+      title: "PhysicsBounceSolver 校准",
+      status: "running",
+      agentId: "codex",
+      modelId: "codex-5.2",
+      roleLabel: "玩法程",
+      createdAt: NOW - 3600_000,
+      updatedAt: NOW - 60_000,
+    },
+  ],
+};
+
+const TIMELINE: BoardTimelineResponse = {
+  projectId: PROJECT.id,
+  nowMs: NOW,
+  rangeStartAt: NOW - 3 * DAY_MS,
+  rangeEndAt: NOW + 14 * DAY_MS,
+  rows: [],
+  unscheduledRows: [],
+  links: [],
+};
+
+function makeStudioValue(overrides: Partial<StudioContextValue> = {}): StudioContextValue {
+  return {
+    authStatus: "authenticated",
+    user: {
+      id: "u-owner",
+      username: "admin",
+      displayName: "林川",
+      role: "admin",
+      permissions: [],
+      allProjects: true,
+      projectAccess: [],
+      isActive: true,
+      mustChangePassword: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    currentMemberId: "m-owner",
+    projects: [PROJECT],
+    selectedProjectId: PROJECT.id,
+    projectViewMode: "overview",
+    activeTab: "chat",
+    members: [],
+    dagByProject: {},
+    dispatchVersionByProject: {},
+    workItemsVersionByProject: {},
+    orgMembersVersionByProject: {},
+    liveWorkerActivityByTicketId: {},
+    studioPlugins: [],
+    rightDockOpen: false,
+    rightDockTabs: [],
+    activeRightDockTab: null,
+    col2Open: true,
+    orgFeatureFlags: {
+      org_member_templates_v1: true,
+      org_work_items_board_v1: true,
+      org_gantt_view_v1: true,
+    },
+    skills: [],
+    setActiveTab: vi.fn(),
+    openProjectView: vi.fn(),
+    setProjectViewMode: vi.fn(),
+    openExecutionDrawer: vi.fn(),
+    openWorkerLiveSession: vi.fn(),
+    openTaskInspector: vi.fn(),
+    openKnowledgeDoc: vi.fn(),
+    openRightDockPane: vi.fn(),
+    openRightDock: vi.fn(),
+    closeRightDock: vi.fn(),
+    isProjectSubviewUnread: vi.fn(() => false),
+    isCompletedJobUnread: vi.fn(() => false),
+    markCompletedJobSeen: vi.fn(),
+    bumpProjectDispatchVersion: vi.fn(),
+    bumpWorkItemsVersion: vi.fn(),
+    ...overrides,
+  } as unknown as StudioContextValue;
+}
+
+describe("Wave 2 T2 — work-col2-store", () => {
+  beforeEach(() => {
+    resetWorkCol2Store();
+    window.localStorage.clear();
+  });
+
+  it("manages sort, per-item sub-tab memory, and persisted bookmarks", () => {
+    setWorkCol2SortBy("p-1", "priority");
+    setWorkDetailSubTab("p-1", "wi-1", "plan");
+    expect(getWorkCol2State("p-1").sortBy).toBe("priority");
+    expect(getWorkDetailSubTab(getWorkCol2State("p-1"), "wi-1")).toBe("plan");
+    expect(getWorkDetailSubTab(getWorkCol2State("p-1"), "wi-2")).toBe("detail");
+
+    expect(toggleWorkItemBookmark("p-1", "wi-1")).toBe(true);
+    expect(getWorkCol2State("p-1").bookmarkedItemIds).toEqual(["wi-1"]);
+    expect(window.localStorage.getItem("gamestudio_work_bookmarks_v5:p-1")).toBe('["wi-1"]');
+
+    expect(toggleWorkItemBookmark("p-1", "wi-1")).toBe(false);
+    expect(getWorkCol2State("p-1").bookmarkedItemIds).toEqual([]);
+  });
+});
+
+describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & WorkItemCard", () => {
+  const openRightDockPane = vi.fn();
+  const openRightDock = vi.fn();
+  const closeRightDock = vi.fn();
+  const openWorkerLiveSession = vi.fn();
+
+  beforeEach(() => {
+    clearProjectOverviewCache();
+    resetBoardUiState();
+    resetWorkCol2Store();
+    window.localStorage.clear();
+    mockV3State.boardView = "kanban";
+    mockV3State.selectedWorkItemId = null;
+    mockSetBoardView.mockClear();
+    mockSetSelectedWorkItemId.mockClear();
+    mockEnterProjectComm.mockClear();
+    openRightDockPane.mockClear();
+    openRightDock.mockClear();
+    closeRightDock.mockClear();
+    openWorkerLiveSession.mockClear();
+    vi.restoreAllMocks();
+
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: ITEMS } as never);
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({ members: MEMBERS } as never);
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: PROJECT.id, status: "idle", latestDigest: "M2 冲刺中" },
+      jobs: [makeJob()],
+      archivedJobsCount: 0,
+      archivedDagTasksCount: 0,
+    } as never);
+    vi.spyOn(api, "getProjectBoardTimeline").mockResolvedValue(TIMELINE as never);
+    vi.spyOn(api, "getWorkItemDetail").mockResolvedValue(DETAIL_1215);
+    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
+    vi.spyOn(api, "getProjectTaskReport").mockResolvedValue({
+      report: {
+        taskId: "job-1215",
+        projectId: PROJECT.id,
+        title: "物理反射回放校准报告",
+        roleLabel: "程序工程师",
+        status: "done",
+        executiveSummary: "184 帧零漂移",
+        source: "structured",
+        agentId: "kiro",
+        modelId: null,
+        modelTier: null,
+        attemptNo: 1,
+        branchName: "feat/physics-bounce",
+        mergeCommitSha: null,
+        durationMs: 120_000,
+        decisions: [],
+        technicalChoices: [
+          { topic: "物理步进", chosen: "60Hz 固定步进", alternatives: [], rationale: "跨平台确定性" },
+        ],
+        architecture: { overview: "物理求解层与渲染插值解耦", modules: [], dataFlow: "", boundaries: [] },
+        implementation: {
+          approach: "阻尼调整为 0.94",
+          steps: [],
+          changedFiles: ["Assets/Scripts/PhysicsBounceSolver.cs"],
+        },
+        outcome: {
+          achieved: "184 帧零漂移",
+          metrics: ["0 Hard Fail"],
+          verification: "PlayMode 回归通过",
+          risksOrFollowups: [],
+        },
+        typedData: {
+          qa: {
+            verdict: "pass",
+            testScope: "物理反射回放 184 帧",
+            testMatrix: [],
+            defects: [],
+            coverageSummary: "0 Hard Fail",
+          },
+        },
+        gateReport: { status: "passed", checks: [], ranAt: NOW },
+        processArtifacts: [],
+        wikiDocsUpdated: [],
+        completeness: { score: 5, total: 5, missingSections: [] },
+        reportMdPath: null,
+        markdownContent: "",
+        updatedAt: NOW,
+        createdAt: NOW,
+        finishedAt: NOW,
+      },
+    } as never);
+    vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue({
+      taskId: "job-1215",
+      baseRef: "HEAD~1",
+      headRef: "HEAD",
+      unavailableReason: null,
+      totals: { files: 1, additions: 4, deletions: 2 },
+      files: [
+        {
+          path: "Assets/Scripts/PhysicsBounceSolver.cs",
+          oldPath: null,
+          status: "modified",
+          additions: 4,
+          deletions: 2,
+          isBinary: false,
+          isImage: false,
+          similarity: null,
+          sizeBytes: 1024,
+        },
+      ],
+    } as never);
+    vi.spyOn(api, "getTaskReportFileDiff").mockResolvedValue({
+      taskId: "job-1215",
+      requestedPath: "Assets/Scripts/PhysicsBounceSolver.cs",
+      path: "Assets/Scripts/PhysicsBounceSolver.cs",
+      oldPath: null,
+      status: "modified",
+      isBinary: false,
+      isImage: false,
+      tooLarge: false,
+      totalLines: 4,
+      loadedStartLine: 0,
+      loadedLineCount: 4,
+      hasMoreLines: false,
+      hunks: [],
+    } as never);
+    vi.spyOn(api, "listReportAnnotations").mockResolvedValue({
+      annotations: [
+        {
+          id: "ann-1",
+          projectId: PROJECT.id,
+          targetKind: "task_report",
+          targetKey: "job-1215",
+          targetTitle: "气泡弹射物理轨迹回放校准",
+          sourceTaskId: "job-1215",
+          kind: "suggestion",
+          status: "open",
+          anchor: { quoteText: "固定 60Hz 定点累加器" },
+          commentMd: "补充低帧率追赶上限",
+          createdAt: NOW - 10_000,
+          updatedAt: NOW - 10_000,
+        },
+      ],
+      conversions: [],
+    } as never);
+    vi.spyOn(api, "listProjectBotTurns").mockResolvedValue({ turns: [] } as never);
+    vi.spyOn(api, "transitionWorkItem").mockResolvedValue({ item: { ...ITEMS[0]!, status: "done", version: 2 } } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function renderWithProviders(ui: React.ReactElement) {
+    const studio = makeStudioValue({
+      openRightDockPane,
+      openRightDock,
+      closeRightDock,
+      openWorkerLiveSession,
+    });
+    return render(
+      <StudioContext.Provider value={studio}>
+        <RightDockActionsContext.Provider
+          value={{
+            openRightDockPane,
+            activateRightDockTab: vi.fn(),
+            closeRightDockTab: vi.fn(),
+            closeRightDock,
+          }}
+        >
+          {ui}
+        </RightDockActionsContext.Provider>
+      </StudioContext.Provider>,
+    );
+  }
+
+  it("renders WorkCol2Panel with 6 focus filters, milestone strip, running workers, 5 groups (done collapsed), and selects item without touching Col 4 (C3)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("col2-work-item-wi-1215")).toBeInTheDocument();
+    });
+
+    // Header actions
+    expect(screen.getByTestId("col2-work-create-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-work-filter-popover-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+
+    // Milestone strip + expandLinkedTickets icon toggle
+    expect(screen.getByTestId("col2-work-milestone-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-work-expand-tickets-toggle")).toBeInTheDocument();
+
+    // 6 focus filters
+    for (const key of ["all", "needs_you", "running", "due_soon", "unassigned", "stale"]) {
+      expect(screen.getByTestId(`col2-work-focus-${key}`)).toBeInTheDocument();
+    }
+
+    // Running workers quick-jump
+    expect(screen.getByTestId("col2-work-running-workers")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-work-running-worker-job-1215")).toBeInTheDocument();
+
+    // 5 status groups; done collapsed by default
+    const doneGroup = screen.getByTestId("col2-work-group-done");
+    expect(within(doneGroup).getByRole("button", { expanded: false })).toBeInTheDocument();
+    expect(within(doneGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
+
+    // Row anatomy: P1 monospace, #1215, Kiro, 5/8
+    const row = screen.getByTestId("col2-work-item-wi-1215");
+    expect(row.textContent).toContain("P1");
+    expect(row.textContent).toContain("#1215");
+    expect(row.textContent).toContain("Kiro");
+    expect(within(row).getByTestId("col2-work-item-subcount-wi-1215")).toHaveTextContent("5/8");
+
+    // Clicking a row updates selectedWorkItemId and NEVER touches Col 4 RightDock (C3)
+    await user.click(row);
+    expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith("wi-1215");
+    expect(openRightDockPane).not.toHaveBeenCalled();
+    expect(openRightDock).not.toHaveBeenCalled();
+    expect(closeRightDock).not.toHaveBeenCalled();
+
+    // Focus filter: stale shows overdue item only
+    await user.click(screen.getByTestId("col2-work-focus-stale"));
+    expect(screen.getByTestId("col2-work-item-wi-1214")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-work-item-wi-1215")).toBeNull();
+
+    // Reset focus filter and test sort menu
+    await user.click(screen.getByTestId("col2-work-focus-all"));
+    await user.click(screen.getByTestId("col2-work-sort-toggle"));
+    await user.click(await screen.findByTestId("col2-work-sort-opt-priority"));
+    expect(getWorkCol2State(PROJECT.id).sortBy).toBe("priority");
+  });
+
+  it("mounts WorkItemDetailCanvas with 48px header, 5 sub-tabs, amber annotation toggle, review verbs, C4 diff links, and Back to Board", async () => {
+    const user = userEvent.setup();
+    mockV3State.selectedWorkItemId = "wi-1215";
+    renderWithProviders(<ProjectBoardHome />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("work-item-detail-canvas")).toBeInTheDocument();
+    });
+
+    const header = screen.getByTestId("work-detail-header");
+    expect(header.className).toContain("h-[48px]");
+    expect(header.textContent).toContain("#1215");
+    expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
+    expect(within(header).getByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
+    expect(within(header).getByTestId("work-detail-copy-link-btn")).toBeInTheDocument();
+    expect(within(header).getByTestId("work-detail-review-btn")).toHaveTextContent("审阅");
+    expect(within(header).getByTestId("work-detail-more-btn")).toBeInTheDocument();
+    expect(within(header).getByTestId("right-dock-utility-cluster")).toBeInTheDocument();
+
+    // 5 sub-tabs with soft neutral fill (zero left accent borders)
+    const subtabs = screen.getByTestId("work-detail-subtabs");
+    for (const [key, label] of [
+      ["detail", "详情"],
+      ["plan", "方案"],
+      ["report", "报告"],
+      ["diff", "代码变更"],
+      ["trace", "执行轨迹"],
+    ] as const) {
+      expect(within(subtabs).getByTestId(`work-detail-tab-${key}`)).toHaveTextContent(label);
+    }
+
+    // Annotation count toggle
+    await waitFor(() => {
+      expect(within(subtabs).getByTestId("work-detail-annotations-toggle")).toHaveTextContent("1");
+    });
+
+    // Switch through Plan, Report, Diff (C4), Trace
+    await user.click(within(subtabs).getByTestId("work-detail-tab-plan"));
+    expect(await screen.findByTestId("work-detail-pane-plan")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-tab-plan")).toHaveAttribute("data-active", "true");
+
+    await user.click(within(subtabs).getByTestId("work-detail-tab-report"));
+    expect(await screen.findByTestId("work-detail-pane-report")).toBeInTheDocument();
+
+    await user.click(within(subtabs).getByTestId("work-detail-tab-diff"));
+    expect(await screen.findByTestId("work-detail-pane-diff")).toBeInTheDocument();
+    await user.click(screen.getByTestId("work-detail-diff-open-dock"));
+    expect(openRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "file_diff",
+        payload: expect.objectContaining({
+          projectId: PROJECT.id,
+          taskId: "job-1215",
+          filePath: "Assets/Scripts/PhysicsBounceSolver.cs",
+        }),
+      }),
+    );
+
+    await user.click(within(subtabs).getByTestId("work-detail-tab-trace"));
+    expect(await screen.findByTestId("work-detail-pane-trace")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-trace-ticket-job-1215")).toBeInTheDocument();
+
+    // Review button opens bar with explicit Chinese verbs
+    await user.click(screen.getByTestId("work-detail-review-btn"));
+    expect(screen.getByTestId("work-detail-review-approve")).toHaveTextContent("批准通过");
+    expect(screen.getByTestId("work-detail-review-revise")).toHaveTextContent("请求修订");
+    await user.click(screen.getByTestId("work-detail-review-approve"));
+    await waitFor(() => {
+      expect(api.transitionWorkItem).toHaveBeenCalledWith(
+        PROJECT.id,
+        "wi-1215",
+        expect.objectContaining({ toStatus: "done" }),
+      );
+    });
+
+    // Back to board returns to iconized 5-view board header
+    await user.click(screen.getByTestId("work-detail-back-to-board"));
+    expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith(null);
+    await waitFor(() => {
+      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
+    });
+  });
+
+  it("renders iconized 5-view switcher in ProjectBoardHome and 4-row WorkItemCard with P0..P3 & hover 24x24 actions", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ProjectBoardHome />);
+
+    const header = await screen.findByTestId("board-page-header");
+    const switcher = within(header).getByTestId("desktop-board-view-switcher");
+    for (const view of ["overview", "kanban", "list", "gantt", "dependency"]) {
+      const btn = within(switcher).getByTestId(`board-view-switcher-${view}`);
+      expect(btn.querySelector("svg")).not.toBeNull();
+    }
+
+    cleanup();
+    const onQuickDispatch = vi.fn();
+    const onOpenDiscussion = vi.fn();
+    render(
+      <WorkItemCard
+        item={ITEMS[2]!} // p2 unassigned
+        onOpen={vi.fn()}
+        onQuickDispatch={onQuickDispatch}
+        onOpenDiscussion={onOpenDiscussion}
+      />,
+    );
+
+    const card = screen.getByTestId("kanban-work-item-card-wi-1220");
+    expect(within(card).getByTestId("work-item-priority-label")).toHaveTextContent("P2");
+
+    const hoverCluster = within(card).getByTestId("work-item-hover-actions-wi-1220");
+    expect(hoverCluster.className).toContain("gs-work-card-hover-actions");
+    await user.click(within(hoverCluster).getByTestId("work-item-quick-run-wi-1220"));
+    expect(onQuickDispatch).toHaveBeenCalledWith(ITEMS[2]);
+    await user.click(within(hoverCluster).getByTestId("work-item-quick-chat-wi-1220"));
+    expect(onOpenDiscussion).toHaveBeenCalledWith(ITEMS[2]);
+    expect(within(hoverCluster).getByTestId("work-item-menu-trigger-wi-1220")).toBeInTheDocument();
+  });
+
+  it("enforces Style v4 static invariants across all Wave 2 T2 files", () => {
+    const webSrc = path.resolve(__dirname, "../src");
+    const files = [
+      "lib/v3/work-col2-store.ts",
+      "styles/work-detail-v5.css",
+      "components/v3/shell/col2/WorkCol2Panel.tsx",
+      "components/v3/board/WorkItemDetailCanvas.tsx",
+      "components/v3/board/ProjectBoardHome.tsx",
+      "components/board/WorkItemCard.tsx",
+    ];
+    for (const rel of files) {
+      const content = fs.readFileSync(path.join(webSrc, rel), "utf8");
+      expect(content, `${rel}: fractional font size`).not.toMatch(/(?:text-\[|font-size\s*:\s*)\d+\.\d+px/);
+      expect(content, `${rel}: <11px font size`).not.toMatch(/(?:text-\[(?:[0-9]|10)px\]|font-size\s*:\s*(?:[0-9]|10)px)\b/);
+      expect(content, `${rel}: backdrop-filter`).not.toMatch(/backdrop-filter/i);
+      expect(content, `${rel}: border-l-2+`).not.toMatch(/\bborder-l-(?:[2-9]|\[[2-9](?:\.\d+)?px\]|\[1\.[5-9]\d*px\])\b/);
+      expect(content, `${rel}: border-left >= 1.5px`).not.toMatch(/border-left\s*:\s*(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\b/);
+      expect(content, `${rel}: inset >= 1.5px`).not.toMatch(/inset\s+(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\s+0(?:px)?\s+0(?:px)?\b/);
+    }
+    const css = fs.readFileSync(path.join(webSrc, "styles/work-detail-v5.css"), "utf8");
+    expect(css).toContain("@container (max-width: 960px)");
+    expect(css).toContain("position: absolute;");
+  });
+});

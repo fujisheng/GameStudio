@@ -20,13 +20,17 @@ export function AppShellCard({
   return (
     <div
       data-testid="app-shell-card"
+      data-3plus1-card="true"
       className={`gs-v2-app-card gs-squircle flex min-h-0 min-w-0 flex-1 overflow-hidden ${
         isWindowsElectron
           ? "lg:mt-0 lg:mb-2 lg:mr-2 lg:ml-0"
           : "lg:my-2 lg:mr-2 lg:ml-0"
       }`}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        data-3plus1-col="3"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         {children}
       </div>
       {rightDock}

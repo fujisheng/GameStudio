@@ -220,23 +220,46 @@ import {
   type ProjectOutcomeSignalsMap,
 } from "./status-signals";
 import {
+  clampCol2Width,
+  clampCol4Width,
   clampLeftSidebarWidth,
   clampRightPanelWidth,
+  type Col1Mode,
+  DEFAULT_COL2_WIDTH,
+  DEFAULT_COL4_WIDTH,
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   DEFAULT_RIGHT_PANEL_WIDTH,
+  DEFAULT_SPATIAL_LAYOUT_V5,
   DESKTOP_FIXED_CHROME_WIDTH,
   DESKTOP_PROJECT_RAIL_WIDTH,
   DESKTOP_UTILITY_RAIL_WIDTH,
   LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
+  MAX_COL2_WIDTH,
   MAX_LEFT_SIDEBAR_WIDTH,
   MAX_RIGHT_PANEL_WIDTH,
+  MIN_COL2_WIDTH,
+  MIN_COL4_WIDTH,
+  MIN_COL4_WIN_FRAMELESS_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
   MIN_MAIN_CANVAS_WIDTH,
   MIN_RIGHT_PANEL_WIDTH,
+  MIN_RIGHT_PANEL_WIN_FRAMELESS_WIDTH,
   readPersistedLeftSidebarWidth,
   readPersistedRightPanelWidth,
+  readPersistedSpatialLayoutV5,
   resolveEffectivePanelWidths,
+  type ResolvedSpatialLayoutV5,
+  resolveSpatialLayoutV5,
   RIGHT_PANEL_WIDTH_STORAGE_KEY,
+  setCol1UserExpanded,
+  setCol2UserOpen,
+  setCol2WidthPref,
+  setCol4WidthPref,
+  SPATIAL_LAYOUT_V5_STORAGE_KEY,
+  type SpatialLayoutStateV5,
+  toggleCol1UserExpanded,
+  toggleCol2UserOpen,
+  writePersistedSpatialLayoutV5,
 } from "./panel-layout";
 import {
   isMobileLandingContext,
@@ -251,21 +274,36 @@ import {
 } from "./v3/workspace-state";
 
 export {
+  clampCol2Width,
+  clampCol4Width,
   clampLeftSidebarWidth,
   clampRightPanelWidth,
+  type Col1Mode,
+  DEFAULT_COL2_WIDTH,
+  DEFAULT_COL4_WIDTH,
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   DEFAULT_RIGHT_PANEL_WIDTH,
+  DEFAULT_SPATIAL_LAYOUT_V5,
   DESKTOP_FIXED_CHROME_WIDTH,
   DESKTOP_PROJECT_RAIL_WIDTH,
   DESKTOP_UTILITY_RAIL_WIDTH,
   LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
+  MAX_COL2_WIDTH,
   MAX_LEFT_SIDEBAR_WIDTH,
   MAX_RIGHT_PANEL_WIDTH,
+  MIN_COL2_WIDTH,
+  MIN_COL4_WIDTH,
+  MIN_COL4_WIN_FRAMELESS_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
   MIN_MAIN_CANVAS_WIDTH,
   MIN_RIGHT_PANEL_WIDTH,
+  MIN_RIGHT_PANEL_WIN_FRAMELESS_WIDTH,
+  type ResolvedSpatialLayoutV5,
   resolveEffectivePanelWidths,
+  resolveSpatialLayoutV5,
   RIGHT_PANEL_WIDTH_STORAGE_KEY,
+  SPATIAL_LAYOUT_V5_STORAGE_KEY,
+  type SpatialLayoutStateV5,
 };
 
 export type StudioTab =
@@ -463,6 +501,21 @@ export interface StudioContextValue {
   effectiveRightPanelWidth: number;
   leftSidebarMaxAllowed: number;
   rightPanelMaxAllowed: number;
+  spatialLayout: SpatialLayoutStateV5;
+  resolvedSpatialLayout: ResolvedSpatialLayoutV5;
+  col1Mode: Col1Mode;
+  col1UserPrefExpanded: boolean;
+  setCol1Expanded: (next: boolean | ((prev: boolean) => boolean)) => void;
+  toggleCol1Mode: () => void;
+  col2Open: boolean;
+  col2UserPrefOpen: boolean;
+  setCol2Open: (next: boolean | ((prev: boolean) => boolean)) => void;
+  toggleCol2Open: () => void;
+  effectiveCol1Width: number;
+  effectiveCol2Width: number;
+  col2MaxAllowed: number;
+  setCol2Width: (width: number) => void;
+  resetCol2Width: () => void;
   activeTab: StudioTab;
   setActiveTab: (
     tab: StudioTab | ((prev: StudioTab) => StudioTab),
@@ -1003,13 +1056,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
     },
   );
-  const [rightPanelWidth, setRightPanelWidthState] = useState<number>(() =>
-    readPersistedRightPanelWidth(),
+  const [spatialLayoutBase, setSpatialLayoutBase] = useState<SpatialLayoutStateV5>(
+    () => {
+      try {
+        const hasV5 =
+          typeof window !== "undefined" &&
+          Boolean(window.localStorage.getItem(SPATIAL_LAYOUT_V5_STORAGE_KEY));
+        if (hasV5) {
+          return readPersistedSpatialLayoutV5(
+            undefined,
+            isWindowsElectronRuntime(),
+          );
+        }
+        return {
+          ...DEFAULT_SPATIAL_LAYOUT_V5,
+          col2DesiredWidth: readPersistedLeftSidebarWidth(),
+          col4DesiredWidth: readPersistedRightPanelWidth(),
+        };
+      } catch {
+        return { ...DEFAULT_SPATIAL_LAYOUT_V5 };
+      }
+    },
   );
-  const [leftSidebarWidth, setLeftSidebarWidthState] = useState<number>(() =>
-    readPersistedLeftSidebarWidth(),
-  );
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const rightPanelWidth = spatialLayoutBase.col4DesiredWidth;
+  const leftSidebarWidth = spatialLayoutBase.col2DesiredWidth;
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1360,
   );
@@ -1155,8 +1225,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setRightPanelWidth = useCallback((width: number) => {
-    const clamped = clampRightPanelWidth(width);
-    setRightPanelWidthState(clamped);
+    const isWin = isWindowsElectronRuntime();
+    const clamped = clampCol4Width(width, isWin);
+    setSpatialLayoutBase((prev) => {
+      const next = setCol4WidthPref(prev, clamped, isWin);
+      writePersistedSpatialLayoutV5(next);
+      return next;
+    });
     try {
       window.localStorage.setItem(
         RIGHT_PANEL_WIDTH_STORAGE_KEY,
@@ -1172,8 +1247,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [setRightPanelWidth]);
 
   const setLeftSidebarWidth = useCallback((width: number) => {
-    const clamped = clampLeftSidebarWidth(width);
-    setLeftSidebarWidthState(clamped);
+    const clamped = clampCol2Width(width);
+    setSpatialLayoutBase((prev) => {
+      const next = setCol2WidthPref(prev, clamped);
+      writePersistedSpatialLayoutV5(next);
+      return next;
+    });
     try {
       window.localStorage.setItem(
         LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
@@ -1187,6 +1266,62 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const resetLeftSidebarWidth = useCallback(() => {
     setLeftSidebarWidth(DEFAULT_LEFT_SIDEBAR_WIDTH);
   }, [setLeftSidebarWidth]);
+
+  const setCol1Expanded = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSpatialLayoutBase((prev) => {
+        const resolvedNext =
+          typeof next === "function" ? next(prev.col1UserPrefExpanded) : next;
+        const updated = setCol1UserExpanded(prev, resolvedNext);
+        writePersistedSpatialLayoutV5(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+
+  const toggleCol1Mode = useCallback(() => {
+    setSpatialLayoutBase((prev) => {
+      const updated = toggleCol1UserExpanded(prev);
+      writePersistedSpatialLayoutV5(updated);
+      return updated;
+    });
+  }, []);
+
+  const setCol2Open = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSpatialLayoutBase((prev) => {
+        const resolvedNext =
+          typeof next === "function" ? next(prev.col2UserPrefOpen) : next;
+        const updated = setCol2UserOpen(prev, resolvedNext);
+        writePersistedSpatialLayoutV5(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+
+  const toggleCol2Open = useCallback(() => {
+    setSpatialLayoutBase((prev) => {
+      const updated = toggleCol2UserOpen(prev);
+      writePersistedSpatialLayoutV5(updated);
+      return updated;
+    });
+  }, []);
+
+  const setLeftSidebarCollapsed = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setSpatialLayoutBase((prev) => {
+        const currentCollapsed = !prev.col2UserPrefOpen;
+        const nextCollapsed =
+          typeof next === "function" ? next(currentCollapsed) : next;
+        const updated = setCol2UserOpen(prev, !nextCollapsed);
+        writePersistedSpatialLayoutV5(updated);
+        return updated;
+      });
+    },
+    [],
+  );
 
   const [activeTab, setActiveTabRaw] = useState<StudioTab>(() => {
     const isMobile = isMobileLandingContext();
@@ -1230,7 +1365,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           resolved === "global_home" ||
           resolved === "chat" ||
           resolved === "global_board" ||
-          resolved === "global_chat"
+          resolved === "global_chat" ||
+          resolved === "capabilities"
         ) {
           try {
             window.localStorage.setItem("gamestudio_active_tab", resolved);
@@ -2664,30 +2800,56 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [openRightDockPane],
   );
 
-  const effectivePanelLayout = useMemo(
+  const resolvedSpatialLayout = useMemo(
     () =>
-      resolveEffectivePanelWidths({
+      resolveSpatialLayoutV5({
         viewportWidth,
-        leftDesiredWidth: leftSidebarWidth,
-        leftCollapsed: leftSidebarCollapsed,
-        rightDesiredWidth: rightPanelWidth,
-        rightOpen: rightDock.open,
-        fixedChromeWidth: DESKTOP_FIXED_CHROME_WIDTH,
+        state: { ...spatialLayoutBase, col4Open: rightDock.open },
+        isWinFrameless: isWindowsElectronRuntime(),
       }),
+    [viewportWidth, spatialLayoutBase, rightDock.open],
+  );
+  const spatialLayout = useMemo<SpatialLayoutStateV5>(
+    () => ({
+      col1Mode: resolvedSpatialLayout.col1EffectiveMode,
+      col1UserPrefExpanded: spatialLayoutBase.col1UserPrefExpanded,
+      col2Open: resolvedSpatialLayout.col2EffectiveOpen,
+      col2UserPrefOpen: spatialLayoutBase.col2UserPrefOpen,
+      col2DesiredWidth: spatialLayoutBase.col2DesiredWidth,
+      col4Open: rightDock.open,
+      col4DesiredWidth: spatialLayoutBase.col4DesiredWidth,
+    }),
+    [resolvedSpatialLayout, spatialLayoutBase, rightDock.open],
+  );
+  const col1Mode = resolvedSpatialLayout.col1EffectiveMode;
+  const col2Open = resolvedSpatialLayout.col2EffectiveOpen;
+  const leftSidebarCollapsed = !col2Open;
+  const effectiveCol1Width = resolvedSpatialLayout.col1Width;
+  const effectiveCol2Width = col2Open
+    ? resolvedSpatialLayout.col2Width
+    : spatialLayoutBase.col2DesiredWidth;
+  const effectiveLeftSidebarWidth = effectiveCol2Width;
+  const effectiveRightPanelWidth = rightDock.open
+    ? resolvedSpatialLayout.col4Width
+    : spatialLayoutBase.col4DesiredWidth;
+  const col2MaxAllowed = resolvedSpatialLayout.col2MaxAllowed;
+  const rightPanelMaxAllowed = resolvedSpatialLayout.col4MaxAllowed;
+  const effectivePanelLayout = useMemo(
+    () => ({
+      leftWidth: effectiveCol2Width,
+      rightWidth: effectiveRightPanelWidth,
+      leftMaxAllowed: col2MaxAllowed,
+      rightMaxAllowed: rightPanelMaxAllowed,
+      mainWidth: resolvedSpatialLayout.col3Width,
+    }),
     [
-      viewportWidth,
-      leftSidebarWidth,
-      leftSidebarCollapsed,
-      rightPanelWidth,
-      rightDock.open,
+      effectiveCol2Width,
+      effectiveRightPanelWidth,
+      col2MaxAllowed,
+      rightPanelMaxAllowed,
+      resolvedSpatialLayout.col3Width,
     ],
   );
-  const effectiveLeftSidebarWidth = leftSidebarCollapsed
-    ? clampLeftSidebarWidth(leftSidebarWidth)
-    : effectivePanelLayout.leftWidth;
-  const effectiveRightPanelWidth = rightDock.open
-    ? effectivePanelLayout.rightWidth
-    : clampRightPanelWidth(rightPanelWidth);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
   const [taskVersionById, setTaskVersionById] = useState<Record<string, number>>(
     {},
@@ -6433,6 +6595,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       effectiveRightPanelWidth,
       leftSidebarMaxAllowed: effectivePanelLayout.leftMaxAllowed,
       rightPanelMaxAllowed: effectivePanelLayout.rightMaxAllowed,
+      spatialLayout,
+      resolvedSpatialLayout,
+      col1Mode,
+      col1UserPrefExpanded: spatialLayoutBase.col1UserPrefExpanded,
+      setCol1Expanded,
+      toggleCol1Mode,
+      col2Open,
+      col2UserPrefOpen: spatialLayoutBase.col2UserPrefOpen,
+      setCol2Open,
+      toggleCol2Open,
+      effectiveCol1Width,
+      effectiveCol2Width,
+      col2MaxAllowed,
+      setCol2Width: setLeftSidebarWidth,
+      resetCol2Width: resetLeftSidebarWidth,
       activeTab,
       setActiveTab,
       governanceSection,
@@ -6702,6 +6879,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       effectiveLeftSidebarWidth,
       effectiveRightPanelWidth,
       effectivePanelLayout,
+      spatialLayout,
+      resolvedSpatialLayout,
+      col1Mode,
+      spatialLayoutBase.col1UserPrefExpanded,
+      setCol1Expanded,
+      toggleCol1Mode,
+      col2Open,
+      spatialLayoutBase.col2UserPrefOpen,
+      setCol2Open,
+      toggleCol2Open,
+      effectiveCol1Width,
+      effectiveCol2Width,
+      col2MaxAllowed,
+      setLeftSidebarCollapsed,
       activeTab,
       governanceSection,
       navigateGovernance,

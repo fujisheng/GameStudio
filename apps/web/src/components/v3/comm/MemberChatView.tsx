@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   isBotMemberKind,
@@ -42,7 +42,6 @@ import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { Menu, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
@@ -95,8 +94,6 @@ export function MemberChatView({
   const [creatingSession, setCreatingSession] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sessionsMenuOpen, setSessionsMenuOpen] = useState(false);
-  const sessionsBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const {
     pendingAttachments,
@@ -248,17 +245,6 @@ export function MemberChatView({
     }
   };
 
-  const sessionMenuItems: MenuItem[] = sessions.map((s) => ({
-    id: s.id,
-    label: s.title || "会话",
-    checked: activeThread?.id === s.id,
-    testId: `member-chat-session-pill-${s.id}`,
-    onSelect: () => {
-      onSelectSession?.(s.id);
-      setSessionsMenuOpen(false);
-    },
-  }));
-
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
 
@@ -301,30 +287,6 @@ export function MemberChatView({
         subtitle={subtitle}
         actions={
           <>
-            {sessions.length > 1 ? (
-              <>
-                <button
-                  ref={sessionsBtnRef}
-                  type="button"
-                  data-testid="member-chat-sessions-trigger"
-                  aria-label="切换历史会话"
-                  onClick={() => setSessionsMenuOpen((v) => !v)}
-                  className="hidden h-[28px] items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] sm:inline-flex"
-                >
-                  <span>历史</span>
-                  <StudioIcon name="chevron-down" size="xs" />
-                </button>
-                <Menu
-                  open={sessionsMenuOpen}
-                  items={sessionMenuItems}
-                  anchorRef={sessionsBtnRef}
-                  align="end"
-                  ariaLabel="切换私聊会话"
-                  testId="member-chat-sessions-menu"
-                  onClose={() => setSessionsMenuOpen(false)}
-                />
-              </>
-            ) : null}
             <IconActionButton
               icon="plus"
               size="md"
@@ -342,9 +304,10 @@ export function MemberChatView({
               onClick={() => setSearchOpen((v) => !v)}
             />
             <IconActionButton
-              icon="user"
+              icon="user-cog"
               size="md"
-              label="成员资料"
+              label="成员档案"
+              tooltip="成员档案"
               testId="member-chat-open-profile-btn"
               onClick={openProfile}
             />

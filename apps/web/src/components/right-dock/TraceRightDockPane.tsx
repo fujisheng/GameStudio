@@ -102,6 +102,7 @@ export function TraceRightDockPane({
           setScope(nextScope);
         }}
         onRefresh={() => void loadTrace()}
+        hideHeaderRefresh
         onOpenJobReport={(jobId) => {
           const matched = sortedJobs.find((j) => j.id === jobId);
           openPane({

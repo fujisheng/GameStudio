@@ -14,7 +14,7 @@ import type {
 } from "@gamestudio/protocol";
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
-import { StudioContext } from "../store";
+import { StudioContext, type ProjectViewMode, type StudioTab } from "../store";
 import {
   buildNeedsYouQueue,
   buildProjectAttentionMap,
@@ -58,7 +58,96 @@ export type TeamSectionTab =
   | "automations"
   | "channels";
 
+export type ActiveDomainV5 =
+  | "inbox"
+  | "comm"
+  | "work"
+  | "docs"
+  | "team"
+  | "preview"
+  | "studio"
+  | "settings";
+
+export type DocsSegmentV5 = "all" | "wiki" | "reports";
+
+export type TeamSubViewV5 = TeamSectionTab | "skills" | "project_settings";
+
+export type StudioToolV5 =
+  | "overview"
+  | "global_chat"
+  | "studio"
+  | "discussions"
+  | "workflows"
+  | "capabilities"
+  | "member_templates"
+  | "nodes"
+  | "users";
+
+export function deriveActiveDomain(
+  activeTab: StudioTab,
+  projectViewMode: ProjectViewMode,
+): ActiveDomainV5 {
+  if (activeTab === "triage" || activeTab === "inbox") return "inbox";
+  if (activeTab === "settings") return "settings";
+  if (
+    activeTab === "global_home" ||
+    activeTab === "global_board" ||
+    activeTab === "global_chat" ||
+    activeTab === "studio" ||
+    activeTab === "discussions" ||
+    activeTab === "workflows" ||
+    activeTab === "capabilities" ||
+    activeTab === "member_templates" ||
+    activeTab === "nodes" ||
+    activeTab === "users" ||
+    activeTab === "dashboard"
+  ) {
+    return "studio";
+  }
+  if (activeTab === "chats") return "comm";
+  if (activeTab === "board") return "work";
+  // activeTab === "chat" (project workspace)
+  if (projectViewMode === "comm" || projectViewMode === "chat") return "comm";
+  if (projectViewMode === "reports" || projectViewMode === "knowledge") return "docs";
+  if (projectViewMode === "team" || projectViewMode === "skills") return "team";
+  if (projectViewMode === "preview") return "preview";
+  return "work";
+}
+
+export function deriveStudioTool(activeTab: StudioTab): StudioToolV5 {
+  switch (activeTab) {
+    case "global_chat":
+      return "global_chat";
+    case "studio":
+      return "studio";
+    case "discussions":
+      return "discussions";
+    case "workflows":
+      return "workflows";
+    case "capabilities":
+      return "capabilities";
+    case "member_templates":
+      return "member_templates";
+    case "nodes":
+      return "nodes";
+    case "users":
+      return "users";
+    default:
+      return "overview";
+  }
+}
+
 export interface WorkspaceV3ContextValue {
+  activeDomain: ActiveDomainV5;
+  setActiveDomain: (domain: ActiveDomainV5, options?: { projectId?: string }) => void;
+  selectedWorkItemId: string | null;
+  setSelectedWorkItemId: (id: string | null) => void;
+  docsSegment: DocsSegmentV5;
+  setDocsSegment: (segment: DocsSegmentV5) => void;
+  teamSubView: TeamSubViewV5;
+  setTeamSubView: (subView: TeamSubViewV5) => void;
+  studioTool: StudioToolV5;
+  setStudioTool: (tool: StudioToolV5) => void;
   startupPref: StartupPreference;
   setStartupPref: (pref: StartupPreference) => void;
   workspaceMode: WorkspaceMode;
@@ -153,6 +242,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const [teamSectionByProject, setTeamSectionByProject] = useState<
     Record<string, TeamSectionTab>
   >({});
+  const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(null);
+  const [docsSegment, setDocsSegment] = useState<DocsSegmentV5>("all");
+  const [teamSubViewState, setTeamSubViewState] = useState<TeamSubViewV5>("members");
   const [commSelByProject, setCommSelByProject] = useState<
     Record<string, CommSelection>
   >({});
@@ -625,8 +717,136 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     [dispatchOverview.projects, needsYouItems, overview?.projects, projects, suppressedInboxIdSet],
   );
 
+  const activeTab = studio?.activeTab ?? "global_board";
+  const activeDomain = useMemo<ActiveDomainV5>(
+    () => deriveActiveDomain(activeTab, projectViewMode),
+    [activeTab, projectViewMode],
+  );
+  const studioTool = useMemo<StudioToolV5>(
+    () => deriveStudioTool(activeTab),
+    [activeTab],
+  );
+  const teamSubView = useMemo<TeamSubViewV5>(() => {
+    if (projectViewMode === "skills") return "skills";
+    if (teamSubViewState === "project_settings") return "project_settings";
+    if (currentProjectId) {
+      return teamSectionByProject[currentProjectId] ?? "members";
+    }
+    return teamSubViewState;
+  }, [currentProjectId, projectViewMode, teamSectionByProject, teamSubViewState]);
+
+  const setTeamSubView = useCallback(
+    (subView: TeamSubViewV5) => {
+      setTeamSubViewState(subView);
+      const pid = currentProjectId || projectsRef.current[0]?.id || "";
+      if (subView === "skills") {
+        if (pid) {
+          studio?.openProjectView?.(pid, "skills", { navigationMode: "peer" });
+        }
+        return;
+      }
+      if (subView === "project_settings") {
+        if (pid) {
+          studio?.openProjectView?.(pid, "team", { navigationMode: "peer" });
+        }
+        return;
+      }
+      if (pid) {
+        setTeamSectionByProject((prev) => ({ ...prev, [pid]: subView }));
+        if (projectViewMode !== "team" || activeTab !== "chat") {
+          studio?.openProjectView?.(pid, "team", { navigationMode: "peer" });
+        }
+      }
+    },
+    [activeTab, currentProjectId, projectViewMode, studio],
+  );
+
+  const setStudioTool = useCallback(
+    (tool: StudioToolV5) => {
+      if (!studio) return;
+      const targetTab: StudioTab =
+        tool === "overview" ? "global_board" : tool;
+      studio.setActiveTab?.(targetTab, { navigationMode: "peer" });
+    },
+    [studio],
+  );
+
+  const setActiveDomain = useCallback(
+    (domain: ActiveDomainV5, options?: { projectId?: string }) => {
+      if (!studio) return;
+      const targetProjectId =
+        options?.projectId || currentProjectId || projectsRef.current[0]?.id || "";
+      switch (domain) {
+        case "inbox":
+          studio.setActiveTab?.("triage", { navigationMode: "peer" });
+          return;
+        case "comm":
+          if (targetProjectId) {
+            enterProjectComm(targetProjectId, { navigationMode: "peer" });
+          } else {
+            studio.setActiveTab?.("global_chat", { navigationMode: "peer" });
+          }
+          return;
+        case "work":
+          if (targetProjectId) {
+            enterProjectBoard(targetProjectId, { navigationMode: "peer" });
+          } else {
+            openGlobalOverview("all");
+          }
+          return;
+        case "docs":
+          if (targetProjectId) {
+            const nextView: ProjectViewMode =
+              docsSegment === "wiki" ? "knowledge" : "reports";
+            studio.openProjectView?.(targetProjectId, nextView, {
+              navigationMode: "peer",
+            });
+          } else {
+            openGlobalOverview("all");
+          }
+          return;
+        case "team":
+          if (targetProjectId) {
+            const nextView: ProjectViewMode =
+              teamSubViewState === "skills" ? "skills" : "team";
+            studio.openProjectView?.(targetProjectId, nextView, {
+              navigationMode: "peer",
+            });
+          } else {
+            studio.setActiveTab?.("member_templates", { navigationMode: "peer" });
+          }
+          return;
+        case "preview":
+          // Strict C1: Preview ONLY switches Col 3 center stage, never opens RightDock
+          if (targetProjectId) {
+            studio.openProjectView?.(targetProjectId, "preview", {
+              navigationMode: "peer",
+            });
+          }
+          return;
+        case "studio":
+          openGlobalOverview("all");
+          return;
+        case "settings":
+          studio.openSettings?.(studio.settingsSection || "general");
+          return;
+      }
+    },
+    [currentProjectId, docsSegment, enterProjectBoard, enterProjectComm, openGlobalOverview, studio, teamSubViewState],
+  );
+
   const value = useMemo<WorkspaceV3ContextValue>(
     () => ({
+      activeDomain,
+      setActiveDomain,
+      selectedWorkItemId,
+      setSelectedWorkItemId,
+      docsSegment,
+      setDocsSegment,
+      teamSubView,
+      setTeamSubView,
+      studioTool,
+      setStudioTool,
       startupPref,
       setStartupPref,
       workspaceMode,
@@ -664,6 +884,14 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       openGlobalOverview,
     }),
     [
+      activeDomain,
+      setActiveDomain,
+      selectedWorkItemId,
+      docsSegment,
+      teamSubView,
+      setTeamSubView,
+      studioTool,
+      setStudioTool,
       boardView,
       teamSectionByProject,
       getProjectTeamSection,

@@ -176,8 +176,8 @@ function CodeScriptBlock({
         viewportClassName="p-3.5"
       >
         <pre
-          className={`text-[var(--gs-terminal-text)] gs-code-block-pre font-mono ${
-            wrapLines ? "whitespace-pre-wrap break-all" : "whitespace-pre"
+          className={`text-[var(--gs-terminal-text)] gs-code-block-pre font-mono overflow-visible ${
+            wrapLines ? "w-full whitespace-pre-wrap break-all" : "w-max min-w-full whitespace-pre"
           }`}
         >
           <code className="block">

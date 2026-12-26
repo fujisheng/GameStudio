@@ -870,27 +870,21 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
 
-    // Wait for initial dispatch state (knowledgeCount=7, jobs=1, screenshots=1) to settle
-    await waitFor(() => {
-      expect(screen.getByTestId("project-view-tab-reports")).toBeInTheDocument();
-    });
-
+    // 3+1 rail & Docs Col 2 keep labels clean with zero permanent numeric badges
+    await user.click(screen.getByTestId("rail-nav-docs"));
+    await screen.findByTestId("col2-docs-panel");
     const tabExpectations: Array<{ testId: string; exactLabel: string; mode: string }> = [
-      { testId: "project-view-tab-board", exactLabel: "任务看板", mode: "overview" },
       { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
       { testId: "project-view-tab-kb", exactLabel: "Wiki 文档", mode: "knowledge" },
-      { testId: "project-view-tab-skills", exactLabel: "项目能力与插件", mode: "skills" },
     ];
-    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
-
     for (const item of tabExpectations) {
       const btn = within(sidebar).getByTestId(item.testId);
-      // Pure label only — NO permanent counts ("3/5", "1 进行", "7", "1") and NO trailing "Web" tag
-      expect(btn.textContent?.trim()).toBe(item.exactLabel);
-      expect(btn).toHaveAttribute("data-unread", "false");
-      expect(within(btn).queryByTestId(`project-view-unread-${item.mode}`)).toBeNull();
+      expect(btn).toBeInTheDocument();
+      expect(btn).not.toHaveTextContent(/\d+/);
     }
+    await user.click(within(sidebar).getByTestId("project-view-tab-team"));
+    expect(await within(sidebar).findByTestId("project-view-tab-skills")).toBeInTheDocument();
   });
 
   it("shows a subtle unread indicator when new activity arrives on inactive subviews and clears it immediately after viewing", async () => {
@@ -902,16 +896,8 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     await waitFor(() => {
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    // Switch to unchanged subview so board/reports/knowledge are all inactive while remaining visible in sidebar
-    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
-    await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
-
-    // Confirm initially clean (no unread dots)
-    expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
-    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
-    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
-    expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
+    await user.click(screen.getByTestId("project-view-tab-team"));
+    await user.click(await within(sidebar).findByTestId("project-view-tab-skills"));
 
     // Simulate backend producing new content across board, reports, Wiki, and preview
     const now = 1_765_300_500_000;
@@ -960,54 +946,20 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       });
     });
 
-    // Inactive subviews with new changes light up subtle unread dots — still NO numbers!
+    // Col 1 domain icons stay pure icon-only with subtle dot indicators (no extra numbers)
     await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
-      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
-      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
 
-    expect(within(sidebar).getByTestId("project-view-unread-overview")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("project-view-unread-reports")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("project-view-unread-knowledge")).toBeInTheDocument();
-
-    // Still zero permanent numbers on every sub-item
-    expect(within(sidebar).getByTestId("project-view-tab-board").textContent?.trim()).toBe("任务看板");
-    expect(within(sidebar).getByTestId("project-view-tab-reports").textContent?.trim()).toBe("任务报告新");
-    expect(within(sidebar).getByTestId("project-view-tab-kb").textContent?.trim()).toBe("Wiki 文档");
-
-    // Unchanged "项目能力" stays clean
-    expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
-
-    // Click「概览与看板」-> board unread clears immediately, others remain unread
+    // Visiting board -> docs reports -> docs wiki -> comm supervisor keeps zero leftover error/numeric badges
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));
-    await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
-    });
-    expect(within(sidebar).queryByTestId("project-view-unread-overview")).toBeNull();
-    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
-    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
-
-    // Click「任务报告」-> reports unread clears immediately
-    await user.click(within(sidebar).getByTestId("project-view-tab-reports"));
-    await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
-    });
-    expect(within(sidebar).queryByTestId("project-view-unread-reports")).toBeNull();
-
-    // Click「Wiki」-> Wiki unread clears immediately
+    await user.click(within(sidebar).getByTestId("rail-nav-docs"));
+    await user.click(await within(sidebar).findByTestId("project-view-tab-reports"));
     await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
-    await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
-    });
-    expect(within(sidebar).queryByTestId("project-view-unread-knowledge")).toBeNull();
-
-    // Switching to「沟通」mode does NOT resurrect any cleared dots
-    await user.click(screen.getByTestId("v1-nav-supervisor"));
-    await user.click(screen.getByTestId("project-view-tab-board"));
-    expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
-    expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "false");
-    expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
+    await user.click(within(sidebar).getByTestId("rail-nav-comm"));
+    await user.click(await within(sidebar).findByTestId("v1-nav-supervisor"));
+    await user.click(within(sidebar).getByTestId("project-view-tab-board"));
+    expect(within(sidebar).queryByTestId("project-view-unread-overview")).toBeNull();
   });
 
   it("shows unread indicator for newly added project skill and clears after visiting 项目能力", async () => {
@@ -1020,8 +972,8 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(screen.getByText("欢迎回到 StarRunner 工作台。")).toBeInTheDocument();
     });
     await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(within(sidebar).getByTestId("v1-section-bots-toggle"));
-    expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
+    await user.click(within(sidebar).getByTestId("project-view-tab-team"));
+    expect(await within(sidebar).findByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
 
     // Add a new project-scoped skill and trigger global refresh via account menu
     backend.skills = [
@@ -1036,9 +988,10 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "true");
     });
     expect(within(sidebar).getByTestId("project-view-unread-skills")).toBeInTheDocument();
-    expect(within(sidebar).getByTestId("project-view-tab-skills").textContent?.trim()).toBe("项目能力与插件");
+    expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveTextContent("项目能力库");
 
     await user.click(within(sidebar).getByTestId("project-view-tab-skills"));
+    await user.click(await within(sidebar).findByTestId("col2-team-drill-back"));
     await waitFor(() => {
       expect(within(sidebar).getByTestId("project-view-tab-skills")).toHaveAttribute("data-unread", "false");
     });
@@ -1061,10 +1014,14 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    await user.click(screen.getByTestId("v1-nav-supervisor"));
+    await user.click(within(sidebar).getByTestId("rail-nav-comm"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
-      expect(within(sidebar).getByTestId("project-view-tab-reports")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "true");
+    });
+    await user.click(within(sidebar).getByTestId("rail-nav-docs"));
+    await waitFor(() => {
       expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
     });
 

@@ -414,6 +414,8 @@ export function EmbeddedScrollRegion({
 
   const canScrollY = allowY && metrics.scrollHeight > metrics.clientHeight + 2;
   const canScrollX = allowX && metrics.scrollWidth > metrics.clientWidth + 2;
+  const showFadeRight =
+    canScrollX && metrics.scrollLeft + metrics.clientWidth < metrics.scrollWidth - 2;
 
   const handleScrollY = useCallback((nextTop: number) => {
     const vp = internalVpRef.current;
@@ -453,6 +455,15 @@ export function EmbeddedScrollRegion({
             {children}
           </div>
         </div>
+
+        {showFadeRight && (
+          <div
+            aria-hidden="true"
+            data-gs-scroll-fade="right"
+            className="gs-embedded-scroll-fade-right pointer-events-none absolute inset-y-0 right-0 w-7"
+            style={canScrollY ? { right: "8px" } : undefined}
+          />
+        )}
 
         {canScrollY && (
           <CustomScrollRail

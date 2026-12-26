@@ -288,7 +288,9 @@ export function TaskReportFileDiffPanel({
   return (
     <div
       data-testid="task-report-file-diff-panel"
-      className="gs-diff-shell gs-v2-diff-shell gs-ring-hairline gs-squircle flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden"
+      className={`gs-diff-shell gs-v2-diff-shell flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden ${
+        compactDock ? "rounded-none border-0 shadow-none" : "gs-ring-hairline gs-squircle"
+      }`}
     >
       {/* 顶部工具与文件切换条 */}
       <div className="gs-diff-toolbar gs-v2-diff-toolbar shrink-0 px-3 py-2 space-y-1.5 min-w-0">

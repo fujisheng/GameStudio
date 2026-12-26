@@ -627,32 +627,38 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. Sidebar global section and default 246px resizable sidebar + footer avatar in V1Sidebar footer
-    const sidebar = await screen.findByTestId("desktop-sidebar");
-    const footer = await screen.findByTestId("v1-sidebar-footer");
-    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
-    expect(within(footer).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    // 1. 3+1 shell: 52px PrimaryIconRail Zone C owner avatar popover + 260px Col 2 Studio Center
+    const rail = await screen.findByTestId("primary-icon-rail");
+    const zoneC = within(rail).getByTestId("primary-rail-zone-c");
+    expect(rail.style.getPropertyValue("--gs-v5-col1-w")).toBe("52px");
+    const accountTrigger = within(zoneC).getByTestId("account-menu-trigger");
+    expect(accountTrigger).toBeInTheDocument();
+    await user.click(accountTrigger);
+    expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
+    await user.click(accountTrigger);
+
+    const col2 = await screen.findByTestId("col2-domain-host");
+    expect(col2.style.getPropertyValue("--gs-v5-col2-w")).toBe("260px");
+    const studioPanel = await screen.findByTestId("col2-studio-panel");
     const globalOverview = await screen.findByTestId("global-overview-view");
     expect(globalOverview).toBeInTheDocument();
-    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
-    expect(await screen.findByTestId("global-tool-global-chat")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("global-studio-tools-trigger")).toBeNull();
+    expect(within(studioPanel).getByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
     expect(screen.getByTestId("global-filter-tab-all")).toBeInTheDocument();
     expect(screen.getByTestId("global-filter-tab-needs_you")).toBeInTheDocument();
 
-    // 2. Drill down into StarRunner project via Project Switcher and back via All Projects
+    // 2. Drill down into StarRunner project via Project Switcher and open Supervisor via Comm rail domain
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
     expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
-    await user.click(screen.getByTestId("v1-nav-supervisor"));
+    await user.click(within(rail).getByTestId("rail-nav-comm"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
     expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
 
-    // 3. Switch to 通用调度 -> @ multi-project selection, send, decision resolve
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // 3. Switch to 通用调度 (1 click from Studio Center Col 2) -> @ multi-project selection, send, decision resolve
+    await user.click(within(rail).getByTestId("v1-nav-all-projects"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("global-studio-tools-trigger"));
-    await user.click(await screen.findByTestId("global-tool-global-chat"));
+    await user.click(await screen.findByTestId("col2-studio-tool-global_chat"));
     const globalChat = await screen.findByTestId("studio-global-dispatcher-chat");
     expect(await within(globalChat).findByText("连击音效系统")).toBeInTheDocument();
 

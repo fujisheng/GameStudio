@@ -1,0 +1,174 @@
+/* GameStudio 3+1 Spatial Architecture v5.0
+ * Full-bleed 3-tier surface tokens (--app-shell / --sidebar / --page-canvas),
+ * Retina 0.5px hairlines, zero left accent bars, zero stray boxed buttons,
+ * dynamic Windows 138px frameless safe-area routing.
+ */
+
+.gs-v5-shell {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  background-color: var(--app-shell, var(--gs-bg));
+}
+
+/* Full-bleed desktop canvas inside 3+1 shell (releases outer 8px margin) */
+.gs-v5-shell .gs-v2-app-card {
+  margin: 0;
+  border-radius: 0;
+  background-color: var(--page-canvas, var(--gs-surface));
+  box-shadow: none;
+}
+
+/* Col 1: Pure Icon Rail (52px <-> 180px) */
+.gs-v5-col1 {
+  width: var(--gs-v5-col1-w, 52px);
+  background-color: var(--app-shell, var(--gs-bg));
+  color: var(--foreground, var(--gs-text));
+  border-right: var(--gs-ring-w, 1px) solid var(--sidebar-border, var(--gs-border));
+}
+
+.gs-v5-rail-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v5-rail-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v5-rail-btn[data-active="true"] {
+  background-color: var(--sidebar-accent, var(--gs-sidebar-active));
+  color: var(--sidebar-accent-foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-v5-rail-sep {
+  width: 24px;
+  height: var(--gs-ring-w, 1px);
+  margin-top: 6px;
+  margin-bottom: 6px;
+  background-color: var(--sidebar-border, var(--gs-border));
+  flex-shrink: 0;
+}
+
+.gs-v5-rail-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.gs-v5-rail-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Col 2: Unified Contextual Master List (260px default, 220..320px resize) */
+.gs-v5-col2 {
+  width: var(--gs-v5-col2-w, 260px);
+  background-color: var(--sidebar, var(--gs-sidebar));
+  color: var(--foreground, var(--gs-text));
+  border-right: var(--gs-ring-w, 1px) solid var(--sidebar-border, var(--gs-border));
+}
+
+.gs-v5-master-shell {
+  background-color: var(--sidebar, var(--gs-sidebar));
+}
+
+.gs-v5-master-header {
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.gs-v5-master-search {
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--input-border, var(--gs-border));
+}
+
+.gs-v5-master-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--brand, var(--gs-ring));
+}
+
+.gs-v5-master-row {
+  border: 0;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.gs-v5-master-row:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-v5-master-row[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+/* Col 3 header fallback left padding when Col 2 is collapsed */
+.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-v2-page-header,
+.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] [data-v2-page-header="true"],
+.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-unified-chat-header,
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-v2-page-header,
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] [data-v2-page-header="true"],
+.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-unified-chat-header {
+  padding-left: 48px;
+}
+
+/* Dynamic Windows / Linux non-macOS Electron 138px caption button safe-area routing */
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v5-col3-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-page-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] [data-v2-page-header="true"],
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-unified-chat-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-team-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-inbox-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-preview-toolbar,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v3-shell-utility-fallback {
+  padding-right: calc(12px + var(--gs-nonmac-electron-inset-r)) !important;
+}
+
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col3-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-page-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] [data-v2-page-header="true"],
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-unified-chat-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-team-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-inbox-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-preview-toolbar,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-shell-utility-fallback {
+  padding-right: 12px !important;
+}
+
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col4-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-dock-header {
+  padding-right: calc(10px + var(--gs-nonmac-electron-inset-r)) !important;
+}

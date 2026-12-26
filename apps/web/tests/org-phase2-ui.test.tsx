@@ -354,7 +354,7 @@ describe("Phase 2 Org & Bot Turn UI components", () => {
 
     // Open StudioSelect dropdown and choose __none__
     fireEvent.click(screen.getByTestId("org-graph-reporting-bot-dir"));
-    const noneOption = await screen.findByRole("option", { name: /无（顶层 \/ Owner）/ });
+    const noneOption = await screen.findByRole("option", { name: /无直属上级/ });
     fireEvent.click(noneOption);
     await waitFor(() => {
       expect(screen.getByTestId("org-graph-error").textContent).toContain("ORG_CYCLE");

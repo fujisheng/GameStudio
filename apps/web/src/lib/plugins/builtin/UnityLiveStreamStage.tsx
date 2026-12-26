@@ -1712,6 +1712,7 @@ export function UnityLiveStreamStage({
       <button
         type="button"
         data-testid="unity-live-console-toggle"
+        aria-label="切换控制台日志"
         aria-pressed={consoleOpen}
         title="日志"
         onClick={() => setConsoleOpen((prev) => !prev)}

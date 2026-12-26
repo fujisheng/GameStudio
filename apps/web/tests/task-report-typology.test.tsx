@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import {
   api,
   type ProjectTaskReportsResponse,
@@ -18,23 +20,28 @@ const mockReportProjectSubviewSignals = vi.fn();
 const mockReportCompletedJobsSnapshot = vi.fn();
 const mockMarkCompletedJobSeen = vi.fn();
 
+const mockStudioState = {
+  selectedTaskReportId: null as string | null,
+  setSelectedTaskReportId: mockSetSelectedTaskReportId,
+  openKnowledgeDoc: mockOpenKnowledgeDoc,
+  openExecutionDrawer: mockOpenExecutionDrawer,
+  openReportFileDiff: mockOpenReportFileDiff,
+  executionDrawerOpen: false,
+  selectedExecutionJobId: null,
+  selectedExecutionDiffFilePath: null,
+  openWorkerLiveSession: mockOpenWorkerLiveSession,
+  activeTab: "chat",
+  projectViewMode: "reports",
+  dispatchVersionByProject: {},
+  reportProjectSubviewSignals: mockReportProjectSubviewSignals,
+  reportCompletedJobsSnapshot: mockReportCompletedJobsSnapshot,
+  isCompletedJobUnread: () => false,
+  markCompletedJobSeen: mockMarkCompletedJobSeen,
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: mockSetSelectedTaskReportId,
-    openKnowledgeDoc: mockOpenKnowledgeDoc,
-    openExecutionDrawer: mockOpenExecutionDrawer,
-    openReportFileDiff: mockOpenReportFileDiff,
-    executionDrawerOpen: false,
-    selectedExecutionJobId: null,
-    selectedExecutionDiffFilePath: null,
-    openWorkerLiveSession: mockOpenWorkerLiveSession,
-    dispatchVersionByProject: {},
-    reportProjectSubviewSignals: mockReportProjectSubviewSignals,
-    reportCompletedJobsSnapshot: mockReportCompletedJobsSnapshot,
-    isCompletedJobUnread: () => false,
-    markCompletedJobSeen: mockMarkCompletedJobSeen,
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 const NOW = 1_765_800_000_000;
@@ -508,6 +515,7 @@ function createTypologyFixture(): ProjectTaskReportsResponse {
 describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, Editor & Inspector)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetDocsCol2StoreForTest();
     vi.clearAllMocks();
     const fixture = createTypologyFixture();
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(fixture);
@@ -535,7 +543,10 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
   it("1. renders rollup type chips & multi-domain highlights and filters list by reportType", async () => {
     const user = userEvent.setup();
     render(
-      <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
+      </div>,
     );
 
     const rollup = await screen.findByTestId("task-reports-rollup-view");
@@ -543,13 +554,13 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     expect(rollup).toHaveTextContent("Web Audio 合成器");
     expect(rollup).toHaveTextContent("有条件放行");
 
-    // 通过左侧单入口 ReportsFilterPopover 筛选出美术视听报告
-    await user.click(screen.getByTestId("reports-filter-trigger"));
+    // 通过 Col 2 单入口 ReportsFilterPopover 筛选出美术视听报告
+    await user.click(screen.getByTestId("col2-docs-advanced-filter-btn"));
     const pop = await screen.findByTestId("reports-filter-popover");
     await user.click(within(pop).getByTestId("reports-filter-type-art_asset"));
 
     await waitFor(() => {
-      const items = screen.getAllByTestId("task-report-item");
+      const items = screen.getAllByTestId("col2-docs-report-item");
       expect(items).toHaveLength(1);
       expect(items[0]).toHaveTextContent("Boss 蓄力斩击粒子与打击音效");
     });
@@ -558,17 +569,20 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     await user.click(within(pop).getByTestId("reports-filter-type-all"));
     await user.keyboard("{Escape}");
     await waitFor(() => {
-      expect(screen.getAllByTestId("task-report-item")).toHaveLength(9);
+      expect(screen.getAllByTestId("col2-docs-report-item")).toHaveLength(9);
     });
   });
 
   it("2. renders distinct industry-native layouts for all 8 report types without empty technical boilerplate", async () => {
     const user = userEvent.setup();
     render(
-      <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
+      </div>,
     );
 
-    const list = await screen.findByTestId("task-reports-list-scroll");
+    const list = await screen.findByTestId("col2-docs-group-reports");
 
     // 2.1 美术与视听资产（有画廊置顶和规格表，且绝不渲染空白技术架构框）
     await user.click(await within(list).findByText("Boss 蓄力斩击粒子与打击音效"));
@@ -642,7 +656,10 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
   it("3. allows switching reportType in inline editor and saving domain-specific typedData", async () => {
     const user = userEvent.setup();
     render(
-      <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
+      </div>,
     );
 
     await user.click(await screen.findByText("老版本未带类型字段的任务汇报"));

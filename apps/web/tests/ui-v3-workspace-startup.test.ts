@@ -177,6 +177,31 @@ describe("UI v3 workspace startup resolution", () => {
       projectId: "all",
       viewMode: "overview",
     });
+    expect(
+      resolveStartupLocation({
+        pref: "last_location",
+        lastProjectId: "p-star",
+        projects: PROJECTS,
+        savedTab: "capabilities",
+      }),
+    ).toEqual({
+      activeTab: "capabilities",
+      projectId: "all",
+      viewMode: "overview",
+    });
+    expect(
+      resolveStartupLocation({
+        pref: "last_location",
+        lastProjectId: "p-star",
+        projects: PROJECTS,
+        savedTab: "chat",
+        savedProjectView: "skills",
+      }),
+    ).toEqual({
+      activeTab: "chat",
+      projectId: "p-star",
+      viewMode: "skills",
+    });
   });
 
   it("8. applies the same startup preference on mobile without forcing global_home", () => {

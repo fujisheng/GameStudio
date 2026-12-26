@@ -51,6 +51,7 @@ interface ExecutionTraceNetworkViewProps {
   focusedJobId?: string | null;
   onSelectBatch: (batchId: string | null, scope: "latest" | "all") => void;
   onRefresh: () => void;
+  hideHeaderRefresh?: boolean;
   onOpenJobReport: (jobId: string) => void;
   onOpenJobLogs: (jobId: string) => void;
 }
@@ -366,6 +367,7 @@ export function ExecutionTraceNetworkView({
   focusedJobId,
   onSelectBatch,
   onRefresh,
+  hideHeaderRefresh = false,
   onOpenJobReport,
   onOpenJobLogs,
 }: ExecutionTraceNetworkViewProps) {
@@ -770,16 +772,18 @@ export function ExecutionTraceNetworkView({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          data-testid="trace-refresh-button"
-          onClick={onRefresh}
-          title="刷新协作轨迹"
-          className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[6px] border-0 px-2 text-[11px] font-medium shrink-0"
-        >
-          <StudioIcon name="refresh" size="xs" spin={loading} />
-          <span>刷新</span>
-        </button>
+        {hideHeaderRefresh ? null : (
+          <button
+            type="button"
+            data-testid="trace-refresh-button"
+            onClick={onRefresh}
+            title="刷新协作轨迹"
+            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[6px] border-0 px-2 text-[11px] font-medium shrink-0"
+          >
+            <StudioIcon name="refresh" size="xs" spin={loading} />
+            <span>刷新</span>
+          </button>
+        )}
       </div>
 
       {/* 2. 完整执行步骤（最新在前，从上往下优先呈现） */}

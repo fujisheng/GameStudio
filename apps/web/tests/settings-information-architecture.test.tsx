@@ -390,13 +390,13 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // Multica v2 shell: single V1Sidebar footer holds quota summary, settings, theme toggle, and account trigger
+    // 3+1 shell: Col 1 Zone C holds notifications, settings, and account trigger (quota inside popover)
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    const footer = await screen.findByTestId("v1-sidebar-footer");
-    expect(within(footer).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(footer).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
-    expect(within(footer).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
-    expect(within(footer).getByTestId("v1-footer-theme-toggle")).toBeInTheDocument();
+    const zoneC = await within(sidebar).findByTestId("primary-rail-zone-c");
+    expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(zoneC).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
+    await user.click(within(zoneC).getByTestId("account-menu-trigger"));
+    expect(await screen.findByTestId("subscription-quota-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("project-rail")).toBeNull();
     expect(screen.queryByTestId("bottom-status-bar")).toBeNull();
 
@@ -530,7 +530,8 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     const user = userEvent.setup();
     render(<App />);
 
-    // Jump from bottom-left quota dial -> quotas category
+    // Jump from account popover quota dial -> quotas category
+    await user.click(await screen.findByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("subscription-quota-trigger"));
     const popover = await screen.findByTestId("subscription-quota-popover");
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));

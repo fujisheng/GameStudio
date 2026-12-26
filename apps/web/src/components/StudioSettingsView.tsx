@@ -31,6 +31,10 @@ import {
 } from "../lib/v3/settings-startup";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import {
+  setPendingSettingsAnchorId,
+  useStudioCol2Store,
+} from "../lib/v3/studio-col2-store";
+import {
   readStartupPreference,
   writeStartupPreference,
   type StartupPreference,
@@ -344,6 +348,13 @@ export function StudioSettingsView({
     null,
   );
   const [membersAdvancedOpen, setMembersAdvancedOpen] = useState(false);
+  const { pendingSettingsAnchorId } = useStudioCol2Store();
+
+  useEffect(() => {
+    if (!pendingSettingsAnchorId) return;
+    setLocalAnchorId(pendingSettingsAnchorId);
+    setPendingSettingsAnchorId(null);
+  }, [pendingSettingsAnchorId]);
 
   useEffect(() => {
     const targetAnchorId = settingsAnchorId || localAnchorId;
@@ -1637,7 +1648,7 @@ export function StudioSettingsView({
       }`}
     >
       <SystemThemeSync />
-      {externalSidebarNav && !isSearchMode ? (
+      {externalSidebarNav ? (
         <header
           data-testid="settings-section-header"
           data-v2-page-header="true"
@@ -1646,7 +1657,7 @@ export function StudioSettingsView({
         >
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {activeGroupMeta.label}
+              {isSearchMode ? "设置" : activeGroupMeta.label}
             </span>
             <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
               /
@@ -1655,14 +1666,15 @@ export function StudioSettingsView({
               data-testid="settings-section-title"
               className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
             >
-              {activeSectionMeta.label}
+              {isSearchMode ? "搜索结果" : activeSectionMeta.label}
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {(section === "general" ||
-              SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
+            {!isSearchMode &&
+              (section === "general" ||
+                SERVER_CONFIG_SETTINGS_SECTIONS.has(section)) &&
               renderAutoSaveStatus()}
-            {section === "models" && (
+            {!isSearchMode && section === "models" && (
               <div className="flex items-center gap-1.5">
                 {modelPool.entries.length > 0 && (
                   <IconActionButton
@@ -1691,9 +1703,10 @@ export function StudioSettingsView({
         </header>
       ) : null}
       <div
+        data-testid={externalSidebarNav ? "settings-scroll-container" : undefined}
         className={
           externalSidebarNav
-            ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 py-6"
+            ? "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 py-6"
             : ""
         }
       >
@@ -2445,6 +2458,42 @@ export function StudioSettingsView({
 
               {section === "models" && (
                 <div className="space-y-4">
+                  <div
+                    data-testid="settings-models-stack-links"
+                    className="flex flex-wrap items-center gap-1.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[12px]"
+                  >
+                    <span className="mr-1 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      Agent 生产栈：
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon="blocks"
+                      trailingIcon="arrow-up-right"
+                      testId="settings-models-link-capabilities"
+                      onClick={() =>
+                        workspaceV3?.setStudioTool
+                          ? workspaceV3.setStudioTool("capabilities")
+                          : setActiveTab("capabilities", { navigationMode: "peer" })
+                      }
+                    >
+                      通用能力库
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon="users"
+                      trailingIcon="arrow-up-right"
+                      testId="settings-models-link-templates"
+                      onClick={() =>
+                        workspaceV3?.setStudioTool
+                          ? workspaceV3.setStudioTool("member_templates")
+                          : setActiveTab("member_templates", { navigationMode: "peer" })
+                      }
+                    >
+                      角色模板库
+                    </Button>
+                  </div>
                   {modelPool.entries.length === 0 ? (
                     <MatrixEmptyOnboarding
                       canManage={canManage}

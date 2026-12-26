@@ -21,11 +21,11 @@ import {
 } from "../lib/api";
 import {
   DISCUSSION_MODE_LABELS,
-  DISCUSSION_STATUS_LABELS,
   formatBytes,
   formatTimeShort,
 } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { useStudioCol2Store } from "../lib/v3/studio-col2-store";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
@@ -197,6 +197,16 @@ export function DiscussionsView() {
     setErrorMsg(null);
     setCreateOpen(true);
   };
+
+  const { createDiscussionNonce } = useStudioCol2Store();
+  const lastCreateNonceRef = useRef(createDiscussionNonce);
+  useEffect(() => {
+    if (createDiscussionNonce !== lastCreateNonceRef.current) {
+      lastCreateNonceRef.current = createDiscussionNonce;
+      handleOpenCreate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createDiscussionNonce]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -413,7 +423,13 @@ export function DiscussionsView() {
     >
       <UnifiedChatHeader
         testId="discussions-page-header"
-        title="方案讨论室"
+        title={activeDiscussion ? activeDiscussion.title : "方案讨论室"}
+        breadcrumbParent={activeDiscussion ? "方案讨论室" : null}
+        subtitle={
+          activeDiscussion
+            ? DISCUSSION_MODE_LABELS[activeDiscussion.mode]
+            : null
+        }
         actions={
           can("discuss") ? (
             <Button
@@ -451,56 +467,41 @@ export function DiscussionsView() {
           )}
         </div>
       ) : (
-        <div className="gs-discussions-grid">
-          {/* 左栏：讨论列表 */}
-          <div className="min-w-0 space-y-2 max-h-[340px] xl:max-h-[calc(100vh-11rem)] overflow-y-auto overflow-x-hidden pr-1">
+        <div className="space-y-3">
+          {/* 移动端紧凑讨论切换条（桌面端由 Col 2 统一承载，彻底消除嵌套侧栏） */}
+          <div
+            data-testid="discussions-mobile-picker"
+            className="flex gap-1.5 overflow-x-auto pb-1 lg:hidden"
+          >
             {filteredDiscussions.map((disc) => {
               const selected = activeId === disc.id;
-              const projName = disc.projectId
-                ? projects.find((p) => p.id === disc.projectId)?.name ?? "项目"
-                : "跨项目脑暴";
               return (
                 <button
                   key={disc.id}
                   type="button"
                   data-testid={`discussion-item-${disc.id}`}
-                  title={disc.title}
                   onClick={() => setSelectedDiscussionId(disc.id)}
-                  className={`w-full min-w-0 overflow-hidden rounded-[8px] border-0 p-3 text-left transition-colors space-y-1.5 ${
+                  className={`inline-flex h-[32px] max-w-[220px] shrink-0 items-center gap-1.5 rounded-[8px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
                     selected
-                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
-                      : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5 text-[11px] min-w-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    <span title={projName} className="min-w-0 truncate">
-                      {projName}
-                    </span>
-                    <span className="shrink-0 inline-flex items-center gap-1.5">
-                      {disc.activeRunId && (
-                        <StatusDot tone="success" size={5} pulse />
-                      )}
-                      <span>
-                        {disc.activeRunId
-                          ? "思考回复中"
-                          : DISCUSSION_STATUS_LABELS[disc.status]}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text))] line-clamp-2 break-words [overflow-wrap:anywhere]">
-                    {disc.title}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] min-w-0">
-                    <span className="truncate">{disc.capabilityIds.length} 个能力包</span>
-                    <span className="shrink-0 tabular-nums">{formatTimeShort(disc.updatedAt)}</span>
-                  </div>
+                  {disc.activeRunId ? (
+                    <StatusDot tone="success" size={5} pulse />
+                  ) : null}
+                  <span className="truncate">{disc.title}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* 中栏：能力包切换条 + 流式 Markdown 对话 */}
-          <div className="min-w-0 flex flex-col rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden min-h-[540px] max-h-[calc(100vh-11rem)]">
+          <div
+            data-testid="discussions-workspace-layout"
+            className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(260px,300px)]"
+          >
+            {/* 主栏：能力包切换条 + 流式 Markdown 对话 */}
+            <div className="min-w-0 flex flex-col rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden min-h-[540px] max-h-[calc(100vh-11rem)]">
             {activeDiscussion && (
               <>
                 <div className="gs-hairline-b flex items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2.5">
@@ -1086,6 +1087,7 @@ export function DiscussionsView() {
               )}
             </div>
           )}
+          </div>
         </div>
       )}
 

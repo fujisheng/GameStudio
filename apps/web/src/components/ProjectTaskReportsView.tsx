@@ -91,6 +91,18 @@ import { TaskReportTypedBody } from "./TaskReportTypedBody";
 import { TaskReportTypedEditor } from "./TaskReportTypedEditor";
 import { ReportsFilterPopover, type ReportsSortKey } from "./ReportsFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
+import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
+import {
+  bumpDocsDataVersion,
+  resetDocsReportFilters,
+  setDocsReportSortBy,
+  setDocsReportSourceFilter,
+  setDocsReportStatusFilter,
+  setDocsReportTypeFilter,
+  setDocsSearchQuery,
+  syncDocsReportTargetFromCol3,
+  useDocsCol2State,
+} from "../lib/v3/docs-col2-store";
 import { Button } from "./ui/Button";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
@@ -298,14 +310,39 @@ export function ProjectTaskReportsView({
   }, [projectId]);
   const [error, setError] = useState<string | null>(null);
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
-  const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>("all");
-  const [reportTypeFilter, setReportTypeFilter] =
-    useState<ReportTypeFilterKey>("all");
-  const [sortBy, setSortBy] = useState<ReportsSortKey>("updated_desc");
+  const docsState = useDocsCol2State(projectId);
+  const isLgDesktop = useIsLgDesktop();
+  const statusFilter: StatusFilterKey = docsState.reportStatusFilter;
+  const sourceFilter: SourceFilterKey = docsState.reportSourceFilter;
+  const reportTypeFilter: ReportTypeFilterKey = docsState.reportTypeFilter;
+  const sortBy: ReportsSortKey = docsState.reportSortBy;
+  const query = docsState.searchQuery;
+  const setStatusFilter = useCallback(
+    (next: StatusFilterKey) => setDocsReportStatusFilter(projectId, next),
+    [projectId],
+  );
+  const setSourceFilter = useCallback(
+    (next: SourceFilterKey) => setDocsReportSourceFilter(projectId, next),
+    [projectId],
+  );
+  const setReportTypeFilter = useCallback(
+    (next: ReportTypeFilterKey) => setDocsReportTypeFilter(projectId, next),
+    [projectId],
+  );
+  const setSortBy = useCallback(
+    (next: ReportsSortKey | ((cur: ReportsSortKey) => ReportsSortKey)) => {
+      const resolved =
+        typeof next === "function" ? next(docsState.reportSortBy) : next;
+      setDocsReportSortBy(projectId, resolved);
+    },
+    [docsState.reportSortBy, projectId],
+  );
+  const setQuery = useCallback(
+    (next: string) => setDocsSearchQuery(projectId, next),
+    [projectId],
+  );
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
-  const [query, setQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const headerMoreBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -336,8 +373,12 @@ export function ProjectTaskReportsView({
       ? { kind: "creative_plan", planId: selectedCreativePlanId }
       : selectedTaskReportId
         ? { kind: "task", taskId: selectedTaskReportId }
-        : { kind: "rollup" },
+        : docsState.reportsSelectionNonce > 0
+          ? docsState.reportsTarget
+          : { kind: "rollup" },
   );
+  const lastHandledCol2SelectionNonceRef = useRef(docsState.reportsSelectionNonce);
+  const lastSeenDataVersionRef = useRef(docsState.dataVersion);
   const [creativePlans, setCreativePlans] = useState<ExplorePlan[]>([]);
   const [expandedTicketsByPlanId, setExpandedTicketsByPlanId] = useState<
     Record<string, ExplorePlanExpandedTicketSummary[]>
@@ -567,18 +608,30 @@ export function ProjectTaskReportsView({
       clearSelection();
       closeContextMenu();
       setDiffManifest(null);
+      lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
+      lastSeenDataVersionRef.current = docsState.dataVersion;
       setTarget(
         selectedCreativePlanId
           ? { kind: "creative_plan", planId: selectedCreativePlanId }
           : selectedTaskReportId
             ? { kind: "task", taskId: selectedTaskReportId }
-            : { kind: "rollup" },
+            : docsState.reportsSelectionNonce > 0
+              ? docsState.reportsTarget
+              : { kind: "rollup" },
       );
       if (!selectedTaskReportId && !selectedCreativePlanId) {
         setMobilePane("list");
       }
     }
-  }, [projectId, selectedTaskReportId, selectedCreativePlanId, setMobilePane]);
+  }, [
+    projectId,
+    selectedTaskReportId,
+    selectedCreativePlanId,
+    setMobilePane,
+    docsState.reportsSelectionNonce,
+    docsState.reportsTarget,
+    docsState.dataVersion,
+  ]);
 
   useEffect(() => {
     if (typeof api.getProjectHarnessState !== "function") {
@@ -606,7 +659,7 @@ export function ProjectTaskReportsView({
     return () => {
       cancelled = true;
     };
-  }, [projectId, dispatchVersion]);
+  }, [projectId, dispatchVersion, docsState.dataVersion]);
 
   useEffect(() => {
     const safeCreativeNonce = creativeReportsNavNonce ?? 0;
@@ -691,8 +744,66 @@ export function ProjectTaskReportsView({
     return counts;
   }, [reports]);
 
-  // "/" 快捷聚焦任务报告搜索框
+  // Refresh creative plans & reports when Col 2 / Wiki triggers a data change
   useEffect(() => {
+    if (docsState.dataVersion === lastSeenDataVersionRef.current) {
+      return;
+    }
+    lastSeenDataVersionRef.current = docsState.dataVersion;
+    getReportsRefresher().trigger();
+    getCountsRefresher().trigger();
+  }, [docsState.dataVersion, getReportsRefresher, getCountsRefresher]);
+
+  // Sync Col 3 target changes back to Col 2 store (without bumping selection nonce)
+  useEffect(() => {
+    syncDocsReportTargetFromCol3(projectId, target);
+  }, [projectId, target]);
+
+  // Apply explicit selections initiated from Col 2 DocsCol2Panel
+  useEffect(() => {
+    if (
+      docsState.reportsSelectionNonce ===
+      lastHandledCol2SelectionNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
+    const nextTarget = docsState.reportsTarget;
+    if (nextTarget.kind === "task") {
+      const matched = dataRef.current?.reports.find(
+        (r) => r.taskId === nextTarget.taskId,
+      );
+      if (matched) {
+        markCompletedJobSeen?.(projectId, {
+          id: matched.taskId,
+          status: matched.status,
+          finishedAt: matched.finishedAt,
+          updatedAt: matched.updatedAt,
+        });
+      }
+    }
+    setTarget(nextTarget);
+    setEditing(false);
+    setMobileMetaExpanded(false);
+    setPreviewArtifactPath(null);
+    setAnnotatingArtifactPath(null);
+    setDrawerFocusAnnotationId(null);
+    clearSelection();
+    closeContextMenu();
+  }, [
+    clearSelection,
+    closeContextMenu,
+    docsState.reportsSelectionNonce,
+    docsState.reportsTarget,
+    markCompletedJobSeen,
+    projectId,
+  ]);
+
+  // "/" 快捷聚焦任务报告搜索框（桌面 >=1024px 由 Col 2 DocsCol2Panel 统一接管）
+  useEffect(() => {
+    if (isLgDesktop) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
         return;
@@ -714,7 +825,7 @@ export function ProjectTaskReportsView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [isLgDesktop]);
 
   const filteredReports = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1207,6 +1318,7 @@ export function ProjectTaskReportsView({
       await api.upsertProjectTaskReport(projectId, activeReport.taskId, payload);
       setEditing(false);
       await loadReports({ showLoading: true });
+      bumpDocsDataVersion(projectId);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "保存任务报告失败");
     } finally {
@@ -1272,6 +1384,7 @@ export function ProjectTaskReportsView({
     try {
       await api.updateKnowledgeDocAdmission(projectId, filePath, true);
       await loadReports({ showLoading: true });
+      bumpDocsDataVersion(projectId);
       if (target.kind === "legacy_artifact" && target.path === filePath) {
         setTarget({ kind: "rollup" });
       }
@@ -1354,14 +1467,20 @@ export function ProjectTaskReportsView({
     projectId,
     target: primaryAnnotationTarget,
     refreshTrigger: dispatchVersion,
-    onCountsChanged: () => void loadAnnotationCounts(),
+    onCountsChanged: () => {
+      void loadAnnotationCounts();
+      bumpDocsDataVersion(projectId);
+    },
   });
 
   const inlineArtifactAnnotationsController = useTargetReportAnnotations({
     projectId,
     target: inlineArtifactAnnotationTarget,
     refreshTrigger: dispatchVersion,
-    onCountsChanged: () => void loadAnnotationCounts(),
+    onCountsChanged: () => {
+      void loadAnnotationCounts();
+      bumpDocsDataVersion(projectId);
+    },
   });
 
   const drawerAnnotationsController = annotatingInlineArtifact
@@ -1393,7 +1512,6 @@ export function ProjectTaskReportsView({
         ? `批注 (${activeTargetTotalAnnotationCount})`
         : "批注转任务";
 
-  const isLgDesktop = useIsLgDesktop();
   const showLeftAnnotationsDrawer =
     annotationsOpen && Boolean(activeAnnotationTarget);
 
@@ -1710,10 +1828,7 @@ export function ProjectTaskReportsView({
     (reportTypeFilter !== "all" ? 1 : 0);
   const hasFiltersActive = activeFilterCount > 0 || query.trim().length > 0;
   const resetReportFilters = () => {
-    setStatusFilter("all");
-    setSourceFilter("all");
-    setReportTypeFilter("all");
-    setSortBy("updated_desc");
+    resetDocsReportFilters(projectId);
   };
   const filterTriggerSummary = useMemo(() => {
     const parts: string[] = [];
@@ -1878,9 +1993,12 @@ export function ProjectTaskReportsView({
       {/* Desktop (>=1024) 48px v3 PageHeader */}
       <header
         data-testid="reports-page-header"
-        className="gs-v2-page-header gs-v2-rw-page-header hidden lg:flex"
+        className="gs-v2-page-header gs-v2-rw-page-header gs-v5-col3-header hidden lg:flex"
       >
         <div className="gs-v2-rw-crumb min-w-0">
+          {hasRightDockUtilityCluster && (
+            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          )}
           {target.kind === "rollup" ? (
             <span className="gs-v2-rw-crumb-title">任务报告</span>
           ) : (
@@ -1926,6 +2044,26 @@ export function ProjectTaskReportsView({
                     handleOpenChangedFileDiff(preferredDiffFile);
                   }
                 }}
+              />
+              <IconActionButton
+                testId="reports-header-edit-btn"
+                icon="edit"
+                label={editing ? "取消编辑" : "编辑报告"}
+                active={editing}
+                onClick={() => {
+                  if (editing) {
+                    setEditing(false);
+                    setSaveError(null);
+                  } else {
+                    handleStartEdit();
+                  }
+                }}
+              />
+              <IconActionButton
+                testId="reports-header-download-btn"
+                icon="download"
+                label="导出 Markdown"
+                onClick={handleExportMarkdown}
               />
               <IconActionButton
                 testId="task-report-annotations-toggle"
@@ -2032,6 +2170,7 @@ export function ProjectTaskReportsView({
             </>
           ) : (
             <IconActionButton
+              testId="reports-header-refresh-btn"
               icon="refresh"
               label="刷新任务报告"
               loading={loading}
@@ -2043,13 +2182,45 @@ export function ProjectTaskReportsView({
       </header>
 
       <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
-      {/* 左侧任务报告索引与筛选栏（268px 极简零按钮墙） */}
+      {/* 移动端 (<1024px) 任务报告索引与筛选栏；桌面 >=1024px 统一由 Col 2 DocsCol2Panel 承载 */}
+      {!isLgDesktop && (
       <aside
-        className={`gs-wiki-sidebar gs-split-aside-wide gs-v2-reports-aside relative w-full lg:w-[268px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 ${
-          mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
+        className={`gs-wiki-sidebar gs-split-aside-wide gs-v2-reports-aside relative w-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b ${
+          mobilePane === "reader" ? "hidden" : "flex flex-1"
         }`}
       >
         <div className="gs-wiki-header gs-v2-rw-aside-header shrink-0 px-3 pt-2.5 pb-2 lg:px-3 lg:pt-3 lg:pb-2 flex flex-col gap-2 min-w-0">
+          {/* 移动端文档视图切换（任务报告 | 项目 Wiki） */}
+          <div
+            role="tablist"
+            aria-label="文档视图切换"
+            data-testid="mobile-docs-domain-switcher"
+            className="flex items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5 lg:hidden"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              data-testid="mobile-docs-switch-reports"
+              data-active="true"
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface-selected,var(--page-canvas))] px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+            >
+              <StudioIcon name="file-text" size="xs" aria-hidden />
+              <span>任务报告</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              data-testid="mobile-docs-switch-wiki"
+              data-active="false"
+              onClick={() => openProjectView?.(projectId, "knowledge", { navigationMode: "peer" })}
+              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="book-open" size="xs" aria-hidden />
+              <span>项目 Wiki</span>
+            </button>
+          </div>
           {/* 第 1 行：单行带 / 键帽提示搜索框 + 行内刷新 */}
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
@@ -2065,7 +2236,7 @@ export function ProjectTaskReportsView({
                 data-testid="task-reports-search-input"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索报告、决策或技术选型…"
+                placeholder="搜索任务报告、文档或决策…"
                 className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
               />
               {query ? (
@@ -2515,43 +2686,49 @@ export function ProjectTaskReportsView({
           )}
         </div>
 
-        {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
-          <div
-            data-testid="task-report-annotations-sidebar"
-            data-placement="left"
-            className="gs-left-annotations-drawer absolute inset-0 z-20 flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
-          >
-            <ReportAnnotationsPanel
-              projectId={projectId}
-              targetKind={activeAnnotationTarget.targetKind}
-              targetKey={activeAnnotationTarget.targetKey}
-              targetTitle={activeAnnotationTarget.targetTitle}
-              sourceTaskId={activeAnnotationTarget.sourceTaskId}
-              placement="left"
-              controller={drawerAnnotationsController}
-              hoveredAnnotationId={hoveredAnnotationId}
-              onHoverAnnotation={setHoveredAnnotationId}
-              focusAnnotationId={drawerFocusAnnotationId}
-              onLocateAnnotation={handleLocateAnnotation}
-              onOpenCoordinatorChat={() =>
-                openProjectView?.(projectId, "comm", {
-                  navigationMode: "drill",
-                })
-              }
-              onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
-              onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
-              onAnnotationsChanged={() => void loadAnnotationCounts()}
-              onClose={() => {
-                setAnnotationsOpen(false);
-                setDrawerFocusAnnotationId(null);
-              }}
-            />
-          </div>
-        )}
       </aside>
+      )}
+
+      {/* 桌面端按需批注栏（独立于内层 <aside>，默认关闭以保证 Col 3 全宽阅读） */}
+      {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
+        <div
+          data-testid="task-report-annotations-sidebar"
+          data-placement="left"
+          className="gs-left-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
+        >
+          <ReportAnnotationsPanel
+            projectId={projectId}
+            targetKind={activeAnnotationTarget.targetKind}
+            targetKey={activeAnnotationTarget.targetKey}
+            targetTitle={activeAnnotationTarget.targetTitle}
+            sourceTaskId={activeAnnotationTarget.sourceTaskId}
+            placement="left"
+            controller={drawerAnnotationsController}
+            hoveredAnnotationId={hoveredAnnotationId}
+            onHoverAnnotation={setHoveredAnnotationId}
+            focusAnnotationId={drawerFocusAnnotationId}
+            onLocateAnnotation={handleLocateAnnotation}
+            onOpenCoordinatorChat={() =>
+              openProjectView?.(projectId, "comm", {
+                navigationMode: "drill",
+              })
+            }
+            onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+            onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
+            onAnnotationsChanged={() => {
+              void loadAnnotationCounts();
+              bumpDocsDataVersion(projectId);
+            }}
+            onClose={() => {
+              setAnnotationsOpen(false);
+              setDrawerFocusAnnotationId(null);
+            }}
+          />
+        </div>
+      )}
 
       {/* Mobile 44px 单层阅读顶栏（固定在滚动容器外，零双顶栏） */}
-      {mobilePane === "reader" && (
+      {!isLgDesktop && mobilePane === "reader" && (
         <header
           data-testid="mobile-top-bar"
           className="gs-v3-mobile-report-bar lg:hidden"
@@ -2706,6 +2883,30 @@ export function ProjectTaskReportsView({
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
+        {isLgDesktop && error && (
+          <div
+            data-testid="reports-error-state"
+            className="gs-callout gs-callout-danger mx-auto mb-4 w-full max-w-[760px] shrink-0 rounded-xl p-2 space-y-2"
+          >
+            <ErrorState
+              size="sm"
+              title="任务报告加载失败"
+              message={error}
+              testId="reports-error-card"
+            />
+            <div className="flex justify-end px-2 pb-1">
+              <button
+                type="button"
+                data-testid="task-reports-retry-button"
+                disabled={loading}
+                onClick={() => void loadReports({ showLoading: true })}
+                className="gs-btn-ghost shrink-0 h-[28px] rounded-[6px] border-0 px-2.5 text-[11px] font-medium disabled:opacity-50"
+              >
+                重试
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ============ 视图 A：项目级任务报告汇总 ============ */}
         {target.kind === "rollup" && (
@@ -3502,6 +3703,7 @@ export function ProjectTaskReportsView({
                 }}
                 onAnnotationsChanged={() => {
                   void loadAnnotationCounts();
+                  bumpDocsDataVersion(projectId);
                 }}
                 onToggleTask={async (taskKey, nextSelected) => {
                   if (typeof api.updateExplorePlan !== "function") return;
@@ -3542,6 +3744,7 @@ export function ProjectTaskReportsView({
                       prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
                     );
                     void loadAnnotationCounts();
+                    bumpDocsDataVersion(projectId);
                   } finally {
                     setCreativePlanBusy(false);
                   }
@@ -3565,6 +3768,7 @@ export function ProjectTaskReportsView({
                       })),
                     }));
                     void loadReports();
+                    bumpDocsDataVersion(projectId);
                   } finally {
                     setCreativePlanBusy(false);
                   }
@@ -3643,23 +3847,44 @@ export function ProjectTaskReportsView({
                     const idx = legacyImageLightboxItems.findIndex(
                       (i) => i.sourcePath === activeLegacyArtifact.path,
                     );
+                    const targetItem =
+                      (idx >= 0 ? legacyImageLightboxItems[idx] : null) ?? {
+                        id: `legacy-stage:${activeLegacyArtifact.path}`,
+                        src: resolveArtifactMediaUrl(
+                          activeLegacyArtifact.path,
+                          activeLegacyArtifact.rawUrl,
+                        ),
+                        alt: activeLegacyArtifact.name,
+                        title: activeLegacyArtifact.title,
+                        sourcePath: activeLegacyArtifact.path,
+                        sourceLabel: "过程产物归档",
+                        sizeBytes: activeLegacyArtifact.sizeBytes,
+                      };
+                    if (typeof openRightDockPane === "function") {
+                      openRightDockPane({
+                        kind: "image_viewer",
+                        singletonKey: `image:${targetItem.sourcePath ?? targetItem.id}`,
+                        title: targetItem.title || targetItem.alt || "图片预览",
+                        payload: {
+                          src: targetItem.src,
+                          rawSrc: targetItem.src,
+                          alt: targetItem.alt,
+                          title: targetItem.title,
+                          sourcePath: targetItem.sourcePath,
+                          sourceLabel: targetItem.sourceLabel,
+                          gallery:
+                            legacyImageLightboxItems.length > 0
+                              ? legacyImageLightboxItems
+                              : [targetItem],
+                        },
+                      });
+                      return;
+                    }
                     setLightboxState({
                       items:
                         legacyImageLightboxItems.length > 0
                           ? legacyImageLightboxItems
-                          : [
-                              {
-                                id: `legacy-stage:${activeLegacyArtifact.path}`,
-                                src: resolveArtifactMediaUrl(
-                                  activeLegacyArtifact.path,
-                                  activeLegacyArtifact.rawUrl,
-                                ),
-                                alt: activeLegacyArtifact.name,
-                                title: activeLegacyArtifact.title,
-                                sourcePath: activeLegacyArtifact.path,
-                                sizeBytes: activeLegacyArtifact.sizeBytes,
-                              },
-                            ],
+                          : [targetItem],
                       index: idx >= 0 ? idx : 0,
                     });
                   }}
@@ -3804,7 +4029,10 @@ export function ProjectTaskReportsView({
                 }
                 onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
                 onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
-                onAnnotationsChanged={() => void loadAnnotationCounts()}
+                onAnnotationsChanged={() => {
+                  void loadAnnotationCounts();
+                  bumpDocsDataVersion(projectId);
+                }}
                 onClose={() => {
                   setAnnotationsOpen(false);
                   setDrawerFocusAnnotationId(null);

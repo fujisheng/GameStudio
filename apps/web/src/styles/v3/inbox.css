@@ -485,3 +485,43 @@
     justify-content: flex-start;
   }
 }
+
+/* Wave 2 T1: Col 2 hover quick actions & Col 3 focused decision detail canvas */
+.gs-col2-inbox-actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.group:hover .gs-col2-inbox-actions,
+.group:focus-within .gs-col2-inbox-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gs-v2-ib-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+}
+
+.gs-v2-ib-detail-card {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+}

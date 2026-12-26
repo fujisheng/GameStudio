@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Project } from "@gamestudio/protocol";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
 import type { ProjectAttentionSummary } from "../../../lib/v3/needs-you";
+import { useOptionalStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 
 const ENGINE_LABELS: Record<string, string> = {
   unity: "Unity",
@@ -66,9 +69,49 @@ export function ProjectSwitcherPopover({
   onClose,
   anchorRef,
 }: ProjectSwitcherPopoverProps) {
+  const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const [query, setQuery] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [popPos, setPopPos] = useState<{ left: number; top: number }>({
+    left: 60,
+    top: 44,
+  });
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const updatePosition = () => {
+      const anchor = anchorRef?.current;
+      if (!anchor) {
+        setPopPos({ left: 60, top: 44 });
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setPopPos({ left: 60, top: 44 });
+        return;
+      }
+      const popW = 280;
+      const margin = 8;
+      const railEl = anchor.closest('[data-3plus1-col="1"], aside');
+      const railRect = railEl?.getBoundingClientRect();
+      const rawLeft = (railRect && railRect.width > 0 ? railRect.right : rect.right) + margin;
+      const maxLeft = Math.max(margin, window.innerWidth - popW - margin);
+      const maxTop = Math.max(margin, window.innerHeight - 360);
+      setPopPos({
+        left: Math.max(margin, Math.min(rawLeft, maxLeft)),
+        top: Math.max(margin, Math.min(rect.top, maxTop)),
+      });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [anchorRef, open]);
 
   useEffect(() => {
     if (!open) {
@@ -119,12 +162,20 @@ export function ProjectSwitcherPopover({
 
   if (!open) return null;
 
-  return (
+  const popoverNode = (
     <div
       ref={popoverRef}
       data-testid="project-switcher-popover"
+      data-portal="true"
       role="menu"
       aria-label="切换项目"
+      style={{
+        position: "fixed",
+        left: `${popPos.left}px`,
+        top: `${popPos.top}px`,
+        width: "280px",
+        zIndex: 90,
+      }}
       className="gs-v2-switcher-pop gs-squircle"
     >
       <div className="gs-v2-switcher-search">
@@ -248,13 +299,21 @@ export function ProjectSwitcherPopover({
         <StudioIcon name="grid-overview" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
         <span>全部项目总览</span>
       </button>
-      {activeProjectId && onOpenProjectSettings ? (
+      {activeProjectId && (onOpenProjectSettings || (v3?.setActiveDomain && v3?.setTeamSubView)) ? (
         <button
           type="button"
           role="menuitem"
           data-testid="project-switcher-project-settings"
           onClick={() => {
-            onOpenProjectSettings(activeProjectId);
+            if (v3?.setActiveDomain && v3?.setTeamSubView) {
+              v3.setActiveDomain("team", { projectId: activeProjectId });
+              v3.setTeamSubView("project_settings");
+              studio?.openProjectView?.(activeProjectId, "team", {
+                navigationMode: "peer",
+              });
+            } else if (onOpenProjectSettings) {
+              onOpenProjectSettings(activeProjectId);
+            }
             onClose();
           }}
           className="gs-v2-switcher-action"
@@ -278,4 +337,8 @@ export function ProjectSwitcherPopover({
       </button>
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(popoverNode, document.body)
+    : popoverNode;
 }

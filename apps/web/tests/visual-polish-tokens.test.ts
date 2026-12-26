@@ -93,13 +93,13 @@ describe("1. Theme, Palette & Right Panel Width Token Helpers", () => {
     document.documentElement.classList.remove("dark");
   });
 
-  it("clamps right panel width strictly to [340, 680] and falls back safely on NaN/Infinity", () => {
-    expect(MIN_RIGHT_PANEL_WIDTH).toBe(340);
+  it("clamps right panel width strictly to [320, 680] and falls back safely on NaN/Infinity", () => {
+    expect(MIN_RIGHT_PANEL_WIDTH).toBe(320);
     expect(MAX_RIGHT_PANEL_WIDTH).toBe(680);
-    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(382);
+    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(400);
 
-    expect(clampRightPanelWidth(382)).toBe(382);
-    expect(clampRightPanelWidth(200)).toBe(340);
+    expect(clampRightPanelWidth(400)).toBe(400);
+    expect(clampRightPanelWidth(200)).toBe(320);
     expect(clampRightPanelWidth(900)).toBe(680);
     expect(clampRightPanelWidth(425.6)).toBe(426);
     expect(clampRightPanelWidth(Number.NaN)).toBe(DEFAULT_RIGHT_PANEL_WIDTH);

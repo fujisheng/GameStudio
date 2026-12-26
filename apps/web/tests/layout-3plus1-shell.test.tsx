@@ -1,0 +1,822 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  BUILTIN_BROWSER_PLUGIN_ID,
+  StudioPluginManifestSchema,
+  type Project,
+  type StudioPluginRecord,
+  type User,
+} from "@gamestudio/protocol";
+import { App } from "../src/App";
+import { ToastProvider } from "../src/components/ui/Toast";
+import { STUDIO_ICON_REGISTRY } from "../src/components/icons";
+import { getProjectMonogram } from "../src/components/v3/shell/PrimaryIconRail";
+import { ContextualMasterListShell } from "../src/components/v3/shell/ContextualMasterListShell";
+import {
+  ensureBuiltinRightDockPanesRegistered,
+  HeaderUtilityClusterProvider,
+  RightDockUtilityCluster,
+} from "../src/components/right-dock";
+import { RightDockEmptyState } from "../src/components/v3/dock/RightDockEmptyState";
+import { defaultRightDockPaneRegistry } from "../src/lib/right-dock";
+import {
+  COL1_EXPANDED_WIDTH,
+  COL1_RAIL_WIDTH,
+  DEFAULT_COL2_WIDTH,
+  DEFAULT_COL4_WIDTH,
+  DEFAULT_SPATIAL_LAYOUT_V5,
+  MIN_COL2_WIDTH,
+  MIN_COL3_COMFORT_WIDTH,
+  MIN_COL3_HARD_FLOOR,
+  MIN_COL4_WIDTH,
+  MIN_COL4_WIN_FRAMELESS_WIDTH,
+  SPATIAL_LAYOUT_V5_STORAGE_KEY,
+  readPersistedSpatialLayoutV5,
+  resolveSpatialLayoutV5,
+  setCol1UserExpanded,
+  setCol2UserOpen,
+  setCol4OpenState,
+  writePersistedSpatialLayoutV5,
+} from "../src/lib/spatial-layout-v5";
+import {
+  DEFAULT_LEFT_SIDEBAR_WIDTH,
+  DEFAULT_RIGHT_PANEL_WIDTH,
+  MIN_LEFT_SIDEBAR_WIDTH,
+  MIN_RIGHT_PANEL_WIDTH,
+} from "../src/lib/panel-layout";
+import {
+  formatCol1ToggleShortcut,
+  formatCol2ToggleShortcut,
+  matchesCol1ToggleShortcut,
+  matchesCol2ToggleShortcut,
+} from "../src/lib/platform-shortcuts";
+import { StudioContext, type StudioContextValue } from "../src/lib/store";
+
+const WEB_ROOT = path.resolve(__dirname, "..");
+const NOW = 1_766_700_000_000;
+
+const TEST_USER: User = {
+  id: "u-w1-3p1",
+  username: "admin",
+  displayName: "林川",
+  role: "admin",
+  permissions: [],
+  allProjects: true,
+  projectAccess: [],
+  isActive: true,
+  mustChangePassword: false,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
+const PROJECT_A: Project = {
+  id: "p-3b",
+  name: "3DBubbleShoter",
+  slug: "3d-bubble-shoter",
+  description: "3D 泡泡射击",
+  engineType: "unity",
+  priority: 95,
+  status: "active",
+  defaultWorkspaceMode: "git_worktree",
+  baseBranch: "main",
+  gitRemote: "origin",
+  artifactRetentionDays: 30,
+  settings: {},
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
+const PROJECT_B: Project = {
+  id: "p-gs",
+  name: "GameStudio",
+  slug: "gamestudio",
+  description: "自举工作台",
+  engineType: "web",
+  priority: 80,
+  status: "active",
+  defaultWorkspaceMode: "git_worktree",
+  baseBranch: "main",
+  gitRemote: "origin",
+  artifactRetentionDays: 30,
+  settings: {},
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
+class QuietWebSocket {
+  readyState = 1;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  constructor() {
+    queueMicrotask(() => this.onopen?.(new Event("open")));
+  }
+  send() {}
+  close() {
+    this.readyState = 3;
+  }
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeBrowserPlugin(): StudioPluginRecord {
+  return {
+    manifest: StudioPluginManifestSchema.parse({
+      id: BUILTIN_BROWSER_PLUGIN_ID,
+      name: "内置浏览器",
+      description: "独立隔离 Chromium 内核",
+      version: "2.0.0",
+      author: "GameStudio",
+      icon: "globe",
+      kind: "tool",
+      source: "local",
+      engineTypes: [],
+      capabilities: ["embedded_browser"],
+      tags: ["浏览器"],
+      priority: 220,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: true,
+      previewSubdirs: [],
+      contributes: {
+        sidebarNav: false,
+        rightDockPanel: true,
+        rightDockUtility: {
+          id: "browser",
+          label: "内置浏览器",
+          icon: "globe",
+          priority: 220,
+          paneKind: "browser",
+          keepAlive: true,
+        },
+        linkHandler: {
+          schemes: ["http", "https"],
+          priority: 220,
+          surfaces: ["chat", "report", "wiki", "composer"],
+        },
+        previewToolbarAction: true,
+        wsChannels: ["stream"],
+        managedRuntime: true,
+      },
+      settingsSchema: [],
+    }),
+    installed: true,
+    enabled: true,
+    status: "active",
+    config: {},
+    installedAt: NOW,
+    updatedAt: NOW,
+  };
+}
+
+function installFetch(options?: { pendingOnProjectB?: boolean }) {
+  const pendingOnB = options?.pendingOnProjectB ?? true;
+  const needsYouItems = pendingOnB
+    ? [
+        {
+          id: "ny-b-1",
+          source: "work_item",
+          projectId: PROJECT_B.id,
+          projectName: PROJECT_B.name,
+          title: "确认发布包签名",
+          summary: "等待拍板",
+          status: "waiting_for_user",
+          createdAt: NOW,
+        },
+      ]
+    : [];
+
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const rawUrl =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const pathname = new URL(rawUrl, "http://127.0.0.1:3900").pathname;
+    if (pathname === "/api/auth/me") {
+      return jsonResponse({ user: TEST_USER, producerMemberId: "m-owner" });
+    }
+    if (pathname === "/healthz") {
+      return jsonResponse({ status: "ok", serverVersion: "0.8.1" });
+    }
+    if (pathname === "/api/projects") {
+      return jsonResponse({ projects: [PROJECT_A, PROJECT_B] });
+    }
+    if (pathname === "/api/plugins") {
+      return jsonResponse({ plugins: [makeBrowserPlugin()] });
+    }
+    if (pathname === "/api/studio/overview") {
+      return jsonResponse({
+        generatedAt: NOW,
+        filter: "all",
+        totals: {
+          totalProjects: 2,
+          activeProjects: 2,
+          attentionProjects: needsYouItems.length > 0 ? 1 : 0,
+          runningProjects: 1,
+          runningAgents: 1,
+          needsYou: needsYouItems.length,
+          todaySpendUsd: 0.4,
+          budgetRemainingPct: 92,
+        },
+        projects: [],
+        needsYouWorkItems: [],
+      });
+    }
+    if (pathname === "/api/dispatch/overview") {
+      return jsonResponse({
+        projects: [
+          {
+            projectId: PROJECT_A.id,
+            projectName: PROJECT_A.name,
+            runningCount: 1,
+            pendingDecisionCount: 0,
+          },
+          {
+            projectId: PROJECT_B.id,
+            projectName: PROJECT_B.name,
+            runningCount: 0,
+            pendingDecisionCount: pendingOnB ? 1 : 0,
+          },
+        ],
+        pendingDecisions: [],
+      });
+    }
+    if (pathname === "/api/org/inbox") {
+      return jsonResponse({
+        memberId: "m-owner",
+        needsYouItems,
+        assignedToMeItems: [],
+        ownedByMeItems: [],
+        unclaimedItems: [],
+        unreadDecisions: needsYouItems.length,
+        deliveries: [],
+        directorDigests: [],
+        pendingMemberProposals: [],
+      });
+    }
+    if (pathname.endsWith("/org/members")) {
+      return jsonResponse({
+        members: [
+          {
+            memberId: "m-dir",
+            projectId: PROJECT_A.id,
+            kind: "bot",
+            orgRole: "director",
+            displayName: "Nova",
+            enabled: true,
+          },
+          {
+            memberId: "m-kiro",
+            projectId: PROJECT_A.id,
+            kind: "bot",
+            orgRole: "member",
+            displayName: "Kiro",
+            title: "核心逻辑",
+            enabled: true,
+          },
+        ],
+      });
+    }
+    if (pathname.endsWith("/org/threads")) {
+      return jsonResponse({
+        threads: [
+          {
+            id: "th-sync",
+            projectId: PROJECT_A.id,
+            kind: "channel",
+            title: "核心玩法同步",
+            archivedAt: null,
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+      });
+    }
+    if (pathname.endsWith("/knowledge")) {
+      return jsonResponse({ workspaceRoot: "/repo", counts: { all: 0 }, items: [] });
+    }
+    if (pathname.endsWith("/work-items")) {
+      return jsonResponse({ items: [] });
+    }
+    if (pathname.endsWith("/dispatch")) {
+      return jsonResponse({
+        thread: {
+          projectId: PROJECT_A.id,
+          status: "idle",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          activeGoal: "",
+          latestDigest: "",
+          lastError: null,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+        messages: [],
+        jobs: [],
+        messagePagination: {
+          totalCount: 0,
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          oldestCursor: null,
+          newestCursor: null,
+        },
+      });
+    }
+    return jsonResponse({
+      blockers: [],
+      gates: [],
+      chats: [],
+      runners: [],
+      locks: [],
+      waitQueue: [],
+      tokens: [],
+      skills: [],
+      roles: [],
+      members: [],
+      templates: [],
+      runs: [],
+      discussions: [],
+      users: [],
+      plugins: [],
+      items: [],
+    });
+  });
+}
+
+function makePartialStudio(overrides: Partial<StudioContextValue> = {}): StudioContextValue {
+  return {
+    projects: [PROJECT_A, PROJECT_B],
+    selectedProjectId: PROJECT_A.id,
+    activeTab: "chat",
+    projectViewMode: "overview",
+    rightDockOpen: false,
+    rightDockTabs: [],
+    activeRightDockTab: null,
+    activeRightDockTabId: null,
+    rightDockWide: false,
+    studioPlugins: [makeBrowserPlugin()],
+    openRightDockPane: vi.fn(() => "rd-1"),
+    openRightDock: vi.fn(),
+    closeRightDock: vi.fn(),
+    openSettings: vi.fn(),
+    setActiveTab: vi.fn(),
+    ...overrides,
+  } as unknown as StudioContextValue;
+}
+
+describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
+  it("exports v5 default widths synced with panel-layout.ts", () => {
+    expect(DEFAULT_COL2_WIDTH).toBe(260);
+    expect(MIN_COL2_WIDTH).toBe(220);
+    expect(DEFAULT_COL4_WIDTH).toBe(400);
+    expect(MIN_COL4_WIDTH).toBe(320);
+    expect(MIN_COL4_WIN_FRAMELESS_WIDTH).toBe(340);
+    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(260);
+    expect(MIN_LEFT_SIDEBAR_WIDTH).toBe(220);
+    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(400);
+    expect(MIN_RIGHT_PANEL_WIDTH).toBe(320);
+  });
+
+  it("matches exact pixel budgets at 1920, 1440, 1280, 1024 and mobile <1024", () => {
+    const base = { ...DEFAULT_SPATIAL_LAYOUT_V5 };
+
+    // 1440 default: 52 + 260 + 1128 + 0
+    const d1440 = resolveSpatialLayoutV5({ viewportWidth: 1440, state: base });
+    expect(d1440.col1Width).toBe(52);
+    expect(d1440.col2Width).toBe(260);
+    expect(d1440.col3Width).toBe(1128);
+    expect(d1440.col4Width).toBe(0);
+    expect(d1440.col3Width / 1440).toBeGreaterThanOrEqual(0.78);
+
+    // 1440 3+1 full open: 52 + 260 + 728 + 400
+    const full1440 = resolveSpatialLayoutV5({
+      viewportWidth: 1440,
+      state: setCol4OpenState(base, true),
+    });
+    expect(full1440.col1Width).toBe(52);
+    expect(full1440.col2Width).toBe(260);
+    expect(full1440.col3Width).toBe(728);
+    expect(full1440.col4Width).toBe(400);
+
+    // 1920 expanded C1 + C4 480 stays expanded (>1680)
+    const exp1920 = resolveSpatialLayoutV5({
+      viewportWidth: 1920,
+      state: setCol4OpenState(
+        { ...setCol1UserExpanded(base, true), col4DesiredWidth: 480 },
+        true,
+      ),
+    });
+    expect(exp1920.col1Width).toBe(COL1_EXPANDED_WIDTH);
+    expect(exp1920.col1AutoCollapsed).toBe(false);
+    expect(exp1920.col3Width).toBe(1000);
+
+    // 1280 compact 3+1: shrinks Col 2 / Col 4 to protect Col 3 >= 520
+    const c1280 = resolveSpatialLayoutV5({
+      viewportWidth: 1280,
+      state: setCol4OpenState({ ...base, col4DesiredWidth: 500 }, true),
+    });
+    expect(c1280.col1Width + c1280.col2Width + c1280.col3Width + c1280.col4Width).toBe(1280);
+    expect(c1280.col3Width).toBeGreaterThanOrEqual(MIN_COL3_COMFORT_WIDTH);
+
+    // 1024 narrow desktop + Col 4 360: auto-collapses Col 2 -> 52 + 0 + 612 + 360
+    const n1024 = resolveSpatialLayoutV5({
+      viewportWidth: 1024,
+      state: setCol4OpenState({ ...base, col4DesiredWidth: 360 }, true),
+    });
+    expect(n1024.col1Width).toBe(COL1_RAIL_WIDTH);
+    expect(n1024.col2Width).toBe(0);
+    expect(n1024.col2AutoCollapsed).toBe(true);
+    expect(n1024.col4Width).toBe(360);
+    expect(n1024.col3Width).toBe(612);
+    expect(n1024.appliedTiers).toContain(4);
+
+    // Windows frameless enforces min Col 4 = 340px
+    const win1024 = resolveSpatialLayoutV5({
+      viewportWidth: 1024,
+      state: setCol4OpenState({ ...base, col4DesiredWidth: 320 }, true),
+      isWinFrameless: true,
+    });
+    expect(win1024.col4Width).toBeGreaterThanOrEqual(MIN_COL4_WIN_FRAMELESS_WIDTH);
+    expect(win1024.col3Width).toBeGreaterThanOrEqual(MIN_COL3_HARD_FLOOR);
+
+    // Mobile < 1024
+    const mobile = resolveSpatialLayoutV5({ viewportWidth: 390, state: base });
+    expect(mobile.isMobile).toBe(true);
+    expect(mobile.col1Width).toBe(0);
+    expect(mobile.col2Width).toBe(0);
+    expect(mobile.col3Width).toBe(390);
+  });
+
+  it("auto-collapses Col 1 (180 -> 52px) when col4Open && vw <= 1680 and restores 180px without mutating col1UserPrefExpanded", () => {
+    const expandedPref = setCol1UserExpanded(DEFAULT_SPATIAL_LAYOUT_V5, true);
+    const withDockOpen = resolveSpatialLayoutV5({
+      viewportWidth: 1440,
+      state: setCol4OpenState(expandedPref, true),
+    });
+    expect(withDockOpen.col1Width).toBe(52);
+    expect(withDockOpen.col1EffectiveMode).toBe("rail");
+    expect(withDockOpen.col1AutoCollapsed).toBe(true);
+    expect(withDockOpen.appliedTiers).toContain(1);
+    expect(expandedPref.col1UserPrefExpanded).toBe(true);
+
+    const afterDockClose = resolveSpatialLayoutV5({
+      viewportWidth: 1440,
+      state: setCol4OpenState(expandedPref, false),
+    });
+    expect(afterDockClose.col1Width).toBe(180);
+    expect(afterDockClose.col1EffectiveMode).toBe("expanded");
+    expect(afterDockClose.col1AutoCollapsed).toBe(false);
+  });
+
+  it("persists preferences in localStorage and always forces col4Open false on cold start", () => {
+    const memory = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => memory.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memory.set(k, v);
+      },
+    };
+    const next = setCol4OpenState(
+      setCol2UserOpen(
+        setCol1UserExpanded({ ...DEFAULT_SPATIAL_LAYOUT_V5, col2DesiredWidth: 288, col4DesiredWidth: 440 }, true),
+        false,
+      ),
+      true,
+    );
+    writePersistedSpatialLayoutV5(next, storage);
+    expect(memory.has(SPATIAL_LAYOUT_V5_STORAGE_KEY)).toBe(true);
+
+    const restored = readPersistedSpatialLayoutV5(storage);
+    expect(restored.col1UserPrefExpanded).toBe(true);
+    expect(restored.col1Mode).toBe("expanded");
+    expect(restored.col2UserPrefOpen).toBe(false);
+    expect(restored.col2Open).toBe(false);
+    expect(restored.col2DesiredWidth).toBe(288);
+    expect(restored.col4DesiredWidth).toBe(440);
+    expect(restored.col4Open).toBe(false);
+  });
+
+  it("formats and matches ⌘B/Ctrl+B and ⌘⇧\\/Ctrl+Shift+\\ shortcuts", () => {
+    expect(formatCol2ToggleShortcut({ isMac: true })).toBe("⌘B");
+    expect(formatCol2ToggleShortcut({ isMac: false })).toBe("Ctrl+B");
+    expect(formatCol1ToggleShortcut({ isMac: true })).toBe("⌘⇧\\");
+    expect(formatCol1ToggleShortcut({ isMac: false })).toBe("Ctrl+Shift+\\");
+
+    expect(
+      matchesCol2ToggleShortcut({
+        metaKey: true,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        key: "b",
+        code: "KeyB",
+      }),
+    ).toBe(true);
+    expect(
+      matchesCol1ToggleShortcut({
+        metaKey: false,
+        ctrlKey: true,
+        shiftKey: true,
+        altKey: false,
+        key: "|",
+        code: "Backslash",
+      }),
+    ).toBe(true);
+  });
+
+  it("registers all required Wave 1 & Wave 2 Lucide icons and computes crisp project monograms", () => {
+    for (const icon of [
+      "check-check",
+      "user-plus",
+      "rotate-cw",
+      "gantt-chart",
+      "bookmark",
+      "clipboard-check",
+      "folder-plus",
+      "sliders-horizontal",
+      "list-filter",
+      "message-square-plus",
+    ] as const) {
+      expect(STUDIO_ICON_REGISTRY[icon], icon).toBeDefined();
+    }
+    expect(getProjectMonogram({ name: "3DBubbleShoter", slug: "3d-bubble" })).toBe("3B");
+    expect(getProjectMonogram({ name: "GameStudio", slug: "gs" })).toBe("GS");
+    expect(getProjectMonogram({ name: "星际幸存者", slug: "star" })).toBe("星");
+  });
+});
+
+describe("RightDockUtilityCluster [+] Tool-Menu Fix & 运行中控台 Rename", () => {
+  it("always opens the tool launcher menu on plain left-click of [+] with 0 or >0 tabs", async () => {
+    const user = userEvent.setup();
+    const openRightDock = vi.fn();
+    const closeRightDock = vi.fn();
+    const { rerender } = render(
+      <StudioContext.Provider
+        value={makePartialStudio({
+          rightDockOpen: false,
+          rightDockTabs: [],
+          openRightDock,
+          closeRightDock,
+        })}
+      >
+        <HeaderUtilityClusterProvider>
+          <RightDockUtilityCluster />
+        </HeaderUtilityClusterProvider>
+      </StudioContext.Provider>,
+    );
+
+    expect(screen.getByTestId("header-tool-browser")).toBeInTheDocument();
+    expect(screen.getByTestId("header-tool-preview")).toBeInTheDocument();
+    expect(screen.getByTestId("header-tool-add-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
+
+    // 0 tabs -> plain left click opens menu containing 运行中控台
+    await user.click(screen.getByTestId("header-tool-add-pane"));
+    let pop = await screen.findByTestId("right-dock-utility-popover");
+    expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
+
+    // Close menu and rerender with >0 tabs + dock open
+    await user.click(screen.getByTestId("header-tool-add-pane"));
+    rerender(
+      <StudioContext.Provider
+        value={makePartialStudio({
+          rightDockOpen: true,
+          rightDockTabs: [
+            {
+              id: "t1",
+              kind: "browser",
+              singletonKey: "browser:default",
+              payload: {},
+              openedAt: NOW,
+            },
+          ],
+          activeRightDockTab: {
+            id: "t1",
+            kind: "browser",
+            singletonKey: "browser:default",
+            payload: {},
+            openedAt: NOW,
+          },
+          openRightDock,
+          closeRightDock,
+        })}
+      >
+        <RightDockUtilityCluster />
+      </StudioContext.Provider>,
+    );
+
+    // >0 tabs -> plain left click on [+] STILL opens tool menu (no Alt+click trap!)
+    await user.click(screen.getByTestId("header-tool-add-pane"));
+    pop = await screen.findByTestId("right-dock-utility-popover");
+    expect(within(pop).getByTestId("utility-menu-connectors")).toBeInTheDocument();
+    expect(within(pop).getByTestId("utility-menu-trace")).toBeInTheDocument();
+    expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
+    expect(closeRightDock).not.toHaveBeenCalled();
+
+    // Independent [◫] button toggles dock closed
+    await user.click(screen.getByTestId("header-tool-dock-toggle"));
+    expect(closeRightDock).toHaveBeenCalledTimes(1);
+  });
+
+  it("renames project_overview to 运行中控台 in builtin registry and RightDockEmptyState", () => {
+    ensureBuiltinRightDockPanesRegistered();
+    const def = defaultRightDockPaneRegistry.get("project_overview");
+    expect(def?.defaultTitle).toBe("运行中控台");
+    expect(def?.ariaLabel).toBe("项目运行中控台");
+
+    render(
+      <RightDockEmptyState
+        projectId={PROJECT_A.id}
+        projectName={PROJECT_A.name}
+        onOpenPane={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("right-dock-empty-open-overview")).toHaveTextContent("运行中控台");
+  });
+});
+
+describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Windows Safe Area", () => {
+  const originalWs = globalThis.WebSocket;
+  const originalWidth = window.innerWidth;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete document.documentElement.dataset.desktopShell;
+    delete document.documentElement.dataset.desktopPlatform;
+    delete (window as unknown as Record<string, unknown>).gsDesktop;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    globalThis.WebSocket = QuietWebSocket as unknown as typeof WebSocket;
+  });
+
+  afterEach(() => {
+    globalThis.WebSocket = originalWs;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalWidth,
+    });
+    delete (window as unknown as Record<string, unknown>).gsDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("renders 6-domain rail with sole numeric badge, pins Col 1 in settings, enforces C1 preview, switches all 8 Col 2 slots, and toggles Col 2/Col 1 via shortcuts", async () => {
+    window.localStorage.setItem("gamestudio_selected_project_id", PROJECT_A.id);
+    installFetch({ pendingOnProjectB: true });
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>,
+    );
+
+    const rail = await screen.findByTestId("primary-icon-rail");
+    const zoneB = within(rail).getByTestId("primary-rail-zone-b");
+    expect(zoneB.querySelectorAll("button[data-rail-domain]")).toHaveLength(6);
+
+    // Sole numeric badge on Inbox; bell has 6px dot only with empty textContent
+    await waitFor(() => {
+      expect(within(rail).getByTestId("v1-nav-inbox-badge")).toHaveTextContent("1");
+      expect(within(rail).getByTestId("v1-footer-notifications-dot")).toHaveAttribute(
+        "data-dot-tone",
+        "brand",
+      );
+    });
+    expect(within(rail).getByTestId("v1-footer-notifications-btn").textContent?.trim()).toBe("");
+    expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
+
+    // Switch through all 8 Col 2 domain slots
+    expect(await screen.findByTestId("col2-work-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("v1-nav-inbox"));
+    expect(await screen.findByTestId("col2-inbox-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("rail-nav-comm"));
+    expect(await screen.findByTestId("col2-chat-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("rail-nav-docs"));
+    expect(await screen.findByTestId("col2-docs-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("project-view-tab-team"));
+    expect(await screen.findByTestId("col2-team-panel")).toBeInTheDocument();
+
+    // C1: Preview switches center only, RightDock stays closed
+    await user.click(within(rail).getByTestId("v1-nav-preview"));
+    expect(await screen.findByTestId("col2-preview-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Studio Center exposes rescued 通用能力库
+    await user.click(within(rail).getByTestId("v1-nav-all-projects"));
+    const studioPanel = await screen.findByTestId("col2-studio-panel");
+    expect(within(studioPanel).getByTestId("col2-studio-tool-capabilities")).toHaveTextContent(
+      "通用能力库",
+    );
+
+    // Settings keeps Col 1 pinned
+    await user.click(within(rail).getByTestId("v1-footer-settings-btn"));
+    expect(await screen.findByTestId("col2-settings-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
+    expect(screen.getByTestId("v1-settings-sidebar")).toBeInTheDocument();
+
+    // Col 2 collapse via [◧] and restore via Col 3 [◧]
+    await user.click(screen.getByTestId("sidebar-collapse-button"));
+    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
+    const restoreBtn = await screen.findByTestId("col3-restore-col2-btn");
+    await user.click(restoreBtn);
+    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
+
+    // ⌘B toggles Col 2, ⌘⇧\ toggles Col 1 rail <-> expanded
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
+    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
+
+    expect(rail).toHaveAttribute("data-col1-mode", "rail");
+    fireEvent.keyDown(window, { key: "|", code: "Backslash", metaKey: true, shiftKey: true });
+    expect(screen.getByTestId("primary-icon-rail")).toHaveAttribute("data-col1-mode", "expanded");
+  });
+
+  it("focuses ContextualMasterListShell search on '/' and clears + blurs on Escape", async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ContextualMasterListShell
+        title="工作项"
+        count={4}
+        searchPlaceholder="搜索..."
+        searchValue=""
+        onSearchChange={onChange}
+      >
+        <div>row</div>
+      </ContextualMasterListShell>,
+    );
+
+    const input = screen.getByTestId("col2-search-input");
+    fireEvent.keyDown(window, { key: "/" });
+    expect(document.activeElement).toBe(input);
+
+    rerender(
+      <ContextualMasterListShell
+        title="工作项"
+        count={4}
+        searchPlaceholder="搜索..."
+        searchValue="物理"
+        onSearchChange={onChange}
+      >
+        <div>row</div>
+      </ContextualMasterListShell>,
+    );
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onChange).toHaveBeenCalledWith("");
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it("updates data-col4-open attribute for dynamic Windows 138px inset and preserves 1fe9316 CSS invariants", async () => {
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      invoke: vi.fn(async () => null),
+      listen: vi.fn(() => () => {}),
+    };
+    installFetch({ pendingOnProjectB: false });
+    render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>,
+    );
+
+    const shell = await screen.findByTestId("spatial-shell-v5");
+    expect(shell).toHaveAttribute("data-col4-open", "false");
+    expect(screen.getByTestId("v1-sidebar-search-trigger").getAttribute("title")).toContain(
+      "Ctrl+K",
+    );
+
+    // Opening browser in Col 4 flips data-col4-open to "true"
+    fireEvent.keyDown(window, { key: "B", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(shell).toHaveAttribute("data-col4-open", "true");
+    });
+
+    const layoutCss = fs.readFileSync(
+      path.join(WEB_ROOT, "src/styles/layout-3plus1.css"),
+      "utf8",
+    );
+    expect(layoutCss).toContain('[data-col4-open="false"]');
+    expect(layoutCss).toContain('[data-col4-open="true"]');
+    expect(layoutCss).toContain("--gs-nonmac-electron-inset-r");
+
+    const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
+    expect(indexCss).toMatch(/html,\s*body,\s*#root\s*\{[^}]*overflow:\s*hidden\s*;/s);
+    expect(indexCss).toMatch(/\.gs-main-canvas\s*\{[^}]*position:\s*relative\s*;/s);
+    expect(indexCss).toMatch(/\.gs-switch-control\s*\{[^}]*position:\s*relative\s*;/s);
+  });
+});

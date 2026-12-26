@@ -465,14 +465,14 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
   registerRightDockPane<TracePanePayload>({
     kind: "trace",
     scope: "project",
-    defaultTitle: "协作轨迹",
-    icon: "network",
-    ariaLabel: "多代理协作轨迹",
+    defaultTitle: "执行轨迹与队列",
+    icon: "activity",
+    ariaLabel: "执行轨迹与队列",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       `trace:${p.projectId?.trim() || "current"}:${p.jobId?.trim() || p.capsuleMessageId?.trim() || "latest"}`,
-    resolveShortTitle: () => "协作轨迹",
-    resolveIcon: () => "network",
+    resolveShortTitle: () => "执行轨迹",
+    resolveIcon: () => "activity",
     // Pure auxiliary inspector: hidden in main area per Master Spec §2.4
     resolveOpenInMain: () => null,
     resolveRefresh: defaultRefreshHook,
@@ -607,7 +607,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
         : null,
     resolveTitle: (tab) => tab.title || "成员档案",
     resolveShortTitle: (tab) => truncateShortTitle(tab.title || "成员"),
-    resolveIcon: () => "bot",
+    resolveIcon: (tab) => (tab.payload.memberKind === "human" ? "user" : "bot"),
     resolveOpenInMain: makeOpenInMainHook("发起 1v1 私聊", (ctx) => ({
       target: "comm_member",
       projectId: ctx.payload.projectId,
@@ -719,13 +719,13 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
   registerRightDockPane<ProjectOverviewPanePayload>({
     kind: "project_overview",
     scope: "project",
-    defaultTitle: "执行概览",
-    icon: "cpu",
-    ariaLabel: "项目执行概览",
+    defaultTitle: "运行中控台",
+    icon: "terminal",
+    ariaLabel: "项目运行中控台",
     resolveSingletonKey: (p) =>
       `overview:${p.projectId?.trim() || "current"}`,
-    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "执行概览"),
-    resolveIcon: () => "cpu",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "运行中控台"),
+    resolveIcon: () => "terminal",
     resolveOpenInMain: makeOpenInMainHook("进入任务看板", (ctx) => ({
       target: "board",
       projectId: ctx.payload.projectId ?? null,

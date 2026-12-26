@@ -41,6 +41,7 @@ import {
 import { MarkdownContent } from "../src/components/MarkdownContent";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import {
@@ -139,6 +140,10 @@ vi.mock("../src/lib/store", () => ({
   MIN_RIGHT_PANEL_WIDTH: 340,
   MAX_RIGHT_PANEL_WIDTH: 680,
   useStudio: () => {
+    const ctx = useContext(MockStudioContext);
+    return ctx ?? createMockStudio();
+  },
+  useOptionalStudio: () => {
     const ctx = useContext(MockStudioContext);
     return ctx ?? createMockStudio();
   },
@@ -649,11 +654,14 @@ describe("3. Site-Wide Integration: Markdown, Task Reports, Wiki, Inspector & Gl
 
     render(
       <StudioHarness>
-        <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
+        <div className="flex">
+          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
+          <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
+        </div>
       </StudioHarness>,
     );
 
-    const taskBtn = await screen.findByTestId("task-report-item");
+    const taskBtn = await screen.findByTestId("col2-docs-report-item");
     await user.click(taskBtn);
 
     // Image processArtifacts render immediately inline as thumbnails (not hidden behind click-to-load)

@@ -268,7 +268,7 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Multica v2 bottom 4-Tab + More bar (收件箱/看板/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
+  it("renders Multica v2 bottom 4-Tab + More bar (收件箱/工作/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
     const onSelectMulticaTab = vi.fn();
@@ -301,7 +301,7 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     const tabs = within(bar).getAllByRole("button");
     expect(tabs.map((el) => el.textContent?.replace(/\d+/g, "").trim())).toEqual([
       "收件箱",
-      "看板",
+      "工作",
       "会话",
       "预览",
       "更多",
@@ -338,9 +338,10 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     const tabBar = await screen.findByTestId("mobile-tab-bar");
     expect(within(tabBar).getByTestId("mobile-tab-board")).toHaveAttribute("aria-current", "page");
 
-    // Global overview via More popover
+    // Global overview via More popover -> studio_pages overlay
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-overview"));
+    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
+    await user.click(await screen.findByTestId("mobile-studio-page-global_board"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
     // Inbox tab

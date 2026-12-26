@@ -27,6 +27,8 @@ import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { StudioTooltip } from "./ui/StudioTooltip";
+import { formatTimeShort } from "../lib/format";
 import { CHAT_CANVAS_SCROLL_CLASS } from "../lib/chat-surface";
 import {
   appendPendingChatQuote,
@@ -261,9 +263,9 @@ export function ProjectDispatcherChatView({
     projectViewMode,
     setProjectViewMode,
     executionDrawerOpen,
+    closeExecutionDrawer,
     openRightDockPane,
     openExecutionDrawer,
-    closeExecutionDrawer,
     focusedWorkerSessionJobId,
     openWorkerLiveSession,
     liveWorkerActivityByTicketId,
@@ -441,6 +443,7 @@ export function ProjectDispatcherChatView({
   const [userToggledDesktopOutline, setUserToggledDesktopOutline] = useState<
     boolean | null
   >(null);
+  const [outlineFilterQuery, setOutlineFilterQuery] = useState("");
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   useBackOverlay(
     mobileOutlineOpen,
@@ -463,6 +466,7 @@ export function ProjectDispatcherChatView({
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const outlineBtnRef = useRef<HTMLButtonElement | null>(null);
   const modeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevHintChatModeRef = useRef<ChatInteractionMode>(chatMode);
   const [transientModeHint, setTransientModeHint] =
@@ -1499,18 +1503,30 @@ export function ProjectDispatcherChatView({
     () => state?.userMessageOutline ?? buildOutlineFromMessages(messages),
     [state?.userMessageOutline, messages],
   );
+  const orderedOutlineItems = useMemo(
+    () => [...outlineItems].reverse(),
+    [outlineItems],
+  );
+  const filteredOutlineItems = useMemo(() => {
+    const trimmed = outlineFilterQuery.trim().toLowerCase();
+    if (!trimmed) return orderedOutlineItems;
+    return orderedOutlineItems.filter(
+      (item) =>
+        item.preview.toLowerCase().includes(trimmed) ||
+        String(item.turnIndex).includes(trimmed),
+    );
+  }, [orderedOutlineItems, outlineFilterQuery]);
   const loadedMessageIds = useMemo(
     () => new Set(messages.map((m) => m.id)),
     [messages],
   );
   const isDetachedHistory = Boolean(pagination?.hasMoreNewer);
-  const desktopOutlineExpanded =
-    !executionDrawerOpen && (userToggledDesktopOutline ?? false);
+  const desktopOutlineExpanded = userToggledDesktopOutline ?? false;
 
   useEffect(() => {
     if (executionDrawerOpen) {
-      setUserToggledDesktopOutline(false);
       setMobileOutlineOpen(false);
+      setUserToggledDesktopOutline(false);
     }
   }, [executionDrawerOpen]);
   const remainingOlderCount =
@@ -2650,62 +2666,6 @@ export function ProjectDispatcherChatView({
           className="gs-view-enter flex flex-1 min-h-0 flex-row w-full overflow-hidden"
         >
           <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
-            {outlineItems.length > 0 && (
-              <div className="pointer-events-none absolute top-2.5 right-3 sm:right-5 z-10 flex justify-end">
-                <button
-                  type="button"
-                  data-testid="chat-outline-toggle"
-                  aria-expanded={
-                    isDesktopViewport
-                      ? desktopOutlineExpanded
-                      : mobileOutlineOpen
-                  }
-                  aria-label={
-                    (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
-                      ? "收起会话大纲"
-                      : `展开会话大纲（${outlineItems.length} 条）`
-                  }
-                  title={`会话大纲（${outlineItems.length} 条发送记录）`}
-                  onClick={() => {
-                    if (isDesktopViewport) {
-                      const nextOpen = !desktopOutlineExpanded;
-                      if (nextOpen && executionDrawerOpen) {
-                        closeExecutionDrawer();
-                      }
-                      setUserToggledDesktopOutline(nextOpen);
-                    } else {
-                      setMobileOutlineOpen((prev) => !prev);
-                    }
-                  }}
-                  className={`pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
-                    (
-                      isDesktopViewport
-                        ? desktopOutlineExpanded
-                        : mobileOutlineOpen
-                    )
-                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text))]"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                  }`}
-                >
-                  <StudioIcon
-                    name="chat-outline"
-                    size="xs"
-                    weight={
-                      (
-                        isDesktopViewport
-                          ? desktopOutlineExpanded
-                          : mobileOutlineOpen
-                      )
-                        ? "duotone"
-                        : "regular"
-                    }
-                  />
-                  <span className="tabular-nums text-[11px]">
-                    {outlineItems.length}
-                  </span>
-                </button>
-              </div>
-            )}
             {/* 纯净无边框对话流：上方零堆叠 */}
             <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
               <div
@@ -2722,7 +2682,7 @@ export function ProjectDispatcherChatView({
                 <div
                   ref={messagesInnerRef}
                   data-testid="dispatch-chat-stream"
-                  className={`gs-chat-stream mx-auto w-full max-w-[760px] ${outlineItems.length > 0 ? "pt-8" : ""}`}
+                  className="gs-chat-stream mx-auto w-full max-w-[760px]"
                 >
                   {pagination?.hasMoreOlder && (
                     <div className="flex justify-center pt-1 pb-2">
@@ -4576,69 +4536,258 @@ export function ProjectDispatcherChatView({
                       ) : null,
                   },
                   modeControl: (
-                    <div
-                      data-testid="dispatch-chat-mode-control"
-                      className="relative inline-flex shrink-0 items-center"
-                    >
-                      {transientModeHint !== null && (
-                        <span
-                          key={`${transientModeHint}-${modeHintSeq}`}
-                          role="status"
-                          aria-live="polite"
-                          data-testid="dispatch-chat-mode-hint"
-                          data-mode={transientModeHint}
-                          className="gs-composer-mode-hint pointer-events-none absolute bottom-[calc(100%+8px)] left-0 z-30 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
+                    <div className="inline-flex shrink-0 items-center gap-1">
+                      <div
+                        data-testid="dispatch-chat-mode-control"
+                        className="relative inline-flex shrink-0 items-center"
+                      >
+                        {transientModeHint !== null && (
+                          <span
+                            key={`${transientModeHint}-${modeHintSeq}`}
+                            role="status"
+                            aria-live="polite"
+                            data-testid="dispatch-chat-mode-hint"
+                            data-mode={transientModeHint}
+                            className="gs-composer-mode-hint pointer-events-none absolute bottom-[calc(100%+8px)] left-0 z-30 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
+                          >
+                            <StudioIcon
+                              name={transientModeHint === "explore" ? "lightbulb" : "zap"}
+                              size="xs"
+                              className="shrink-0"
+                            />
+                            <span>{transientModeHint === "explore" ? "探索" : "自动"}</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isExplore}
+                          aria-label={
+                            isExplore
+                              ? "当前探索模式，点击切回自动模式 (Shift+Tab)"
+                              : "当前自动模式，点击切换探索模式 (Shift+Tab)"
+                          }
+                          title={
+                            isExplore
+                              ? "探索模式（只读梳理方案）· Shift+Tab 切回自动"
+                              : "自动模式（直接拆单执行）· Shift+Tab 切换探索"
+                          }
+                          data-testid="dispatch-chat-mode-toggle"
+                          data-mode={chatMode}
+                          data-disabled={sending ? "true" : "false"}
+                          disabled={sending}
+                          onClick={() => {
+                            if (sending) return;
+                            void triggerHapticFeedback("selection");
+                            setChatMode(isExplore ? "auto" : "explore");
+                          }}
+                          onKeyDown={(e) => {
+                            if (sending) return;
+                            if (e.key === "ArrowLeft" || e.key === "Home") {
+                              e.preventDefault();
+                              setChatMode("auto");
+                            } else if (e.key === "ArrowRight" || e.key === "End") {
+                              e.preventDefault();
+                              setChatMode("explore");
+                            }
+                          }}
+                          className="gs-composer-mode-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border-0"
                         >
                           <StudioIcon
-                            name={transientModeHint === "explore" ? "lightbulb" : "zap"}
-                            size="xs"
-                            className="shrink-0"
+                            name={isExplore ? "lightbulb" : "zap"}
+                            size="toolbar"
+                            strokeWidth={1.6}
+                            weight={isExplore ? "duotone" : "regular"}
                           />
-                          <span>{transientModeHint === "explore" ? "探索" : "自动"}</span>
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isExplore}
-                        aria-label={
-                          isExplore
-                            ? "当前探索模式，点击切回自动模式 (Shift+Tab)"
-                            : "当前自动模式，点击切换探索模式 (Shift+Tab)"
-                        }
-                        title={
-                          isExplore
-                            ? "探索模式（只读梳理方案）· Shift+Tab 切回自动"
-                            : "自动模式（直接拆单执行）· Shift+Tab 切换探索"
-                        }
-                        data-testid="dispatch-chat-mode-toggle"
-                        data-mode={chatMode}
-                        data-disabled={sending ? "true" : "false"}
-                        disabled={sending}
-                        onClick={() => {
-                          if (sending) return;
-                          void triggerHapticFeedback("selection");
-                          setChatMode(isExplore ? "auto" : "explore");
-                        }}
-                        onKeyDown={(e) => {
-                          if (sending) return;
-                          if (e.key === "ArrowLeft" || e.key === "Home") {
-                            e.preventDefault();
-                            setChatMode("auto");
-                          } else if (e.key === "ArrowRight" || e.key === "End") {
-                            e.preventDefault();
-                            setChatMode("explore");
-                          }
-                        }}
-                        className="gs-composer-mode-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border-0"
-                      >
-                        <StudioIcon
-                          name={isExplore ? "lightbulb" : "zap"}
-                          size="toolbar"
-                          strokeWidth={1.6}
-                          weight={isExplore ? "duotone" : "regular"}
-                        />
-                      </button>
+                        </button>
+                      </div>
+
+                      {outlineItems.length > 0 ? (
+                        <>
+                          <StudioTooltip
+                            content={`会话大纲（${outlineItems.length} 条发送记录）`}
+                            placement="top"
+                          >
+                            <button
+                              ref={outlineBtnRef}
+                              type="button"
+                              data-testid="chat-outline-toggle"
+                              data-active={
+                                (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
+                                  ? "true"
+                                  : "false"
+                              }
+                              aria-expanded={
+                                isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen
+                              }
+                              aria-label={
+                                (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
+                                  ? "收起会话大纲"
+                                  : `展开会话大纲（${outlineItems.length} 条）`
+                              }
+                              onClick={() => {
+                                if (isDesktopViewport) {
+                                  const next = !(userToggledDesktopOutline ?? false);
+                                  if (next && executionDrawerOpen) {
+                                    closeExecutionDrawer();
+                                  }
+                                  setUserToggledDesktopOutline(next);
+                                } else {
+                                  setMobileOutlineOpen((prev) => !prev);
+                                }
+                              }}
+                              className="gs-icon-action-btn inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[6px] border-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                            >
+                              <StudioIcon
+                                name="chat-outline"
+                                size="toolbar"
+                                strokeWidth={1.6}
+                                aria-hidden
+                              />
+                              <span className="sr-only">{outlineItems.length}</span>
+                            </button>
+                          </StudioTooltip>
+
+                          {isDesktopViewport ? (
+                            <ComposerPopoverAnchor
+                              open={desktopOutlineExpanded}
+                              anchorRef={outlineBtnRef}
+                              onClose={() => setUserToggledDesktopOutline(false)}
+                              width={300}
+                              maxHeight={340}
+                              align="start"
+                              role="dialog"
+                              ariaLabel="会话大纲"
+                              testId="chat-outline-popover"
+                              className="p-0"
+                            >
+                              <div
+                                data-testid="chat-outline-panel"
+                                aria-label="会话大纲"
+                                className="flex max-h-[332px] flex-col overflow-hidden"
+                              >
+                                <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3 py-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <StudioIcon name="chat-outline" size="sm" tone="secondary" />
+                                    <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
+                                      会话大纲
+                                    </span>
+                                    <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                                      {outlineItems.length}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid="chat-outline-close-button"
+                                    aria-label="收起会话大纲"
+                                    onClick={() => setUserToggledDesktopOutline(false)}
+                                    className="gs-icon-action-btn inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] border-0"
+                                  >
+                                    <StudioIcon name="close" size="xs" />
+                                  </button>
+                                </div>
+
+                                {outlineItems.length >= 8 ? (
+                                  <div className="shrink-0 px-2.5 pt-2 pb-1">
+                                    <div className="relative flex items-center">
+                                      <StudioIcon
+                                        name="search"
+                                        size="xs"
+                                        tone="muted"
+                                        className="pointer-events-none absolute left-2"
+                                      />
+                                      <input
+                                        type="text"
+                                        data-testid="chat-outline-filter"
+                                        value={outlineFilterQuery}
+                                        onChange={(e) => setOutlineFilterQuery(e.target.value)}
+                                        placeholder="筛选我的发送…"
+                                        className="gs-ring-hairline h-[28px] w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] pl-6 pr-6 text-[11px] text-[var(--foreground)] outline-none placeholder:text-[var(--faint-foreground)]"
+                                      />
+                                      {outlineFilterQuery ? (
+                                        <button
+                                          type="button"
+                                          aria-label="清空大纲筛选"
+                                          onClick={() => setOutlineFilterQuery("")}
+                                          className="absolute right-1.5 rounded border-0 bg-transparent p-0.5 text-[var(--faint-foreground)] hover:text-[var(--foreground)]"
+                                        >
+                                          <StudioIcon name="close" size="xs" />
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                ) : null}
+
+                                <div
+                                  data-testid="chat-outline-list"
+                                  className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2 py-2"
+                                >
+                                  {filteredOutlineItems.length === 0 ? (
+                                    <div className="px-2 py-4 text-center text-[11px] text-[var(--faint-foreground)]">
+                                      没有匹配的发送记录
+                                    </div>
+                                  ) : (
+                                    filteredOutlineItems.map((item) => {
+                                      const isHighlighted = highlightedMessageId === item.id;
+                                      const isActive =
+                                        isHighlighted || activeOutlineMessageId === item.id;
+                                      const isLoaded = loadedMessageIds.has(item.id);
+                                      const isJumping = jumpingMessageId === item.id;
+                                      return (
+                                        <button
+                                          key={item.id}
+                                          type="button"
+                                          data-testid={`chat-outline-item-${item.id}`}
+                                          data-active={isActive ? "true" : "false"}
+                                          data-highlighted={isHighlighted ? "true" : "false"}
+                                          data-in-window={isLoaded ? "true" : "false"}
+                                          disabled={Boolean(jumpingMessageId)}
+                                          onClick={() => void handleSelectOutlineMessage(item.id)}
+                                          className={`flex w-full min-w-0 items-start gap-2 rounded-[6px] border-0 px-2 py-1.5 text-left transition-colors ${
+                                            isActive
+                                              ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-semibold text-[var(--foreground)]"
+                                              : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                                          }`}
+                                        >
+                                          <span className="mt-1.5 flex h-2 w-2 shrink-0 items-center justify-center">
+                                            {isJumping ? (
+                                              <StudioIcon name="loader" size="xs" tone="primary" spin />
+                                            ) : (
+                                              <span
+                                                className={`rounded-full ${
+                                                  isActive
+                                                    ? "h-1.5 w-1.5 bg-[var(--brand,var(--gs-accent))]"
+                                                    : isLoaded
+                                                      ? "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-60"
+                                                      : "h-1.5 w-1.5 bg-[var(--faint-foreground)] opacity-45"
+                                                }`}
+                                              />
+                                            )}
+                                          </span>
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--faint-foreground)]">
+                                              <span className="font-mono font-medium tabular-nums text-[var(--muted-foreground)]">
+                                                #{item.turnIndex}
+                                              </span>
+                                              <span className="shrink-0 tabular-nums">
+                                                {!isLoaded ? "历史 · " : ""}
+                                                {formatTimeShort(item.createdAt)}
+                                              </span>
+                                            </div>
+                                            <div className="line-clamp-2 break-words text-[12px] leading-snug text-[var(--foreground)]">
+                                              {item.preview}
+                                            </div>
+                                          </div>
+                                        </button>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              </div>
+                            </ComposerPopoverAnchor>
+                          ) : null}
+                        </>
+                      ) : null}
                     </div>
                   ),
                   statusHint: transientStatus,
@@ -4647,25 +4796,6 @@ export function ProjectDispatcherChatView({
             );
           })()}
           </div>
-
-          {isDesktopViewport && desktopOutlineExpanded && outlineItems.length > 0 && (
-            <ChatOutlineNav
-              items={outlineItems}
-              loadedMessageIds={loadedMessageIds}
-              activeMessageId={activeOutlineMessageId}
-              highlightedMessageId={highlightedMessageId}
-              jumpingMessageId={jumpingMessageId}
-              variant="desktop"
-              onSelectItem={(id) => void handleSelectOutlineMessage(id)}
-              onCollapse={() => setUserToggledDesktopOutline(false)}
-              onExpand={() => {
-                if (executionDrawerOpen) {
-                  closeExecutionDrawer();
-                }
-                setUserToggledDesktopOutline(true);
-              }}
-            />
-          )}
         </div>
       )}
 

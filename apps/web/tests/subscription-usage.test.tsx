@@ -608,31 +608,25 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    const footer = await screen.findByTestId("v1-sidebar-footer");
-    const quotaTrigger = await within(footer).findByTestId(
-      "subscription-quota-trigger",
-    );
-    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
+    const zoneC = await within(sidebar).findByTestId("primary-rail-zone-c");
+    expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(zoneC).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
     expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
+
+    // Open Owner account menu popover to access quota dial
+    await user.click(within(zoneC).getByTestId("account-menu-trigger"));
+    const acctPopover = await screen.findByTestId("account-menu-popover");
+    const quotaTrigger = await within(acctPopover).findByTestId(
+      "subscription-quota-trigger",
+    );
 
     await waitFor(() => {
       expect(quotaTrigger.textContent?.trim()).toBe("剩 28%");
     });
     expect(quotaTrigger.getAttribute("aria-label")).toContain("偏高");
 
-    // 1-click opens quota popover; clicking avatar closes quota popover & opens account menu
-    await user.click(quotaTrigger);
-    expect(await screen.findByTestId("subscription-quota-popover")).toBeInTheDocument();
-
-    await user.click(within(footer).getByTestId("account-menu-trigger"));
-    expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.queryByTestId("subscription-quota-popover")).toBeNull();
-    });
-
-    // Reopen quota popover and navigate to 12-category Settings -> Quotas
+    // 1-click opens quota popover and navigates to 12-category Settings -> Quotas
     await user.click(quotaTrigger);
     const popover = await screen.findByTestId("subscription-quota-popover");
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
@@ -671,10 +665,11 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     });
     expect(putCalls[0]?.url).toBe("/api/runtime/usage/providers/antigravity");
 
-    // Return to workspace and confirm footer indicator smoothly updates without loud red text
+    // Return to workspace and confirm popover quota indicator smoothly updates without loud red text
     await user.click(screen.getByTestId("settings-back-to-workspace"));
-    const liveFooter = await screen.findByTestId("v1-sidebar-footer");
-    const liveQuotaTrigger = await within(liveFooter).findByTestId(
+    await user.click(await screen.findByTestId("account-menu-trigger"));
+    const livePopover = await screen.findByTestId("account-menu-popover");
+    const liveQuotaTrigger = await within(livePopover).findByTestId(
       "subscription-quota-trigger",
     );
     await waitFor(() => {

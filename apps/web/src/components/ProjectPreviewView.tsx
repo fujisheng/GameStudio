@@ -10,7 +10,24 @@ import {
 import { createPortal } from "react-dom";
 import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
-import { type ProjectDispatchState } from "../lib/api";
+import { useOptionalStudio } from "../lib/store";
+import {
+  publishPreviewCol2StageSnapshot,
+  setPreviewCol2Viewport,
+  usePreviewCol2ProjectState,
+  type PreviewArtifactShot,
+  type PreviewBuildReportItem,
+} from "../lib/v3/preview-col2-store";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { api, type ProjectDispatchState } from "../lib/api";
+import { Button } from "./ui/Button";
+import { FilterTrigger } from "./ui/FilterTrigger";
+import { IconActionButton } from "./ui/IconActionButton";
+import { StatusDot } from "./ui/StatusDot";
+import { StudioTooltip } from "./ui/StudioTooltip";
+import { RightDockUtilityCluster } from "./right-dock";
+import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
+import "../styles/v3/preview-team-v2.css";
 import {
   getWorkerStatusLabel,
   getWorkerStatusTone,
@@ -50,14 +67,6 @@ import {
 } from "../lib/plugins/builtin/unity-live-viewport";
 import { usePreviewFullscreen } from "../lib/preview-fullscreen";
 import { useOptionalRightDockActions } from "../lib/right-dock";
-import { useOptionalStudio } from "../lib/store";
-import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
-import { Button } from "./ui/Button";
-import { FilterTrigger } from "./ui/FilterTrigger";
-import { IconActionButton } from "./ui/IconActionButton";
-import { StatusDot } from "./ui/StatusDot";
-import { RightDockUtilityCluster } from "./right-dock";
-import "../styles/v3/preview-team-v2.css";
 
 export interface ProjectPreviewViewProps {
   project: Project;
@@ -119,6 +128,9 @@ export function ProjectPreviewView({
     typeof useOptionalWorkspaceV3 === "function"
       ? useOptionalWorkspaceV3()
       : null;
+  const previewCol2 = usePreviewCol2ProjectState(
+    variant === "page" ? project.id : null,
+  );
   useGamePreviewPlugins(defaultGamePreviewPluginRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
@@ -137,10 +149,38 @@ export function ProjectPreviewView({
   const [quickSlotEl, setQuickSlotEl] = useState<HTMLDivElement | null>(null);
   const [overflowSlotEl, setOverflowSlotEl] = useState<HTMLDivElement | null>(null);
 
-  const [viewport, setViewport] = useState<GamePreviewViewport>(() => ({
-    ...DEFAULT_RESPONSIVE_VIEWPORT,
-  }));
-  const [viewportTouched, setViewportTouched] = useState(false);
+  const [viewport, setViewportState] = useState<GamePreviewViewport>(() =>
+    variant === "page" && previewCol2.viewportRevision > 0
+      ? { ...previewCol2.viewport }
+      : { ...DEFAULT_RESPONSIVE_VIEWPORT },
+  );
+  const [viewportTouched, setViewportTouched] = useState(
+    () => variant === "page" && previewCol2.viewportRevision > 0,
+  );
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const lastSyncedCol2ViewportRevRef = useRef(previewCol2.viewportRevision);
+  const lastHandledReloadSeqRef = useRef(previewCol2.reloadSeq);
+  const lastHandledScreenshotSeqRef = useRef(previewCol2.screenshotSeq);
+
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+
+  const setViewport = useCallback(
+    (
+      updater:
+        | GamePreviewViewport
+        | ((prev: GamePreviewViewport) => GamePreviewViewport),
+    ) => {
+      const next =
+        typeof updater === "function" ? updater(viewportRef.current) : updater;
+      viewportRef.current = next;
+      setViewportState(next);
+      if (variant === "page") {
+        setPreviewCol2Viewport(project.id, next, "col3");
+      }
+    },
+    [project.id, variant],
+  );
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
   const [deviceMenuPos, setDeviceMenuPos] = useState<FloatingPos>({ top: 44, right: 8 });
@@ -187,22 +227,31 @@ export function ProjectPreviewView({
     studio?.openSettings?.("plugins", "plugin-store");
   }, [onOpenPluginStoreProp, studio]);
 
+  const effectiveProject = useMemo<Project>(() => {
+    if (variant !== "page" || !previewCol2.selectedSource) return project;
+    if (previewCol2.selectedSource === project.engineType) return project;
+    return {
+      ...project,
+      engineType: previewCol2.selectedSource,
+    };
+  }, [previewCol2.selectedSource, project, variant]);
+
   const activePluginMatch = useMemo(
     () =>
       resolveActiveGamePreviewPlugin(
         defaultGamePreviewPluginRegistry,
-        project,
+        effectiveProject,
         studioPlugins,
       ),
-    [project, studioPlugins],
+    [effectiveProject, studioPlugins],
   );
 
   const disabledMatchingPlugin = useMemo(
     () =>
       activePluginMatch
         ? null
-        : findDisabledMatchingPreviewPlugin(project, studioPlugins),
-    [activePluginMatch, project, studioPlugins],
+        : findDisabledMatchingPreviewPlugin(effectiveProject, studioPlugins),
+    [activePluginMatch, effectiveProject, studioPlugins],
   );
 
   const isCompactToolbar =
@@ -235,15 +284,35 @@ export function ProjectPreviewView({
   useEffect(() => {
     setReloadNonce(0);
     setLightboxIdx(null);
-    setViewport({ ...DEFAULT_RESPONSIVE_VIEWPORT });
-    setViewportTouched(false);
+    if (variant !== "page") {
+      setViewportState({ ...DEFAULT_RESPONSIVE_VIEWPORT });
+      setViewportTouched(false);
+    }
     setDeviceMenuOpen(false);
     setOverflowMenuOpen(false);
-    setCanPreview(project.engineType === "web");
+    setCanPreview(effectiveProject.engineType === "web");
     setExternalPreviewUrl(null);
     setLiveActive(false);
     void exitFullscreen();
-  }, [project.id, project.engineType, exitFullscreen]);
+  }, [project.id, effectiveProject.engineType, exitFullscreen, variant]);
+
+  // Sync viewport chosen in Col 2 into Col 3 center stage
+  useEffect(() => {
+    if (variant !== "page") return;
+    if (previewCol2.viewportRevision === lastSyncedCol2ViewportRevRef.current) {
+      return;
+    }
+    lastSyncedCol2ViewportRevRef.current = previewCol2.viewportRevision;
+    if (previewCol2.lastViewportWriter === "col2") {
+      setViewportTouched(true);
+      setViewportState({ ...previewCol2.viewport });
+    }
+  }, [
+    previewCol2.lastViewportWriter,
+    previewCol2.viewport,
+    previewCol2.viewportRevision,
+    variant,
+  ]);
 
   useEffect(() => {
     if (isFullscreen) {
@@ -476,11 +545,146 @@ export function ProjectPreviewView({
 
   const repoPath = dispatchState?.thread.orcaRepoPath ?? null;
 
-  const handleReload = () => {
+  const handleReload = useCallback(() => {
     setOverflowMenuOpen(false);
     setReloadNonce((n) => n + 1);
     onRefresh();
-  };
+  }, [onRefresh]);
+
+  const openSideDock =
+    rightDockActions?.openRightDockPane ?? studio?.openRightDockPane;
+
+  const handleCaptureScreenshot = useCallback(async () => {
+    if (capturingScreenshot) return;
+    setCapturingScreenshot(true);
+    try {
+      if (
+        effectiveProject.engineType === "unity" &&
+        typeof api.captureUnityLiveScreenshot === "function"
+      ) {
+        await api.captureUnityLiveScreenshot(project.id).catch(() => null);
+      }
+      onRefresh();
+      if (galleryItems.length > 0) {
+        const newest = galleryItems[0]!;
+        if (
+          typeof window !== "undefined" &&
+          window.innerWidth >= 1024 &&
+          openSideDock
+        ) {
+          openSideDock({
+            kind: "image_viewer",
+            title: newest.title,
+            payload: {
+              src: newest.src,
+              alt: newest.alt,
+              title: newest.title,
+              sourcePath: newest.sourcePath,
+              sourceLabel: newest.sourceLabel,
+              gallery: galleryItems,
+            },
+          });
+        } else {
+          setLightboxIdx(0);
+        }
+      }
+    } finally {
+      setCapturingScreenshot(false);
+    }
+  }, [
+    capturingScreenshot,
+    effectiveProject.engineType,
+    galleryItems,
+    onRefresh,
+    openSideDock,
+    project.id,
+  ]);
+
+  // Publish stage live status, screenshots and build reports to Col 2
+  useEffect(() => {
+    if (variant !== "page") return;
+    const shots: PreviewArtifactShot[] = galleryItems.map((item) => ({
+      id: item.id,
+      src: item.src,
+      title: item.title ?? item.alt,
+      alt: item.alt,
+      sourcePath: item.sourcePath,
+      sourceLabel: item.sourceLabel,
+    }));
+    const reports: PreviewBuildReportItem[] = sortedJobs
+      .slice(0, 8)
+      .map((job) => {
+        const tone = getWorkerStatusTone(job.status);
+        return {
+          id: job.id,
+          title: job.taskTitle,
+          status: job.status,
+          statusLabel: getWorkerStatusLabel(job.status),
+          statusTone:
+            tone === "success" || tone === "warning" || tone === "danger"
+              ? tone
+              : tone === "info"
+                ? "accent"
+                : "neutral",
+          updatedAt: job.finishedAt ?? job.updatedAt ?? job.startedAt ?? job.createdAt,
+        };
+      });
+    publishPreviewCol2StageSnapshot(project.id, {
+      liveActive,
+      canPreview,
+      screenshots: shots,
+      buildReports: reports,
+    });
+  }, [canPreview, galleryItems, liveActive, project.id, sortedJobs, variant]);
+
+  // Execute Col 2 [RotateCw] reload requests
+  useEffect(() => {
+    if (variant !== "page") return;
+    if (previewCol2.reloadSeq === lastHandledReloadSeqRef.current) return;
+    lastHandledReloadSeqRef.current = previewCol2.reloadSeq;
+    handleReload();
+  }, [handleReload, previewCol2.reloadSeq, variant]);
+
+  // Execute Col 2 [Camera] screenshot requests
+  useEffect(() => {
+    if (variant !== "page") return;
+    if (previewCol2.screenshotSeq === lastHandledScreenshotSeqRef.current) {
+      return;
+    }
+    lastHandledScreenshotSeqRef.current = previewCol2.screenshotSeq;
+    void handleCaptureScreenshot();
+  }, [handleCaptureScreenshot, previewCol2.screenshotSeq, variant]);
+
+  // Enforce strict C1: zero dual highlight between Col 3 center preview and RightDock game_preview
+  const dockPreviewActive = Boolean(
+    studio?.rightDockOpen && studio?.activeRightDockTab?.kind === "game_preview",
+  );
+  const prevDockPreviewActiveRef = useRef(dockPreviewActive);
+  useEffect(() => {
+    if (variant !== "page" || !active) return;
+    const dockPreviewTab = studio?.rightDockTabs?.find(
+      (t) => t.kind === "game_preview",
+    );
+    if (dockPreviewTab) {
+      studio?.closeRightDockTab?.(dockPreviewTab.id);
+    }
+    prevDockPreviewActiveRef.current = false;
+  }, [active, project.id, variant]);
+
+  useEffect(() => {
+    if (variant !== "page" || !active) {
+      prevDockPreviewActiveRef.current = dockPreviewActive;
+      return;
+    }
+    if (!prevDockPreviewActiveRef.current && dockPreviewActive) {
+      if (v3?.enterProjectBoard) {
+        v3.enterProjectBoard(project.id, { navigationMode: "peer" });
+      } else {
+        onBackToChat();
+      }
+    }
+    prevDockPreviewActiveRef.current = dockPreviewActive;
+  }, [active, dockPreviewActive, onBackToChat, project.id, v3, variant]);
 
   const handleCopyPath = async () => {
     if (!repoPath) return;
@@ -559,8 +763,6 @@ export function ProjectPreviewView({
     [studio?.openPluginDock, studioPlugins],
   );
 
-  const openSideDock =
-    rightDockActions?.openRightDockPane ?? studio?.openRightDockPane;
   const canSwitchToFullWidth =
     variant === "dock" &&
     Boolean(onSwitchToFullWidth || studio?.openProjectView);
@@ -946,6 +1148,9 @@ export function ProjectPreviewView({
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink">
+          {variant === "page" ? (
+            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          ) : null}
           <div
             ref={setModeSlotEl}
             className={`flex items-center gap-1 min-w-0 empty:hidden [&_.gs-wiki-category-tray]:border-0! [&_.gs-wiki-category-tray]:bg-transparent! [&_.gs-wiki-category-tray]:p-0! [&_.gs-wiki-category-tray]:gap-1! [&_button]:py-0! [&_button]:px-2! [&_button]:border-0! [&_button]:shadow-none! [&_button]:rounded-[6px]! [&_button]:text-[12px]! [&_button]:leading-[16px]! [&_button]:bg-transparent! [&_button:hover]:bg-[var(--surface-hover,var(--gs-surface-hover))]! [&_button[data-active='true']]:bg-[var(--surface-selected,var(--gs-surface-hover))]! [&_button[data-active='true']]:text-[var(--foreground,var(--gs-text-strong))]! ${
@@ -1021,7 +1226,7 @@ export function ProjectPreviewView({
               />
 
               <IconActionButton
-                icon="arrow-up-down"
+                icon="smartphone"
                 label="切换横竖屏"
                 testId="preview-viewport-flip"
                 disabled={viewport.profileId === "responsive"}
@@ -1035,6 +1240,21 @@ export function ProjectPreviewView({
                   setViewport((prev) => flipPreviewViewportOrientation(prev));
                 }}
               />
+              <IconActionButton
+                icon="camera"
+                label="截取当前画面"
+                tooltip="截取当前画面"
+                testId="preview-screenshot-btn"
+                disabled={capturingScreenshot}
+                onClick={() => void handleCaptureScreenshot()}
+              />
+              <IconActionButton
+                icon="retry"
+                label="重启预览"
+                tooltip="重启预览"
+                testId="preview-restart-btn"
+                onClick={handleReload}
+              />
             </>
           )}
 
@@ -1047,13 +1267,11 @@ export function ProjectPreviewView({
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
-              icon={variant === "dock" ? "panel-right-close" : "panel-right-open"}
-              label={
-                variant === "dock" ? "切换至主区全宽预览" : "切回右栏并排预览"
-              }
+              icon={variant === "dock" ? "arrow-left" : "arrow-right"}
+              label={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
               testId="preview-layout-mode-toggle"
               data-layout-target={variant === "dock" ? "page" : "dock"}
-              tooltip={variant === "dock" ? "主区全宽预览" : "右栏并排预览"}
+              tooltip={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
               onClick={handleSwitchLayoutMode}
               className="hidden lg:inline-flex"
             />
@@ -1107,32 +1325,59 @@ export function ProjectPreviewView({
             className="gs-preview-fullscreen-controls pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-end gap-1.5"
           >
             {viewport.profileId !== "responsive" && (
+              <StudioTooltip content="切换横竖屏" placement="bottom">
+                <button
+                  type="button"
+                  data-testid="preview-fullscreen-flip"
+                  aria-label="切换横竖屏"
+                  title="切换横竖屏"
+                  onClick={() => {
+                    setViewportTouched(true);
+                    setViewport((prev) => flipPreviewViewportOrientation(prev));
+                  }}
+                  className="gs-v2-preview-overlay-icon-btn pointer-events-auto"
+                >
+                  <StudioIcon name="smartphone" size="xs" />
+                </button>
+              </StudioTooltip>
+            )}
+            <StudioTooltip content="截取当前画面" placement="bottom">
               <button
                 type="button"
-                data-testid="preview-fullscreen-flip"
-                aria-label="切换横竖屏"
-                title="切换横竖屏"
-                onClick={() => {
-                  setViewportTouched(true);
-                  setViewport((prev) => flipPreviewViewportOrientation(prev));
-                }}
-                className="pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] shadow-[var(--menu-shadow,var(--gs-shadow-floating))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                data-testid="preview-fullscreen-screenshot"
+                aria-label="截取当前画面"
+                title="截取当前画面"
+                disabled={capturingScreenshot}
+                onClick={() => void handleCaptureScreenshot()}
+                className="gs-v2-preview-overlay-icon-btn pointer-events-auto"
               >
-                <StudioIcon name="arrow-up-down" size="xs" />
-                <span>横竖</span>
+                <StudioIcon name="camera" size="xs" />
               </button>
-            )}
-            <button
-              type="button"
-              data-testid="preview-fullscreen-exit-floating"
-              aria-label="退出全屏"
-              title="退出全屏 (Esc)"
-              onClick={() => void exitFullscreen()}
-              className="pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] shadow-[var(--menu-shadow,var(--gs-shadow-floating))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            >
-              <StudioIcon name="minimize" size="xs" />
-              <span>退出全屏</span>
-            </button>
+            </StudioTooltip>
+            <StudioTooltip content="重启预览" placement="bottom">
+              <button
+                type="button"
+                data-testid="preview-fullscreen-restart"
+                aria-label="重启预览"
+                title="重启预览"
+                onClick={handleReload}
+                className="gs-v2-preview-overlay-icon-btn pointer-events-auto"
+              >
+                <StudioIcon name="retry" size="xs" />
+              </button>
+            </StudioTooltip>
+            <StudioTooltip content="退出全屏 (Esc)" placement="bottom">
+              <button
+                type="button"
+                data-testid="preview-fullscreen-exit-floating"
+                aria-label="退出全屏"
+                title="退出全屏 (Esc)"
+                onClick={() => void exitFullscreen()}
+                className="gs-v2-preview-overlay-icon-btn pointer-events-auto"
+              >
+                <StudioIcon name="minimize" size="xs" />
+              </button>
+            </StudioTooltip>
           </div>
         )}
         <div
@@ -1149,7 +1394,7 @@ export function ProjectPreviewView({
               pluginName={activePluginMatch.plugin.name}
             >
               {activePluginMatch.plugin.renderStage({
-                project,
+                project: effectiveProject,
                 dispatchState,
                 pluginRecord: activePluginMatch.record,
                 viewport,

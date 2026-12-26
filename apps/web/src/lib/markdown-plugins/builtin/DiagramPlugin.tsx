@@ -185,7 +185,12 @@ function SequenceSvg({
       height={height}
       style={
         fitWidth
-          ? { width: "100%", maxWidth: `${width}px`, height: "auto" }
+          ? {
+              width: "100%",
+              minWidth: `${Math.ceil(width * (11 / 12))}px`,
+              maxWidth: `${width}px`,
+              height: "auto",
+            }
           : undefined
       }
       className={`gs-md-diagram-svg block h-auto select-none ${fitWidth ? "mx-auto" : "max-w-none"}`}
@@ -224,7 +229,7 @@ function SequenceSvg({
             <text
               x={34}
               y={y1 + 15}
-              fontSize={10.5}
+              fontSize={11}
               fontWeight={600}
               fill="var(--gs-text-secondary)"
             >
@@ -403,7 +408,12 @@ function LayeredSvg({
       height={layout.height}
       style={
         fitWidth
-          ? { width: "100%", maxWidth: `${layout.width}px`, height: "auto" }
+          ? {
+              width: "100%",
+              minWidth: `${Math.ceil(layout.width * (11 / 12))}px`,
+              maxWidth: `${layout.width}px`,
+              height: "auto",
+            }
           : undefined
       }
       className={`gs-md-diagram-svg block h-auto select-none ${fitWidth ? "mx-auto" : "max-w-none"}`}
@@ -505,7 +515,7 @@ function LayeredSvg({
                   x={item.labelX}
                   y={item.labelY + 3.5}
                   textAnchor="middle"
-                  fontSize={10.5}
+                  fontSize={11}
                   fill="var(--gs-text-secondary)"
                 >
                   {item.edge.label}

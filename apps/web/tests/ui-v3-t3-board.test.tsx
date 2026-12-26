@@ -437,7 +437,8 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     expect(within(header).queryByTestId("board-header-preview-btn")).toBeNull();
     expect(within(header).getByTestId("header-tool-browser")).toBeTruthy();
     expect(within(header).getByTestId("header-tool-preview")).toBeTruthy();
-    expect(within(header).getByTestId("header-tool-dock-menu")).toBeTruthy();
+    expect(within(header).getByTestId("header-tool-add-pane")).toBeTruthy();
+    expect(within(header).getByTestId("header-tool-dock-toggle")).toBeTruthy();
 
     // Unique short primary CTA: 新建
     const createBtn = within(header).getByTestId("board-header-create-btn");
@@ -466,7 +467,7 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     expect(within(moreMenu).getByTestId("kanban-archived-drawer-trigger")).toBeTruthy();
   });
 
-  it("renders Owner borderless monospace P0/P1 priorities, omits P2/P3 on WorkItemCard, and eliminates signal bars", () => {
+  it("renders Owner borderless monospace P0/P1/P2/P3 priorities on WorkItemCard and eliminates signal bars", () => {
     const onOpen = vi.fn();
     const { rerender } = render(
       <WorkItemCard
@@ -507,7 +508,9 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     );
     const cardP2 = screen.getByTestId("kanban-work-item-card-wi-p2");
     expect(cardP2.querySelector(".gs-v2-prio-bar")).toBeNull();
-    expect(within(cardP2).queryByTestId("work-item-priority-label")).toBeNull();
+    const p2Label = within(cardP2).getByTestId("work-item-priority-label");
+    expect(p2Label.textContent).toBe("P2");
+    expect(p2Label.getAttribute("aria-label")).toBe("优先级：中 (P2)");
 
     rerender(
       <WorkItemCard
@@ -519,7 +522,9 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     );
     const cardP3 = screen.getByTestId("kanban-work-item-card-wi-ms");
     expect(cardP3.querySelector(".gs-v2-prio-bar")).toBeNull();
-    expect(within(cardP3).queryByTestId("work-item-priority-label")).toBeNull();
+    const p3Label = within(cardP3).getByTestId("work-item-priority-label");
+    expect(p3Label.textContent).toBe("P3");
+    expect(p3Label.getAttribute("aria-label")).toBe("优先级：低 (P3)");
   });
 
   it("uses clean 4-row WorkItemCard with NO constant claim/complete buttons and opens right dock on card click", async () => {

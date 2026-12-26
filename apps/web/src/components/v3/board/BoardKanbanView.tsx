@@ -65,6 +65,8 @@ export interface BoardKanbanViewProps {
   onOpenWorkItem: (itemId: string) => void;
   onOpenJob: (jobId: string) => void;
   onOpenDagTask: (taskId: string) => void;
+  onQuickDispatchWorkItem?: (item: WorkItem) => void;
+  onOpenWorkItemDiscussion?: (item: WorkItem) => void;
   onClaimWorkItem?: (item: WorkItem) => void;
   onCompleteWorkItem?: (item: WorkItem) => void;
   onArchiveWorkItem?: (item: WorkItem) => void;
@@ -87,6 +89,8 @@ export function BoardKanbanView({
   onOpenWorkItem,
   onOpenJob,
   onOpenDagTask,
+  onQuickDispatchWorkItem,
+  onOpenWorkItemDiscussion,
   onClaimWorkItem,
   onCompleteWorkItem,
   onArchiveWorkItem,
@@ -279,6 +283,8 @@ export function BoardKanbanView({
                     onComplete={onCompleteWorkItem}
                     onArchive={onArchiveWorkItem}
                     onOpenJob={(job) => onOpenJob(job.id)}
+                    onQuickDispatch={onQuickDispatchWorkItem}
+                    onOpenDiscussion={onOpenWorkItemDiscussion}
                     draggable={Boolean(onMoveWorkItemStatus)}
                     onDragStart={(_, item) => setDraggingItemId(item.id)}
                   />
