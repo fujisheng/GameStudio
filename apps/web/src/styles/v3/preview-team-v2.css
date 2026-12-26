@@ -626,3 +626,56 @@ button.gs-v2-inset-row:hover {
   min-height: 32px;
   padding: 0 10px;
 }
+
+/* Wave 2 T4: iconized stage overlay buttons, in-project orgMode selector, Col 3 reader-only capabilities */
+.gs-v2-preview-overlay-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  color: var(--foreground, var(--gs-text));
+  box-shadow: var(--menu-shadow, var(--gs-shadow-floating));
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v2-preview-overlay-icon-btn:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-preview-overlay-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gs-v2-org-mode-option {
+  border: 0;
+  border-radius: var(--radius, 8px);
+  background-color: transparent;
+  color: var(--foreground, var(--gs-text));
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-v2-org-mode-option:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-org-mode-option[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-accent-soft));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-v2-org-mode-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gs-v2-cap-reader-only {
+  background-color: var(--page-canvas, var(--gs-surface));
+}

@@ -34,6 +34,13 @@ import {
 } from "../lib/capability-tools";
 import { CAPABILITY_CATEGORY_LABELS, ENGINE_TYPE_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
+import {
+  setTeamCol2CapabilitiesCategory,
+  setTeamCol2CapabilitiesScope,
+  setTeamCol2CapabilitiesSearch,
+  setTeamCol2SelectedSkillId,
+  useTeamCol2State,
+} from "../lib/v3/team-col2-store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
@@ -177,6 +184,21 @@ export function ProjectCapabilitiesView({
 
   const isStudioMode = viewMode === "studio";
   const isProjectMode = viewMode === "project";
+  const teamCol2 = useTeamCol2State();
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setIsDesktopViewport(window.innerWidth >= 1024);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const isCol2HostedDesktop =
+    isProjectMode &&
+    isDesktopViewport &&
+    (teamCol2.hostCount > 0 || teamCol2.shellHosted);
 
   const effectiveProjectId = isStudioMode
     ? null
@@ -192,16 +214,71 @@ export function ProjectCapabilitiesView({
     ? null
     : (propProjectName ?? activeProject?.name ?? null);
 
-  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>(() =>
+  const [localScopeFilter, setLocalScopeFilter] = useState<ScopeFilter>(() =>
     isStudioMode ? "studio" : isProjectMode ? "project" : "all",
   );
   const [engineFilter, setEngineFilter] = useState<"all" | ProjectEngineType>("all");
   const [roleFilter, setRoleFilter] = useState<"all" | CapabilityOwnerRole>("all");
   const [toolFilter, setToolFilter] = useState<ToolFilter>("all");
-  const [categoryFilter, setCategoryFilter] = useState<
+  const [localCategoryFilter, setLocalCategoryFilter] = useState<
     "all" | CapabilityCategory
   >("all");
-  const [searchText, setSearchText] = useState("");
+  const [localSearchText, setLocalSearchText] = useState("");
+
+  const scopeFilter: ScopeFilter = isCol2HostedDesktop
+    ? teamCol2.capabilitiesScope
+    : localScopeFilter;
+  const setScopeFilter = useCallback(
+    (updater: ScopeFilter | ((prev: ScopeFilter) => ScopeFilter)) => {
+      const prev = isCol2HostedDesktop
+        ? teamCol2.capabilitiesScope
+        : localScopeFilter;
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setLocalScopeFilter(next);
+      if (isCol2HostedDesktop) {
+        setTeamCol2CapabilitiesScope(next === "studio" ? "all" : next);
+      }
+    },
+    [isCol2HostedDesktop, localScopeFilter, teamCol2.capabilitiesScope],
+  );
+
+  const categoryFilter: "all" | CapabilityCategory = isCol2HostedDesktop
+    ? teamCol2.capabilitiesCategory
+    : localCategoryFilter;
+  const setCategoryFilter = useCallback(
+    (
+      updater:
+        | ("all" | CapabilityCategory)
+        | ((prev: "all" | CapabilityCategory) => "all" | CapabilityCategory),
+    ) => {
+      const prev = isCol2HostedDesktop
+        ? teamCol2.capabilitiesCategory
+        : localCategoryFilter;
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setLocalCategoryFilter(next);
+      if (isCol2HostedDesktop) {
+        setTeamCol2CapabilitiesCategory(next);
+      }
+    },
+    [isCol2HostedDesktop, localCategoryFilter, teamCol2.capabilitiesCategory],
+  );
+
+  const searchText = isCol2HostedDesktop
+    ? teamCol2.capabilitiesSearch
+    : localSearchText;
+  const setSearchText = useCallback(
+    (updater: string | ((prev: string) => string)) => {
+      const prev = isCol2HostedDesktop
+        ? teamCol2.capabilitiesSearch
+        : localSearchText;
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      setLocalSearchText(next);
+      if (isCol2HostedDesktop) {
+        setTeamCol2CapabilitiesSearch(next);
+      }
+    },
+    [isCol2HostedDesktop, localSearchText, teamCol2.capabilitiesSearch],
+  );
   const [filtersPopoverOpen, setFiltersPopoverOpen] = useState(false);
   const [filterPopoverLeft, setFilterPopoverLeft] = useState(16);
   const headerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -323,7 +400,7 @@ export function ProjectCapabilitiesView({
   const { scrollRef: detailScrollRef } = useScrollFeather<HTMLDivElement>();
 
   useEffect(() => {
-    setScopeFilter(isStudioMode ? "studio" : isProjectMode ? "project" : "all");
+    setLocalScopeFilter(isStudioMode ? "studio" : isProjectMode ? "project" : "all");
   }, [isStudioMode, isProjectMode, effectiveProjectId]);
 
   useEffect(() => {
@@ -535,12 +612,42 @@ export function ProjectCapabilitiesView({
 
   const activeSkill = useMemo(() => {
     if (filteredSkills.length === 0) return null;
+    if (isCol2HostedDesktop && teamCol2.capabilitiesSelectedSkillId) {
+      const fromCol2 = filteredSkills.find(
+        (s) => s.id === teamCol2.capabilitiesSelectedSkillId,
+      );
+      if (fromCol2) return fromCol2;
+    }
     if (selectedSkillId) {
       const found = filteredSkills.find((s) => s.id === selectedSkillId);
       if (found) return found;
     }
     return filteredSkills[0] ?? null;
-  }, [filteredSkills, selectedSkillId]);
+  }, [
+    filteredSkills,
+    isCol2HostedDesktop,
+    selectedSkillId,
+    teamCol2.capabilitiesSelectedSkillId,
+  ]);
+
+  useEffect(() => {
+    if (!isCol2HostedDesktop || !teamCol2.capabilitiesSelectedSkillId) return;
+    if (selectedSkillId !== teamCol2.capabilitiesSelectedSkillId) {
+      setSelectedSkillId(teamCol2.capabilitiesSelectedSkillId);
+    }
+  }, [
+    isCol2HostedDesktop,
+    selectedSkillId,
+    setSelectedSkillId,
+    teamCol2.capabilitiesSelectedSkillId,
+  ]);
+
+  useEffect(() => {
+    if (!isCol2HostedDesktop) return;
+    if (activeSkill && teamCol2.capabilitiesSelectedSkillId !== activeSkill.id) {
+      setTeamCol2SelectedSkillId(activeSkill.id);
+    }
+  }, [activeSkill, isCol2HostedDesktop, teamCol2.capabilitiesSelectedSkillId]);
 
   // Hydrate full detail & L2 reference docs on demand for the selected capability
   useEffect(() => {
@@ -1016,27 +1123,33 @@ export function ProjectCapabilitiesView({
           tabs={
             !isEmptyProjectOnly ? (
               <div className="flex min-w-0 items-center gap-1.5">
-                <div className="gs-wiki-search-shell relative flex h-[28px] w-48 items-center rounded-[7px] px-2">
-                  <StudioIcon name="search" size="xs" tone="muted" />
-                  <input
-                    type="text"
-                    data-testid="capabilities-search-input"
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="搜索能力…"
-                    className="w-full bg-transparent px-1.5 text-base sm:text-[12px] text-[var(--foreground,var(--gs-text))] placeholder:gs-text-muted focus:outline-none"
-                  />
-                  {searchText && (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => setSearchText("")}
-                      className="gs-text-muted hover:text-[var(--foreground,var(--gs-text))] transition"
-                    >
-                      <StudioIcon name="close" size="xs" />
-                    </button>
-                  )}
-                </div>
+                {!isCol2HostedDesktop ? (
+                  <div className="gs-wiki-search-shell relative flex h-[28px] w-48 items-center rounded-[7px] px-2">
+                    <StudioIcon name="search" size="xs" tone="muted" />
+                    <input
+                      type="text"
+                      data-testid="capabilities-search-input"
+                      value={searchText}
+                      onChange={(e) => setSearchText(e.target.value)}
+                      placeholder="搜索能力…"
+                      className="w-full bg-transparent px-1.5 text-base sm:text-[12px] text-[var(--foreground,var(--gs-text))] placeholder:gs-text-muted focus:outline-none"
+                    />
+                    {searchText && (
+                      <button
+                        type="button"
+                        aria-label="清空搜索"
+                        onClick={() => setSearchText("")}
+                        className="gs-text-muted hover:text-[var(--foreground,var(--gs-text))] transition"
+                      >
+                        <StudioIcon name="close" size="xs" />
+                      </button>
+                    )}
+                  </div>
+                ) : categoryFilter !== "all" ? (
+                  <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {CAPABILITY_CATEGORY_LABELS[categoryFilter]}
+                  </span>
+                ) : null}
                 <FilterTrigger
                   ref={desktopFilterTriggerRef}
                   label="筛选"
@@ -1522,12 +1635,28 @@ export function ProjectCapabilitiesView({
         </div>
       ) : (
         <div
-          data-testid="capabilities-split-wrap"
+          data-testid={
+            isCol2HostedDesktop
+              ? "capabilities-col3-reader-wrap"
+              : "capabilities-split-wrap"
+          }
+          data-col2-hosted={isCol2HostedDesktop ? "true" : "false"}
           data-mobile-pane={effectiveCapabilitiesPane}
-          className="gs-split-grid-wrap flex-1 min-h-0 flex flex-col overflow-hidden"
+          className={
+            isCol2HostedDesktop
+              ? "gs-v2-cap-reader-only flex-1 min-h-0 flex flex-col overflow-hidden"
+              : "gs-split-grid-wrap flex-1 min-h-0 flex flex-col overflow-hidden"
+          }
         >
-        <div className="gs-split-grid gs-split-grid-pane flex-1 min-h-0 overflow-hidden">
-          {/* 左侧精炼概览目录：低噪克制，每项仅保留标题 + 简述 + 3 项关键信号 */}
+        <div
+          className={
+            isCol2HostedDesktop
+              ? "flex-1 min-h-0 flex flex-col overflow-hidden"
+              : "gs-split-grid gs-split-grid-pane flex-1 min-h-0 overflow-hidden"
+          }
+        >
+          {/* 左侧精炼概览目录：桌面 3+1 Col 2 原位钻取托管时隐藏，彻底消除伪嵌套双侧栏 */}
+          {!isCol2HostedDesktop ? (
           <div
             ref={listScrollRef}
             className={`gs-wiki-sidebar min-w-0 border-b lg:border-b-0 lg:border-r overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-2.5 space-y-1 ${
@@ -1660,12 +1789,13 @@ export function ProjectCapabilitiesView({
               });
             })()}
           </div>
+          ) : null}
 
           {/* 右侧沉浸式完整详情阅读器：完整规范 + 统一工具清单 + 可交互运行台 + L2 深度参考全文 */}
           <div
             ref={detailScrollRef}
             className={`min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 sm:p-6 ${
-              effectiveCapabilitiesPane === "list"
+              !isCol2HostedDesktop && effectiveCapabilitiesPane === "list"
                 ? "hidden lg:block"
                 : "block"
             }`}
