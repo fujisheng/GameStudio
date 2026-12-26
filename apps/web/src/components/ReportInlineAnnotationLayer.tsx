@@ -76,8 +76,8 @@ function clampCardLeft(
   preferredLeft: number,
   cardWidth: number,
   containerWidth: number,
+  safeRightMargin = 8,
 ): number {
-  const safeRightMargin = 42; // 预留右侧序号边注通道宽度
   const maxLeft = Math.max(8, containerWidth - cardWidth - safeRightMargin);
   return Math.max(8, Math.min(preferredLeft, maxLeft));
 }
@@ -113,6 +113,7 @@ export function ReportInlineAnnotationLayer({
 }: ReportInlineAnnotationLayerProps) {
   const [layouts, setLayouts] = useState<ResolvedAnnotationLayout[]>([]);
   const [containerWidth, setContainerWidth] = useState(760);
+  const [hasOuterMargin, setHasOuterMargin] = useState(true);
 
   // 两步式划词交互：先弹出轻量浮动胶囊条 [引用] + [批注]，点击「批注」再展开内联输入卡
   const [selectionBar, setSelectionBar] =
@@ -122,13 +123,16 @@ export function ReportInlineAnnotationLayer({
   const [draftComment, setDraftComment] = useState("");
   const [submittingDraft, setSubmittingDraft] = useState(false);
 
-  // 已批注内容点击弹出查看 / 就地编辑浮卡状态
+  // 已批注内容点击弹出查看 / 就地编辑 / 快捷回复浮卡状态
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [popoverClusterIds, setPopoverClusterIds] = useState<string[]>([]);
   const [popoverEditing, setPopoverEditing] = useState(false);
   const [popoverEditKind, setPopoverEditKind] =
     useState<ReportAnnotationKind>("issue");
   const [popoverEditText, setPopoverEditText] = useState("");
   const [savingPopoverEdit, setSavingPopoverEdit] = useState(false);
+  const [quickReplyText, setQuickReplyText] = useState("");
+  const [savingQuickReply, setSavingQuickReply] = useState(false);
 
   const { contextMenu, openContextMenu, closeContextMenu } =
     useQuoteContextMenu();
@@ -152,6 +156,9 @@ export function ReportInlineAnnotationLayer({
     const cRect = container.getBoundingClientRect();
     if (cRect.width > 0) {
       setContainerWidth(cRect.width);
+      const parentWidth = container.parentElement?.getBoundingClientRect().width ?? 0;
+      const roomOnSides = parentWidth > 0 ? parentWidth - cRect.width : 0;
+      setHasOuterMargin(roomOnSides >= 96);
     }
     const nextLayouts = resolveAnnotationLayouts(
       container,
@@ -669,11 +676,36 @@ export function ReportInlineAnnotationLayer({
     }
   };
 
-  const openPopoverForLayout = (layout: ResolvedAnnotationLayout) => {
+  const openPopoverForLayout = (
+    layout: ResolvedAnnotationLayout,
+    clusterIds?: string[],
+  ) => {
     setActivePopoverId((prev) =>
       prev === layout.annotation.id ? null : layout.annotation.id,
     );
+    setPopoverClusterIds(clusterIds ?? [layout.annotation.id]);
     setPopoverEditing(false);
+    setQuickReplyText("");
+  };
+
+  const handleSaveQuickReply = async () => {
+    if (!activePopoverLayout || savingQuickReply) return;
+    const reply = quickReplyText.trim();
+    if (!reply) return;
+    setSavingQuickReply(true);
+    try {
+      const ann = activePopoverLayout.annotation;
+      const stamp = formatShortTime(Date.now());
+      const nextComment = `${ann.commentMd.trim()}\n\n> 追评 (${stamp})：${reply}`;
+      const updated = await controller.updateAnnotation(ann.id, {
+        commentMd: nextComment,
+      });
+      if (updated) {
+        setQuickReplyText("");
+      }
+    } finally {
+      setSavingQuickReply(false);
+    }
   };
 
   const activePopoverLayout = useMemo(
@@ -772,11 +804,24 @@ export function ReportInlineAnnotationLayer({
     });
   }, [layouts]);
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (active && !hasOuterMargin && annotationClusters.length > 0) {
+      container.dataset.annotationsInset = "true";
+    } else {
+      delete container.dataset.annotationsInset;
+    }
+    return () => {
+      delete container.dataset.annotationsInset;
+    };
+  }, [active, annotationClusters.length, containerRef, hasOuterMargin]);
+
   if (!active) {
     return null;
   }
 
-  const cardWidth = Math.min(380, Math.max(260, containerWidth - 48));
+  const cardWidth = Math.min(340, Math.max(248, containerWidth - 24));
 
   return (
     <div
@@ -858,8 +903,12 @@ export function ReportInlineAnnotationLayer({
         />
       ))}
 
-      {/* 3. 右侧安静段落计数（IssueStudio 风格：💬 N，点击展开批注抽屉与转总控） */}
-      <div className="pointer-events-none absolute top-0 right-0 bottom-0 w-10">
+      {/* 3. 右侧安静段落计数（IssueStudio 风格：💬 N，点击直接打开轻浮卡，支持追评与 1 键转总控） */}
+      <div
+        className={`pointer-events-none absolute top-0 bottom-0 w-10 ${
+          hasOuterMargin ? "-right-11" : "right-0"
+        }`}
+      >
         {annotationClusters.map((cluster) => {
           const isHighlighted = cluster.items.some(
             (l) =>
@@ -869,6 +918,7 @@ export function ReportInlineAnnotationLayer({
           );
           const targetId = cluster.primary.annotation.id;
           const count = cluster.items.length;
+          const clusterIds = cluster.items.map((l) => l.annotation.id);
           return (
             <button
               key={`cluster-${cluster.key}`}
@@ -876,34 +926,25 @@ export function ReportInlineAnnotationLayer({
               data-testid={`annotation-margin-pin-${targetId}`}
               data-annotation-cluster="true"
               data-cluster-count={String(count)}
-              data-annotation-ids={cluster.items
-                .map((l) => l.annotation.id)
-                .join(",")}
+              data-annotation-ids={clusterIds.join(",")}
               data-annotation-id={targetId}
               data-has-open={cluster.openCount > 0 ? "true" : "false"}
               data-active={isHighlighted ? "true" : "false"}
+              data-inset={!hasOuterMargin ? "true" : "false"}
               style={{ top: `${cluster.top}px`, right: "0px" }}
               title={
                 cluster.openCount > 0
-                  ? `${count} 条批注（${cluster.openCount} 待处理）· 点击展开`
-                  : `${count} 条批注 · 点击展开`
+                  ? `${count} 条批注（${cluster.openCount} 待处理）· 点击查看`
+                  : `${count} 条批注 · 点击查看`
               }
               aria-label={`查看段落批注（共 ${count} 条，待处理 ${cluster.openCount} 条）`}
               onMouseEnter={() => onHoverAnnotation?.(targetId)}
               onMouseLeave={() => onHoverAnnotation?.(null)}
               onClick={(e) => {
                 e.stopPropagation();
-                if (onOpenAnnotationsDrawer) {
-                  onOpenAnnotationsDrawer(targetId);
-                  return;
-                }
-                if (onRequestConvertInDrawer) {
-                  onRequestConvertInDrawer(targetId);
-                  return;
-                }
-                openPopoverForLayout(cluster.primary);
+                openPopoverForLayout(cluster.primary, clusterIds);
               }}
-              className="gs-v3-annotation-cluster-btn pointer-events-auto absolute"
+              className="gs-v3-annotation-cluster-btn pointer-events-auto absolute z-20"
             >
               <StudioIcon name="annotate" size="xs" strokeWidth={1.6} aria-hidden />
               <span>{count}</span>
@@ -942,7 +983,7 @@ export function ReportInlineAnnotationLayer({
                   clearNativeSelection();
                   onQuoteSelection(picked);
                 }}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+                className="gs-btn-primary inline-flex h-[24px] items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold"
               >
                 <StudioIcon name="quote" size="xs" />
                 <span>{quoteActionLabel}</span>
@@ -954,7 +995,7 @@ export function ReportInlineAnnotationLayer({
               title="对选中文字添加划词批注"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => openDraftFromSelection(selectionBar)}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+              className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium text-[var(--gs-text)]"
             >
               <StudioIcon name="annotate" size="xs" />
               <span>批注</span>
@@ -1000,7 +1041,7 @@ export function ReportInlineAnnotationLayer({
               type="button"
               aria-label="关闭内联批注框"
               onClick={dismissDraft}
-              className="gs-icon-btn shrink-0 rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)]"
+              className="gs-icon-btn inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
             >
               <StudioIcon name="close" size="xs" />
             </button>
@@ -1031,9 +1072,7 @@ export function ReportInlineAnnotationLayer({
                     data-testid={`inline-annotation-kind-${kindKey}`}
                     data-active={isKindActive ? "true" : "false"}
                     onClick={() => setDraftKind(kindKey)}
-                    className={`gs-wiki-pill rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-                      isKindActive ? "gs-wiki-pill-accent" : ""
-                    }`}
+                    className="gs-v3-popover-option inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium"
                   >
                     {ANNOTATION_KIND_META[kindKey].label}
                   </button>
@@ -1044,7 +1083,7 @@ export function ReportInlineAnnotationLayer({
               <button
                 type="button"
                 onClick={dismissDraft}
-                className="gs-btn-ghost rounded-lg px-2 py-1 text-[11px]"
+                className="gs-btn-ghost inline-flex h-[24px] items-center rounded-lg px-2 text-[11px]"
               >
                 取消
               </button>
@@ -1053,7 +1092,7 @@ export function ReportInlineAnnotationLayer({
                 data-testid="inline-annotation-submit-btn"
                 disabled={!draftComment.trim() || submittingDraft}
                 onClick={() => void handleSubmitDraft()}
-                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+                className="gs-btn-primary inline-flex h-[24px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-45"
               >
                 <StudioIcon name="check" size="xs" />
                 <span>{submittingDraft ? "保存中…" : "保存批注"}</span>
@@ -1063,16 +1102,22 @@ export function ReportInlineAnnotationLayer({
         </div>
       )}
 
-      {/* 6. 点击序号图标或虚下划线弹出的内联批注查看/编辑浮卡 */}
+      {/* 6. 点击序号图标或虚下划线弹出的内联批注查看/编辑/追评浮卡 */}
       {activePopoverLayout && (() => {
         const ann = activePopoverLayout.annotation;
         const kindMeta = ANNOTATION_KIND_META[ann.kind];
         const statusMeta = ANNOTATION_STATUS_META[ann.status];
+        const clusterLayouts = popoverClusterIds
+          .map((id) => layouts.find((l) => l.annotation.id === id))
+          .filter((l): l is ResolvedAnnotationLayout => Boolean(l));
         const popoverTop = Math.max(8, activePopoverLayout.pinTop + 28);
         const popoverLeft = clampCardLeft(
-          containerWidth - cardWidth - 44,
+          hasOuterMargin
+            ? containerWidth - cardWidth
+            : containerWidth - cardWidth - 8,
           cardWidth,
           containerWidth,
+          hasOuterMargin ? 8 : 8,
         );
 
         return (
@@ -1091,40 +1136,82 @@ export function ReportInlineAnnotationLayer({
           >
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                <span className="gs-annotation-index-badge">
-                  {activePopoverLayout.indexNumber}
-                </span>
-                <span
-                  className={`${kindMeta.badgeClass} px-1.5 py-0 text-[11px]`}
-                >
+                <span className="text-[11px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   {kindMeta.label}
                 </span>
-                <span
-                  className={`${statusMeta.badgeClass} px-1.5 py-0 text-[11px]`}
-                >
+                <span aria-hidden="true" className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  ·
+                </span>
+                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {statusMeta.label}
+                </span>
+                <span aria-hidden="true" className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  ·
                 </span>
                 <span className="text-[11px] gs-text-muted tabular-nums">
                   {formatShortTime(ann.updatedAt)}
                 </span>
               </div>
-              <button
-                type="button"
-                aria-label="关闭批注详情"
-                onClick={() => {
-                  setActivePopoverId(null);
-                  setPopoverEditing(false);
-                }}
-                className="gs-icon-btn rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)] shrink-0"
-              >
-                <StudioIcon name="close" size="xs" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {onOpenAnnotationsDrawer && (
+                  <button
+                    type="button"
+                    data-testid="inline-popover-open-all-btn"
+                    onClick={() => {
+                      setActivePopoverId(null);
+                      setPopoverEditing(false);
+                      onOpenAnnotationsDrawer(ann.id);
+                    }}
+                    className="inline-flex h-[24px] items-center rounded-[6px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    全部批注
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="关闭批注详情"
+                  onClick={() => {
+                    setActivePopoverId(null);
+                    setPopoverEditing(false);
+                  }}
+                  className="gs-icon-btn inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
+                >
+                  <StudioIcon name="close" size="xs" />
+                </button>
+              </div>
             </div>
 
+            {clusterLayouts.length > 1 && (
+              <div className="flex items-center gap-1 border-b border-[var(--border,var(--gs-hairline))] pb-1.5">
+                {clusterLayouts.map((cl, idx) => {
+                  const activeItem = cl.annotation.id === ann.id;
+                  return (
+                    <button
+                      key={cl.annotation.id}
+                      type="button"
+                      data-active={activeItem ? "true" : "false"}
+                      onClick={() => {
+                        setActivePopoverId(cl.annotation.id);
+                        setPopoverEditing(false);
+                        setQuickReplyText("");
+                      }}
+                      className={`inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium transition ${
+                        activeItem
+                          ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      }`}
+                    >
+                      #{idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {(ann.anchor.sectionLabel || ann.anchor.quoteText) && (
-              <div className="gs-annotation-quote rounded-lg px-2 py-1.5 text-[11px] flex flex-col gap-0.5 min-w-0">
+              <div className="gs-v3-compare-bar text-[11px] flex flex-col gap-0.5 min-w-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {ann.anchor.sectionLabel && (
-                  <span className="font-medium text-[var(--gs-text)] truncate">
+                  <span className="font-medium text-[var(--foreground,var(--gs-text))] truncate">
                     {ann.anchor.sectionLabel}
                   </span>
                 )}
@@ -1145,9 +1232,7 @@ export function ReportInlineAnnotationLayer({
                       type="button"
                       data-active={popoverEditKind === k ? "true" : "false"}
                       onClick={() => setPopoverEditKind(k)}
-                      className={`gs-wiki-pill rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-                        popoverEditKind === k ? "gs-wiki-pill-accent" : ""
-                      }`}
+                      className={`gs-v3-popover-option min-h-0 h-[24px] px-2 text-[11px] font-medium`}
                     >
                       {ANNOTATION_KIND_META[k].label}
                     </button>
@@ -1158,13 +1243,13 @@ export function ReportInlineAnnotationLayer({
                   data-testid="inline-popover-edit-input"
                   value={popoverEditText}
                   onChange={(e) => setPopoverEditText(e.target.value)}
-                  className="gs-input w-full rounded-lg border px-2 py-1.5 text-xs"
+                  className="gs-input w-full rounded-lg border px-2 py-1.5 text-[12px]"
                 />
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => setPopoverEditing(false)}
-                    className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                    className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px]"
                   >
                     取消
                   </button>
@@ -1173,68 +1258,95 @@ export function ReportInlineAnnotationLayer({
                     data-testid="inline-popover-save-btn"
                     disabled={!popoverEditText.trim() || savingPopoverEdit}
                     onClick={() => void handleSavePopoverEdit()}
-                    className="gs-btn-primary rounded-lg px-2.5 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+                    className="gs-btn-primary inline-flex h-[24px] items-center rounded-[6px] px-2.5 text-[11px] font-medium disabled:opacity-50"
                   >
                     {savingPopoverEdit ? "保存中…" : "保存"}
                   </button>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-[var(--gs-text)] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              <p className="text-[13px] text-[var(--foreground,var(--gs-text))] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                 {ann.commentMd}
               </p>
             )}
 
             {!popoverEditing && !readOnly && (
-              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--gs-hairline)]">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    data-testid="inline-popover-edit-btn"
-                    onClick={() => startPopoverEdit(ann)}
-                    className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void controller.updateAnnotation(ann.id, {
-                        status:
-                          ann.status === "resolved" ? "open" : "resolved",
-                      })
-                    }
-                    className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
-                  >
-                    {ann.status === "resolved" ? "重新打开" : "标为已解决"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void controller.deleteAnnotation(ann.id).then((ok) => {
-                        if (ok) setActivePopoverId(null);
-                      });
+              <>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    data-testid="inline-popover-quick-reply-input"
+                    value={quickReplyText}
+                    onChange={(e) => setQuickReplyText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void handleSaveQuickReply();
+                      }
                     }}
-                    className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-danger)]"
+                    placeholder="快捷追评或补充说明…"
+                    className="gs-input min-w-0 flex-1 h-[28px] rounded-[6px] border px-2 text-[12px]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="inline-popover-quick-reply-btn"
+                    disabled={!quickReplyText.trim() || savingQuickReply}
+                    onClick={() => void handleSaveQuickReply()}
+                    className="gs-btn-ghost inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2 text-[11px] font-medium disabled:opacity-40"
                   >
-                    删除
+                    {savingQuickReply ? "发送中" : "回复"}
                   </button>
                 </div>
-                {ann.status === "open" && onRequestConvertInDrawer && (
-                  <button
-                    type="button"
-                    data-testid="inline-popover-goto-convert-btn"
-                    onClick={() => {
-                      setActivePopoverId(null);
-                      onRequestConvertInDrawer(ann.id);
-                    }}
-                    className="gs-btn-primary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium"
-                  >
-                    <span>{convertActionLabel}</span>
-                    <StudioIcon name="arrow-right" size="xs" />
-                  </button>
-                )}
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--border,var(--gs-hairline))]">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid="inline-popover-edit-btn"
+                      onClick={() => startPopoverEdit(ann)}
+                      className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-1.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void controller.updateAnnotation(ann.id, {
+                          status:
+                            ann.status === "resolved" ? "open" : "resolved",
+                        })
+                      }
+                      className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-1.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                    >
+                      {ann.status === "resolved" ? "重开" : "已解决"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void controller.deleteAnnotation(ann.id).then((ok) => {
+                          if (ok) setActivePopoverId(null);
+                        });
+                      }}
+                      className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-1.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-danger)]"
+                    >
+                      删除
+                    </button>
+                  </div>
+                  {ann.status === "open" && onRequestConvertInDrawer && (
+                    <button
+                      type="button"
+                      data-testid="inline-popover-goto-convert-btn"
+                      onClick={() => {
+                        setActivePopoverId(null);
+                        onRequestConvertInDrawer(ann.id);
+                      }}
+                      className="gs-btn-primary inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium"
+                    >
+                      <span>{convertActionLabel}</span>
+                      <StudioIcon name="arrow-right" size="xs" />
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </div>
         );

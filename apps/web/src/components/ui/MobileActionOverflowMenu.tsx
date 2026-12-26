@@ -29,6 +29,7 @@ export interface MobileActionOverflowMenuProps {
   align?: "left" | "right";
   buttonClassName?: string;
   iconSize?: "sm" | "md";
+  borderless?: boolean;
 }
 
 /**
@@ -43,6 +44,7 @@ export function MobileActionOverflowMenu({
   align = "right",
   buttonClassName = "",
   iconSize = "md",
+  borderless = false,
 }: MobileActionOverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number; maxWidth: number }>({
@@ -190,11 +192,19 @@ export function MobileActionOverflowMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((prev) => !prev)}
-        className={`gs-icon-btn gs-btn-ghost inline-flex h-8 w-8 items-center justify-center rounded-xl border transition active:scale-95 ${
-          open
-            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-            : ""
-        } ${buttonClassName}`}
+        className={
+          borderless
+            ? `gs-mob-icon-btn ${
+                open
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : ""
+              } ${buttonClassName}`
+            : `gs-icon-btn gs-btn-ghost inline-flex h-[32px] w-[32px] items-center justify-center rounded-xl border transition active:scale-95 ${
+                open
+                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                  : ""
+              } ${buttonClassName}`
+        }
       >
         <StudioIcon name="more-horizontal" size={iconSize} />
       </button>

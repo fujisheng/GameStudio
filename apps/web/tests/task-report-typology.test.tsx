@@ -695,7 +695,7 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     );
 
     expect(screen.getByTestId("drawer-report-type-badge")).toHaveTextContent("美术视听");
-    expect(screen.getByTestId("drawer-report-type-badge")).toHaveClass("gs-badge-neutral");
+    expect(screen.getByTestId("drawer-report-type-badge").className).not.toMatch(/gs-badge-/);
     expect(screen.getByTestId("drawer-typed-highlight")).toHaveTextContent("冷青主锋配合琥珀高光残影");
 
     rerender(

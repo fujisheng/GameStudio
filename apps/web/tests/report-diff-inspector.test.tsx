@@ -603,9 +603,6 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const filesToggle = await within(detail).findByTestId(
       "report-changed-files-toggle",
     );
-    expect(filesToggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(detail).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
-    await user.click(filesToggle);
     expect(filesToggle).toHaveAttribute("aria-expanded", "true");
     const fileButtons = await within(detail).findAllByTestId(
       "report-changed-file-item",
@@ -614,7 +611,7 @@ describe("Task report changed files -> right docked diff inspector", () => {
     expect(fileButtons[0]).toHaveTextContent("HudOverlay.tsx");
     expect(fileButtons[0]).toHaveTextContent("+6");
     expect(fileButtons[0]).toHaveTextContent("-4");
-    expect(fileButtons[0]).toHaveTextContent("Diff");
+    expect(fileButtons[0]).not.toHaveTextContent("Diff");
 
     // Click file 1 -> opens right docked ExecutionInspectorDrawer with diff
     await user.click(fileButtons[0]!);
@@ -702,9 +699,6 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const drawerFilesToggle = within(filesSection).getByTestId(
       "report-changed-files-toggle",
     );
-    expect(drawerFilesToggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(filesSection).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
-    await user.click(drawerFilesToggle);
     expect(drawerFilesToggle).toHaveAttribute("aria-expanded", "true");
     const fileItems = within(filesSection).getAllByTestId(
       "report-changed-file-item",

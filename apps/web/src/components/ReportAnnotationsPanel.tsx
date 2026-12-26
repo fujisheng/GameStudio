@@ -423,7 +423,7 @@ export function ReportAnnotationsPanel({
             : "当前筛选下暂无批注。"}
         </div>
       ) : (
-        <div className="flex flex-col gap-2 min-w-0">
+        <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
           {visibleAnnotations.map((ann) => {
             const indexNumber = indexById.get(ann.id) ?? 1;
             const kindMeta = ANNOTATION_KIND_META[ann.kind];
@@ -448,7 +448,7 @@ export function ReportAnnotationsPanel({
                 data-hovered={isHovered ? "true" : "false"}
                 onMouseEnter={() => onHoverAnnotation?.(ann.id)}
                 onMouseLeave={() => onHoverAnnotation?.(null)}
-                className="gs-annotation-card gs-v2-rw-card gs-ring-hairline border-0 rounded-xl p-3 flex flex-col gap-2 min-w-0"
+                className="gs-annotation-card border-0 bg-transparent px-1 py-3 first:pt-1 flex flex-col gap-2 min-w-0"
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -611,7 +611,7 @@ export function ReportAnnotationsPanel({
 
   const renderConvertConsole = () =>
     (openAnnotations.length > 0 || convertFeedback) && (
-      <div className="gs-v2-rw-card gs-ring-hairline rounded-xl p-3 flex flex-col gap-2.5 min-w-0">
+      <div className="pt-3 border-t border-[var(--border,var(--gs-hairline))] flex flex-col gap-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="bot" size="xs" tone="muted" />
@@ -665,13 +665,13 @@ export function ReportAnnotationsPanel({
               data-testid="annotation-convert-submit-btn"
               disabled={selectedOpenIds.length === 0 || converting}
               onClick={() => void handleConvertIds(selectedOpenIds)}
-              className="gs-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-45"
+              className="gs-btn-primary inline-flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium disabled:opacity-45"
             >
               <StudioIcon name="send" size="xs" />
               <span>
                 {converting
-                  ? "正在提交总控…"
-                  : `交由总控转任务（${selectedOpenIds.length} 条）`}
+                  ? "提交中…"
+                  : `转总控 (${selectedOpenIds.length})`}
               </span>
             </button>
           </>
@@ -832,7 +832,7 @@ export function ReportAnnotationsPanel({
               data-testid="close-left-annotations-drawer"
               aria-label="收起批注栏"
               onClick={onClose}
-              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border-0 px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
+              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
             >
               <StudioIcon name="arrow-left" size="xs" />
               <span>返回列表</span>
@@ -860,7 +860,7 @@ export function ReportAnnotationsPanel({
               type="button"
               data-active={statusFilter === tab.key ? "true" : "false"}
               onClick={() => setStatusFilter(tab.key)}
-              className="gs-v3-popover-option min-h-0 h-6 px-2 text-[11px]"
+              className="gs-v3-popover-option min-h-0 h-[24px] px-2 text-[11px]"
             >
               {tab.label}
             </button>

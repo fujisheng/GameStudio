@@ -747,17 +747,27 @@ export function FocusedTaskHeaderBanner({
   return (
     <div
       data-testid="drawer-focused-task-header"
-      className="gs-inspector-task-banner shrink-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2 space-y-1.5"
+      className={`gs-inspector-task-banner shrink-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] ${
+        compact ? "px-4 py-1.5 space-y-1" : "px-3.5 py-2 space-y-1.5"
+      }`}
     >
-      {/* Slim 32px metadata strip */}
-      <div className="flex min-h-[28px] items-center justify-between gap-2">
+      {/* Slim metadata strip */}
+      <div className={`flex items-center justify-between gap-2 ${compact ? "min-h-[24px]" : "min-h-[28px]"}`}>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <span
-            className={`${getStatusBadgeClass(headerBadgeTone)} shrink-0 inline-flex items-center gap-1 px-1.5 py-0 text-[11px] font-medium`}
-          >
-            <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
-            <span>{headerBadgeLabel}</span>
-          </span>
+          {compact ? (
+            <span className="shrink-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
+              <span>{headerBadgeLabel}</span>
+              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+            </span>
+          ) : (
+            <span
+              className={`${getStatusBadgeClass(headerBadgeTone)} shrink-0 inline-flex items-center gap-1 px-1.5 py-0 text-[11px] font-medium`}
+            >
+              <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
+              <span>{headerBadgeLabel}</span>
+            </span>
+          )}
           <span
             title={focusedTitle}
             className="min-w-0 truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
@@ -765,7 +775,7 @@ export function FocusedTaskHeaderBanner({
             {focusedTitle}
           </span>
           {focusedAttemptNo > 1 && (
-            <span className="shrink-0 rounded-full bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0 text-[11px] text-[var(--warning,var(--gs-warning))]">
+            <span className="shrink-0 font-mono text-[11px] text-[var(--warning,var(--gs-warning))] tabular-nums">
               #{focusedAttemptNo}
             </span>
           )}
@@ -782,7 +792,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-report-${taskId}`}
               onClick={() => onOpenReportTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               报告
             </button>
@@ -792,7 +802,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-worker-${taskId}`}
               onClick={() => onOpenWorkerTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               会话
             </button>
@@ -802,7 +812,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-trace-${taskId}`}
               onClick={() => onOpenTraceTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               轨迹
             </button>
@@ -1041,7 +1051,7 @@ export function FocusedTaskHeaderBanner({
                             setSelectedAddDepId("");
                           }, "追加前置依赖失败")
                         }
-                        className="gs-btn-ghost h-7 shrink-0 rounded-md px-2 text-[11px] font-medium disabled:opacity-40"
+                        className="gs-btn-ghost inline-flex h-[28px] shrink-0 items-center rounded-md px-2 text-[11px] font-medium disabled:opacity-40"
                       >
                         追加
                       </button>
@@ -1065,7 +1075,7 @@ export function FocusedTaskHeaderBanner({
                 "确认合入失败",
               )
             }
-            className="gs-btn-primary inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-50"
+            className="gs-btn-primary inline-flex h-[28px] items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-50"
           >
             确认合入主干
           </button>

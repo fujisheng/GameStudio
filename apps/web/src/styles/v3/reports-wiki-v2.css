@@ -466,33 +466,38 @@
 
 /* IssueStudio-inspired inline annotations: soft amber fine underline + quiet right-margin 💬 N */
 .gs-v2-reports-view .gs-annotation-underline-rect,
-.gs-v2-wiki-view .gs-annotation-underline-rect {
+.gs-v2-wiki-view .gs-annotation-underline-rect,
+.gs-report-annotation-scope .gs-annotation-underline-rect {
   border-radius: 0;
   background-color: transparent;
   border-bottom: 1.5px solid color-mix(in oklab, var(--warning, var(--gs-warning)) 62%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-status="converted"],
-.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="converted"] {
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="converted"],
+.gs-report-annotation-scope .gs-annotation-underline-rect[data-status="converted"] {
   background-color: transparent;
   border-bottom: 1.5px solid color-mix(in oklab, var(--muted-foreground, var(--gs-text-muted)) 45%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-status="resolved"],
-.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="resolved"] {
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-status="resolved"],
+.gs-report-annotation-scope .gs-annotation-underline-rect[data-status="resolved"] {
   background-color: transparent;
   border-bottom: 1px dotted color-mix(in oklab, var(--border, var(--gs-border)) 85%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-active="true"],
-.gs-v2-wiki-view .gs-annotation-underline-rect[data-active="true"] {
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-active="true"],
+.gs-report-annotation-scope .gs-annotation-underline-rect[data-active="true"] {
   border-radius: 2px;
-  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 11%, transparent);
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 12%, transparent);
   border-bottom: 2px solid var(--warning, var(--gs-warning));
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-overlap-suppressed="true"],
-.gs-v2-wiki-view .gs-annotation-underline-rect[data-overlap-suppressed="true"] {
+.gs-v2-wiki-view .gs-annotation-underline-rect[data-overlap-suppressed="true"],
+.gs-report-annotation-scope .gs-annotation-underline-rect[data-overlap-suppressed="true"] {
   background-color: transparent;
   border-bottom-color: transparent;
 }
@@ -502,8 +507,8 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  height: 22px;
-  min-width: 30px;
+  height: 24px;
+  min-width: 32px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
@@ -518,9 +523,18 @@
   transition: background-color 110ms ease, color 110ms ease;
 }
 
+.gs-v3-annotation-cluster-btn[data-inset="true"] {
+  background-color: var(--page-canvas, var(--gs-surface));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+}
+
+.gs-report-annotation-scope[data-annotations-inset="true"] {
+  padding-right: 42px;
+}
+
 .gs-v3-annotation-cluster-btn[data-has-open="true"] {
   color: var(--warning, var(--gs-warning));
-  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 10%, transparent);
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 11%, var(--page-canvas, var(--gs-surface)));
 }
 
 .gs-v3-annotation-cluster-btn:hover,
@@ -528,6 +542,331 @@
 .gs-v3-annotation-cluster-btn[data-active="true"] {
   background-color: var(--warning-soft, var(--gs-warning-soft));
   color: var(--foreground, var(--gs-text-strong));
+}
+
+/* =====================================================================
+ * 2B. Editorial Report Typography, Rhythm & De-Boxed Structures (UI v3)
+ * ===================================================================== */
+
+.gs-report-h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--foreground, var(--gs-text-strong));
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 639px) {
+  .gs-report-h1 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+}
+
+.gs-report-h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-report-h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 600;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-report-prose {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--foreground, var(--gs-text));
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 639px) {
+  .gs-report-prose {
+    font-size: 15px;
+    line-height: 1.72;
+  }
+}
+
+.gs-report-dock-prose {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--foreground, var(--gs-text));
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gs-report-prose h1,
+.gs-report-prose h2,
+.gs-report-dock-prose h1,
+.gs-report-dock-prose h2 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-top: 1.35em;
+  margin-bottom: 0.45em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-report-dock-prose h1,
+.gs-report-dock-prose h2 {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.gs-report-prose h3,
+.gs-report-dock-prose h3 {
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 600;
+  margin-top: 1.15em;
+  margin-bottom: 0.35em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-report-dock-prose h3 {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.gs-report-prose > :first-child,
+.gs-report-dock-prose > :first-child {
+  margin-top: 0;
+}
+
+.gs-report-prose > :last-child,
+.gs-report-dock-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.gs-report-prose p,
+.gs-report-prose li,
+.gs-report-dock-prose p,
+.gs-report-dock-prose li {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.gs-report-prose table,
+.gs-report-dock-prose table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-report-dock-prose table {
+  font-size: 12px;
+}
+
+.gs-report-prose th,
+.gs-report-prose td,
+.gs-report-dock-prose th,
+.gs-report-dock-prose td {
+  padding: 8px 12px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-report-prose th,
+.gs-report-dock-prose th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+.gs-report-prose tbody tr:last-child td,
+.gs-report-dock-prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.gs-report-prose pre,
+.gs-report-dock-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.gs-report-lead {
+  border-left: 2px solid var(--brand, var(--gs-accent));
+  padding: 2px 0 2px 14px;
+  background-color: transparent;
+}
+
+.gs-report-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-report-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-report-hairline-table {
+  width: 100%;
+  min-width: 440px;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-report-hairline-table th {
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  white-space: nowrap;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-report-hairline-table td {
+  padding: 9px 10px;
+  vertical-align: top;
+  color: var(--foreground, var(--gs-text));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-report-hairline-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.gs-report-disclosure {
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  padding-top: 8px;
+}
+
+.gs-report-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-report-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.gs-report-disclosure > summary:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-report-disclosure > summary .gs-disclosure-chevron {
+  transition: transform 140ms ease;
+}
+
+.gs-report-disclosure[open] > summary .gs-disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+.gs-report-disclosure-body {
+  margin-top: 8px;
+  padding-left: 14px;
+  border-left: 2px solid var(--border, var(--gs-border));
+}
+
+.gs-v3-mobile-report-bar {
+  box-sizing: border-box;
+  height: calc(44px + env(safe-area-inset-top, 0px));
+  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 8px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-v3-mobile-back-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.gs-v3-mobile-back-btn::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: 44px;
+  min-height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+.gs-v3-mobile-back-btn:active {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-diff-code-add {
+  color: var(--success, var(--gs-diff-add-accent));
+}
+
+.gs-diff-code-mod {
+  color: var(--warning, var(--gs-warning));
+}
+
+.gs-diff-code-del {
+  color: var(--destructive, var(--gs-diff-del-accent));
+}
+
+.gs-diff-code-ren {
+  color: var(--info, var(--gs-info));
+}
+
+.gs-diff-code-muted {
+  color: var(--muted-foreground, var(--gs-text-muted));
 }
 
 /* De-boxed left 2px vertical bar comparison helper */
@@ -672,14 +1011,14 @@
 
 .gs-v2-changed-files-toggle {
   border: 0;
-  border-radius: 10px;
-  background-color: var(--surface, var(--gs-surface));
-  box-shadow:
-    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
-    var(--surface-shadow, none);
+  border-radius: 6px;
+  padding: 4px 2px;
+  background-color: transparent;
+  box-shadow: none;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .gs-v2-changed-files-toggle:hover {
@@ -687,17 +1026,26 @@
 }
 
 .gs-v2-changed-files-toggle[data-open="true"] {
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  background-color: transparent;
 }
 
 .gs-v2-changed-file-row {
   border: 0;
-  border-radius: 8px;
-  background-color: var(--surface, var(--gs-surface));
-  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+  border-radius: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  background-color: transparent;
+  box-shadow: none;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+@media (max-width: 1023px) {
+  .gs-v2-changed-file-row {
+    min-height: 40px;
+  }
 }
 
 .gs-v2-changed-file-row:hover {
@@ -706,9 +1054,7 @@
 
 .gs-v2-changed-file-row[data-active="true"] {
   background-color: var(--surface-selected, var(--gs-accent-soft));
-  box-shadow:
-    inset 2.5px 0 0 var(--brand, var(--gs-accent)),
-    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 35%, transparent);
+  box-shadow: inset 2px 0 0 var(--brand, var(--gs-accent));
 }
 
 /* =====================================================================

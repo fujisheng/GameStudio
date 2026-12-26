@@ -372,7 +372,7 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
       files: [],
     });
 
-    render(<ProjectTaskReportsView projectId="proj-1" projectName="星穹战记" />);
+    const { rerender } = render(<ProjectTaskReportsView projectId="proj-1" projectName="星穹战记" />);
     const root = await screen.findByTestId("project-task-reports-view");
     const aside = root.querySelector("aside")!;
     const desktopHeader = root.querySelector('[data-testid="reports-page-header"]')!;
@@ -397,15 +397,15 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     // Select task report -> reader pane
     await user.click(await within(aside).findByTestId("task-report-item"));
     const detailArticle = await screen.findByTestId("task-report-detail-view");
-    expect(detailArticle.className).toContain("pr-0");
-    expect(detailArticle.className).toContain("lg:pr-10");
+    expect(detailArticle.className).toContain("gs-report-annotation-scope");
     expect(detailArticle.className).not.toContain("pr-9");
+    expect(detailArticle.className).not.toContain("lg:pr-10");
 
-    // Title sits above badges on both mobile and desktop in crisp 2-row header order (P2-06)
-    const h2 = within(detailArticle).getByRole("heading", { level: 2, name: rep.title });
+    // Title sits above metadata dot-line in crisp editorial H1 order
+    const h1 = within(detailArticle).getByRole("heading", { level: 1, name: rep.title });
     const typeBadge = within(detailArticle).getByTestId("task-report-type-badge");
     expect(
-      Boolean(h2.compareDocumentPosition(typeBadge) & Node.DOCUMENT_POSITION_FOLLOWING),
+      Boolean(h1.compareDocumentPosition(typeBadge) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
 
     // Desktop header more menu hides secondary actions behind ⋯; mobile toolbar stays clean
@@ -416,10 +416,14 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     expect(await screen.findByTestId("task-report-open-worker-dock")).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    // Mobile single-row reader toolbar has back, annotations, and overflow menu without "右侧栏对比"
-    expect(screen.getByTestId("reports-mobile-back-to-list")).toBeInTheDocument();
-    expect(screen.getByTestId("reports-mobile-annotations-btn")).toBeInTheDocument();
-    const moreBtn = screen.getByTestId("reports-mobile-more-actions");
+    // Switch mobile pane to reader (matching real store transition) -> single 44px mobile-top-bar renders cleanly
+    mockStudioState.reportsMobilePane = "reader";
+    rerender(<ProjectTaskReportsView projectId="proj-1" projectName="星穹战记" />);
+    const mobileBar = screen.getByTestId("mobile-top-bar");
+    expect(mobileBar.className).toContain("gs-v3-mobile-report-bar");
+    expect(within(mobileBar).getByTestId("reports-mobile-back-to-list")).toBeInTheDocument();
+    expect(within(mobileBar).getByTestId("reports-mobile-annotations-btn")).toBeInTheDocument();
+    const moreBtn = within(mobileBar).getByTestId("reports-mobile-more-actions");
     await user.click(moreBtn);
     const menu = screen.getByRole("menu");
     expect(menu.getAttribute("data-motion-state")).toBe("entered");

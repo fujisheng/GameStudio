@@ -1234,15 +1234,14 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     expect(reportPane).not.toHaveTextContent("历史旧报告任务");
     expect(reportPane).toHaveTextContent("当前任务报告与 Diff");
 
-    // Changed file list starts collapsed; expanding it lets click open TaskReportFileDiffPanel cleanly
+    // Changed file list starts expanded (up to 5 quiet rows); click opens TaskReportFileDiffPanel cleanly
     const filesSection = await within(drawer).findByTestId(
       "drawer-report-changed-files-section",
     );
     const filesToggle = within(filesSection).getByTestId(
       "report-changed-files-toggle",
     );
-    expect(filesToggle).toHaveAttribute("aria-expanded", "false");
-    await user.click(filesToggle);
+    expect(filesToggle).toHaveAttribute("aria-expanded", "true");
     const fileItem = within(filesSection).getByTestId("report-changed-file-item");
     await user.click(fileItem);
 

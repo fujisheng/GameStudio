@@ -603,7 +603,6 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const changedToggle = within(reportView).getByTestId(
       "report-changed-files-toggle",
     );
-    await userEvt.click(changedToggle);
     expect(changedToggle).toHaveAttribute("data-open", "true");
 
     const dimsEl = within(reportView).getByTestId(
@@ -1247,11 +1246,10 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
       within(detailArticle).getByText(/第 1 阶段进度：已定位刷新闪烁根因/),
     ).toBeInTheDocument();
 
-    // 展开改动文件列表 & 打开左侧批注栏（0 批注）
+    // 改动文件列表默认展开（前 5 项） & 打开左侧批注栏（0 批注）
     const changedToggle = within(detailArticle).getByTestId(
       "report-changed-files-toggle",
     );
-    await userEvt.click(changedToggle);
     expect(changedToggle).toHaveAttribute("data-open", "true");
 
     await userEvt.click(

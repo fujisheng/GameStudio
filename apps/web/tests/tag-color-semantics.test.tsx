@@ -539,7 +539,7 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       for (const code of ["A", "M", "D", "R"]) {
         const badge = screen.getByText(code);
-        expect(badge).toHaveClass("gs-badge", "gs-badge-neutral");
+        expect(badge.className).toMatch(/gs-diff-code-(?:add|mod|del|ren)/);
         expect(badge.className).not.toMatch(/gs-badge-(?:success|info|warning|danger)/);
       }
     });
@@ -594,11 +594,11 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("结构化提交")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("0/1 通过")).toHaveClass("gs-badge-danger");
+      expect(screen.getByText("结构化提交").className).not.toMatch(/gs-badge-(?:success|info|warning|danger|accent)/);
+      expect(screen.getByText("0/1 通过").className).toContain("destructive");
 
       const dims = screen.getByTestId("drawer-structured-report-dimensions");
-      expect(within(dims).getByText("选定方案")).toHaveClass("gs-badge-neutral");
+      expect(within(dims).queryByText("选定方案")).toBeNull();
 
       rerender(
         <InspectorTaskReportBody
@@ -619,8 +619,8 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("人工修订")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("1/1 通过")).toHaveClass("gs-badge-success");
+      expect(screen.getByText("人工修订").className).not.toMatch(/gs-badge-(?:success|info|warning|danger|accent)/);
+      expect(screen.getByText("1/1 通过").className).toContain("success");
     });
 
     it("neutralizes source, chosen-option, and outcome metric pills in ProjectTaskReportsView", async () => {
@@ -737,11 +737,13 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       await user.click(screen.getByText("结构化报告治理"));
       const detail = await screen.findByTestId("task-report-detail-view");
+      // Technical metadata (source/completeness) folds cleanly behind quiet "技术详情" toggle
+      await user.click(within(detail).getByTestId("report-mobile-meta-toggle"));
       const sourceMatches = within(detail).getAllByText(/结构化提交/);
       expect(sourceMatches.length).toBeGreaterThan(0);
       expect(sourceMatches.some((el) => el.className.includes("gs-badge-danger") || el.className.includes("gs-badge-warning"))).toBe(false);
-      expect(within(detail).getByText("选定方案")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("WCAG AA 达标")).toHaveClass("gs-badge-neutral");
+      expect(within(detail).queryByText("选定方案")).toBeNull();
+      expect(within(detail).getByText("WCAG AA 达标").className).not.toMatch(/gs-badge-(?:danger|warning|accent|info|success)/);
     });
 
     it("neutralizes metadata/source/scope/ready tags in ProjectCapabilitiesView while keeping deprecated/missing/cost warnings", async () => {

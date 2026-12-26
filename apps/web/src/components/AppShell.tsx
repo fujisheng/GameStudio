@@ -1360,6 +1360,15 @@ export function AppShell() {
       activeMobileSubPane !== "reader" &&
       effectiveProject,
   );
+  const hideMobileShellHeaderForReportReader = Boolean(
+    isMobileViewport &&
+      !mobileMeOpen &&
+      !mobileStudioPagesOpen &&
+      activeTab === "chat" &&
+      projectViewMode === "reports" &&
+      reportsMobilePane === "reader" &&
+      !inWorkerLiveSession,
+  );
   const mobileMode: "board" | "comm" =
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
@@ -1550,6 +1559,7 @@ export function AppShell() {
         {isMobileViewport ? (
         <>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {!hideMobileShellHeaderForReportReader && (
           <MobileShellHeader
             projectHeaderProps={
               showMobileProjectHeader && effectiveProject
@@ -1699,6 +1709,7 @@ export function AppShell() {
                   : undefined,
             }}
           />
+          )}
 
           <ConnectionBanner
             visible={showConnectionSyncBanner}
