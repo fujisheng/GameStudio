@@ -106,7 +106,10 @@ export function TaskReportFileDiffPanel({
             : statusMeta.label;
       return {
         value: f.path,
-        label: `[${statusMeta.code}] ${parts.name}`,
+        label:
+          f.status === "unavailable"
+            ? `– ${parts.name}`
+            : `[${statusMeta.code}] ${parts.name}`,
         hint: parts.dir ? `${parts.dir} · ${statHint}` : statHint,
       };
     });

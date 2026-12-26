@@ -965,7 +965,7 @@ export function ProjectCapabilitiesView({
   const headerSubtitle = isStudioMode
     ? "跨项目复用的工作室级能力资产、可执行工具清单与完整规范；各项目派单时按引擎与任务活动自动装载。"
     : isProjectMode
-      ? "仅归属当前项目的专属约定与本地同步能力；工作室共享能力已收口至左侧「工作室通用 · 通用能力库」。"
+      ? "仅归属当前项目的专属约定与本地同步能力；跨项目共享能力请在「通用能力库」统一管理。"
       : "浏览能力包完整规范、可执行工具清单与运行就绪状态，支持一键运行校验与产物预览。";
 
   const hostTools = doctorReport?.hostTools ?? [];
@@ -1462,7 +1462,7 @@ export function ProjectCapabilitiesView({
               </div>
               <p className="text-[12px] gs-text-muted leading-relaxed">
                 {isEmptyProjectOnly
-                  ? `工作室已配备 ${studioSharedCount} 个通用能力包，归属在左侧「工作室通用 · 通用能力库」并会对本项目自动生效。你可以在此同步本项目的 .agents/skills，或新建仅适用于本项目的专属规范。`
+                  ? `工作室已配备 ${studioSharedCount} 个通用能力包，可在「通用能力库」统一管理并会对本项目自动生效。你可以在此同步本项目的 .agents/skills，或新建仅适用于本项目的专属规范。`
                   : scopedSkills.length === 0
                     ? "可以同步仓库内的 .agents/skills 自动导入，或新建自定义能力包沉淀团队规范。"
                     : "尝试清除搜索词或重置引擎、角色与分类筛选。"}
@@ -1472,7 +1472,7 @@ export function ProjectCapabilitiesView({
               {isEmptyProjectOnly && (
                 <>
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     size="md"
                     leadingIcon="blocks"
                     onClick={() =>
@@ -2304,7 +2304,7 @@ export function ProjectCapabilitiesView({
                     <section className="gs-doc-section grid gap-4 sm:grid-cols-2">
                       {activeSkill.checklist &&
                         activeSkill.checklist.length > 0 && (
-                          <div className="py-1 space-y-2.5 text-xs">
+                          <div className="py-1 space-y-2.5 text-[12px]">
                             <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))] flex items-center gap-1.5">
                               <StudioIcon
                                 name="check-circle"
@@ -2325,7 +2325,7 @@ export function ProjectCapabilitiesView({
                         )}
                       {activeSkill.expectedOutputs &&
                         activeSkill.expectedOutputs.length > 0 && (
-                          <div className="py-1 space-y-2.5 text-xs">
+                          <div className="py-1 space-y-2.5 text-[12px]">
                             <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))] flex items-center gap-1.5">
                               <StudioIcon
                                 name="file-text"

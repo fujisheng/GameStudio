@@ -298,7 +298,7 @@ describe("Project Onboarding Standardization UI", () => {
 
     // Switch mode to organize_docs and submit
     await user.click(screen.getByTestId("import-mode-organize_docs"));
-    await user.click(screen.getByRole("button", { name: /创建并进入项目/ }));
+    await user.click(screen.getByRole("button", { name: /导入项目/ }));
 
     await waitFor(() => {
       expect(quickSetupSpy).toHaveBeenCalledWith(

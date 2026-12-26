@@ -194,13 +194,22 @@ export function useProjectTaskData(projectId: string | null) {
   );
   const [mergeQueue, setMergeQueue] = useState<MergeQueueItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    setHasLoaded(false);
+    setDispatchState(null);
+    setSchedulingTickets([]);
+    setMergeQueue([]);
+  }, [projectId]);
 
   const loadState = useCallback(async () => {
     if (!projectId) {
       setDispatchState(null);
       setSchedulingTickets([]);
       setMergeQueue([]);
+      setHasLoaded(false);
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -240,6 +249,7 @@ export function useProjectTaskData(projectId: string | null) {
     } finally {
       if (reqSeqRef.current === seq) {
         setLoading(false);
+        setHasLoaded(true);
       }
     }
   }, [projectId, reportCompletedJobsSnapshot]);
@@ -271,6 +281,7 @@ export function useProjectTaskData(projectId: string | null) {
     ticketById,
     mergeByTicketId,
     loading,
+    hasLoaded,
     version,
     loadState,
   };

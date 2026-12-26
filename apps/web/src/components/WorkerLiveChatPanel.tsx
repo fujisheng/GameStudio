@@ -1111,13 +1111,13 @@ export function WorkerLiveChatPanel({
           >
             <div ref={streamInnerRef} className={innerColumnClass}>
               {loading && displayEntries.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-xs gs-text-muted">
+                <div className="flex items-center justify-center gap-2 py-10 text-[12px] gs-text-muted">
                   <StudioIcon name="loader" size="xs" spin />
                   <span>同步 Worker 实时会话流中…</span>
                 </div>
               ) : displayEntries.length === 0 ? (
                 <div className="py-8 text-center space-y-1.5">
-                  <div className="text-xs font-medium text-[var(--gs-text-secondary)]">
+                  <div className="text-[12px] font-medium text-[var(--gs-text-secondary)]">
                     {isMergingDisplay
                       ? "Worker 已完成开发，正在自动合入主干并执行门禁校验…"
                       : isRunning

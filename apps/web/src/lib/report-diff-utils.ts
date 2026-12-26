@@ -242,7 +242,7 @@ export function getDiffFileStatusMeta(
       };
     case "unavailable":
       return {
-        code: "!",
+        code: "–",
         label: "不可用",
         badgeClass: "gs-badge gs-badge-neutral",
       };

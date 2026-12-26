@@ -2322,32 +2322,31 @@ html[data-reduced-motion="true"] {
 }
 
 .gs-wiki-category-tray {
-  background-color: var(--gs-wiki-segment-bg);
-  border: 1px solid transparent;
-  padding: 3px;
+  background-color: var(--muted-fill, var(--gs-wiki-segment-bg));
+  border: 0;
+  padding: 2px;
 }
 
 .gs-wiki-category-tab {
-  border: 1px solid transparent;
-  background-color: var(--gs-wiki-chip-bg);
-  color: var(--gs-text-secondary);
+  border: 0;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-secondary));
   transition:
     background-color var(--gs-wiki-dur-fast) var(--gs-ease-standard),
-    border-color var(--gs-wiki-dur-fast) var(--gs-ease-standard),
-    color var(--gs-wiki-dur-fast) var(--gs-ease-standard),
-    box-shadow var(--gs-wiki-dur-fast) var(--gs-ease-standard);
+    color var(--gs-wiki-dur-fast) var(--gs-ease-standard);
 }
 
 .gs-wiki-category-tab:hover:not(:disabled) {
-  background-color: var(--gs-wiki-chip-hover);
-  color: var(--gs-text);
+  background-color: var(--surface-hover, var(--gs-wiki-chip-hover));
+  color: var(--foreground, var(--gs-text));
 }
 
 .gs-wiki-category-tab[data-active="true"] {
-  background-color: var(--gs-wiki-chip-active-bg);
-  border-color: var(--gs-wiki-chip-active-border);
-  color: var(--gs-wiki-chip-active-fg);
-  box-shadow: var(--gs-wiki-chip-active-shadow);
+  background-color: var(--surface-selected, var(--gs-accent-soft));
+  border: 0;
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+  box-shadow: none;
 }
 
 .gs-wiki-count-badge {
@@ -2522,7 +2521,7 @@ html[data-reduced-motion="true"] {
 }
 
 .gs-wiki-prose h1 {
-  font-size: 1.2rem;
+  font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.38;
@@ -2538,7 +2537,7 @@ html[data-reduced-motion="true"] {
 }
 
 .gs-wiki-prose h2 {
-  font-size: 1rem;
+  font-size: 15px;
   font-weight: 620;
   letter-spacing: -0.01em;
   line-height: 1.45;
@@ -2548,7 +2547,7 @@ html[data-reduced-motion="true"] {
 }
 
 .gs-wiki-prose h3 {
-  font-size: 0.9rem;
+  font-size: 13px;
   font-weight: 600;
   margin-top: 1.25rem;
   margin-bottom: 0.4rem;

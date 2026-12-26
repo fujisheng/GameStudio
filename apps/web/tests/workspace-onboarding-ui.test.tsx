@@ -279,7 +279,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     expect(screen.getByTestId("import-duplicate-warning")).toBeTruthy();
 
     // Submit form
-    await user.click(screen.getByRole("button", { name: /创建并进入项目/ }));
+    await user.click(screen.getByRole("button", { name: /导入项目/ }));
     await waitFor(() => {
       expect(quickSetupSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -373,7 +373,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     expect(parentInput.value).toBe("/Volumes/FData/NewStudioRoot");
 
     await user.click(
-      screen.getByRole("button", { name: /创建游戏并进入总控对话/ }),
+      screen.getByRole("button", { name: /创建项目/ }),
     );
     await waitFor(() => {
       expect(craftSpy).toHaveBeenCalledWith(

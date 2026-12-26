@@ -377,7 +377,7 @@ export function OrgGraphPanel({
                 : "不限"}
             </span>
             {canManageOrg && (
-              <div className="w-[96px] shrink-0">
+              <div className="w-auto min-w-[78px] shrink-0">
                 <StudioSelect
                   ariaLabel="项目最大组织深度"
                   testId="org-graph-max-depth-select"

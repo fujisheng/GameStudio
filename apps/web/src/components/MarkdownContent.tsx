@@ -516,7 +516,7 @@ function MarkdownCode({
 
   return (
     <code
-      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-surface-subtle)]/85 px-1.5 py-[1px] font-mono text-[0.89em] text-[var(--gs-text-strong)]`}
+      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-surface-subtle)]/85 px-1.5 py-[1px] font-mono text-[12px] text-[var(--gs-text-strong)]`}
     >
       {children}
     </code>
@@ -527,7 +527,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h1: ({ id, children }) => (
     <h1
       id={id}
-      className="mt-4 mb-2 text-[1.18em] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text-strong)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
+      className="mt-4 mb-2 text-[17px] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text-strong)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h1>
@@ -535,7 +535,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h2: ({ id, children }) => (
     <h2
       id={id}
-      className="mt-3.5 mb-1.5 text-[1.07em] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]"
+      className="mt-3.5 mb-1.5 text-[15px] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h2>
@@ -543,7 +543,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h3: ({ id, children }) => (
     <h3
       id={id}
-      className="mt-3 mb-1 text-[1em] font-semibold leading-[1.45] text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]"
+      className="mt-3 mb-1 text-[14px] font-semibold leading-[1.45] text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h3>
@@ -551,7 +551,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h4: ({ id, children }) => (
     <h4
       id={id}
-      className="mt-2.5 mb-1 text-[0.95em] font-semibold leading-[1.45] text-[var(--gs-text-secondary)]"
+      className="mt-2.5 mb-1 text-[13px] font-semibold leading-[1.45] text-[var(--gs-text-secondary)]"
     >
       {children}
     </h4>
@@ -559,7 +559,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h5: ({ id, children }) => (
     <h5
       id={id}
-      className="mt-2 mb-1 text-[0.9em] font-semibold leading-[1.45] text-[var(--gs-text-muted)]"
+      className="mt-2 mb-1 text-[12px] font-semibold leading-[1.45] text-[var(--gs-text-muted)]"
     >
       {children}
     </h5>
@@ -567,7 +567,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h6: ({ id, children }) => (
     <h6
       id={id}
-      className="mt-2 mb-1 text-[0.86em] font-medium leading-[1.45] text-[var(--gs-text-muted)]"
+      className="mt-2 mb-1 text-[12px] font-medium leading-[1.45] text-[var(--gs-text-muted)]"
     >
       {children}
     </h6>

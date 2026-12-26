@@ -494,7 +494,7 @@ export function CreateProjectModal() {
           </div>
 
           {createProjectModalTab === "idea" ? (
-            <form onSubmit={handleIdeaSubmit} className="p-5 sm:p-6 space-y-4 text-xs">
+            <form onSubmit={handleIdeaSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
               <label className="block space-y-1.5">
                 <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   游戏名称（可选，不填也能自动起名）
@@ -504,7 +504,7 @@ export function CreateProjectModal() {
                   value={ideaName}
                   onChange={(e) => setIdeaName(e.target.value)}
                   placeholder="例如：星际防御战 / 小猫炼金铺"
-                  className="gs-input w-full rounded-[7px] px-3 py-2 text-sm"
+                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[14px]"
                 />
               </label>
 
@@ -526,7 +526,7 @@ export function CreateProjectModal() {
                     value={ideaParentDir}
                     onChange={(e) => setIdeaParentDir(e.target.value)}
                     placeholder="默认放在工作台 games 目录，也可点击右侧选择目录"
-                    className="gs-input min-w-0 flex-1 rounded-[7px] px-3 py-2 font-mono text-xs"
+                    className="gs-input min-w-0 flex-1 rounded-[7px] px-3 py-2 font-mono text-[12px]"
                   />
                   <Button
                     variant="secondary"
@@ -583,15 +583,21 @@ export function CreateProjectModal() {
                 <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   目标引擎类型
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div
+                  role="listbox"
+                  aria-label="目标引擎类型"
+                  className="flex flex-wrap gap-1"
+                >
                   {NEW_PROJECT_ENGINE_OPTIONS.map((opt) => {
                     const active = ideaEngineType === opt.value;
                     return (
                       <button
                         key={opt.value}
                         type="button"
+                        role="option"
+                        aria-selected={active}
                         onClick={() => setIdeaEngineType(opt.value)}
-                        className={`h-[28px] rounded-[6px] border-0 px-3 text-xs transition-colors ${
+                        className={`h-[28px] rounded-[6px] border-0 px-3 text-[12px] transition-colors ${
                           active
                             ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text))]"
                             : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
@@ -614,7 +620,7 @@ export function CreateProjectModal() {
                   value={ideaText}
                   onChange={(e) => setIdeaText(e.target.value)}
                   placeholder="用大白话描述玩法、角色、关卡或你喜欢的参考游戏就行..."
-                  className="gs-input w-full rounded-[7px] px-3 py-2 text-sm leading-relaxed"
+                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[14px] leading-relaxed"
                 />
               </label>
 
@@ -624,13 +630,19 @@ export function CreateProjectModal() {
                     <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                       选一个最接近的玩法原型（创建后直接可试玩）
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    <div
+                      role="listbox"
+                      aria-label="玩法原型"
+                      className="grid grid-cols-2 sm:grid-cols-3 gap-1.5"
+                    >
                       {GENRE_CARDS.map((g) => {
                         const active = genre === g.id;
                         return (
                           <button
                             key={g.id}
                             type="button"
+                            role="option"
+                            aria-selected={active}
                             onClick={() => setGenre(g.id)}
                             className={`rounded-[8px] border-0 p-2.5 text-left transition-colors ${
                               active
@@ -638,7 +650,7 @@ export function CreateProjectModal() {
                                 : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                             }`}
                           >
-                            <div className="font-semibold text-xs text-[var(--foreground,var(--gs-text))]">
+                            <div className="font-semibold text-[12px] text-[var(--foreground,var(--gs-text))]">
                               {g.label}
                             </div>
                             <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mt-0.5">
@@ -654,15 +666,21 @@ export function CreateProjectModal() {
                     <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                       视觉风格倾向
                     </div>
-                    <div className="flex flex-wrap gap-1">
+                    <div
+                      role="listbox"
+                      aria-label="视觉风格倾向"
+                      className="flex flex-wrap gap-1"
+                    >
                       {ART_STYLE_OPTIONS.map((style) => {
                         const active = artStyle === style;
                         return (
                           <button
                             key={style}
                             type="button"
+                            role="option"
+                            aria-selected={active}
                             onClick={() => setArtStyle(style)}
-                            className={`h-[28px] rounded-[6px] border-0 px-3 transition-colors ${
+                            className={`h-[28px] rounded-[6px] border-0 px-3 text-[12px] transition-colors ${
                               active
                                 ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))] font-semibold"
                                 : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -678,7 +696,7 @@ export function CreateProjectModal() {
               )}
 
               {errorMsg && (
-                <div className="gs-callout gs-callout-danger rounded-[8px] px-3.5 py-2.5 text-xs">
+                <div className="gs-callout gs-callout-danger rounded-[8px] px-3.5 py-2.5 text-[12px]">
                   {errorMsg}
                 </div>
               )}
@@ -698,16 +716,12 @@ export function CreateProjectModal() {
                   leadingIcon="sparkles"
                   loading={submitting}
                 >
-                  {submitting
-                    ? "生成中..."
-                    : proMode && ideaEngineType === "web"
-                      ? "开始调研并生成工作台"
-                      : "创建游戏并进入总控对话"}
+                  {submitting ? "生成中..." : "创建项目"}
                 </Button>
               </div>
             </form>
           ) : (
-            <form onSubmit={handleImportSubmit} className="p-5 sm:p-6 space-y-4 text-xs">
+            <form onSubmit={handleImportSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
               {/* 1. 先选择已有项目工作区 */}
               <div className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -731,13 +745,13 @@ export function CreateProjectModal() {
                   />
 
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     size="md"
                     leadingIcon="folder-open"
                     testId="import-browse-dir-btn"
                     onClick={() => setPickerMode("select_existing")}
                   >
-                    选择工作区
+                    选择目录
                   </Button>
 
                   <Button
@@ -757,11 +771,11 @@ export function CreateProjectModal() {
                   <div
                     role="alert"
                     data-testid="import-path-error-state"
-                    className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-xs space-y-1.5"
+                    className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-[12px] space-y-1.5"
                   >
                     <div className="font-medium">{inspectError}</div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      <span>请检查目录路径是否存在、具有读取权限，或点击「选择工作区」重新浏览。</span>
+                      <span>请检查目录路径是否存在、具有读取权限，或点击「选择目录」重新浏览。</span>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -776,7 +790,7 @@ export function CreateProjectModal() {
                 {duplicateProjects.length > 0 && (
                   <div
                     data-testid="import-duplicate-warning"
-                    className="gs-callout gs-callout-warning rounded-[8px] px-3 py-2 text-xs flex items-start gap-2"
+                    className="gs-callout gs-callout-warning rounded-[8px] px-3 py-2 text-[12px] flex items-start gap-2"
                   >
                     <StudioIcon
                       name="alert-triangle"
@@ -807,7 +821,7 @@ export function CreateProjectModal() {
                       >
                         <div>目录不存在或不是有效文件夹：{inspection.localPath}</div>
                         <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          请确认路径存在后重试，或点击「选择工作区」浏览本地目录。
+                          请确认路径存在后重试，或点击「选择目录」浏览本地目录。
                         </div>
                       </div>
                     ) : (
@@ -818,7 +832,7 @@ export function CreateProjectModal() {
                             size="md"
                             tone="primary"
                           />
-                          <span className="text-xs font-semibold">目录检测成功</span>
+                          <span className="text-[12px] font-semibold">目录检测成功</span>
                           <span className="opacity-45">·</span>
                           <span className="text-[var(--muted-foreground,var(--gs-text-secondary))]">
                             识别类型：{ENGINE_TYPE_LABELS[inspection.detectedEngine]}
@@ -927,7 +941,7 @@ export function CreateProjectModal() {
                 {/* 导入规范化策略（固化文档在 docs/，中间产物与配置隔离在 .gamestudio/） */}
                 <div className="pt-2 gs-hairline-t space-y-2">
                   <div className="inline-flex items-center gap-1.5">
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--foreground,var(--gs-text))] cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] cursor-pointer">
                       <input
                         type="checkbox"
                         data-testid="import-standardize-checkbox"
@@ -1042,7 +1056,7 @@ export function CreateProjectModal() {
                 <button
                   type="button"
                   onClick={() => setShowAdvancedImport((v) => !v)}
-                  className="flex w-full items-center justify-between text-xs font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
+                  className="flex w-full items-center justify-between text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
                 >
                   <span>高级工程参数（引擎 / 隔离 / Runner，已自动预填）</span>
                   {showAdvancedImport ? (
@@ -1181,7 +1195,7 @@ export function CreateProjectModal() {
               </div>
 
               {errorMsg && (
-                <div className="gs-callout gs-callout-danger rounded-[8px] px-3.5 py-2.5 text-xs">
+                <div className="gs-callout gs-callout-danger rounded-[8px] px-3.5 py-2.5 text-[12px]">
                   {errorMsg}
                 </div>
               )}
@@ -1201,7 +1215,7 @@ export function CreateProjectModal() {
                   leadingIcon="sparkles"
                   loading={submitting}
                 >
-                  {submitting ? "导入中..." : "创建并进入项目"}
+                  {submitting ? "导入中..." : "导入项目"}
                 </Button>
               </div>
             </form>

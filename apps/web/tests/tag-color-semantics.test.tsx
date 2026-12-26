@@ -1198,12 +1198,18 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("最新在前")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("发起需求")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("跨 CLI 接力")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("专家会诊")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("自愈重派")).toHaveClass("gs-badge-warning");
-      expect(screen.getByText("执行失败")).toHaveClass("gs-badge-danger");
+      // Style v4: ExecutionTraceNetworkView renders quiet flat text (zero gs-badge pills) while retaining warning/danger text tones
+      expect(screen.getByText("最新在前")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("发起需求")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("跨 CLI 接力")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("专家会诊")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("自愈重派")).toHaveClass("gs-status-text-warning");
+      expect(screen.getByText("自愈重派")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("执行失败")).toHaveClass("gs-status-text-danger");
+      expect(screen.getByText("执行失败")).not.toHaveClass("gs-badge");
+      expect(
+        screen.getByTestId("execution-trace-view").querySelectorAll(".gs-badge"),
+      ).toHaveLength(0);
       unmountTrace();
 
       const pausedProject: Project = {

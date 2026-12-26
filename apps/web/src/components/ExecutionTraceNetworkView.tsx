@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
-import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -22,8 +23,6 @@ import {
   sortTraceWorkerNodesNewestFirst,
 } from "../lib/inspector-ordering";
 import { filterTraceForFocusedJob } from "../lib/inspector-focus";
-import { resolveWorkerJobSignal } from "../lib/status-signals";
-import { getStatusBadgeClass } from "../lib/theme-tokens";
 import {
   MODEL_TIER_LABELS,
   getModelCapabilityShortLabel,
@@ -82,7 +81,7 @@ const STEP_KIND_META: Readonly<
     {
       label: string;
       category: Exclude<StepCategoryFilter, "all">;
-      badgeClass: string;
+      textClass: string;
       dotClass: string;
     }
   >
@@ -90,133 +89,133 @@ const STEP_KIND_META: Readonly<
   user_request: {
     label: "发起需求",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   coordinator_plan_start: {
     label: "总控规划",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   coordinator_plan_done: {
     label: "规划落盘",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   coordinator_handoff: {
     label: "总控交接",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_queued: {
     label: "入队等待",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_started: {
     label: "子代理启动",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_question: {
     label: "请示确认",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-warning",
+    textClass: "gs-status-text-warning",
     dotClass: "gs-dot-warning",
   },
   decision_resolved: {
     label: "决策拍板",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-warning",
+    textClass: "gs-status-text-warning",
     dotClass: "gs-dot-warning",
   },
   worker_steer: {
     label: "纠偏插话",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-warning",
+    textClass: "gs-status-text-warning",
     dotClass: "gs-dot-warning",
   },
   worker_handoff: {
     label: "跨 CLI 接力",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_consult: {
     label: "专家会诊",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_review: {
     label: "异构盲审",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_delegate: {
     label: "分段接棒",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   watchdog_probe: {
     label: "巡检探活",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   gate_checked: {
     label: "确定性门禁",
     category: "report",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_auto_heal: {
     label: "自愈重派",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-warning",
+    textClass: "gs-status-text-warning",
     dotClass: "gs-dot-warning",
   },
   worker_retry: {
     label: "手动续跑",
     category: "dispatch",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   worker_completed: {
     label: "交付完成",
     category: "report",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "bg-[var(--gs-text-secondary)]",
   },
   worker_failed: {
     label: "执行失败",
     category: "report",
-    badgeClass: "gs-badge gs-badge-danger",
+    textClass: "gs-status-text-danger",
     dotClass: "gs-dot-danger",
   },
   worker_stopped: {
     label: "已停止",
     category: "report",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-warning",
   },
   inbox_message: {
     label: "ACP 回执",
     category: "collab",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "gs-dot-neutral",
   },
   outcome_synthesized: {
     label: "汇总交付",
     category: "report",
-    badgeClass: "gs-badge gs-badge-neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-secondary))]",
     dotClass: "bg-[var(--gs-text-secondary)]",
   },
 };
@@ -227,7 +226,7 @@ const SOURCE_LABELS: Readonly<Record<ExecutionTraceStep["source"], string>> = {
   synthesized: "归档",
 };
 
-const NODE_W = 172;
+const NODE_W = 196;
 const NODE_H = 72;
 const COL_GAP = 22;
 const ROW_GAP = 52;
@@ -729,7 +728,7 @@ export function ExecutionTraceNetworkView({
   return (
     <div data-testid="execution-trace-view" className="gs-stack-section">
       {/* 1. 顶部范围栏：单任务聚焦时不暴露全局批次选择器 */}
-      <div className="gs-card flex items-center justify-between gap-2 rounded-xl border p-2 text-xs">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border,var(--gs-hairline))] pb-2.5 text-[12px]">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
             <StudioIcon name={isTaskFocused ? "network" : "layers"} size="sm" />
@@ -776,7 +775,7 @@ export function ExecutionTraceNetworkView({
           data-testid="trace-refresh-button"
           onClick={onRefresh}
           title="刷新协作轨迹"
-          className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium shrink-0"
+          className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-[6px] border-0 px-2 text-[11px] font-medium shrink-0"
         >
           <StudioIcon name="refresh" size="xs" spin={loading} />
           <span>刷新</span>
@@ -798,9 +797,7 @@ export function ExecutionTraceNetworkView({
               title={UI_HELP_COPY.traceCollabSteps.title}
               content={UI_HELP_COPY.traceCollabSteps.body}
             />
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-              最新在前
-            </span>
+            <span className="text-[11px] gs-text-muted">最新在前</span>
           </div>
           <span className="text-[11px] gs-text-muted tabular-nums">
             {filteredSteps.length === effectiveTrace.steps.length
@@ -809,26 +806,20 @@ export function ExecutionTraceNetworkView({
           </span>
         </div>
 
-        <div className="gs-wiki-category-tray flex flex-wrap gap-1 rounded-xl text-[11px]">
-          {(
-            [
-              ["all", "全部"],
-              ["dispatch", "派发"],
-              ["collab", "协作"],
-              ["report", "交付与门禁"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              data-active={stepCategory === key ? "true" : "false"}
-              onClick={() => setStepCategory(key)}
-              className="gs-wiki-category-tab flex-1 rounded-lg px-2 py-1 text-center font-medium"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <QuietTabs
+          variant="underline"
+          height="compact"
+          ariaLabel="筛选执行步骤类别"
+          value={stepCategory}
+          onChange={setStepCategory}
+          className="border-b border-[var(--border,var(--gs-hairline))]"
+          items={[
+            { value: "all", label: "全部" },
+            { value: "dispatch", label: "派发" },
+            { value: "collab", label: "协作" },
+            { value: "report", label: "交付与门禁" },
+          ]}
+        />
 
         {selectedNodeId && (
           <div className="gs-callout gs-callout-info flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">
@@ -870,11 +861,7 @@ export function ExecutionTraceNetworkView({
                 <div
                   key={step.id}
                   data-testid={`trace-step-item-${step.seq}`}
-                  className={`relative rounded-xl border p-3 space-y-1.5 text-xs transition ${
-                    isLatestStep
-                      ? "gs-card border-[var(--gs-border-strong)]"
-                      : "gs-surface border-[var(--gs-border)]"
-                  }`}
+                  className="relative border-b border-[var(--border,var(--gs-hairline))] last:border-b-0 py-2.5 space-y-1 text-[12px] transition"
                 >
                   <span
                     aria-hidden="true"
@@ -887,11 +874,14 @@ export function ExecutionTraceNetworkView({
                         #{step.seq}
                       </span>
                       <span
-                        className={`${kindMeta.badgeClass} px-1.5 py-0.5 text-[11px]`}
+                        className={`text-[11px] font-medium ${kindMeta.textClass}`}
                       >
                         {kindMeta.label}
                       </span>
-                      <span className="text-[11px] font-semibold text-[var(--gs-text-secondary)]">
+                      <span aria-hidden="true" className="text-[11px] gs-text-muted opacity-40">
+                        ·
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
                         {step.actorRole}
                       </span>
                     </div>
@@ -902,14 +892,18 @@ export function ExecutionTraceNetworkView({
                     </div>
                   </div>
 
-                  <div className="text-[13px] font-semibold leading-snug text-[var(--gs-text)] tracking-[-0.01em]">
+                  <div
+                    className={`text-[13px] leading-snug text-[var(--gs-text)] tracking-[-0.01em] ${
+                      isLatestStep ? "font-semibold" : "font-medium"
+                    }`}
+                  >
                     {step.title}
                   </div>
 
                   {(step.agentId || toLabel) && (
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted">
                       {step.agentId && (
-                        <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 font-mono text-[var(--gs-text-secondary)]">
+                        <span className="max-w-full break-all font-mono text-[var(--gs-text-secondary)]">
                           {step.agentId}
                           {step.effectiveModelLabel
                             ? ` · ${step.effectiveModelLabel}`
@@ -917,7 +911,7 @@ export function ExecutionTraceNetworkView({
                         </span>
                       )}
                       {step.modelTier && (
-                        <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] uppercase gs-text-muted">
+                        <span className="font-mono text-[11px] uppercase gs-text-muted">
                           {step.modelTier}
                         </span>
                       )}
@@ -952,28 +946,27 @@ export function ExecutionTraceNetworkView({
             协作关系网
           </span>
 
-          <div className="gs-wiki-category-tray inline-flex items-center gap-0.5 rounded-lg text-[11px]">
-            <button
-              type="button"
-              data-testid="trace-graph-view-svg"
-              data-active={graphView === "svg" ? "true" : "false"}
-              onClick={() => setGraphView("svg")}
-              className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
-            >
-              <StudioIcon name="git-branch" size="xs" />
-              <span>关系图</span>
-            </button>
-            <button
-              type="button"
-              data-testid="trace-graph-view-table"
-              data-active={graphView === "table" ? "true" : "false"}
-              onClick={() => setGraphView("table")}
-              className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
-            >
-              <StudioIcon name="table" size="xs" />
-              <span>关系表</span>
-            </button>
-          </div>
+          <QuietTabs
+            variant="subtle"
+            height="compact"
+            ariaLabel="切换协作关系视图"
+            value={graphView}
+            onChange={setGraphView}
+            items={[
+              {
+                value: "svg",
+                label: "关系图",
+                icon: "git-branch",
+                testId: "trace-graph-view-svg",
+              },
+              {
+                value: "table",
+                label: "关系表",
+                icon: "table",
+                testId: "trace-graph-view-table",
+              },
+            ]}
+          />
         </div>
 
         {graphView === "svg" ? (
@@ -1079,8 +1072,8 @@ export function ExecutionTraceNetworkView({
                       y={labelY + 3.5}
                       textAnchor="middle"
                       fill="var(--gs-text-secondary)"
-                      fontSize={9.5}
-                      fontWeight={550}
+                      fontSize={11}
+                      fontWeight={500}
                     >
                       {pillText}
                     </text>
@@ -1147,46 +1140,37 @@ export function ExecutionTraceNetworkView({
                       stroke={selected ? "var(--gs-accent)" : "var(--gs-border-strong)"}
                       strokeWidth={selected ? 2 : 1}
                     />
-                    {/* 左侧语义状态导轨 */}
-                    <rect
-                      x={x + 1}
-                      y={y + 10}
-                      width={3}
-                      height={NODE_H - 20}
-                      rx={1.5}
-                      fill={statusColor}
-                    />
                     <circle
-                      cx={x + 16}
+                      cx={x + 15}
                       cy={y + 20}
-                      r={3.2}
+                      r={3.5}
                       fill={statusColor}
                     />
                     <text
-                      x={x + 25}
+                      x={x + 24}
                       y={y + 23.5}
                       fill="var(--gs-text)"
                       fontSize={11}
-                      fontWeight={620}
+                      fontWeight={600}
                     >
                       {truncateLabel(titleLine, 14)}
                     </text>
                     <text
-                      x={x + 13}
+                      x={x + 12}
                       y={y + 42}
                       fill="var(--gs-text-secondary)"
-                      fontSize={9.8}
+                      fontSize={11}
                       fontFamily="var(--gs-font-mono)"
                     >
-                      {truncateLabel(runtimeLine, 22)}
+                      {truncateLabel(runtimeLine, 21)}
                     </text>
                     <text
-                      x={x + 13}
-                      y={y + 58}
+                      x={x + 12}
+                      y={y + 59}
                       fill="var(--gs-text-muted)"
-                      fontSize={9.5}
+                      fontSize={11}
                     >
-                      {truncateLabel(metaLine, 22)}
+                      {truncateLabel(metaLine, 20)}
                     </text>
                   </g>
                 );
@@ -1298,63 +1282,60 @@ export function ExecutionTraceNetworkView({
           </span>
         </div>
 
-        {/* 主代理卡 */}
-        <div
-          role="button"
-          tabIndex={0}
-          data-testid="trace-coordinator-card"
-          onClick={() => toggleNodeFilter("coordinator")}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggleNodeFilter("coordinator");
-            }
-          }}
-          className={`gs-card cursor-pointer rounded-xl border p-3 transition space-y-2 ${
-            selectedNodeId === "coordinator"
-              ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)]"
-              : "hover:border-[var(--gs-border-strong)]"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <StatusSignalIndicator
-                signal={resolveWorkerJobSignal(effectiveTrace.coordinator.status)}
-                size="sm"
-                showQuietIcon
-              />
-              <StudioIcon name="bot" size="sm" tone="secondary" />
-              <span className="text-xs font-semibold text-[var(--gs-text)]">
-                主代理 · 总控
+        <div className="divide-y divide-[var(--border,var(--gs-hairline))] border-t border-[var(--border,var(--gs-hairline))]">
+          {/* 主代理行 */}
+          <div
+            role="button"
+            tabIndex={0}
+            data-testid="trace-coordinator-card"
+            onClick={() => toggleNodeFilter("coordinator")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleNodeFilter("coordinator");
+              }
+            }}
+            className={`cursor-pointer px-1.5 py-2.5 transition space-y-1 ${
+              selectedNodeId === "coordinator"
+                ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <StatusDot tone={coordinatorTone} size={7} />
+                <StudioIcon name="bot" size="sm" tone="secondary" />
+                <span className="text-[12px] font-semibold text-[var(--gs-text)]">
+                  主代理 · 总控
+                </span>
+              </div>
+              <span className="text-[11px] font-medium gs-text-muted shrink-0">
+                {getWorkerStatusLabel(effectiveTrace.coordinator.status)}
               </span>
             </div>
-            <span
-              className={`${getStatusBadgeClass(coordinatorTone)} px-2 py-0.5 text-[11px]`}
-            >
-              {getWorkerStatusLabel(effectiveTrace.coordinator.status)}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[15px] text-[11px] min-w-0">
+              <span className="max-w-full break-all font-mono text-[var(--gs-text-secondary)]">
+                {effectiveTrace.coordinator.agentId}
+              </span>
+              <span aria-hidden="true" className="gs-text-muted opacity-40">
+                ·
+              </span>
+              <span className="max-w-full break-all font-mono gs-text-muted">
+                {effectiveTrace.coordinator.effectiveModelLabel}
+              </span>
+              <span className="text-[11px] gs-text-muted ml-auto">
+                {MODEL_SOURCE_LABELS[effectiveTrace.coordinator.modelSource]}
+              </span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
-            <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-0.5 font-mono font-medium text-[var(--gs-text)]">
-              {effectiveTrace.coordinator.agentId}
-            </span>
-            <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2 py-0.5 font-mono text-[var(--gs-text-secondary)]">
-              {effectiveTrace.coordinator.effectiveModelLabel}
-            </span>
-            <span className="text-[11px] gs-text-muted ml-auto">
-              {MODEL_SOURCE_LABELS[effectiveTrace.coordinator.modelSource]}
-            </span>
-          </div>
-        </div>
 
-        {/* 子代理列表（最新在前） */}
-        {workerNodes.length === 0 ? (
-          <div className="gs-empty-state py-4 text-[12px] gs-text-muted">
-            当前批次暂无后台子代理。
-          </div>
-        ) : (
-          <div className="gs-stack-tight">
-            {workerNodes.map((node) => {
+          {/* 子代理列表（最新在前） */}
+          {workerNodes.length === 0 ? (
+            <div className="gs-empty-state py-4 text-[12px] gs-text-muted">
+              当前批次暂无后台子代理。
+            </div>
+          ) : (
+            workerNodes.map((node) => {
               const selected = selectedNodeId === node.id;
               const durationLabel = formatDurationMs(node.durationMs);
               const tone = getWorkerStatusTone(node.status);
@@ -1364,6 +1345,21 @@ export function ExecutionTraceNetworkView({
               const matchedCaps =
                 node.dispatchDecision?.selected?.matchedCapabilities ?? [];
               const decisionSummary = node.dispatchDecision?.reasonSummary ?? null;
+              const metaParts: string[] = [];
+              if (node.dispatchDecision?.selected?.poolRank) {
+                metaParts.push(`#${node.dispatchDecision.selected.poolRank}`);
+              }
+              if (effTierLabel) metaParts.push(effTierLabel);
+              if (node.dispatchDecision?.selected?.videoGenVia === "native_model") {
+                metaParts.push("原生生视频");
+              }
+              if (node.dispatchDecision?.selected?.videoGenVia === "cli_tool") {
+                metaParts.push("CLI 视频工具");
+              }
+              if (effEffort) metaParts.push(`推理: ${effEffort}`);
+              metaParts.push(MODEL_SOURCE_LABELS[node.modelSource]);
+              if (durationLabel) metaParts.push(durationLabel);
+
               return (
                 <div
                   key={node.id}
@@ -1381,75 +1377,51 @@ export function ExecutionTraceNetworkView({
                       toggleNodeFilter(node.id);
                     }
                   }}
-                  className={`gs-card cursor-pointer rounded-xl border p-3 transition space-y-2 ${
+                  className={`cursor-pointer px-1.5 py-2.5 transition space-y-1 ${
                     selected
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)]"
-                      : "hover:border-[var(--gs-border-strong)]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                      : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <StatusSignalIndicator
-                        signal={resolveWorkerJobSignal(node.status)}
-                        showQuietIcon
-                      />
-                      <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--gs-text-secondary)] shrink-0">
+                      <StatusDot tone={tone} size={7} />
+                      <span className="text-[11px] font-medium gs-text-muted shrink-0">
                         {node.roleLabel}
                       </span>
-                      <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
+                      <span aria-hidden="true" className="text-[11px] gs-text-muted opacity-40 shrink-0">
+                        ·
+                      </span>
+                      <span className="truncate text-[12px] font-medium text-[var(--gs-text)]">
                         {node.taskTitle ?? node.label}
                       </span>
                     </div>
-                    <span
-                      className={`${getStatusBadgeClass(tone)} px-1.5 py-0.5 text-[11px] shrink-0`}
-                    >
+                    <span className="text-[11px] font-medium gs-text-muted shrink-0">
                       {getWorkerStatusLabel(node.status)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                    <div className="flex flex-wrap items-center gap-1 min-w-0">
-                      <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--gs-text)]">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pl-[13px] text-[11px]">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 gs-text-muted">
+                      <span className="font-mono text-[var(--gs-text-secondary)]">
                         {node.agentId}
                       </span>
-                      <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--gs-text-secondary)]">
+                      <span aria-hidden="true" className="opacity-40">
+                        ·
+                      </span>
+                      <span className="font-mono">
                         {node.effectiveModelLabel}
                       </span>
-                      {node.dispatchDecision?.selected?.poolRank && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] tabular-nums">
-                          #{node.dispatchDecision.selected.poolRank}
+                      {metaParts.map((part) => (
+                        <span key={part} className="inline-flex items-center gap-1.5 tabular-nums">
+                          <span aria-hidden="true" className="opacity-40">
+                            ·
+                          </span>
+                          <span>{part}</span>
                         </span>
-                      )}
-                      {effTierLabel && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                          {effTierLabel}
-                        </span>
-                      )}
-                      {node.dispatchDecision?.selected?.videoGenVia === "native_model" && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                          原生生视频
-                        </span>
-                      )}
-                      {node.dispatchDecision?.selected?.videoGenVia === "cli_tool" && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                          CLI 视频工具
-                        </span>
-                      )}
-                      {effEffort && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
-                          推理: {effEffort}
-                        </span>
-                      )}
-                      <span className="text-[11px] gs-text-muted">
-                        {MODEL_SOURCE_LABELS[node.modelSource]}
-                      </span>
-                      {durationLabel && (
-                        <span className="gs-text-muted tabular-nums">
-                          · {durationLabel}
-                        </span>
-                      )}
+                      ))}
                       {node.attemptNo && node.attemptNo > 1 && (
-                        <span className="gs-status-text-warning font-medium">
+                        <span className="gs-status-text-warning font-medium tabular-nums">
                           · 自愈#{node.attemptNo}
                         </span>
                       )}
@@ -1463,7 +1435,7 @@ export function ExecutionTraceNetworkView({
                             e.stopPropagation();
                             onOpenJobReport(node.jobId!);
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium"
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-[6px] border-0 px-1.5 py-0.5 text-[11px] font-medium"
                         >
                           <StudioIcon name="file-text" size="xs" />
                           <span>报告</span>
@@ -1474,7 +1446,7 @@ export function ExecutionTraceNetworkView({
                             e.stopPropagation();
                             onOpenJobLogs(node.jobId!);
                           }}
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium"
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-[6px] border-0 px-1.5 py-0.5 text-[11px] font-medium"
                         >
                           <StudioIcon name="terminal" size="xs" />
                           <span>日志</span>
@@ -1485,24 +1457,19 @@ export function ExecutionTraceNetworkView({
                   {(matchedCaps.length > 0 || decisionSummary) && (
                     <div
                       data-testid={`trace-worker-decision-${node.jobId ?? node.id}`}
-                      className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[11px]"
+                      className="space-y-0.5 pl-[13px] pt-0.5 text-[11px] gs-text-muted"
                     >
                       {matchedCaps.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {matchedCaps.map((cap) => (
-                            <span
-                              key={cap}
-                              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] leading-4"
-                            >
-                              {getModelCapabilityShortLabel(cap)}
-                            </span>
-                          ))}
+                        <div className="leading-snug">
+                          {matchedCaps
+                            .map((cap) => getModelCapabilityShortLabel(cap))
+                            .join(" · ")}
                         </div>
                       )}
                       {decisionSummary && (
                         <p
                           title={decisionSummary}
-                          className="gs-text-muted line-clamp-2 leading-snug"
+                          className="line-clamp-2 leading-snug"
                         >
                           {decisionSummary}
                         </p>
@@ -1511,9 +1478,9 @@ export function ExecutionTraceNetworkView({
                   )}
                 </div>
               );
-            })}
-          </div>
-        )}
+            })
+          )}
+        </div>
       </section>
     </div>
   );

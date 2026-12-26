@@ -288,6 +288,14 @@ export function ProjectTaskReportsView({
   const reportsReqSeqRef = useRef(0);
   const countsReqSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
+  const [lastSelectedDiffFile, setLastSelectedDiffFile] = useState<{
+    taskId: string;
+    filePath: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setLastSelectedDiffFile(null);
+  }, [projectId]);
   const [error, setError] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
@@ -908,12 +916,27 @@ export function ProjectTaskReportsView({
     );
   }, [activeReport, diffManifest]);
 
-  const activeDiffFilePath =
+  const liveDiffFilePath =
     executionDrawerOpen &&
     activeReport &&
     selectedExecutionJobId === activeReport.taskId
       ? (selectedExecutionDiffFilePath ?? null)
       : null;
+
+  useEffect(() => {
+    if (liveDiffFilePath && activeReport?.taskId) {
+      setLastSelectedDiffFile({
+        taskId: activeReport.taskId,
+        filePath: liveDiffFilePath,
+      });
+    }
+  }, [activeReport?.taskId, liveDiffFilePath]);
+
+  const activeDiffFilePath =
+    liveDiffFilePath ??
+    (activeReport && lastSelectedDiffFile?.taskId === activeReport.taskId
+      ? lastSelectedDiffFile.filePath
+      : null);
 
   const handleOpenReportInRightDock = useCallback(
     (taskId: string, title?: string) => {
@@ -954,6 +977,10 @@ export function ProjectTaskReportsView({
   const handleOpenChangedFileDiff = useCallback(
     (file: TaskReportDiffFileSummary) => {
       if (!activeReport) return;
+      setLastSelectedDiffFile({
+        taskId: activeReport.taskId,
+        filePath: file.path,
+      });
       if (typeof openReportFileDiff === "function") {
         openReportFileDiff(activeReport.taskId, file.path, projectId);
       } else if (typeof openRightDockPane === "function") {

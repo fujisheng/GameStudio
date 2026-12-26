@@ -3403,7 +3403,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await within(projModal).findByText(/发现 1 个本地技能/),
     ).toBeInTheDocument();
     await user.click(
-      within(projModal).getByRole("button", { name: "创建并进入项目" }),
+      within(projModal).getByRole("button", { name: "导入项目" }),
     );
     await waitFor(() => {
       expect(screen.queryByTestId("create-project-modal")).toBeNull();
@@ -3745,7 +3745,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       "做一个 8x8 宝石三消",
     );
     await user.click(
-      within(craftModal).getByRole("button", { name: "创建游戏并进入总控对话" }),
+      within(craftModal).getByRole("button", { name: "创建项目" }),
     );
     await waitFor(() => {
       const craftCall = state.calls.find(
