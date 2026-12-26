@@ -271,6 +271,7 @@ function installShellMockFetch() {
       });
     }
     return jsonResponse({
+      orgSettings: { orgMode: "solo", autoCreateItemForL1Tickets: false },
       blockers: [],
       gates: [],
       chats: [],
@@ -885,10 +886,11 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
       expect(screen.getAllByTestId("right-dock-utility-cluster")).toHaveLength(1);
       expect(screen.getByTestId("header-tool-browser")).toBeInTheDocument();
       expect(screen.getByTestId("header-tool-preview")).toBeInTheDocument();
-      expect(screen.getByTestId("header-tool-dock-menu")).toBeInTheDocument();
+      expect(screen.getByTestId("header-tool-add-pane")).toBeInTheDocument();
+      expect(screen.getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
 
-      // Empty dock -> clicking [⊞] opens quick-pick popover with all 7 built-in + custom plugin
-      await user.click(screen.getByTestId("header-tool-dock-menu"));
+      // Empty dock -> clicking [+] opens quick-pick popover with all 7 built-in + custom plugin
+      await user.click(screen.getByTestId("header-tool-add-pane"));
       const pop = await screen.findByTestId("right-dock-utility-popover");
       for (const tid of [
         "utility-menu-browser",
@@ -902,13 +904,14 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
       ]) {
         expect(within(pop).getByTestId(tid), tid).toBeInTheDocument();
       }
+      expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
       await user.click(within(pop).getByTestId("utility-menu-connectors"));
       expect(openRightDockPane).toHaveBeenCalledWith({
         kind: "connectors",
         payload: {},
       });
 
-      // With active browser tab + handoff warning badge -> amber dot & [⊞] toggles dock
+      // With active browser tab + handoff warning badge -> amber dot, [+] STILL opens menu, [◫] toggles dock
       act(() => {
         setPluginUtilityBadge(BUILTIN_BROWSER_PLUGIN_ID, { count: 1, tone: "warning" });
       });
@@ -957,7 +960,11 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
         "data-dot-tone",
         "success",
       );
-      await user.click(screen.getByTestId("header-tool-dock-menu"));
+      await user.click(screen.getByTestId("header-tool-add-pane"));
+      expect(await screen.findByTestId("right-dock-utility-popover")).toBeInTheDocument();
+      expect(closeRightDock).not.toHaveBeenCalled();
+
+      await user.click(screen.getByTestId("header-tool-dock-toggle"));
       expect(closeRightDock).toHaveBeenCalledTimes(1);
     } finally {
       defaultStudioToolPluginRegistry.unregister("test.t1-utility");
@@ -1086,10 +1093,12 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(navPreview).not.toHaveAttribute("data-dock-open");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Collapsed 52px rail keeps bell AND project-view-tab-skills
+    // Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps bell on Col 1 rail
+    await user.click(screen.getByTestId("project-view-tab-team"));
+    expect(await screen.findByTestId("project-view-tab-skills")).toBeInTheDocument();
     await user.click(screen.getByTestId("sidebar-collapse-button"));
     expect(screen.getByTestId("v1-footer-notifications-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("project-view-tab-skills")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
 
     // ⌘⇧B opens RightDock browser pane
     fireEvent.keyDown(window, { key: "B", metaKey: true, shiftKey: true });

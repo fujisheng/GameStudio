@@ -26,6 +26,7 @@ import {
 import {
   clampRightPanelWidth,
   DEFAULT_RIGHT_PANEL_WIDTH,
+  MIN_COL4_WIN_FRAMELESS_WIDTH,
   MIN_RIGHT_PANEL_WIDTH,
   useStudio,
 } from "../../lib/store";
@@ -465,8 +466,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     activeRightDockTab ?? resolvedTabs[resolvedTabs.length - 1] ?? null;
   const activeDef = effectiveTab ? defsByKind.get(effectiveTab.kind) : undefined;
 
+  const minRightWidth = isWindowsElectron
+    ? MIN_COL4_WIN_FRAMELESS_WIDTH
+    : MIN_RIGHT_PANEL_WIDTH;
   const panelWidth = rightDockWide
-    ? Math.max(MIN_RIGHT_PANEL_WIDTH, resolvedMaxAllowed)
+    ? Math.max(minRightWidth, resolvedMaxAllowed)
     : resolvedPanelWidth;
 
   const buildRenderContext = (
@@ -690,11 +694,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
             testId="right-panel-resize-handle"
             ariaLabel="调整右侧栏宽度"
             width={panelWidth}
-            minWidth={MIN_RIGHT_PANEL_WIDTH}
+            minWidth={minRightWidth}
             maxWidth={resolvedMaxAllowed}
             defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
             onWidthChange={(nextWidth) =>
-              setRightPanelWidth(clampRightPanelWidth(nextWidth))
+              setRightPanelWidth(clampRightPanelWidth(nextWidth, minRightWidth))
             }
             onReset={resetRightPanelWidth}
             onResizeStart={() => setIsResizing(true)}
@@ -707,7 +711,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="gs-v3-dock-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
+            className="gs-v3-dock-header gs-v5-col4-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
           >
             <div
               ref={tabListRef}

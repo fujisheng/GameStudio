@@ -41,6 +41,8 @@ import { compareSemver, isBotMemberKind, type ProjectOrgMember } from "@gamestud
 import {
   formatBackShortcut,
   matchesBrowserShortcut,
+  matchesCol1ToggleShortcut,
+  matchesCol2ToggleShortcut,
   matchesRightDockShortcut,
 } from "../lib/platform-shortcuts";
 import {
@@ -107,8 +109,20 @@ import {
   MobileTabBar,
 } from "./v3/shell/MobileShell";
 import { AppShellCard } from "./v3/shell/AppShellCard";
-import { V1Sidebar } from "./v3/shell/V1Sidebar";
+import { PrimaryIconRail } from "./v3/shell/PrimaryIconRail";
+import {
+  Col2DomainHost,
+  Col2RestoreFallbackMarker,
+  Col2RestoreSlotProvider,
+  Col2RestoreTrigger,
+} from "./v3/shell/Col2DomainHost";
 import { WorkspaceOutlet } from "./v3/shell/WorkspaceOutlet";
+
+const LazyCreateGroupModal = lazy(() =>
+  import("./v3/comm/CreateGroupModal").then((mod) => ({
+    default: mod.CreateGroupModal,
+  })),
+);
 
 ensureBuiltinRightDockPanesRegistered();
 import { lazyWithRetry } from "../lib/lazy-with-retry";
@@ -302,6 +316,10 @@ export function AppShell() {
     openCreateProjectModal,
     openProjectView,
     logout,
+    col1Mode = "rail",
+    col2Open = true,
+    toggleCol1Mode,
+    toggleCol2Open,
     setLeftSidebarCollapsed,
   } = useStudio();
 
@@ -770,6 +788,18 @@ export function AppShell() {
         !commandPaletteOpen &&
         !document.querySelector('[role="dialog"], [role="alertdialog"]')
       ) {
+        const col2SearchInput = document.querySelector(
+          '[data-col2-search-input="true"]',
+        ) as HTMLInputElement | null;
+        if (
+          col2SearchInput &&
+          col2SearchInput.isConnected &&
+          !col2SearchInput.disabled
+        ) {
+          event.preventDefault();
+          col2SearchInput.focus();
+          return;
+        }
         event.preventDefault();
         setCommandPaletteOpen(true);
         return;
@@ -805,21 +835,25 @@ export function AppShell() {
             inGlobalNav ? "global_queue" : "project",
           );
         }
-      } else if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "b"
-      ) {
+      } else if (matchesCol1ToggleShortcut(event)) {
         event.preventDefault();
-        setLeftSidebarCollapsed((prev) => {
-          const next = !prev;
-          if (next) {
-            setAccountMenuOpen(false);
-            setQuotaPopoverOpen(false);
-          }
-          return next;
-        });
+        toggleCol1Mode?.();
+      } else if (matchesCol2ToggleShortcut(event)) {
+        event.preventDefault();
+        if (toggleCol2Open) {
+          toggleCol2Open();
+          setAccountMenuOpen(false);
+          setQuotaPopoverOpen(false);
+        } else {
+          setLeftSidebarCollapsed((prev) => {
+            const next = !prev;
+            if (next) {
+              setAccountMenuOpen(false);
+              setQuotaPopoverOpen(false);
+            }
+            return next;
+          });
+        }
       } else if (
         ((event.metaKey && !event.ctrlKey && !event.altKey && event.key === "[") ||
           (event.altKey &&
@@ -908,6 +942,8 @@ export function AppShell() {
     rightDockTabs?.length,
     goForwardNavigation,
     setLeftSidebarCollapsed,
+    toggleCol1Mode,
+    toggleCol2Open,
     setCommandPaletteOpen,
     toggleExecutionDrawer,
   ]);
@@ -1101,6 +1137,7 @@ export function AppShell() {
     >
   >({});
   const [addMemberModalProjectId, setAddMemberModalProjectId] = useState<string | null>(null);
+  const [createGroupModalOpen, setCreateGroupModalOpen] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth > 0 && window.innerWidth < 1024 : false,
   );
@@ -1495,66 +1532,87 @@ export function AppShell() {
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        data-testid="spatial-shell-v5"
+        data-col1-mode={col1Mode}
+        data-col2-open={col2Open ? "true" : "false"}
+        data-col4-open={rightDockOpen ? "true" : "false"}
+        className="gs-v5-shell flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      >
         {!isMobileViewport ? (
-          <V1Sidebar
-            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-            onOpenNotifications={() => {
-              setAccountMenuOpen(false);
-              setQuotaPopoverOpen(false);
-              setNotificationCenterOpen(!notificationCenterOpen);
-            }}
-            unreadNotificationsCount={unreadNotificationsCount}
-            notificationAnchorRef={notificationAnchorRef}
-            accountMenuOpen={accountMenuOpen}
-            setAccountMenuOpen={setAccountMenuOpen}
-            accountMenuRef={accountMenuRef}
-            quotaPopoverOpen={quotaPopoverOpen}
-            setQuotaPopoverOpen={(nextOpen) => {
-              if (nextOpen) {
+          <div
+            data-testid="desktop-sidebar"
+            data-v5-sidebar="true"
+            data-collapsed={col2Open ? "false" : "true"}
+            className="hidden lg:flex shrink-0 min-h-0 overflow-hidden"
+          >
+            <PrimaryIconRail
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+              onOpenNotifications={() => {
                 setAccountMenuOpen(false);
-                if (!subscriptionUsage && !subscriptionUsageLoading) {
-                  void refreshSubscriptionUsage(false);
+                setQuotaPopoverOpen(false);
+                setNotificationCenterOpen(!notificationCenterOpen);
+              }}
+              unreadNotificationsCount={unreadNotificationsCount}
+              notificationAnchorRef={notificationAnchorRef}
+              accountMenuOpen={accountMenuOpen}
+              setAccountMenuOpen={setAccountMenuOpen}
+              accountMenuRef={accountMenuRef}
+              quotaPopoverOpen={quotaPopoverOpen}
+              setQuotaPopoverOpen={(nextOpen) => {
+                if (nextOpen) {
+                  if (!subscriptionUsage && !subscriptionUsageLoading) {
+                    void refreshSubscriptionUsage(false);
+                  }
                 }
+                setQuotaPopoverOpen(nextOpen);
+              }}
+              subscriptionUsage={subscriptionUsage}
+              subscriptionUsageLoading={subscriptionUsageLoading}
+              subscriptionUsageError={subscriptionUsageError}
+              onRefreshSubscriptionUsage={refreshSubscriptionUsage}
+              onClearQuotaCooldown={async (poolKey) => {
+                await api.clearQuotaCooldown(poolKey);
+                await refreshSubscriptionUsage(true);
+              }}
+              roleLabel={roleLabel}
+              dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
+              setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
+              hasRuntimeDrift={hasRuntimeDrift}
+              needsRepoRebuild={needsRepoRebuild}
+              needsServerRestart={needsServerRestart}
+              canSelfRebuild={canSelfRebuild}
+              rebuildingBackendServer={rebuildingBackendServer}
+              restartingBackendServer={restartingBackendServer}
+              reloadingLatestWeb={reloadingLatestWeb}
+              isNativeApp={isNativeApp}
+              isLocalDesktopServer={isLocalDesktopServer}
+              clientBundleStale={frontendFreshness.clientBundleStale}
+              serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
+              pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
+              onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
+              onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
+              onReloadLatestWeb={handleReloadLatestWeb}
+              activeProjRunning={topbarRunningCount}
+              previewLive={
+                rightDockTabs.some((t) => t.kind === "game_preview") ||
+                (activeTab === "chat" && projectViewMode === "preview")
               }
-              setQuotaPopoverOpen(nextOpen);
-            }}
-            subscriptionUsage={subscriptionUsage}
-            subscriptionUsageLoading={subscriptionUsageLoading}
-            subscriptionUsageError={subscriptionUsageError}
-            onRefreshSubscriptionUsage={refreshSubscriptionUsage}
-            onClearQuotaCooldown={async (poolKey) => {
-              await api.clearQuotaCooldown(poolKey);
-              await refreshSubscriptionUsage(true);
-            }}
-            roleLabel={roleLabel}
-            dismissedDefaultPwdNotice={dismissedDefaultPwdNotice}
-            setDismissedDefaultPwdNotice={setDismissedDefaultPwdNotice}
-            hasRuntimeDrift={hasRuntimeDrift}
-            needsRepoRebuild={needsRepoRebuild}
-            needsServerRestart={needsServerRestart}
-            canSelfRebuild={canSelfRebuild}
-            rebuildingBackendServer={rebuildingBackendServer}
-            restartingBackendServer={restartingBackendServer}
-            reloadingLatestWeb={reloadingLatestWeb}
-            isNativeApp={isNativeApp}
-            isLocalDesktopServer={isLocalDesktopServer}
-            clientBundleStale={frontendFreshness.clientBundleStale}
-            serverWebBuildMismatch={frontendFreshness.serverWebBuildMismatch}
-            pendingMigrationsCount={healthz?.pendingMigrationsCount ?? 0}
-            onSelfRebuildFromMenu={() => void handleSelfRebuildFromMenu()}
-            onRestartServerFromMenu={() => void handleRestartServerFromMenu()}
-            onReloadLatestWeb={handleReloadLatestWeb}
-            settingsSearchQuery={settingsSearchQuery}
-            onSettingsSearchQueryChange={setSettingsSearchQuery}
-            onResizeStart={() => {
-              setAccountMenuOpen(false);
-              setQuotaPopoverOpen(false);
-              setIsLeftResizing(true);
-            }}
-            onResizeEnd={() => setIsLeftResizing(false)}
-            isResizing={isLeftResizing}
-          />
+            />
+            <Col2DomainHost
+              settingsSearchQuery={settingsSearchQuery}
+              onSettingsSearchQueryChange={setSettingsSearchQuery}
+              onOpenCreateGroup={() => setCreateGroupModalOpen(true)}
+              onOpenAddMember={(pid) => setAddMemberModalProjectId(pid)}
+              onResizeStart={() => {
+                setAccountMenuOpen(false);
+                setQuotaPopoverOpen(false);
+                setIsLeftResizing(true);
+              }}
+              onResizeEnd={() => setIsLeftResizing(false)}
+              isResizing={isLeftResizing}
+            />
+          </div>
         ) : null}
 
         {isMobileViewport ? (
@@ -1885,12 +1943,13 @@ export function AppShell() {
         <RightDockHost />
         </>
         ) : (
+        <Col2RestoreSlotProvider>
         <HeaderUtilityClusterProvider>
         <AppShellCard
           isWindowsElectron={isWindowsElectron}
           rightDock={<RightDockHost inShellCard />}
         >
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Col2RestoreFallbackMarker className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {desktopBackButton}
 
           <ConnectionBanner
@@ -2062,15 +2121,22 @@ export function AppShell() {
               </div>
             </main>
           </WorkspaceOutlet>
-          <div className="pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
+          <div className="pointer-events-none absolute top-0 left-2 z-20 hidden lg:flex h-[48px] items-center">
+            <Col2RestoreTrigger
+              slotMode="shell-fallback"
+              className="pointer-events-auto"
+            />
+          </div>
+          <div className="gs-v3-shell-utility-fallback pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
             <RightDockUtilityCluster
               slotMode="shell-fallback"
               className="pointer-events-auto"
             />
           </div>
-          </div>
+          </Col2RestoreFallbackMarker>
         </AppShellCard>
         </HeaderUtilityClusterProvider>
+        </Col2RestoreSlotProvider>
         )}
       </div>
 
@@ -2177,6 +2243,28 @@ export function AppShell() {
       <Suspense fallback={null}>
         <CreateProjectModal />
       </Suspense>
+      {createGroupModalOpen && effectiveProject ? (
+        <Suspense fallback={null}>
+          <LazyCreateGroupModal
+            open={createGroupModalOpen}
+            projectId={effectiveProject.id}
+            members={projectOrgSummaryByProject[effectiveProject.id]?.members ?? []}
+            onClose={() => setCreateGroupModalOpen(false)}
+            onCreated={(thread) => {
+              if (v3) {
+                v3.enterProjectComm(effectiveProject.id, {
+                  navigationMode: "peer",
+                  selection: { kind: "group", threadId: thread.id },
+                });
+              } else {
+                openProjectView(effectiveProject.id, "comm", {
+                  navigationMode: "peer",
+                });
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
       {addMemberModalProjectId && (
         <AddMemberModal
           open={Boolean(addMemberModalProjectId)}

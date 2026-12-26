@@ -1,12 +1,13 @@
-export const MIN_LEFT_SIDEBAR_WIDTH = 200;
+export const MIN_LEFT_SIDEBAR_WIDTH = 220;
 export const MAX_LEFT_SIDEBAR_WIDTH = 320;
-export const DEFAULT_LEFT_SIDEBAR_WIDTH = 246;
+export const DEFAULT_LEFT_SIDEBAR_WIDTH = 260;
 export const DESKTOP_COLLAPSED_SIDEBAR_WIDTH = 52;
 export const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = "gamestudio_left_sidebar_width";
 
-export const MIN_RIGHT_PANEL_WIDTH = 340;
+export const MIN_RIGHT_PANEL_WIDTH = 320;
+export const MIN_RIGHT_PANEL_WIN_FRAMELESS_WIDTH = 340;
 export const MAX_RIGHT_PANEL_WIDTH = 680;
-export const DEFAULT_RIGHT_PANEL_WIDTH = 382;
+export const DEFAULT_RIGHT_PANEL_WIDTH = 400;
 export const RIGHT_PANEL_WIDTH_STORAGE_KEY = "gamestudio_right_panel_width";
 
 export const DESKTOP_PROJECT_RAIL_WIDTH = 0;
@@ -26,13 +27,13 @@ export function clampLeftSidebarWidth(width: number): number {
   );
 }
 
-export function clampRightPanelWidth(width: number): number {
+export function clampRightPanelWidth(width: number, minWidth = MIN_RIGHT_PANEL_WIDTH): number {
   if (!Number.isFinite(width)) {
     return DEFAULT_RIGHT_PANEL_WIDTH;
   }
   return Math.min(
     MAX_RIGHT_PANEL_WIDTH,
-    Math.max(MIN_RIGHT_PANEL_WIDTH, Math.round(width)),
+    Math.max(minWidth, Math.round(width)),
   );
 }
 
@@ -159,3 +160,5 @@ export function resolveEffectivePanelWidths(
     mainWidth: Math.max(0, availableVw - leftWidth - rightWidth),
   };
 }
+
+export * from "./spatial-layout-v5";

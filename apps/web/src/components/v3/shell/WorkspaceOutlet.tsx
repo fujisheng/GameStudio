@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { RightDockUtilityCluster } from "../../right-dock/RightDockUtilityCluster";
 import { Button, IconButton } from "../../ui/Button";
+import { Col2RestoreTrigger } from "./Col2DomainHost";
 
 export interface WorkspaceOutletProps {
   title: string;
@@ -48,9 +49,10 @@ export function WorkspaceOutlet({
         <header
           data-testid="workspace-outlet-header"
           data-v3-title-row="true"
-          className="hidden lg:flex h-[48px] shrink-0 items-center justify-between gap-3 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4"
+          className="gs-v5-col3-header hidden lg:flex h-[48px] shrink-0 items-center justify-between gap-3 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4"
         >
         <div className="flex min-w-0 items-center gap-2">
+          <Col2RestoreTrigger slotMode="inline" />
           {showExpandSidebar && onExpandSidebar ? (
             <IconButton
               icon="panel-left-open"

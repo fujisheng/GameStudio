@@ -66,7 +66,7 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
   {
     id: "overview",
     testId: "right-dock-empty-open-overview",
-    label: "执行概览",
+    label: "运行中控台",
     description: "当前项目的工单与产物汇总",
     icon: "cpu",
     buildInput: (projectId) => ({

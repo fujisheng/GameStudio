@@ -375,13 +375,13 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     vi.restoreAllMocks();
   });
 
-  it("uses Multica V1Sidebar + AppShellCard widths and keeps RightDock closed on cold start even with pending needs_you items", async () => {
+  it("uses 3+1 Col1/Col2/Col4 widths and keeps RightDock closed on cold start even with pending needs_you items", async () => {
     expect(DESKTOP_PROJECT_RAIL_WIDTH).toBe(0);
     expect(DESKTOP_UTILITY_RAIL_WIDTH).toBe(0);
     expect(DESKTOP_FIXED_CHROME_WIDTH).toBe(0);
-    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(246);
+    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(260);
     expect(DESKTOP_COLLAPSED_SIDEBAR_WIDTH).toBe(52);
-    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(382);
+    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(400);
 
     const expanded = resolveEffectivePanelWidths({
       viewportWidth: 1440,
@@ -390,7 +390,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
       rightDesiredWidth: DEFAULT_RIGHT_PANEL_WIDTH,
       rightOpen: false,
     });
-    expect(expanded.mainWidth).toBe(1194);
+    expect(expanded.mainWidth).toBe(1180);
     expect(expanded.mainWidth).toBeGreaterThanOrEqual(1120);
 
     const collapsed = resolveEffectivePanelWidths({
@@ -407,7 +407,9 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     renderApp();
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(sidebar).toHaveAttribute("data-v2-sidebar", "true");
+    expect(sidebar).toHaveAttribute("data-v5-sidebar", "true");
+    expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
     expect(screen.getByTestId("app-shell-card")).toBeInTheDocument();
 
     // Legacy 5-piece chrome must be absent on desktop
@@ -430,7 +432,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
 
     const trigger = await screen.findByTestId("project-switcher-trigger");
     await waitFor(() => {
-      expect(trigger).toHaveTextContent("星际幸存者");
+      expect(trigger).toHaveAttribute("aria-label", "切换项目：星际幸存者");
       expect(screen.getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
     });
 
@@ -455,8 +457,10 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     fireEvent.click(within(popover2).getByTestId(`project-switcher-item-${PROJECT_B.id}`));
 
     await waitFor(() => {
-      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
-      expect(screen.getByTestId("v1-nav-supervisor")).toHaveTextContent("深渊总管");
+      expect(screen.getByTestId("project-switcher-trigger")).toHaveAttribute(
+        "aria-label",
+        "切换项目：深渊棋局",
+      );
       expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
     // Now only the active project (B) has pending items, so other-project dot disappears
@@ -467,7 +471,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
     await waitFor(() => {
       expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
-      expect(screen.getByTestId("global-studio-tools-trigger")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-studio-panel")).toBeInTheDocument();
     });
 
     // Create project action opens modal
@@ -478,38 +482,21 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     });
   });
 
-  it("renders flat single-project collapsible sections with Bots collapsed by default, persists prefs, and collapses to 52px icon rail", async () => {
+  it("renders unified 3+1 Col2TeamPanel and collapses/restores Col 2 while keeping Col 1 rail pinned", async () => {
     installFetch({ pendingOnProjectB: false });
     renderApp();
 
-    await screen.findByTestId("v1-section-workspace-toggle");
-    expect(screen.getByTestId("v1-section-workspace-toggle")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("v1-section-sessions-toggle")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("v1-section-bots-toggle")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("v1-nav-bot-m-bot-a1")).toBeNull();
-
-    await waitFor(() => {
-      expect(screen.getByTestId("v1-section-bots-meta")).toHaveTextContent("2 · 2 运行中");
-    });
-
-    // Expand Bots and verify persistence
-    fireEvent.click(screen.getByTestId("v1-section-bots-toggle"));
-    expect(screen.getByTestId("v1-section-bots-toggle")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("v1-nav-bot-m-bot-a1")).toBeInTheDocument();
-    expect(screen.getByTestId("project-view-tab-team")).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId("project-view-tab-team"));
+    expect(await screen.findByTestId("col2-team-panel")).toBeInTheDocument();
     expect(screen.getByTestId("project-view-tab-skills")).toBeInTheDocument();
 
-    const saved = JSON.parse(window.localStorage.getItem("gamestudio_v2_sidebar_sections") || "{}");
-    expect(saved.bots).toBe(true);
-
-    // Collapse to 52px pure icon rail and expand back
+    // Collapse Col 2 and restore via Col 3 [◧]
     fireEvent.click(screen.getByTestId("sidebar-collapse-button"));
-    const sidebar = screen.getByTestId("desktop-sidebar");
-    expect(sidebar).toHaveAttribute("data-collapsed", "true");
-    expect(sidebar.className).toContain("w-[52px]");
+    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
+    expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId("workspace-expand-sidebar"));
-    expect(sidebar).toHaveAttribute("data-collapsed", "false");
+    fireEvent.click(await screen.findByTestId("col3-restore-col2-btn"));
+    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
   });
 
   it("switches smoothly into V1SettingsSidebar with zero double sidebar and returns cleanly to workspace", async () => {

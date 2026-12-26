@@ -719,12 +719,12 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
   registerRightDockPane<ProjectOverviewPanePayload>({
     kind: "project_overview",
     scope: "project",
-    defaultTitle: "执行概览",
+    defaultTitle: "运行中控台",
     icon: "cpu",
-    ariaLabel: "项目执行概览",
+    ariaLabel: "项目运行中控台",
     resolveSingletonKey: (p) =>
       `overview:${p.projectId?.trim() || "current"}`,
-    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "执行概览"),
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title || "运行中控台"),
     resolveIcon: () => "cpu",
     resolveOpenInMain: makeOpenInMainHook("进入任务看板", (ctx) => ({
       target: "board",

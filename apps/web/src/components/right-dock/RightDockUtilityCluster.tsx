@@ -78,10 +78,11 @@ export interface RightDockUtilityClusterProps {
 }
 
 /**
- * Unified UI v3 右上常驻工具簇（~92px，3 枚 28×28 无框 L1 图标）：
+ * 3+1 RightDock 右上常驻工具簇（124px，4 枚 28×28 无框 L1 图标）：
  * - `[🌐]` `header-tool-browser`（⌘⇧B / Ctrl+Shift+B）：运行绿点 / 待接管琥珀点
- * - `[▶]` `header-tool-preview`：推流/打开绿点
- * - `[⊞]` `header-tool-dock-menu`（⌘. / Ctrl+.）：右栏空弹快选 Popover，有 Tab 切换展开/收起（右键/Alt+点击随时开菜单）
+ * - `[▶]` `header-tool-preview`：伴随预览（右侧栏）
+ * - `[+]` `header-tool-add-pane`：普通左键永远直接打开工具启动菜单（无论是否存在 Tab）
+ * - `[◫]` `header-tool-dock-toggle`（⌘. / Ctrl+.）：独立展开 / 收起右侧栏
  */
 export function RightDockUtilityCluster({
   showDivider = true,
@@ -180,11 +181,12 @@ export function RightDockUtilityCluster({
     });
   };
 
-  const handleDockMenuClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (event.altKey || !hasTabs) {
-      setPopoverOpen((prev) => !prev);
-      return;
-    }
+  const handleAddPaneClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setPopoverOpen((prev) => !prev);
+  };
+
+  const handleDockToggleClick = () => {
     setPopoverOpen(false);
     if (rightDockOpen) {
       studio?.closeRightDock();
@@ -220,7 +222,7 @@ export function RightDockUtilityCluster({
       : []),
     {
       id: "game_preview",
-      label: "游戏预览",
+      label: "伴随预览",
       icon: "play",
       testId: "utility-menu-preview",
       onSelect: () =>
@@ -254,7 +256,7 @@ export function RightDockUtilityCluster({
     },
     {
       id: "project_overview",
-      label: "执行概览",
+      label: "运行中控台",
       icon: "cpu",
       testId: "utility-menu-overview",
       dividerBefore: true,
@@ -301,16 +303,8 @@ export function RightDockUtilityCluster({
     })),
   ];
 
-  const dockMenuLabel = hasTabs
-    ? rightDockOpen
-      ? "收起右侧栏"
-      : "展开右侧栏"
-    : "工作台工具";
-  const dockMenuIcon = hasTabs
-    ? rightDockOpen
-      ? "panel-right-close"
-      : "panel-right-open"
-    : "layout-grid";
+  const dockToggleLabel = rightDockOpen ? "收起右侧栏" : "展开右侧栏";
+  const dockToggleIcon = rightDockOpen ? "panel-right-close" : "panel-right-open";
 
   return (
     <div
@@ -321,7 +315,7 @@ export function RightDockUtilityCluster({
       {showDivider ? (
         <span aria-hidden="true" className="gs-header-utility-divider mx-1" />
       ) : null}
-      <div className="inline-flex w-[92px] shrink-0 items-center justify-end gap-1">
+      <div className="inline-flex w-[124px] shrink-0 items-center justify-end gap-1">
         <IconActionButton
           icon="globe"
           label="内置浏览器"
@@ -335,8 +329,8 @@ export function RightDockUtilityCluster({
         />
         <IconActionButton
           icon="play"
-          label="游戏预览（右侧栏）"
-          tooltip="游戏预览"
+          label="伴随预览（右侧栏）"
+          tooltip="伴随预览（右侧栏）"
           testId="header-tool-preview"
           active={previewActive}
           dotTone={previewDotTone}
@@ -345,18 +339,23 @@ export function RightDockUtilityCluster({
         />
         <IconActionButton
           ref={menuBtnRef}
-          icon={dockMenuIcon}
-          label={dockMenuLabel}
-          shortcut={formatRightDockShortcut()}
-          testId="header-tool-dock-menu"
-          active={popoverOpen || (hasTabs && rightDockOpen)}
+          icon="plus"
+          label="添加工具面板"
+          tooltip="添加工具面板"
+          testId="header-tool-add-pane"
+          active={popoverOpen}
           aria-haspopup="menu"
           aria-expanded={popoverOpen}
-          onClick={handleDockMenuClick}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setPopoverOpen(true);
-          }}
+          onClick={handleAddPaneClick}
+        />
+        <IconActionButton
+          icon={dockToggleIcon}
+          label={dockToggleLabel}
+          shortcut={formatRightDockShortcut()}
+          testId="header-tool-dock-toggle"
+          active={rightDockOpen}
+          data-has-tabs={hasTabs ? "true" : "false"}
+          onClick={handleDockToggleClick}
         />
       </div>
       <Menu
@@ -365,7 +364,7 @@ export function RightDockUtilityCluster({
         onClose={() => setPopoverOpen(false)}
         anchorRef={menuBtnRef}
         align="end"
-        ariaLabel="工作台工具快选"
+        ariaLabel="添加工具面板"
         testId="right-dock-utility-popover"
         minWidth={208}
         ignoreOutsideRefs={[menuBtnRef]}

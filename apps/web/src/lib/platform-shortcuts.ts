@@ -67,6 +67,48 @@ export function formatRightDockShortcut(options?: { isMac?: boolean }): string {
   return formatModKey(".", options);
 }
 
+export function formatCol2ToggleShortcut(options?: { isMac?: boolean }): string {
+  return formatModKey("B", options);
+}
+
+export function formatCol1ToggleShortcut(options?: { isMac?: boolean }): string {
+  return formatModShiftKey("\\", options);
+}
+
+export function formatTraceShortcut(options?: { isMac?: boolean }): string {
+  return formatModShiftKey("T", options);
+}
+
+export function formatNotificationsShortcut(options?: { isMac?: boolean }): string {
+  return formatModShiftKey("N", options);
+}
+
+export function formatSettingsShortcut(options?: { isMac?: boolean }): string {
+  return formatModKey(",", options);
+}
+
+export function matchesCol2ToggleShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key.toLowerCase() === "b" || event.code === "KeyB")
+  );
+}
+
+export function matchesCol1ToggleShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    (event.code === "Backslash" || event.key === "\\" || event.key === "|")
+  );
+}
+
 export function matchesBrowserShortcut(
   event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
 ): boolean {

@@ -147,12 +147,12 @@ describe("UI v3 shell geometry", () => {
     vi.restoreAllMocks();
   });
 
-  it("uses Multica v2 default widths (246 / 382) and protects main canvas width on narrow viewports with zero fixed rails", () => {
+  it("uses 3+1 default widths (260 / 400) and protects main canvas width on narrow viewports with zero fixed rails", () => {
     expect(DESKTOP_PROJECT_RAIL_WIDTH).toBe(0);
     expect(DESKTOP_UTILITY_RAIL_WIDTH).toBe(0);
     expect(DESKTOP_FIXED_CHROME_WIDTH).toBe(0);
-    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(246);
-    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(382);
+    expect(DEFAULT_LEFT_SIDEBAR_WIDTH).toBe(260);
+    expect(DEFAULT_RIGHT_PANEL_WIDTH).toBe(400);
 
     const desk1440 = resolveEffectivePanelWidths({
       viewportWidth: 1440,
@@ -162,27 +162,27 @@ describe("UI v3 shell geometry", () => {
       rightOpen: true,
       fixedChromeWidth: DESKTOP_FIXED_CHROME_WIDTH,
     });
-    expect(desk1440.leftWidth).toBe(246);
-    expect(desk1440.rightWidth).toBe(382);
-    expect(desk1440.mainWidth).toBe(1440 - 246 - 382);
+    expect(desk1440.leftWidth).toBe(260);
+    expect(desk1440.rightWidth).toBe(400);
+    expect(desk1440.mainWidth).toBe(1440 - 260 - 400);
 
     for (const vw of [1024, 1200, 1279]) {
       const narrow = resolveEffectivePanelWidths({
         viewportWidth: vw,
-        leftDesiredWidth: 246,
+        leftDesiredWidth: 260,
         leftCollapsed: false,
         rightDesiredWidth: 680,
         rightOpen: true,
         fixedChromeWidth: DESKTOP_FIXED_CHROME_WIDTH,
       });
       expect(narrow.mainWidth).toBeGreaterThanOrEqual(MIN_MAIN_CANVAS_WIDTH);
-      expect(narrow.rightWidth).toBeGreaterThanOrEqual(340);
+      expect(narrow.rightWidth).toBeGreaterThanOrEqual(320);
       expect(narrow.rightWidth).toBeLessThanOrEqual(680);
       expect(narrow.leftWidth + narrow.mainWidth + narrow.rightWidth).toBe(vw);
     }
   });
 
-  it("renders Multica v2 desktop shell landmarks (V1Sidebar + Project Switcher + AppShellCard), account popover, quota entry, and no legacy '团队与机器人' text", async () => {
+  it("renders 3+1 desktop shell landmarks (PrimaryIconRail + Col2DomainHost + AppShellCard), account popover with quota entry, and no legacy '团队与机器人' text", async () => {
     window.localStorage.setItem("gamestudio_selected_project_id", TEST_PROJECT.id);
     installFetch();
     render(
@@ -199,31 +199,38 @@ describe("UI v3 shell geometry", () => {
     expect(screen.queryByTestId("workspace-mode-switcher")).toBeNull();
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(sidebar).toHaveAttribute("data-v2-sidebar", "true");
-    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("246px");
+    expect(sidebar).toHaveAttribute("data-v5-sidebar", "true");
+    const rail = screen.getByTestId("primary-icon-rail");
+    expect(rail.style.getPropertyValue("--gs-v5-col1-w")).toBe("52px");
+    const col2 = screen.getByTestId("col2-domain-host");
+    expect(col2.style.getPropertyValue("--gs-v5-col2-w")).toBe("260px");
 
     expect(screen.getByTestId("app-shell-card")).toBeInTheDocument();
-    expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent(TEST_PROJECT.name);
+    expect(screen.getByTestId("project-switcher-trigger")).toHaveAttribute(
+      "aria-label",
+      `切换项目：${TEST_PROJECT.name}`,
+    );
     expect(screen.getByTestId("workspace-outlet")).toBeInTheDocument();
 
-    const footer = screen.getByTestId("v1-sidebar-footer");
-    expect(within(footer).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
-
-    // Account menu lives inside V1Sidebar footer and opens account-menu-popover
-    const accountTrigger = within(footer).getByTestId("account-menu-trigger");
+    // Quota entry and account menu live inside Owner avatar popover on Col 1
+    const accountTrigger = within(rail).getByTestId("account-menu-trigger");
     fireEvent.click(accountTrigger);
-    expect(await screen.findByTestId("account-menu-popover")).toBeInTheDocument();
+    const popover = await screen.findByTestId("account-menu-popover");
+    expect(within(popover).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
 
-    // Flat single-project nav: switch between reports and supervisor comm cleanly
+    // Switch between docs/reports and comm/supervisor cleanly
+    fireEvent.click(within(rail).getByTestId("rail-nav-docs"));
     fireEvent.click(await screen.findByTestId("project-view-tab-reports"));
     await waitFor(() => {
       expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
     });
-    fireEvent.click(screen.getByTestId("v1-nav-supervisor"));
+    fireEvent.click(within(rail).getByTestId("rail-nav-comm"));
+    fireEvent.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
       expect(screen.getByTestId("v1-nav-supervisor")).toHaveAttribute("data-active", "true");
     });
-    fireEvent.click(screen.getByTestId("project-view-tab-reports"));
+    fireEvent.click(within(rail).getByTestId("rail-nav-docs"));
+    fireEvent.click(await screen.findByTestId("project-view-tab-reports"));
     await waitFor(() => {
       expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
     });
