@@ -247,7 +247,7 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     }
   });
 
-  it("renders 3-group MobileMorePopover (10 items) with 6px notification dot and zero extra numeric badge", async () => {
+  it("renders 3-group MobileMorePopover (8 items) with 6px notification dot and zero extra numeric badge", async () => {
     const user = userEvent.setup();
     const onSelectItem = vi.fn();
     const onClose = vi.fn();
@@ -269,14 +269,12 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
-      "任务报告",
-      "Wiki 文档",
+      "文档（报告 · Wiki）",
       "团队与能力",
       "内置浏览器",
-      "协作轨迹",
+      "执行轨迹与队列",
       "连接器",
       "通知中心",
-      "全部项目总览",
       "全部项目与工作室",
       "设置与模型矩阵",
     ]);

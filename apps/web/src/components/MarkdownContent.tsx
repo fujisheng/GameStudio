@@ -106,7 +106,7 @@ function PlainCodeFallback({
         ariaLabel="代码块"
         viewportClassName="p-3.5"
       >
-        <pre className="text-[var(--gs-terminal-text)] gs-code-block-pre font-mono whitespace-pre">
+        <pre className="text-[var(--gs-terminal-text)] gs-code-block-pre font-mono w-max min-w-full overflow-visible whitespace-pre">
           <code>{code}</code>
         </pre>
       </EmbeddedScrollRegion>

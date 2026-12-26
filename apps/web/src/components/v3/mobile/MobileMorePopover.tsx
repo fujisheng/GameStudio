@@ -5,6 +5,7 @@ import { StudioIcon, type StudioIconName } from "../../icons";
 import "../../../styles/mobile-v2.css";
 
 export type MobileMoreItemId =
+  | "docs"
   | "reports"
   | "wiki"
   | "team"
@@ -35,8 +36,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     id: "project",
     label: "当前项目",
     items: [
-      { id: "reports", label: "任务报告", icon: "file-text", requiresProject: true },
-      { id: "wiki", label: "Wiki 文档", icon: "book-open", requiresProject: true },
+      { id: "docs", label: "文档（报告 · Wiki）", icon: "book-open", requiresProject: true },
       { id: "team", label: "团队与能力", icon: "users", requiresProject: true },
     ],
   },
@@ -45,7 +45,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     label: "工具",
     items: [
       { id: "browser", label: "内置浏览器", icon: "globe" },
-      { id: "trace", label: "协作轨迹", icon: "activity" },
+      { id: "trace", label: "执行轨迹与队列", icon: "activity" },
       { id: "connectors", label: "连接器", icon: "link" },
       { id: "notifications", label: "通知中心", icon: "bell", isNotification: true },
     ],
@@ -54,8 +54,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     id: "global",
     label: "全局与账户",
     items: [
-      { id: "overview", label: "全部项目总览", icon: "grid-overview" },
-      { id: "studio_pages", label: "全部项目与工作室", icon: "layers" },
+      { id: "studio_pages", label: "全部项目与工作室", icon: "grid-overview" },
       { id: "settings", label: "设置与模型矩阵", icon: "settings" },
     ],
   },
@@ -71,10 +70,10 @@ export interface MobileMorePopoverProps {
 }
 
 /**
- * Unified UI v3 / 3+1 移动端「更多」3 分组锚定浮层菜单（宽 224px）：
- * ① 当前项目（任务报告 / Wiki 文档 / 团队与能力）
- * ② 工具（内置浏览器［无 desktopOnly 限制］ / 协作轨迹 / 连接器 / 通知中心［仅 6px 未读圆点］）
- * ③ 全局与账户（全部项目总览 / 全部项目与工作室 / 设置与模型矩阵）
+ * Unified UI v3 / 3+1 移动端「更多」3 分组锚定浮层菜单（8 行精简版，宽 224px）：
+ * ① 当前项目（文档（报告 · Wiki） / 团队与能力）
+ * ② 工具（内置浏览器［无 desktopOnly 限制］ / 执行轨迹与队列 / 连接器 / 通知中心［仅 6px 未读圆点］）
+ * ③ 全局与账户（全部项目与工作室 / 设置与模型矩阵）
  */
 export function MobileMorePopover({
   open,

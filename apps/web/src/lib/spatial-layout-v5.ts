@@ -16,6 +16,7 @@ export const MIN_COL4_WIDTH = 320;
 export const MIN_COL4_WIN_FRAMELESS_WIDTH = 340;
 export const MAX_COL4_WIDTH = 680;
 export const DEFAULT_COL4_WIDTH = 400;
+export const DEFAULT_COL4_WIN_FRAMELESS_WIDTH = 440;
 
 export const DESKTOP_SPATIAL_BREAKPOINT = 1024;
 
@@ -83,18 +84,26 @@ interface PersistedSpatialLayoutV5 {
 
 export function readPersistedSpatialLayoutV5(
   storage?: Pick<Storage, "getItem"> | null,
+  isWinFrameless = false,
 ): SpatialLayoutStateV5 {
+  const defaultCol4 = isWinFrameless
+    ? DEFAULT_COL4_WIN_FRAMELESS_WIDTH
+    : DEFAULT_COL4_WIDTH;
+  const fallbackState: SpatialLayoutStateV5 = {
+    ...DEFAULT_SPATIAL_LAYOUT_V5,
+    col4DesiredWidth: defaultCol4,
+  };
   try {
     const target =
       storage ??
       (typeof window !== "undefined" ? window.localStorage : undefined);
     const raw = target?.getItem(SPATIAL_LAYOUT_V5_STORAGE_KEY);
     if (!raw) {
-      return { ...DEFAULT_SPATIAL_LAYOUT_V5 };
+      return fallbackState;
     }
     const parsed = JSON.parse(raw) as PersistedSpatialLayoutV5 | null;
     if (!parsed || typeof parsed !== "object") {
-      return { ...DEFAULT_SPATIAL_LAYOUT_V5 };
+      return fallbackState;
     }
     const col1UserPrefExpanded = Boolean(parsed.col1UserPrefExpanded);
     const col2UserPrefOpen =
@@ -109,8 +118,8 @@ export function readPersistedSpatialLayoutV5(
     const col4DesiredWidth = clampCol4Width(
       typeof parsed.col4DesiredWidth === "number"
         ? parsed.col4DesiredWidth
-        : DEFAULT_COL4_WIDTH,
-      false,
+        : defaultCol4,
+      isWinFrameless,
     );
     return {
       col1Mode: col1UserPrefExpanded ? "expanded" : "rail",
@@ -123,7 +132,7 @@ export function readPersistedSpatialLayoutV5(
       col4DesiredWidth,
     };
   } catch {
-    return { ...DEFAULT_SPATIAL_LAYOUT_V5 };
+    return fallbackState;
   }
 }
 

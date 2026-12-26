@@ -334,22 +334,30 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             </h1>
           </div>
 
-          <QuietTabs<TeamSectionTab>
-            variant="underline"
-            height="header"
-            ariaLabel="团队分区"
-            testId="team-subtabs-bar"
-            value={section === "project_settings" ? ("" as TeamSectionTab) : section}
-            onChange={setSection}
-            items={[
-              { value: "members", label: "成员", count: members.length || undefined, testId: "team-tab-members" },
-              { value: "org_graph", label: "架构", testId: "team-tab-org-graph" },
-              { value: "proposals", label: "提议", count: pendingProposalsCount > 0 ? pendingProposalsCount : undefined, badgeDot: pendingProposalsCount > 0, testId: "team-tab-proposals" },
-              { value: "costs", label: "成本", testId: "team-tab-costs" },
-              { value: "automations", label: "自动化", testId: "team-tab-automations" },
-              { value: "channels", label: "渠道", testId: "team-tab-channels" },
-            ]}
-          />
+          <div
+            className={
+              section === "project_settings" || studio?.col2Open !== false
+                ? "lg:hidden"
+                : ""
+            }
+          >
+            <QuietTabs<TeamSectionTab>
+              variant="underline"
+              height="header"
+              ariaLabel="团队分区"
+              testId="team-subtabs-bar"
+              value={section === "project_settings" ? ("" as TeamSectionTab) : section}
+              onChange={setSection}
+              items={[
+                { value: "members", label: "成员", count: members.length || undefined, testId: "team-tab-members" },
+                { value: "org_graph", label: "架构", testId: "team-tab-org-graph" },
+                { value: "proposals", label: "提议", count: pendingProposalsCount > 0 ? pendingProposalsCount : undefined, badgeDot: pendingProposalsCount > 0, testId: "team-tab-proposals" },
+                { value: "costs", label: "成本", testId: "team-tab-costs" },
+                { value: "automations", label: "自动化", testId: "team-tab-automations" },
+                { value: "channels", label: "渠道", testId: "team-tab-channels" },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -422,9 +430,11 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
 
       <div className="gs-v3-page-scroll">
         <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-6 sm:py-5 space-y-4 sm:space-y-5">
-          <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-            共 {members.length} 位成员 · {botCount} 位机器人 · {humanCount} 位人类 · {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步"}
-          </div>
+          {section !== "project_settings" ? (
+            <div className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+              共 {members.length} 位成员 · {botCount} 位机器人 · {humanCount} 位人类 · {orgSettings.orgMode === "team" ? "多成员协作" : "单人起步"}
+            </div>
+          ) : null}
 
       {error && (
         <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
@@ -745,7 +755,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               onApplied={async (nextAudit) => {
                 setStructureAudit(nextAudit);
               }}
-              onClose={() => setSection("members")}
+              closeLabel={null}
             />
           </section>
 

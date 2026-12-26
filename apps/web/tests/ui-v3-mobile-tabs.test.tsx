@@ -338,9 +338,10 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     const tabBar = await screen.findByTestId("mobile-tab-bar");
     expect(within(tabBar).getByTestId("mobile-tab-board")).toHaveAttribute("aria-current", "page");
 
-    // Global overview via More popover
+    // Global overview via More popover -> studio_pages overlay
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-overview"));
+    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
+    await user.click(await screen.findByTestId("mobile-studio-page-global_board"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
     // Inbox tab

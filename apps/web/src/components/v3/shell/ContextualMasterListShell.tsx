@@ -349,9 +349,15 @@ export function MasterListRow({
           {title}
         </span>
         {meta ? (
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground)]">
-            {meta}
-          </span>
+          typeof meta === "string" ? (
+            <span className="mt-0.5 block truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+              {meta}
+            </span>
+          ) : (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] leading-[15px] text-[var(--faint-foreground)] [&>*]:min-w-0 [&>*]:truncate">
+              {meta}
+            </span>
+          )
         ) : null}
       </span>
       {trailing ? (

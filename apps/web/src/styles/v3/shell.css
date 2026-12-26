@@ -269,32 +269,18 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 }
 
 .gs-v2-switcher-pop {
-  position: absolute;
-  top: 44px;
-  left: 10px;
-  z-index: 80;
+  position: fixed;
+  z-index: 90;
   width: 280px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 6px;
   border-radius: var(--radius-popover, 12px);
   background-color: var(--surface-raised, var(--gs-surface));
   box-shadow:
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
     var(--menu-shadow, none);
-}
-
-.gs-v2-sidebar[data-mac-inset="true"] .gs-v2-switcher-pop {
-  top: 80px;
-}
-
-.gs-v2-sidebar[data-collapsed="true"] .gs-v2-switcher-pop {
-  top: 44px;
-  left: calc(100% + 8px);
-}
-
-.gs-v2-sidebar[data-collapsed="true"][data-mac-inset="true"] .gs-v2-switcher-pop {
-  top: 80px;
-  left: calc(100% + 8px);
 }
 
 .gs-v2-switcher-search {

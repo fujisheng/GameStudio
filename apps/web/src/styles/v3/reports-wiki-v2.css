@@ -185,6 +185,24 @@
   }
 }
 
+.gs-embedded-scroll-fade-right {
+  z-index: 2;
+  background: linear-gradient(
+    to left,
+    var(--surface-raised, var(--gs-surface-elevated)) 18%,
+    transparent
+  );
+}
+
+.gs-keep-dark .gs-embedded-scroll-fade-right {
+  z-index: 2;
+  background: linear-gradient(
+    to left,
+    var(--gs-terminal-surface, var(--gs-terminal-bg, var(--surface-raised))) 20%,
+    transparent
+  );
+}
+
 /* Unified Docs Col 2 directory indentation (zero vertical tree lines) */
 .gs-v5-docs-dir-children {
   padding-left: 12px;
@@ -708,6 +726,15 @@
 .gs-report-dock-prose pre {
   max-width: 100%;
   overflow-x: auto;
+}
+
+.gs-report-prose [data-gs-embedded-scroll-root="true"] pre,
+.gs-report-dock-prose [data-gs-embedded-scroll-root="true"] pre,
+[data-testid="markdown-code-block"] [data-gs-embedded-scroll-root="true"] pre {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  overflow-x: visible;
 }
 
 .gs-report-lead {

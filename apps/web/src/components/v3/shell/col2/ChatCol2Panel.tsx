@@ -40,6 +40,19 @@ import {
 import type { ChatCol2PanelProps } from "./types";
 import "../../../../styles/v3/comm.css";
 
+function sanitizeSupervisorPreview(raw?: string | null): string {
+  if (!raw) return "总控调度会话";
+  const cleaned = raw
+    .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
+    .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
+    .replace(/\bitem:\d+\b/gi, " ")
+    .replace(/[#*`>_~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "总控调度会话";
+  return cleaned;
+}
+
 const LazyAvatarPickerModal = lazy(() =>
   import("../../avatar/AvatarPickerModal").then((mod) => ({
     default: mod.AvatarPickerModal,
@@ -580,7 +593,7 @@ export function ChatCol2Panel({
         testId="col2-chat-panel"
         title="会话"
         onCollapse={onCollapse}
-        searchPlaceholder="搜索主管、群聊、成员或 Worker..."
+        searchPlaceholder="搜索会话或成员..."
         searchValue={query}
         onSearchChange={setQuery}
         headerActions={[
@@ -663,9 +676,9 @@ export function ChatCol2Panel({
                 )
               }
               title={supervisorLabel}
-              meta={
-                supervisorThread?.lastMessagePreview?.trim() || "总控调度会话"
-              }
+              meta={sanitizeSupervisorPreview(
+                supervisorThread?.lastMessagePreview,
+              )}
               trailing={
                 projectNeedsYouCount > 0 ? (
                   <StatusDot

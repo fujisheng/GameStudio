@@ -465,14 +465,14 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
   registerRightDockPane<TracePanePayload>({
     kind: "trace",
     scope: "project",
-    defaultTitle: "协作轨迹",
-    icon: "network",
-    ariaLabel: "多代理协作轨迹",
+    defaultTitle: "执行轨迹与队列",
+    icon: "activity",
+    ariaLabel: "执行轨迹与队列",
     supportsWide: true,
     resolveSingletonKey: (p) =>
       `trace:${p.projectId?.trim() || "current"}:${p.jobId?.trim() || p.capsuleMessageId?.trim() || "latest"}`,
-    resolveShortTitle: () => "协作轨迹",
-    resolveIcon: () => "network",
+    resolveShortTitle: () => "执行轨迹",
+    resolveIcon: () => "activity",
     // Pure auxiliary inspector: hidden in main area per Master Spec §2.4
     resolveOpenInMain: () => null,
     resolveRefresh: defaultRefreshHook,
@@ -720,12 +720,12 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     kind: "project_overview",
     scope: "project",
     defaultTitle: "运行中控台",
-    icon: "cpu",
+    icon: "terminal",
     ariaLabel: "项目运行中控台",
     resolveSingletonKey: (p) =>
       `overview:${p.projectId?.trim() || "current"}`,
     resolveShortTitle: (tab) => truncateShortTitle(tab.title || "运行中控台"),
-    resolveIcon: () => "cpu",
+    resolveIcon: () => "terminal",
     resolveOpenInMain: makeOpenInMainHook("进入任务看板", (ctx) => ({
       target: "board",
       projectId: ctx.payload.projectId ?? null,

@@ -1267,7 +1267,7 @@ export function ProjectPreviewView({
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
-              icon={variant === "dock" ? "maximize" : "panel-right-open"}
+              icon={variant === "dock" ? "arrow-left" : "arrow-right"}
               label={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
               testId="preview-layout-mode-toggle"
               data-layout-target={variant === "dock" ? "page" : "dock"}

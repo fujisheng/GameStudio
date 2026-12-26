@@ -55,9 +55,9 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
   {
     id: "trace",
     testId: "right-dock-empty-open-trace",
-    label: "协作轨迹",
+    label: "执行轨迹与队列",
     description: "查看多代理调用链与耗时",
-    icon: "network",
+    icon: "activity",
     buildInput: () => ({
       kind: "trace",
       payload: {},
@@ -68,7 +68,7 @@ const LAUNCHER_CARDS: ReadonlyArray<LauncherCardSpec> = [
     testId: "right-dock-empty-open-overview",
     label: "运行中控台",
     description: "当前项目的工单与产物汇总",
-    icon: "cpu",
+    icon: "terminal",
     buildInput: (projectId) => ({
       kind: "project_overview",
       payload: { projectId },

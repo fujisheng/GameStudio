@@ -245,8 +245,8 @@ export function RightDockUtilityCluster({
     },
     {
       id: "trace",
-      label: "协作轨迹",
-      icon: "network",
+      label: "执行轨迹与队列",
+      icon: "activity",
       testId: "utility-menu-trace",
       onSelect: () =>
         studio?.openRightDockPane({
@@ -257,7 +257,7 @@ export function RightDockUtilityCluster({
     {
       id: "project_overview",
       label: "运行中控台",
-      icon: "cpu",
+      icon: "terminal",
       testId: "utility-menu-overview",
       dividerBefore: true,
       onSelect: () =>
@@ -354,7 +354,7 @@ export function RightDockUtilityCluster({
           label={dockToggleLabel}
           shortcut={formatRightDockShortcut()}
           testId="header-tool-dock-toggle"
-          active={rightDockOpen}
+          active={rightDockOpen && !browserActive && !previewActive}
           data-has-tabs={hasTabs ? "true" : "false"}
           onClick={handleDockToggleClick}
         />

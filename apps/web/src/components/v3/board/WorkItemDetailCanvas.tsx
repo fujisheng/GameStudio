@@ -133,6 +133,72 @@ function fromDateInput(val: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+const ITEM_TYPE_LABELS: Record<string, string> = {
+  milestone: "里程碑",
+  task: "任务",
+  bug: "缺陷",
+  subtask: "子任务",
+  epic: "史诗",
+  feature: "特性",
+};
+
+function IsoDateField({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string;
+  value: number | null | undefined;
+  onCommit: (next: number | null) => void;
+}) {
+  const iso = toDateInput(value);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  return (
+    <div className="relative flex h-[28px] min-w-0 flex-1 items-center rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-1.5 text-[11px] tabular-nums">
+      <button
+        type="button"
+        onClick={() => {
+          const el = inputRef.current;
+          if (!el) return;
+          if (typeof el.showPicker === "function") {
+            try {
+              el.showPicker();
+              return;
+            } catch {
+              // fallback to click
+            }
+          }
+          el.focus();
+          el.click();
+        }}
+        className={`flex w-full min-w-0 items-center text-left font-mono text-[11px] tabular-nums ${
+          iso
+            ? "text-[var(--foreground,var(--gs-text))]"
+            : "text-[var(--faint-foreground,var(--gs-text-subtle))]"
+        }`}
+      >
+        <span className="truncate" data-date-iso={iso || ""}>
+          {iso || "YYYY-MM-DD"}
+        </span>
+      </button>
+      <input
+        ref={inputRef}
+        type="date"
+        aria-label={label}
+        lang="zh-CN"
+        key={iso}
+        defaultValue={iso}
+        onChange={(e) => {
+          if (e.target.value === iso) return;
+          onCommit(fromDateInput(e.target.value));
+        }}
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+        tabIndex={-1}
+      />
+    </div>
+  );
+}
+
 function formatDateTimeShort(ts: number | null | undefined): string {
   if (!ts) return "—";
   const d = new Date(ts);
@@ -977,14 +1043,6 @@ export function WorkItemDetailCanvas({
             <StudioIcon name="annotate" size="xs" strokeWidth={1.6} aria-hidden />
             <span>{totalAnnotationCount}</span>
           </button>
-          <IconActionButton
-            icon="panel-right-open"
-            size="sm"
-            label="在右侧栏对照打开"
-            tooltip="在右侧栏对照打开"
-            testId="work-detail-open-in-dock-btn"
-            onClick={() => openWorkItemInCol4(itemId)}
-          />
         </div>
       </div>
 
@@ -1186,25 +1244,19 @@ export function WorkItemDetailCanvas({
                     开始 / 截止
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <input
-                      type="date"
-                      aria-label="开始日期"
-                      defaultValue={toDateInput(currentItem.startAt)}
-                      onBlur={(e) => {
-                        const next = fromDateInput(e.target.value);
+                    <IsoDateField
+                      label="开始日期"
+                      value={currentItem.startAt}
+                      onCommit={(next) => {
                         if (next !== currentItem.startAt) void handlePatch({ startAt: next });
                       }}
-                      className="h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-1.5 text-[11px] tabular-nums"
                     />
-                    <input
-                      type="date"
-                      aria-label="截止日期"
-                      defaultValue={toDateInput(currentItem.dueAt)}
-                      onBlur={(e) => {
-                        const next = fromDateInput(e.target.value);
+                    <IsoDateField
+                      label="截止日期"
+                      value={currentItem.dueAt}
+                      onCommit={(next) => {
                         if (next !== currentItem.dueAt) void handlePatch({ dueAt: next });
                       }}
-                      className="h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-1.5 text-[11px] tabular-nums"
                     />
                   </div>
                 </div>
@@ -1224,7 +1276,7 @@ export function WorkItemDetailCanvas({
                     value={currentItem.progressPct}
                     disabled={!detail?.item}
                     onChange={(e) => void handlePatch({ progressPct: Number(e.target.value) })}
-                    className="h-[28px] w-full"
+                    className="gs-work-progress-range h-[28px] w-full"
                   />
                 </div>
               </section>
@@ -1263,7 +1315,7 @@ export function WorkItemDetailCanvas({
                   <PriorityMicroText priority={currentItem.priority} />
                   <span className="font-mono tabular-nums">{formatWorkItemKey(currentItem)}</span>
                   <span>·</span>
-                  <span>{currentItem.itemType}</span>
+                  <span>{ITEM_TYPE_LABELS[currentItem.itemType] ?? currentItem.itemType}</span>
                   <span>·</span>
                   <span>更新于 {formatDateTimeShort(currentItem.updatedAt)}</span>
                 </div>
@@ -1480,8 +1532,10 @@ export function WorkItemDetailCanvas({
                     className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none"
                   />
                   <Button
-                    variant="primary"
+                    variant="ghost"
                     size="md"
+                    leadingIcon="send"
+                    testId="work-detail-comment-submit"
                     disabled={!commentInput.trim()}
                     onClick={() =>
                       void api

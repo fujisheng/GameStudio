@@ -112,10 +112,10 @@ export function ProjectPulseCard({
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {effectiveNeedsYouCount > 0 ? (
                 <StatusDot
-                  tone={healthMeta.tone}
+                  tone={health === "risk" ? "danger" : pulse.runningCount > 0 ? "success" : "neutral"}
                   size={6}
-                  pulse={healthMeta.pulse && pulse.runningCount > 0}
-                  label={healthMeta.label}
+                  pulse={pulse.runningCount > 0}
+                  label={health === "risk" ? "有风险" : pulse.runningCount > 0 ? "运行中" : "活跃"}
                 />
               ) : null}
               <span className="whitespace-nowrap">{engineLabel}</span>
@@ -210,7 +210,7 @@ export function ProjectPulseCard({
           {directorSnippet.text}
           {snippetTime ? (
             <span className="ml-1.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              {snippetTime}
+              · {snippetTime}
             </span>
           ) : null}
         </p>

@@ -146,7 +146,8 @@ export function resolveInitialStudioTab(options: {
   if (
     savedTab === "global_board" ||
     savedTab === "global_chat" ||
-    savedTab === "chat"
+    savedTab === "chat" ||
+    savedTab === "capabilities"
   ) {
     return savedTab;
   }

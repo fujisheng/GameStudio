@@ -128,7 +128,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
   {
     id: "templates",
     groupId: "studio",
-    label: "成员模板",
+    label: "角色模板库",
     icon: "users",
     description: "新建机器人时可直接套用；默认团队、人设记忆与协作护栏",
   },

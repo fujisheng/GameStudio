@@ -203,6 +203,13 @@ export function resolveStartupLocation(
         viewMode: "overview",
       };
     }
+    if (savedTab === "capabilities") {
+      return {
+        activeTab: "capabilities",
+        projectId: "all",
+        viewMode: "overview",
+      };
+    }
     if (canOpenLastProject) {
       return {
         activeTab: "chat",

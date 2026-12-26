@@ -54,7 +54,7 @@ export function PreviewStartScreen({
         {errorMsg && (
           <div
             data-testid="preview-start-error"
-            className="text-[11px] gs-status-text-danger break-words"
+            className="text-[11px] font-medium leading-[16px] text-[var(--destructive,var(--gs-danger))] break-words"
           >
             {errorMsg}
           </div>
@@ -67,7 +67,7 @@ export function PreviewStartScreen({
           data-preview-start="true"
           disabled={disabled || busy}
           onClick={onStart}
-          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[11px] font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed"
+          className="gs-btn-secondary inline-flex items-center gap-1.5 rounded-[8px] px-3.5 py-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <StudioIcon
             name={busy ? "loader" : errorMsg ? "refresh" : "play"}

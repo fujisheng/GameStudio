@@ -579,6 +579,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                         ? "已展开底层执行工单（点击折叠）"
                         : "展开底层执行工单"
                     }
+                    tooltipPlacement="bottom"
                     testId="col2-work-expand-tickets-toggle"
                     active={filterState.expandLinkedTickets}
                     dotTone={filterState.expandLinkedTickets ? "brand" : null}

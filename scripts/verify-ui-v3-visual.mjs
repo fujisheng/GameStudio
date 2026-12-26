@@ -3367,11 +3367,11 @@ export async function measureChatComposerGeometry(browser, { baseUrl, projectId,
             }
           : {}),
       },
-      ready: '[data-testid="rail-nav-comm"], [data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+      ready: '[data-testid="rail-nav-comm"], .gs-unified-composer, [data-chat-composer-shell="true"], [data-testid$="-composer-shell"], [data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"]',
       steps: [
         { waitFor: '[data-testid="rail-nav-comm"]', timeoutMs: 8000 },
         { click: '[data-testid="rail-nav-comm"]' },
-        { waitFor: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer', timeoutMs: 8000 },
+        { waitFor: '.gs-unified-composer, [data-chat-composer-shell="true"], [data-testid$="-composer-shell"], [data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"]', timeoutMs: 8000 },
       ],
       settleMs: 350,
     });
@@ -3397,7 +3397,7 @@ export async function measureChatComposerGeometry(browser, { baseUrl, projectId,
         { click: '[data-testid="rail-nav-comm"]' },
         { waitFor: `[data-testid="col2-chat-worker-${jobId}"]`, timeoutMs: 8000 },
         { click: `[data-testid="col2-chat-worker-${jobId}"]` },
-        { waitFor: '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer', timeoutMs: 8000 },
+        { waitFor: '.gs-unified-composer, [data-chat-composer-shell="true"], [data-testid$="-composer-shell"], [data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"]', timeoutMs: 8000 },
       ],
       settleMs: 350,
     });
@@ -3406,6 +3406,106 @@ export async function measureChatComposerGeometry(browser, { baseUrl, projectId,
     }
   }
   return { samples, parity: evaluateChatComposerParity(samples) };
+}
+
+export async function verifyProjectSwitcherHitTest(
+  browser,
+  { baseUrl, projectId, cookies = [], theme = "dark" } = {},
+) {
+  const results = [];
+  for (const mode of ["rail", "expanded"]) {
+    let scriptId = null;
+    try {
+      await browser.send("Emulation.setDeviceMetricsOverride", {
+        width: 1440,
+        height: 900,
+        deviceScaleFactor: 2,
+        mobile: false,
+      });
+      await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      for (const c of cookies) await browser.send("Network.setCookie", c);
+      const ls = {
+        ...themeStorage(theme),
+        gamestudio_v3_startup: "last_location",
+        gamestudio_active_tab: "chat",
+        gamestudio_project_view: "board",
+        ...(projectId ? { gamestudio_selected_project_id: projectId } : {}),
+        gamestudio_spatial_layout_v5: JSON.stringify({
+          col1UserPrefExpanded: mode === "expanded",
+          col2UserPrefOpen: true,
+          col2DesiredWidth: 260,
+          col4DesiredWidth: 400,
+        }),
+      };
+      const source = `try{const kv=${JSON.stringify(ls)};for(const k of Object.keys(kv)){window.localStorage.setItem(k,kv[k]);}}catch(e){}`;
+      scriptId = (await browser.send("Page.addScriptToEvaluateOnNewDocument", { source })).identifier;
+      await browser.send("Page.navigate", { url: `${baseUrl}/` });
+      await waitFor(browser, `document.readyState === "complete"`, 20_000, "document load");
+      if (scriptId) {
+        await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId });
+        scriptId = null;
+      }
+      await waitFor(browser, `document.querySelector('[data-testid="project-switcher-trigger"]')`, 10_000, "switcher trigger");
+      await runStep(browser, { click: '[data-testid="project-switcher-trigger"]' });
+      await waitFor(browser, `document.querySelector('[data-testid="project-switcher-popover"]')`, 5_000, "switcher popover");
+      await sleep(200);
+      const info = await evaluate(browser, `(() => {
+        const pop = document.querySelector('[data-testid="project-switcher-popover"]');
+        const btn = document.querySelector('[data-testid="project-switcher-project-settings"]');
+        if (!pop || !btn) return null;
+        const pr = pop.getBoundingClientRect();
+        const br = btn.getBoundingClientRect();
+        const cx = br.x + br.width / 2;
+        const cy = br.y + br.height / 2;
+        const el = document.elementFromPoint(cx, cy);
+        return {
+          inBody: pop.parentElement === document.body,
+          popBox: { x: Math.round(pr.x), y: Math.round(pr.y), width: Math.round(pr.width), height: Math.round(pr.height) },
+          cx,
+          cy,
+          hitCheck: {
+            inPopover: Boolean(el?.closest('[data-testid="project-switcher-popover"]')),
+            hitTag: el?.tagName ?? null,
+            hitTestId: el?.closest("[data-testid]")?.getAttribute("data-testid") ?? null,
+          },
+        };
+      })()`);
+      if (!info) {
+        results.push({ mode, ok: false, reason: "missing popover or settings button" });
+        continue;
+      }
+      await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: info.cx, y: info.cy });
+      await browser.send("Input.dispatchMouseEvent", { type: "mousePressed", x: info.cx, y: info.cy, button: "left", clickCount: 1 });
+      await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: info.cx, y: info.cy, button: "left", clickCount: 1 });
+      const routed = await waitFor(
+        browser,
+        `document.querySelector('[data-testid="team-project-settings-view"]')`,
+        6_000,
+        "team project settings view",
+      )
+        .then(() => true)
+        .catch(() => false);
+      const unclipped =
+        info.popBox.width >= 260 &&
+        info.popBox.x >= 0 &&
+        info.popBox.x + info.popBox.width <= 1440 &&
+        info.popBox.y >= 0;
+      results.push({
+        mode,
+        ok: unclipped && info.inBody && info.hitCheck.inPopover && routed,
+        inBody: info.inBody,
+        unclipped,
+        popBox: info.popBox,
+        hitCheck: info.hitCheck,
+        routed,
+      });
+    } finally {
+      if (scriptId) {
+        await browser.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId }).catch(() => {});
+      }
+    }
+  }
+  return results;
 }
 
 // ---------------------------------------------------------------------------

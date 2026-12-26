@@ -1002,7 +1002,7 @@ export function PrimaryIconRail({
           <button
             type="button"
             data-testid="rail-tool-browser"
-            data-active={browserActive ? "true" : "false"}
+            data-active="false"
             aria-label={`内置浏览器 (${formatBrowserShortcut()})`}
             title={`内置浏览器 (${formatBrowserShortcut()})`}
             onClick={handleToggleBrowser}
@@ -1018,10 +1018,10 @@ export function PrimaryIconRail({
                 内置浏览器
               </span>
             ) : null}
-            {browserDotTone ? (
+            {browserDotTone || browserActive ? (
               <span
                 data-testid="rail-tool-browser-dot"
-                data-dot-tone={browserDotTone}
+                data-dot-tone={browserDotTone ?? "success"}
                 aria-hidden="true"
                 className={`${
                   isExpanded ? "ml-auto h-1.5 w-1.5 rounded-full shrink-0" : "gs-v5-rail-dot"
@@ -1041,7 +1041,7 @@ export function PrimaryIconRail({
           <button
             type="button"
             data-testid="rail-tool-trace"
-            data-active={traceActive ? "true" : "false"}
+            data-active="false"
             aria-label={`执行轨迹与队列 (${formatTraceShortcut()})`}
             title={`执行轨迹与队列 (${formatTraceShortcut()})`}
             onClick={handleToggleTrace}
@@ -1054,17 +1054,21 @@ export function PrimaryIconRail({
             <StudioIcon name="activity" size="md" strokeWidth={traceActive ? 1.85 : 1.65} className="shrink-0" />
             {isExpanded ? (
               <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                轨迹与队列
+                执行轨迹与队列
               </span>
             ) : null}
-            {activeProjRunning > 0 ? (
+            {activeProjRunning > 0 || traceActive ? (
               <span
                 data-testid="rail-tool-trace-dot"
-                data-dot-tone="in_progress"
+                data-dot-tone={activeProjRunning > 0 ? "in_progress" : "brand"}
                 aria-hidden="true"
                 className={`${
                   isExpanded ? "ml-auto h-1.5 w-1.5 rounded-full shrink-0" : "gs-v5-rail-dot"
-                } bg-[var(--status-in-progress,var(--brand))]`}
+                } ${
+                  activeProjRunning > 0
+                    ? "bg-[var(--status-in-progress,var(--success))]"
+                    : "bg-[var(--brand)]"
+                }`}
               />
             ) : null}
           </button>,

@@ -146,7 +146,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     expect(within(bar).queryByTestId("mobile-tab-inbox-badge")).toBeNull();
   });
 
-  it("renders 3-group MobileMorePopover aligned with 3+1, dot-only notifications, and unrestricted browser", async () => {
+  it("renders 3-group 8-row MobileMorePopover aligned with 3+1, dot-only notifications, and unrestricted browser", async () => {
     const user = userEvent.setup();
     const onSelectItem = vi.fn();
     const onClose = vi.fn();
@@ -175,8 +175,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         .getAllByRole("menuitem")
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
-      ["mobile-more-item-reports", "任务报告"],
-      ["mobile-more-item-wiki", "Wiki 文档"],
+      ["mobile-more-item-docs", "文档（报告 · Wiki）"],
       ["mobile-more-item-team", "团队与能力"],
     ]);
 
@@ -186,7 +185,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
       ["mobile-more-item-browser", "内置浏览器"],
-      ["mobile-more-item-trace", "协作轨迹"],
+      ["mobile-more-item-trace", "执行轨迹与队列"],
       ["mobile-more-item-connectors", "连接器"],
       ["mobile-more-item-notifications", "通知中心"],
     ]);
@@ -196,7 +195,6 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         .getAllByRole("menuitem")
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
-      ["mobile-more-item-overview", "全部项目总览"],
       ["mobile-more-item-studio_pages", "全部项目与工作室"],
       ["mobile-more-item-settings", "设置与模型矩阵"],
     ]);

@@ -496,15 +496,37 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     toggleWide: () => handleToggleWide(),
   });
 
-  const maxVisibleTabs =
+  const hasWinCaptionInset =
+    isWindowsElectron ||
+    (typeof document !== "undefined" &&
+      document.documentElement.dataset.desktopShell === "electron" &&
+      document.documentElement.dataset.desktopPlatform !== "darwin");
+  const effectiveTabListWidth =
     tabListWidth > 0
-      ? Math.max(
-          1,
-          Math.min(
-            rightDockWide ? 4 : 3,
-            Math.floor((tabListWidth - 48) / 98),
-          ),
-        )
+      ? tabListWidth
+      : hasWinCaptionInset
+        ? Math.max(0, panelWidth - 138 - 88)
+        : 0;
+  const compactInactiveTabs =
+    resolvedTabs.length > 1 && effectiveTabListWidth > 0 && effectiveTabListWidth < 220;
+
+  const maxVisibleTabs =
+    effectiveTabListWidth > 0
+      ? compactInactiveTabs
+        ? Math.max(
+            2,
+            Math.min(
+              rightDockWide ? 4 : 3,
+              Math.floor(Math.max(0, effectiveTabListWidth - 130) / 32) + 1,
+            ),
+          )
+        : Math.max(
+            1,
+            Math.min(
+              rightDockWide ? 4 : 3,
+              Math.floor((effectiveTabListWidth - 48) / 98),
+            ),
+          )
       : rightDockWide
         ? 5
         : 3;
@@ -732,14 +754,24 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     const fullTitle = resolveRightDockTabTitle(tab, def);
                     const shortTitle = resolveRightDockTabShortTitle(tab, def);
                     const tabIcon = resolveRightDockTabIcon(tab, def);
+                    const collapseToIconOnly = compactInactiveTabs && !isActive;
+                    const tabMaxWidthClass =
+                      visibleTabs.length <= 2 ? "max-w-[200px]" : "max-w-[148px]";
                     return (
                       <div
                         key={tab.id}
                         data-testid={`right-dock-tab-${tab.id}`}
                         data-pane-kind={tab.kind}
                         data-active={isActive ? "true" : "false"}
+                        data-compact-icon={collapseToIconOnly ? "true" : "false"}
                         data-tauri-drag-region="false"
-                        className={`group inline-flex h-[28px] min-w-[64px] max-w-[148px] shrink items-center gap-1 rounded-[6px] pl-2 pr-1 text-[12px] leading-4 transition ${
+                        className={`group inline-flex h-[28px] items-center rounded-[6px] text-[12px] leading-4 transition ${
+                          collapseToIconOnly
+                            ? "w-[28px] min-w-[28px] max-w-[28px] shrink-0 justify-center px-0"
+                            : compactInactiveTabs
+                              ? `min-w-[84px] flex-1 ${tabMaxWidthClass} gap-1 pl-2 pr-1`
+                              : `min-w-[64px] ${tabMaxWidthClass} shrink gap-1 pl-2 pr-1`
+                        } ${
                           isActive
                             ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
                             : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -758,7 +790,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                               handleCloseTab(tab.id);
                             }
                           }}
-                          className="inline-flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
+                          className={`inline-flex h-full items-center ${
+                            collapseToIconOnly
+                              ? "w-full justify-center"
+                              : "min-w-0 flex-1 gap-1.5 text-left"
+                          }`}
                         >
                           <StudioIcon
                             name={tabIcon}
@@ -768,21 +804,25 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                             tone={isActive ? "primary" : "muted"}
                             className="shrink-0"
                           />
-                          <span className="truncate">{shortTitle}</span>
+                          {collapseToIconOnly ? null : (
+                            <span className="truncate">{shortTitle}</span>
+                          )}
                         </button>
-                        <button
-                          type="button"
-                          data-testid={`right-dock-tab-close-${tab.id}`}
-                          aria-label={`关闭标签页 ${fullTitle}`}
-                          title="关闭标签页"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCloseTab(tab.id);
-                          }}
-                          className="inline-flex h-[24px] w-0 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-[24px] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[24px] group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
-                        >
-                          <StudioIcon name="close" size="xs" strokeWidth={1.6} />
-                        </button>
+                        {collapseToIconOnly ? null : (
+                          <button
+                            type="button"
+                            data-testid={`right-dock-tab-close-${tab.id}`}
+                            aria-label={`关闭标签页 ${fullTitle}`}
+                            title="关闭标签页"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCloseTab(tab.id);
+                            }}
+                            className="inline-flex h-[24px] w-0 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-[24px] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[24px] group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
+                          >
+                            <StudioIcon name="close" size="xs" strokeWidth={1.6} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}

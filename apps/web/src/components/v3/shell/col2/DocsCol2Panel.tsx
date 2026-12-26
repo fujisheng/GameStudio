@@ -1200,6 +1200,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                 <MasterListRow
                   testId={`col2-docs-ledger-${ledger.fileName}`}
                   active={selected}
+                  className="py-1.5"
                   leading={
                     <StudioIcon
                       name="lock"
@@ -1258,7 +1259,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   title={rep.title}
                   onClick={() => handleSelectReport(rep)}
                   onContextMenu={(e) => openReportRowContextMenu(e, rep)}
-                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
                 >
                   <span className="flex w-full min-w-0 items-start gap-2">
                     <StudioIcon

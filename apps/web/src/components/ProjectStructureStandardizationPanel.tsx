@@ -25,7 +25,8 @@ interface ProjectStructureStandardizationPanelProps {
   loading: boolean;
   onRefresh: () => Promise<void>;
   onApplied: (audit: ProjectStructureAudit) => Promise<void>;
-  onClose: () => void;
+  onClose?: () => void;
+  closeLabel?: string | null;
 }
 
 const GRADE_META: Readonly<
@@ -73,6 +74,7 @@ export function ProjectStructureStandardizationPanel({
   onRefresh,
   onApplied,
   onClose,
+  closeLabel = "返回文档",
 }: ProjectStructureStandardizationPanelProps) {
   const [mode, setMode] = useState<StandardizationMode>("non_destructive");
   const [ensureLedgers, setEnsureLedgers] = useState(true);
@@ -245,14 +247,16 @@ export function ProjectStructureStandardizationPanel({
             >
               重新体检
             </Button>
-            <Button
-              variant="ghost"
-              size="md"
-              leadingIcon="close"
-              onClick={onClose}
-            >
-              返回文档
-            </Button>
+            {onClose && closeLabel !== null ? (
+              <Button
+                variant="ghost"
+                size="md"
+                leadingIcon="close"
+                onClick={onClose}
+              >
+                {closeLabel}
+              </Button>
+            ) : null}
           </div>
         </div>
 

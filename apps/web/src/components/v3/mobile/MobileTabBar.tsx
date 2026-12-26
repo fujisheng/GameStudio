@@ -103,27 +103,33 @@ export function MobileTabBar({
       null
     : null;
 
+  const isMoreOverlayActive = moreOpen || studioPagesOverlayOpen;
+
   const isInboxActive = studio
     ? (activeStudioTab === "triage" || activeStudioTab === "inbox") &&
-      !isMobileMeOverlayOpen
-    : activeTab === "triage";
+      !isMobileMeOverlayOpen &&
+      !isMoreOverlayActive
+    : activeTab === "triage" && !isMoreOverlayActive;
 
   const isBoardActive = studio
     ? activeStudioTab === "chat" &&
       (projectViewMode === "overview" || projectViewMode === "board") &&
-      !isMobileMeOverlayOpen
-    : activeTab === "project";
+      !isMobileMeOverlayOpen &&
+      !isMoreOverlayActive
+    : activeTab === "project" && !isMoreOverlayActive;
 
   const isCommActive = studio
     ? activeStudioTab === "chat" &&
       (projectViewMode === "comm" || projectViewMode === "chat") &&
-      !isMobileMeOverlayOpen
+      !isMobileMeOverlayOpen &&
+      !isMoreOverlayActive
     : false;
 
   const isPreviewActive = studio
     ? activeStudioTab === "chat" &&
       projectViewMode === "preview" &&
-      !isMobileMeOverlayOpen
+      !isMobileMeOverlayOpen &&
+      !isMoreOverlayActive
     : false;
 
   const activeMoreItem: MobileMoreItemId | null = (() => {
@@ -154,8 +160,7 @@ export function MobileTabBar({
       return "studio_pages";
     }
     if (activeStudioTab === "chat") {
-      if (projectViewMode === "reports") return "reports";
-      if (projectViewMode === "knowledge") return "wiki";
+      if (projectViewMode === "reports" || projectViewMode === "knowledge") return "docs";
       if (projectViewMode === "team" || projectViewMode === "skills") return "team";
     }
     return null;
@@ -326,7 +331,7 @@ export function MobileTabBar({
       return;
     }
     const mode =
-      item === "reports"
+      item === "docs" || item === "reports"
         ? "reports"
         : item === "wiki"
           ? "knowledge"

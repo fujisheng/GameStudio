@@ -134,6 +134,16 @@
   transition: width 160ms ease;
 }
 
+.gs-work-progress-range {
+  accent-color: var(--foreground, var(--gs-text-strong));
+  cursor: pointer;
+}
+
+.gs-work-progress-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 /* =====================================================================
  * 3. WorkItemDetailCanvas Row 2 (36px) entity sub-tabs & review bar
  * ===================================================================== */

@@ -355,8 +355,8 @@ export function ProjectOverviewHome({
             }}
           />
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="min-w-0 space-y-4 lg:col-span-2">
+          <div className="gs-overview-body-grid grid grid-cols-1 gap-4">
+            <div className="gs-overview-body-main min-w-0 space-y-4">
               <KeyTasksList
                 items={displayedKeyTasks}
                 onOpenWorkItem={onOpenWorkItem}

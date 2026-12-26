@@ -1070,10 +1070,9 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
-    expect(within(morePopover).getByTestId("mobile-more-item-reports")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-wiki")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-docs")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-overview")).toBeInTheDocument();
+    expect(within(morePopover).getByTestId("mobile-more-item-studio_pages")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
   });
 

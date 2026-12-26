@@ -148,8 +148,18 @@ export function OrgGraphPanel({
     visited.add(nodeId);
     const status = BOT_STATUS_STYLE[node.botStatus] ?? BOT_STATUS_STYLE.idle!;
     const isBot = node.kind === "bot" || node.kind === "agent";
+    const isTopLevel = !node.reportsToMemberId;
+    const displayTitle = node.title || formatOrgRoleLabel(node.orgRole);
+    const hasOwnerInTitle = /\bowner\b|拥有者/i.test(displayTitle);
+    const roleLevelLabel = isTopLevel
+      ? node.orgRole === "owner" && !hasOwnerInTitle
+        ? "顶层 · Owner"
+        : node.orgRole === "director" && !displayTitle.includes("主管")
+          ? "顶层 · 主管"
+          : "顶层"
+      : `层级 L${level + 1}`;
     const parentOptions = [
-      { value: "__none__", label: "无（顶层 / Owner）" },
+      { value: "__none__", label: "无直属上级" },
       ...(graph?.nodes ?? [])
         .filter((other) => other.memberId !== node.memberId)
         .map((other) => {
@@ -195,11 +205,28 @@ export function OrgGraphPanel({
       <div key={node.memberId}>
         <div
           data-testid={`org-graph-node-${node.memberId}`}
-          style={{ marginLeft: `${Math.min(level, 3) * 16}px` }}
-          className="space-y-2 rounded-lg border-b border-[var(--border,var(--gs-border))] px-2 py-3 transition-colors last:border-b-0 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/40"
+          style={{ paddingLeft: `${level > 0 ? Math.min(level, 3) * 24 + 8 : 8}px` }}
+          className="relative space-y-2 rounded-lg border-b border-[var(--border,var(--gs-border))] pr-2 py-3 transition-colors last:border-b-0 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/40"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
+              {level > 0 ? (
+                <svg
+                  aria-hidden="true"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  className="shrink-0 text-[var(--border-strong,var(--gs-border-strong))]"
+                >
+                  <path
+                    d="M2 1v7a2 2 0 0 0 2 2h9"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              ) : null}
               <MemberAvatar
                 kind={node.kind}
                 avatar={node.avatar}
@@ -232,7 +259,7 @@ export function OrgGraphPanel({
                   </span>
                 </div>
                 <div className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  {node.title || formatOrgRoleLabel(node.orgRole)} · 层级 L{node.depth}
+                  {displayTitle} · {roleLevelLabel}
                   {node.readScopeTier
                     ? ` · ${formatReadScopeLabel(node.readScopeTier, true)}`
                     : ""}
@@ -320,8 +347,26 @@ export function OrgGraphPanel({
     );
   };
 
-  const rootIds = graph?.roots ?? [];
-  const remainingNodes = (graph?.nodes ?? []).filter((n) => !visited.has(n.memberId));
+  const hasHierarchy = Boolean(
+    graph?.nodes.some(
+      (n) => Boolean(n.reportsToMemberId && nodeMap.has(n.reportsToMemberId)),
+    ),
+  );
+  const roleSortRank = (role: string, kind: string) => {
+    if (role === "owner") return 0;
+    if (role === "director") return 1;
+    if (kind === "bot" || kind === "agent") return 2;
+    return 3;
+  };
+  const rootIds = [...(graph?.roots ?? [])].sort((a, b) => {
+    const na = nodeMap.get(a);
+    const nb = nodeMap.get(b);
+    if (!na || !nb) return 0;
+    return roleSortRank(na.orgRole, na.kind) - roleSortRank(nb.orgRole, nb.kind);
+  });
+  const remainingNodes = (graph?.nodes ?? [])
+    .filter((n) => !visited.has(n.memberId))
+    .sort((a, b) => roleSortRank(a.orgRole, a.kind) - roleSortRank(b.orgRole, b.kind));
 
   return (
     <div
@@ -334,39 +379,46 @@ export function OrgGraphPanel({
             <StudioIcon name="git-branch" size="sm" />
             <span>汇报关系与组织上限</span>
           </div>
-          <div
-            role="group"
-            aria-label="组织图缩放控制"
-            className="inline-flex items-center gap-0.5 text-[11px]"
-          >
-            <IconActionButton
-              icon="zoom-out"
-              label="缩小组织图"
-              size="sm"
-              testId="org-graph-zoom-out"
-              onClick={() =>
-                setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))
-              }
-            />
-            <button
-              type="button"
-              data-testid="org-graph-zoom-reset"
-              aria-label="重置组织图缩放"
-              onClick={() => setZoom(1)}
-              className="inline-flex h-[24px] min-w-[40px] items-center justify-center rounded-[6px] border-0 bg-transparent px-1 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+          {!hasHierarchy && graph && graph.nodes.length > 0 ? (
+            <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              当前为扁平协作（未配置下级汇报）
+            </span>
+          ) : null}
+          {hasHierarchy ? (
+            <div
+              role="group"
+              aria-label="组织图缩放控制"
+              className="inline-flex items-center gap-0.5 text-[11px]"
             >
-              {Math.round(zoom * 100)}%
-            </button>
-            <IconActionButton
-              icon="zoom-in"
-              label="放大组织图"
-              size="sm"
-              testId="org-graph-zoom-in"
-              onClick={() =>
-                setZoom((z) => Math.min(1.75, Math.round((z + 0.15) * 100) / 100))
-              }
-            />
-          </div>
+              <IconActionButton
+                icon="zoom-out"
+                label="缩小组织图"
+                size="sm"
+                testId="org-graph-zoom-out"
+                onClick={() =>
+                  setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))
+                }
+              />
+              <button
+                type="button"
+                data-testid="org-graph-zoom-reset"
+                aria-label="重置组织图缩放"
+                onClick={() => setZoom(1)}
+                className="inline-flex h-[24px] min-w-[40px] items-center justify-center rounded-[6px] border-0 bg-transparent px-1 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <IconActionButton
+                icon="zoom-in"
+                label="放大组织图"
+                size="sm"
+                testId="org-graph-zoom-in"
+                onClick={() =>
+                  setZoom((z) => Math.min(1.75, Math.round((z + 0.15) * 100) / 100))
+                }
+              />
+            </div>
+          ) : null}
         </div>
         {graph && (
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">

@@ -599,6 +599,8 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       </ToastProvider>,
     );
 
+    expect(screen.getByTestId("project-switcher-popover")).toHaveAttribute("data-portal", "true");
+    expect(screen.getByTestId("project-switcher-popover").parentElement).toBe(document.body);
     await user.click(screen.getByTestId("project-switcher-project-settings"));
     expect(mockSetActiveDomain).toHaveBeenCalledWith("team", {
       projectId: SAMPLE_PROJECT.id,
@@ -619,6 +621,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     const settingsView = await screen.findByTestId("team-project-settings-view");
     expect(within(settingsView).getByTestId("project-settings-org-mode-card")).toBeInTheDocument();
     expect(await within(settingsView).findByTestId("wiki-structure-panel")).toBeInTheDocument();
+    expect(within(settingsView).queryByText("返回文档")).toBeNull();
     const dangerZone = within(settingsView).getByTestId("project-settings-danger-zone");
     expect(within(dangerZone).getByTestId("project-settings-delete-btn")).toHaveTextContent(
       "删除项目",

@@ -1063,7 +1063,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           typeof window !== "undefined" &&
           Boolean(window.localStorage.getItem(SPATIAL_LAYOUT_V5_STORAGE_KEY));
         if (hasV5) {
-          return readPersistedSpatialLayoutV5();
+          return readPersistedSpatialLayoutV5(
+            undefined,
+            isWindowsElectronRuntime(),
+          );
         }
         return {
           ...DEFAULT_SPATIAL_LAYOUT_V5,
@@ -1362,7 +1365,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           resolved === "global_home" ||
           resolved === "chat" ||
           resolved === "global_board" ||
-          resolved === "global_chat"
+          resolved === "global_chat" ||
+          resolved === "capabilities"
         ) {
           try {
             window.localStorage.setItem("gamestudio_active_tab", resolved);

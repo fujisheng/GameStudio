@@ -34,6 +34,7 @@ import {
 } from "../lib/capability-tools";
 import { CAPABILITY_CATEGORY_LABELS, ENGINE_TYPE_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import {
   setTeamCol2CapabilitiesCategory,
   setTeamCol2CapabilitiesScope,
@@ -191,6 +192,7 @@ export function ProjectCapabilitiesView({
 
   const isStudioMode = viewMode === "studio";
   const isProjectMode = viewMode === "project";
+  const v3 = useOptionalWorkspaceV3();
   const teamCol2 = useTeamCol2State();
   const studioCol2 = useStudioCol2Store();
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
@@ -203,14 +205,15 @@ export function ProjectCapabilitiesView({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const hasV3Shell = Boolean(v3);
   const isProjectCol2Hosted =
     isProjectMode &&
     isDesktopViewport &&
-    (teamCol2.hostCount > 0 || teamCol2.shellHosted);
+    (hasV3Shell || teamCol2.hostCount > 0 || teamCol2.shellHosted);
   const isStudioCol2Hosted =
     isStudioMode &&
     isDesktopViewport &&
-    (studioCol2.hostCount > 0 || studioCol2.shellHosted);
+    (hasV3Shell || studioCol2.hostCount > 0 || studioCol2.shellHosted);
   const isCol2HostedDesktop = isProjectCol2Hosted || isStudioCol2Hosted;
 
   const effectiveProjectId = isStudioMode
