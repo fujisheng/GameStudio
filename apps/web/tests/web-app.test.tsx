@@ -3261,7 +3261,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("banner-change-password-button"));
     const acctModal = await screen.findByTestId("account-security-modal");
 
-    await user.type(within(acctModal).getByPlaceholderText("默认 gamestudio"), "gamestudio");
+    await user.type(within(acctModal).getByPlaceholderText("输入当前登录密码"), "gamestudio");
     // 填写新密码与确认新密码（使用类型选择器更稳妥）
     const inputs = acctModal.querySelectorAll('input[type="password"]');
     await user.type(inputs[1]!, "new-pass-888");

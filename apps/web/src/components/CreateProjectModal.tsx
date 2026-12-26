@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { StudioIcon } from "./icons";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { StudioIcon, type StudioIconName } from "./icons";
 import type {
   ProjectEngineType,
   ProjectWorkspaceMode,
@@ -29,16 +29,35 @@ const LAST_NEW_PROJECT_PARENT_DIR_KEY = "gamestudio_last_new_project_parent_dir"
 
 const GENRE_CARDS: ReadonlyArray<{
   id: StarterGameGenre;
+  icon: StudioIconName;
   label: string;
   desc: string;
 }> = [
-  { id: "tower_defense", label: "🏰 策略塔防", desc: "放塔阻击波次怪物" },
-  { id: "roguelike", label: "⚔️ 肉鸽割草", desc: "走位自动射击升级" },
-  { id: "card", label: "🃏 卡牌对战", desc: "回合出牌与战术博弈" },
-  { id: "puzzle", label: "🧩 休闲消除", desc: "连消与解压高分" },
-  { id: "adventure", label: "🗺️ 剧情冒险", desc: "分支选择与多结局" },
-  { id: "custom", label: "✨ 创意沙盒", desc: "自由探索交互原型" },
+  { id: "tower_defense", icon: "shield", label: "策略塔防", desc: "放塔阻击波次怪物" },
+  { id: "roguelike", icon: "zap", label: "肉鸽割草", desc: "走位自动射击升级" },
+  { id: "card", icon: "layers", label: "卡牌对战", desc: "回合出牌与战术博弈" },
+  { id: "puzzle", icon: "blocks", label: "休闲消除", desc: "连消与解压高分" },
+  { id: "adventure", icon: "map", label: "剧情冒险", desc: "分支选择与多结局" },
+  { id: "custom", icon: "sparkles", label: "创意沙盒", desc: "自由探索交互原型" },
 ];
+
+function formatMiddlePath(fullPath: string, maxLen = 58): string {
+  if (fullPath.length <= maxLen) return fullPath;
+  const parts = fullPath.split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 2) {
+    return `${fullPath.slice(0, Math.floor(maxLen / 2) - 1)}…${fullPath.slice(-(Math.floor(maxLen / 2) - 1))}`;
+  }
+  const tail = parts[parts.length - 1]!;
+  const head = fullPath.startsWith("/") ? `/${parts[0]}/${parts[1]}` : parts[0]!;
+  const budget = maxLen - head.length - tail.length - 3;
+  if (budget > 2 && parts.length > 3) {
+    const parent = parts[parts.length - 2]!;
+    if (parent.length + 1 <= budget) {
+      return `${head}/…/${parent}/${tail}`;
+    }
+  }
+  return `${head}/…/${tail}`;
+}
 
 const ART_STYLE_OPTIONS = [
   "明快现代风",
@@ -188,6 +207,8 @@ export function CreateProjectModal() {
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const ideaNameInputRef = useRef<HTMLInputElement | null>(null);
+  const importPathInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (createProjectModalOpen) {
@@ -458,6 +479,10 @@ export function CreateProjectModal() {
   };
 
   const previewFolderSlug = slugifyName(ideaName || "my-game");
+  const isImportTab = createProjectModalTab === "import";
+  const previewFullPath = ideaParentDir.trim()
+    ? `${ideaParentDir.trim().replace(/[\\/]+$/, "")}/${previewFolderSlug}`
+    : "";
 
   return (
     <>
@@ -468,12 +493,41 @@ export function CreateProjectModal() {
         }}
         title="新建项目或接入已有工作区"
         ariaLabel="新建游戏项目向导"
-        description="自选项目存放目录，固化文档归 docs/ 与 AGENTS.md，中间产物与配置隔离保存在 .gamestudio/。"
+        description="自选项目存放目录，文档与中间产物将自动按规范分区管理。"
         size="lg"
         testId="create-project-modal"
         dismissOnEscape={pickerMode === null}
         dismissOnScrim={!submitting && pickerMode === null}
+        initialFocusRef={isImportTab ? importPathInputRef : ideaNameInputRef}
         bodyClassName="!p-0"
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="lg"
+              disabled={submitting}
+              onClick={() => setCreateProjectModalOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="create-project-form"
+              variant="primary"
+              size="lg"
+              leadingIcon="sparkles"
+              loading={submitting}
+            >
+              {isImportTab
+                ? submitting
+                  ? "导入中..."
+                  : "导入项目"
+                : submitting
+                  ? "生成中..."
+                  : "创建项目"}
+            </Button>
+          </div>
+        }
       >
           {/* 双通道切换 Tabs */}
           <div className="gs-hairline-b px-5">
@@ -481,35 +535,36 @@ export function CreateProjectModal() {
               variant="underline"
               height="subbar"
               ariaLabel="创建项目方式"
-              value={createProjectModalTab === "import" ? "import" : "idea"}
+              value={isImportTab ? "import" : "idea"}
               onChange={(tab) => {
                 setErrorMsg(null);
                 setCreateProjectModalTab(tab);
               }}
               items={[
                 { value: "idea", label: "从零对话开启新游戏", icon: "sparkles", testId: "create-project-tab-idea" },
-                { value: "import", label: "添加已有项目（选工作区）", icon: "folder-open", testId: "create-project-tab-import" },
+                { value: "import", label: "接入已有项目", icon: "folder-open", testId: "create-project-tab-import" },
               ]}
             />
           </div>
 
-          {createProjectModalTab === "idea" ? (
-            <form onSubmit={handleIdeaSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
+          {!isImportTab ? (
+            <form id="create-project-form" onSubmit={handleIdeaSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
               <label className="block space-y-1.5">
                 <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                   游戏名称（可选，不填也能自动起名）
                 </span>
                 <input
+                  ref={ideaNameInputRef}
                   type="text"
                   value={ideaName}
                   onChange={(e) => setIdeaName(e.target.value)}
                   placeholder="例如：星际防御战 / 小猫炼金铺"
-                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[14px]"
+                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[13px]"
                 />
               </label>
 
               {/* 新建项目存放目录选择 */}
-              <div className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3.5 space-y-2">
+              <div className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold inline-flex items-center gap-1.5 text-[var(--foreground,var(--gs-text))]">
                     <StudioIcon name="folder-open" size="sm" tone="secondary" />
@@ -538,12 +593,14 @@ export function CreateProjectModal() {
                     选择目录
                   </Button>
                 </div>
-                {ideaParentDir.trim() && (
-                  <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate">
+                {previewFullPath && (
+                  <div
+                    title={previewFullPath}
+                    className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate"
+                  >
                     预计生成工作区：
                     <code className="ml-1 font-mono text-[var(--foreground,var(--gs-text-secondary))]">
-                      {ideaParentDir.trim().replace(/[\\/]+$/, "")}/
-                      {previewFolderSlug}
+                      {formatMiddlePath(previewFullPath)}
                     </code>
                   </div>
                 )}
@@ -551,7 +608,7 @@ export function CreateProjectModal() {
 
               <div className="space-y-2">
                 <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
-                  初始团队预设（默认 Solo，可按需扩展）
+                  初始团队预设
                 </div>
                 <StudioSelect
                   ariaLabel="初始团队预设"
@@ -564,7 +621,7 @@ export function CreateProjectModal() {
                       ? orgTemplates.map((ot) => ({
                           value: ot.slug,
                           label:
-                            ot.slug === "starter-solo"
+                            ot.slug === "starter-solo" && !ot.name.includes("默认")
                               ? `${ot.name}（默认）`
                               : ot.name,
                         }))
@@ -620,7 +677,7 @@ export function CreateProjectModal() {
                   value={ideaText}
                   onChange={(e) => setIdeaText(e.target.value)}
                   placeholder="用大白话描述玩法、角色、关卡或你喜欢的参考游戏就行..."
-                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[14px] leading-relaxed"
+                  className="gs-input w-full resize-none rounded-[7px] px-3 py-2 text-[13px] leading-relaxed"
                 />
               </label>
 
@@ -650,8 +707,17 @@ export function CreateProjectModal() {
                                 : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                             }`}
                           >
-                            <div className="font-semibold text-[12px] text-[var(--foreground,var(--gs-text))]">
-                              {g.label}
+                            <div className="flex items-center gap-1.5 font-semibold text-[12px] text-[var(--foreground,var(--gs-text))]">
+                              <StudioIcon
+                                name={g.icon}
+                                size="sm"
+                                className={
+                                  active
+                                    ? "shrink-0 text-[var(--foreground,var(--gs-text-strong))]"
+                                    : "shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                                }
+                              />
+                              <span>{g.label}</span>
                             </div>
                             <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mt-0.5">
                               {g.desc}
@@ -700,28 +766,9 @@ export function CreateProjectModal() {
                   {errorMsg}
                 </div>
               )}
-
-              <div className="flex items-center justify-end gap-2 gs-hairline-t pt-3">
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  onClick={() => setCreateProjectModalOpen(false)}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  leadingIcon="sparkles"
-                  loading={submitting}
-                >
-                  {submitting ? "生成中..." : "创建项目"}
-                </Button>
-              </div>
             </form>
           ) : (
-            <form onSubmit={handleImportSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
+            <form id="create-project-form" onSubmit={handleImportSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
               {/* 1. 先选择已有项目工作区 */}
               <div className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -736,12 +783,13 @@ export function CreateProjectModal() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <input
+                    ref={importPathInputRef}
                     type="text"
                     data-testid="import-local-path-input"
                     value={localPath}
                     onChange={(e) => setLocalPath(e.target.value)}
                     placeholder="例如：/Volumes/FData/MyUnityGame"
-                    className="gs-input min-w-[200px] flex-1 rounded-[7px] px-3 py-2 font-mono"
+                    className="gs-input min-w-[200px] flex-1 rounded-[7px] px-3 py-2 font-mono text-[13px]"
                   />
 
                   <Button
@@ -1033,7 +1081,7 @@ export function CreateProjectModal() {
                       }
                     }}
                     placeholder="例如：FrostTD / 肉鸽卡牌"
-                    className="gs-input w-full rounded-[7px] px-3 py-2"
+                    className="gs-input w-full rounded-[7px] px-3 py-2 text-[13px]"
                   />
                 </label>
 
@@ -1046,7 +1094,7 @@ export function CreateProjectModal() {
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="例如：3D 策略塔防游戏项目"
-                    className="gs-input w-full rounded-[7px] px-3 py-2"
+                    className="gs-input w-full rounded-[7px] px-3 py-2 text-[13px]"
                   />
                 </label>
               </div>
@@ -1199,25 +1247,6 @@ export function CreateProjectModal() {
                   {errorMsg}
                 </div>
               )}
-
-              <div className="flex items-center justify-end gap-2 gs-hairline-t pt-3">
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  onClick={() => setCreateProjectModalOpen(false)}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  leadingIcon="sparkles"
-                  loading={submitting}
-                >
-                  {submitting ? "导入中..." : "导入项目"}
-                </Button>
-              </div>
             </form>
           )}
       </Dialog>

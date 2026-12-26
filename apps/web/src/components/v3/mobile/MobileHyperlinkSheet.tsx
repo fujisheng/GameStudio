@@ -832,7 +832,7 @@ export function MobileHyperlinkSheet({
                     setMoreMenuOpen(false);
                     setStackMenuOpen((prev) => !prev);
                   }}
-                  className="inline-flex h-[24px] shrink-0 items-center justify-center rounded-[6px] px-1.5 text-[11px] leading-[15px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  className="gs-mob-hyperlink-stack-pill"
                 >
                   ({stack.position}/{stack.depth})
                 </button>
@@ -864,7 +864,7 @@ export function MobileHyperlinkSheet({
                               }}
                               className="gs-mob-more-item flex-1 min-w-0"
                             >
-                              <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
+                              <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                                 {idx + 1}
                               </span>
                               <StudioIcon

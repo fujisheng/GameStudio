@@ -395,20 +395,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
   ]);
 
   useEffect(() => {
-    const el = tabListRef.current;
-    if (!el) return;
-    const sync = () => setTabListWidth(Math.round(el.getBoundingClientRect().width));
-    sync();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const next = Math.round(entries[0]?.contentRect?.width ?? 0);
-      setTabListWidth(next);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [resolvedOpen]);
-
-  useEffect(() => {
     if (typeof window === "undefined") return;
     const syncViewport = () => setIsMobileViewport(window.innerWidth < 1024);
     syncViewport();
@@ -473,6 +459,41 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     ? Math.max(minRightWidth, resolvedMaxAllowed)
     : resolvedPanelWidth;
 
+  useLayoutEffect(() => {
+    const el = tabListRef.current;
+    if (!el) return;
+    const sync = () => setTabListWidth(Math.round(el.getBoundingClientRect().width));
+    sync();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver((entries) => {
+        const next = Math.round(entries[0]?.contentRect?.width ?? el.getBoundingClientRect().width);
+        setTabListWidth(next);
+      });
+      ro.observe(el);
+    }
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+      mo = new MutationObserver(sync);
+      mo.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-desktop-shell", "data-desktop-platform"],
+      });
+    }
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [
+    presence.mounted,
+    isMobileViewport,
+    resolvedOpen,
+    resolvedTabs.length,
+    panelWidth,
+    rightDockWide,
+    inShellCard,
+  ]);
+
   const buildRenderContext = (
     tab: RightDockTab,
     isActive: boolean,
@@ -508,7 +529,9 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         ? Math.max(0, panelWidth - 138 - 88)
         : 0;
   const compactInactiveTabs =
-    resolvedTabs.length > 1 && effectiveTabListWidth > 0 && effectiveTabListWidth < 220;
+    resolvedTabs.length > 1 &&
+    effectiveTabListWidth > 0 &&
+    (effectiveTabListWidth < 220 || (resolvedTabs.length >= 3 && effectiveTabListWidth < 280));
 
   const maxVisibleTabs =
     effectiveTabListWidth > 0
@@ -757,6 +780,8 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     const collapseToIconOnly = compactInactiveTabs && !isActive;
                     const tabMaxWidthClass =
                       visibleTabs.length <= 2 ? "max-w-[200px]" : "max-w-[148px]";
+                    const showCloseAtRest =
+                      !collapseToIconOnly && isActive && resolvedTabs.length > 1;
                     return (
                       <div
                         key={tab.id}
@@ -769,8 +794,8 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                           collapseToIconOnly
                             ? "w-[28px] min-w-[28px] max-w-[28px] shrink-0 justify-center px-0"
                             : compactInactiveTabs
-                              ? `min-w-[84px] flex-1 ${tabMaxWidthClass} gap-1 pl-2 pr-1`
-                              : `min-w-[64px] ${tabMaxWidthClass} shrink gap-1 pl-2 pr-1`
+                              ? `min-w-[84px] flex-1 ${tabMaxWidthClass} gap-1 pl-2 ${showCloseAtRest ? "pr-0.5" : "pr-1"}`
+                              : `min-w-[64px] ${tabMaxWidthClass} shrink gap-1 pl-2 ${showCloseAtRest ? "pr-0.5" : "pr-1"}`
                         } ${
                           isActive
                             ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
@@ -818,7 +843,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                               e.stopPropagation();
                               handleCloseTab(tab.id);
                             }}
-                            className="inline-flex h-[24px] w-0 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-[24px] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[24px] group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
+                            className={`inline-flex h-[24px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] transition-all hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))] ${
+                              showCloseAtRest
+                                ? "w-[24px] opacity-75 pointer-events-auto hover:opacity-100"
+                                : "w-0 opacity-0 pointer-events-none group-hover:w-[24px] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[24px] group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+                            }`}
                           >
                             <StudioIcon name="close" size="xs" strokeWidth={1.6} />
                           </button>
@@ -836,7 +865,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                         aria-expanded={overflowMenuOpen}
                         title={`展开其余 ${overflowTabs.length} 个标签`}
                         onClick={() => setOverflowMenuOpen((prev) => !prev)}
-                        className="gs-v3-dock-tab-overflow inline-flex h-[24px] items-center justify-center gap-0.5 rounded-[6px] border-0 px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                        className="gs-v3-dock-tab-overflow inline-flex h-[24px] items-center justify-center gap-0.5 rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                       >
                         <span>+{overflowTabs.length}</span>
                       </button>

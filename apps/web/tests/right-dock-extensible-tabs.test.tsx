@@ -1530,6 +1530,14 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       // 3. Open report tab alongside browser tab -> browser stays mounted & WS stays open!
       await user.click(screen.getByTestId("outcome-open-report-msg-outcome-1"));
       await within(drawer).findByTestId("drawer-task-report-view");
+      // Active tab keeps its close affordance visible at rest even when 2 tabs are open (P2-R2-4)
+      const activeReportTabWrap = drawer.querySelector("[data-pane-kind='task_report']")!;
+      const activeReportCloseBtn = within(activeReportTabWrap as HTMLElement).getByRole("button", {
+        name: /关闭标签页/,
+      });
+      expect(activeReportCloseBtn.className).toContain("w-[24px]");
+      expect(activeReportCloseBtn.className).toContain("pointer-events-auto");
+      expect(activeReportCloseBtn.className).not.toContain("w-0");
       expect(within(drawer).queryByTestId("drawer-tab-report")).toBeNull();
       expect(within(drawer).queryByTestId("drawer-tab-trace")).toBeNull();
       expect(within(drawer).queryByTestId("drawer-tab-workers")).toBeNull();

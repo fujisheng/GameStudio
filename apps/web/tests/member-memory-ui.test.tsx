@@ -474,5 +474,11 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     expect(screen.queryByTestId("profile-tab-memory")).toBeNull();
     expect(screen.queryByTestId("profile-tab-turns")).toBeNull();
     expect(screen.queryByTestId("profile-tab-revisions")).toBeNull();
+    // P6: human owner role select uses soft locked styling with hidden chevron, and note avoids orphan wrap
+    const roleSelect = screen.getByTestId("profile-role-select");
+    expect(roleSelect).toBeDisabled();
+    expect(roleSelect.className).toContain("[&_.gs-chevron-flip]:!hidden");
+    expect(screen.queryByText(/关系。/)).toBeNull();
+    expect(screen.getByText(/汇报对象。/)).toBeInTheDocument();
   });
 });
