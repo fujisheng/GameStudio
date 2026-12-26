@@ -374,8 +374,19 @@ export function formatReportShortRef(taskId: string): string {
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(stripped)) {
     return `#${stripped.slice(0, 8)}`;
   }
-  const short = stripped.length > 14 ? stripped.slice(-10) : stripped;
-  return `#${short}`;
+  if (stripped.length <= 18) {
+    return `#${stripped}`;
+  }
+  const parts = stripped.split("-").filter(Boolean);
+  if (parts.length >= 2) {
+    const tail2 = parts.slice(-2).join("-");
+    if (tail2.length <= 20) {
+      return `#${tail2}`;
+    }
+    const last = parts[parts.length - 1]!;
+    return `#${last.length > 16 ? last.slice(0, 16) : last}`;
+  }
+  return `#${stripped.slice(0, 14)}`;
 }
 
 /** 解析指标字符串（如 "P95 帧耗：11.2 ms (-3.8 ms)"）供无框 tabular-nums 条带展示 */
@@ -418,12 +429,6 @@ export function getQaVerdictTextClass(verdict: TaskReportQaVerdict | undefined):
   if (verdict === "fail") return "text-[var(--destructive,var(--gs-danger))]";
   if (verdict === "conditional_pass") return "text-[var(--warning,var(--gs-warning))]";
   return "text-[var(--success,var(--gs-success))]";
-}
-
-export function getQaVerdictBorderColor(verdict: TaskReportQaVerdict | undefined): string {
-  if (verdict === "fail") return "var(--destructive,var(--gs-danger))";
-  if (verdict === "conditional_pass") return "var(--warning,var(--gs-warning))";
-  return "var(--success,var(--gs-success))";
 }
 
 export function getQaDefectSeverityTextClass(

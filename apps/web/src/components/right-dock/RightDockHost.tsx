@@ -11,7 +11,6 @@ import {
 } from "react";
 import { PluginErrorBoundary } from "../../lib/markdown-plugins";
 import { triggerHapticFeedback, isWindowsElectronRuntime } from "../../lib/runtime";
-import { formatModKey } from "../../lib/platform-shortcuts";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
 import {
   defaultRightDockPaneRegistry,
@@ -32,8 +31,6 @@ import {
 } from "../../lib/store";
 import {
   defaultStudioToolPluginRegistry,
-  resolveActiveRightDockUtilities,
-  usePluginUtilityBadges,
   useStudioToolPlugins,
 } from "../../lib/plugins";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
@@ -55,279 +52,6 @@ const LazyRightDockEmptyState = lazy(() =>
     default: m.RightDockEmptyState,
   })),
 );
-
-/**
- * Slim fixed desktop utility rail driven by active plugin `rightDockUtility`
- * contributions plus the built-in 连接器 (connectors) utility.
- */
-export function RightDockUtilityRail() {
-  const isWindowsElectron = isWindowsElectronRuntime();
-  const v3 = useOptionalWorkspaceV3();
-  const {
-    projects,
-    selectedProjectId,
-    activeTab,
-    rightDockOpen,
-    activeRightDockTab,
-    studioPlugins,
-    openRightDockPane,
-    toggleExecutionDrawer,
-    closeRightDock,
-  } = useStudio();
-  useStudioToolPlugins(defaultStudioToolPluginRegistry);
-  const utilityBadges = usePluginUtilityBadges();
-
-  const activeUtilities = useMemo(
-    () =>
-      resolveActiveRightDockUtilities(
-        defaultStudioToolPluginRegistry,
-        studioPlugins,
-      ),
-    [studioPlugins],
-  );
-  const previewActive =
-    rightDockOpen && activeRightDockTab?.kind === "game_preview";
-  const needsYouActive =
-    rightDockOpen && activeRightDockTab?.kind === "needs_you_queue";
-  const filesActive =
-    rightDockOpen && activeRightDockTab?.kind === "project_overview";
-  const traceActive =
-    rightDockOpen && activeRightDockTab?.kind === "trace";
-  const connectorsActive =
-    rightDockOpen && activeRightDockTab?.kind === "connectors";
-  const inGlobalView =
-    activeTab === "global_board" ||
-    activeTab === "global_home" ||
-    activeTab === "global_chat";
-  const needsYouCount = v3?.needsYouCount ?? 0;
-
-  const handleTogglePreview = () => {
-    if (previewActive) {
-      closeRightDock();
-      return;
-    }
-    const scope = resolveActiveScopeProject({
-      projects,
-      selectedProjectId,
-      activeTab,
-    });
-    openRightDockPane({
-      kind: "game_preview",
-      singletonKey: "game_preview",
-      title: scope.project ? `预览 · ${scope.project.name}` : "游戏预览",
-      payload: { projectId: scope.projectId, mode: null },
-    });
-  };
-
-  const handleToggleUtility = (kind: string, singletonKey: string) => {
-    const isActive = rightDockOpen && activeRightDockTab?.kind === kind;
-    if (isActive) {
-      closeRightDock();
-      return;
-    }
-    openRightDockPane({
-      kind,
-      singletonKey,
-      payload: {},
-    });
-  };
-
-  return (
-    <aside
-      data-testid="right-dock-utility-rail"
-      aria-label="右侧常驻工具栏"
-      className={`gs-v3-utility-rail hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 ${
-        isWindowsElectron ? "pt-1" : "pt-2"
-      } pb-2`}
-    >
-      <button
-        type="button"
-        data-testid="right-dock-rail-needs-you"
-        aria-label="待我拍板"
-        aria-pressed={needsYouActive}
-        data-active={needsYouActive ? "true" : "false"}
-        title={needsYouCount > 0 ? `待我拍板（${needsYouCount}）` : "待我拍板"}
-        onClick={() => handleToggleUtility("needs_you_queue", "needs_you_queue")}
-        className={`gs-icon-btn relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          needsYouActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name="inbox"
-          size="md"
-          weight={needsYouActive ? "bold" : "regular"}
-        />
-        {needsYouCount > 0 ? (
-          <span
-            data-testid="right-dock-rail-badge-needs-you"
-            aria-label={`${needsYouCount} 项待拍板`}
-            className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--gs-warning)]"
-          />
-        ) : null}
-      </button>
-
-      {activeUtilities.map(({ plugin, utility }) => {
-        const isActive =
-          rightDockOpen && activeRightDockTab?.kind === utility.paneKind;
-        const badge = utilityBadges[plugin.id];
-        return (
-          <button
-            key={utility.id}
-            type="button"
-            data-testid={utility.testId}
-            aria-label={utility.label}
-            aria-pressed={isActive}
-            data-active={isActive ? "true" : "false"}
-            title={badge?.label ? `${utility.label} · ${badge.label}` : utility.label}
-            onClick={() =>
-              handleToggleUtility(
-                utility.paneKind,
-                utility.singletonKey ?? utility.id,
-              )
-            }
-            className={`gs-icon-btn relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-              isActive
-                ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-                : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-            }`}
-          >
-            <StudioIcon
-              name={utility.icon}
-              size="md"
-              weight={isActive ? "bold" : "regular"}
-            />
-            {badge && badge.count > 0 && (
-              <span
-                data-testid={`right-dock-rail-badge-${utility.id}`}
-                data-badge-count={String(badge.count)}
-                aria-label={badge.label ?? `${badge.count} 项待处理`}
-                className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--gs-warning)]"
-              />
-            )}
-          </button>
-        );
-      })}
-
-      <button
-        type="button"
-        data-testid="right-dock-rail-preview"
-        aria-label="预览"
-        aria-pressed={previewActive}
-        data-active={previewActive ? "true" : "false"}
-        title="预览"
-        onClick={handleTogglePreview}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          previewActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name="gamepad"
-          size="md"
-          weight={previewActive ? "bold" : "regular"}
-        />
-      </button>
-
-      <button
-        type="button"
-        data-testid="right-dock-rail-files"
-        aria-label="文件与概览"
-        aria-pressed={filesActive}
-        data-active={filesActive ? "true" : "false"}
-        title="文件与概览"
-        onClick={() => handleToggleUtility("project_overview", "overview:current")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          filesActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name="file-text"
-          size="md"
-          weight={filesActive ? "bold" : "regular"}
-        />
-      </button>
-
-      <button
-        type="button"
-        data-testid="right-dock-rail-trace"
-        aria-label="协作轨迹"
-        aria-pressed={traceActive}
-        data-active={traceActive ? "true" : "false"}
-        title="协作轨迹"
-        onClick={() => handleToggleUtility("trace", "trace:latest")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          traceActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name="network"
-          size="md"
-          weight={traceActive ? "bold" : "regular"}
-        />
-      </button>
-
-      <button
-        type="button"
-        data-testid="right-dock-rail-connectors"
-        aria-label="连接器"
-        aria-pressed={connectorsActive}
-        data-active={connectorsActive ? "true" : "false"}
-        title="连接器"
-        onClick={() => handleToggleUtility("connectors", "connectors")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          connectorsActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name="link"
-          size="md"
-          weight={connectorsActive ? "bold" : "regular"}
-        />
-      </button>
-
-      <button
-        type="button"
-        data-testid="open-execution-drawer-button"
-        aria-label={rightDockOpen ? "收起右侧详情栏" : "展开右侧详情栏"}
-        aria-expanded={rightDockOpen}
-        aria-controls="execution-inspector-drawer"
-        title={
-          rightDockOpen
-            ? `收起右侧详情栏 (${formatModKey(".")} / Esc)`
-            : inGlobalView
-              ? `展开全工作室执行队列 (${formatModKey(".")})`
-              : `展开右侧详情栏 (${formatModKey(".")})`
-        }
-        onClick={() =>
-          toggleExecutionDrawer(
-            undefined,
-            inGlobalView ? "global_queue" : "project",
-          )
-        }
-        className={`gs-icon-btn mt-auto inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          rightDockOpen
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text-strong)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-        }`}
-      >
-        <StudioIcon
-          name={rightDockOpen ? "panel-right-close" : "panel-right-open"}
-          size="md"
-          weight={rightDockOpen ? "bold" : "regular"}
-        />
-      </button>
-    </aside>
-  );
-}
 
 function RightDockPaneSlot({
   tab,
@@ -1012,7 +736,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                         data-tauri-drag-region="false"
                         className={`group inline-flex h-[28px] min-w-[64px] max-w-[148px] shrink items-center gap-1 rounded-[6px] pl-2 pr-1 text-[12px] leading-4 transition ${
                           isActive
-                            ? "bg-[var(--surface,var(--gs-surface-elevated))] gs-ring-hairline text-[var(--foreground,var(--gs-text-strong))] font-medium"
+                            ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
                             : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
                         }`}
                       >
@@ -1067,7 +791,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                         aria-expanded={overflowMenuOpen}
                         title={`展开其余 ${overflowTabs.length} 个标签`}
                         onClick={() => setOverflowMenuOpen((prev) => !prev)}
-                        className="gs-v3-dock-tab-overflow inline-flex h-[24px] items-center justify-center gap-0.5 rounded-[6px] px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                        className="gs-v3-dock-tab-overflow inline-flex h-[24px] items-center justify-center gap-0.5 rounded-[6px] border-0 px-1.5 font-mono text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
                         <span>+{overflowTabs.length}</span>
                       </button>

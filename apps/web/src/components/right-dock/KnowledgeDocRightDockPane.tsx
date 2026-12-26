@@ -14,6 +14,7 @@ import { useOptionalStudio } from "../../lib/store";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { MarkdownContent } from "../MarkdownContent";
 import { StudioIcon } from "../icons";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import { useToast } from "../ui/Toast";
 import { useDrawerQuoteToChat } from "./execution-pane-shared";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
@@ -25,11 +26,11 @@ const DOC_STATUS_LABELS: Record<string, string> = {
   archived: "已归档",
 };
 
-const DOC_STATUS_TONE: Record<string, string> = {
-  canonical: "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]",
-  draft: "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]",
-  superseded: "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]",
-  archived: "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]",
+const DOC_STATUS_TONE: Record<string, { dot: StatusDotTone; text: string }> = {
+  canonical: { dot: "success", text: "text-[var(--success,var(--gs-success))]" },
+  draft: { dot: "accent", text: "text-[var(--brand,var(--gs-accent-text))]" },
+  superseded: { dot: "warning", text: "text-[var(--warning,var(--gs-warning))]" },
+  archived: { dot: "neutral", text: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
 };
 
 function resolveRelativeKnowledgePath(currentPath: string, rawHref: string): string {
@@ -339,13 +340,15 @@ export function KnowledgeDocRightDockPane({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <span
-            className={`inline-flex h-[18px] items-center rounded-full px-1.5 text-[11px] font-medium ${
-              DOC_STATUS_TONE[statusKey] ?? DOC_STATUS_TONE.archived
-            }`}
-          >
-            {DOC_STATUS_LABELS[statusKey] ?? statusKey}
-          </span>
+          {(() => {
+            const st = DOC_STATUS_TONE[statusKey] ?? DOC_STATUS_TONE.archived!;
+            return (
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${st.text}`}>
+                <StatusDot tone={st.dot} size={5} />
+                <span>{DOC_STATUS_LABELS[statusKey] ?? statusKey}</span>
+              </span>
+            );
+          })()}
           {updatedText ? <span className="tabular-nums">{updatedText}</span> : null}
         </div>
       </div>

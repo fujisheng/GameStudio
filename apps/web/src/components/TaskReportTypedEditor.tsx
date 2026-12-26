@@ -579,7 +579,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加资产
                 </button>
@@ -696,7 +696,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加对比
                 </button>
@@ -815,7 +815,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加需求
                 </button>
@@ -903,7 +903,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加候选方案
                 </button>
@@ -959,7 +959,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加发现
                 </button>
@@ -1066,7 +1066,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加缺陷
                 </button>
@@ -1140,7 +1140,7 @@ export function TaskReportTypedEditor({
                       ],
                     })
                   }
-                  className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   + 添加矩阵项
                 </button>
@@ -1292,7 +1292,7 @@ export function TaskReportTypedEditor({
                 ],
               })
             }
-            className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+            className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             + 添加决策
           </button>
@@ -1378,7 +1378,7 @@ export function TaskReportTypedEditor({
                   ],
                 })
               }
-              className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+              className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               + 添加选型
             </button>
@@ -1491,7 +1491,7 @@ export function TaskReportTypedEditor({
         <button
           type="button"
           onClick={onCancel}
-          className="gs-btn-ghost rounded-xl border px-4 py-2 text-xs font-medium"
+          className="gs-btn-ghost inline-flex h-[32px] items-center rounded-[7px] border-0 px-3 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
         >
           取消
         </button>

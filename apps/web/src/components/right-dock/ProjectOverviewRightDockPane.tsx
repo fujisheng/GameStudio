@@ -6,10 +6,7 @@ import {
   type WorkerLogEntry,
   type WorkerStreamEntry,
 } from "../../lib/api";
-import {
-  getWorkerStatusLabel,
-  getWorkerStatusTone,
-} from "../../lib/inspector-ordering";
+import { getWorkerStatusLabel } from "../../lib/inspector-ordering";
 import type {
   ProjectOverviewPanePayload,
   RightDockPaneRenderContext,
@@ -23,7 +20,6 @@ import { ProgressBar } from "../ui/ProgressBar";
 import { StatusDot } from "../ui/StatusDot";
 import { IconActionButton } from "../ui/IconActionButton";
 import { Menu, type MenuItem } from "../ui/Menu";
-import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { formatLiveActivityHeadline } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
@@ -334,7 +330,6 @@ export function ProjectOverviewRightDockPane({
                 ticketById,
                 mergeByTicketId,
               });
-              const tone = getWorkerStatusTone(job.status);
               const unread =
                 Boolean(projectId) &&
                 (isCompletedJobUnread?.(projectId!, job) ?? false);
@@ -603,9 +598,7 @@ export function ProjectOverviewRightDockPane({
                       className="flex shrink-0 items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span
-                        className={`${getStatusBadgeClass(tone)} px-1.5 py-0 text-[11px] shrink-0`}
-                      >
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">
                         {getWorkerStatusLabel(job.status)}
                       </span>
                       <IconActionButton
@@ -650,23 +643,32 @@ export function ProjectOverviewRightDockPane({
                       {mergeItem && (
                         <span
                           data-testid={`job-merge-badge-${job.id}`}
-                          className={`gs-badge px-1.5 py-0 text-[11px] font-mono shrink-0 ${
+                          className={`inline-flex items-center gap-1 font-mono text-[11px] shrink-0 ${
                             mergeItem.status === "needs_human"
-                              ? "gs-badge-warning"
-                              : "gs-badge-neutral"
+                              ? "text-[var(--warning,var(--gs-warning))] font-medium"
+                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                           }`}
                         >
-                          {mergeItem.tier} · {mergeItem.status === "needs_human" ? "待人工确认" : mergeItem.status}
+                          <StatusDot
+                            tone={mergeItem.status === "needs_human" ? "warning" : "neutral"}
+                            size={5}
+                          />
+                          <span>
+                            {mergeItem.tier} · {mergeItem.status === "needs_human" ? "待人工确认" : mergeItem.status}
+                          </span>
                         </span>
                       )}
                       {recovery && (
                         <span
                           data-testid={`job-recovery-badge-${job.id}`}
-                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px] shrink-0"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))] shrink-0"
                         >
-                          {recovery.state === "waiting_network"
-                            ? `等待网络恢复 · 第 ${recovery.attempt} 次`
-                            : `自动自愈中 · #${recovery.attempt}`}
+                          <StatusDot tone="warning" size={5} />
+                          <span>
+                            {recovery.state === "waiting_network"
+                              ? `等待网络恢复 · 第 ${recovery.attempt} 次`
+                              : `自动自愈中 · #${recovery.attempt}`}
+                          </span>
                         </span>
                       )}
                     </div>

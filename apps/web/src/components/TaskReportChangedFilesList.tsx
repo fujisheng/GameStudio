@@ -131,7 +131,7 @@ export function TaskReportChangedFilesList({
           className="flex flex-col gap-0.5 min-w-0"
         >
           {unavailableReason && files.length > 0 && (
-            <div className="gs-v3-compare-bar my-1 text-[11px] gs-text-muted leading-snug">
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-1.5 my-1 text-[11px] gs-text-muted leading-snug">
               {unavailableReason}
             </div>
           )}

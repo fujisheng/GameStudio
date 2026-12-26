@@ -241,7 +241,7 @@ export function TaskReportRightDockPane({
       />
 
       {actionError && (
-        <div className="gs-v3-compare-bar mx-4 mt-2.5 py-1 text-[12px] text-[var(--destructive,var(--gs-danger))]">
+        <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 mx-4 mt-2.5 py-1 text-[12px] text-[var(--destructive,var(--gs-danger))]">
           {actionError}
         </div>
       )}

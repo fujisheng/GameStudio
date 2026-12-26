@@ -146,21 +146,31 @@ const SORT_CYCLE_ORDER: ReadonlyArray<ReportsSortKey> = [
 ];
 
 const SOURCE_META: Readonly<
-  Record<TaskReportSource, { label: string; badgeClass: string }>
+  Record<TaskReportSource, { label: string }>
 > = {
   structured: {
     label: "结构化提交",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   manual: {
     label: "人工修订",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   synthesized: {
     label: "自动合成",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
 };
+
+function getRollupQaBadgeTextClass(label: string): string {
+  if (/拦截|退回|hard\s*fail|失败/i.test(label)) {
+    return "text-[var(--destructive,var(--gs-danger))]";
+  }
+  if (/有条件|警告|p1|待处理/i.test(label)) {
+    return "text-[var(--warning,var(--gs-warning))]";
+  }
+  if (/通过|已修复|达标/i.test(label)) {
+    return "text-[var(--success,var(--gs-success))]";
+  }
+  return "text-[var(--muted-foreground,var(--gs-text-muted))]";
+}
 
 const EXCLUSION_REASON_LABELS: Readonly<
   Record<KnowledgeExclusionReason, string>
@@ -1685,7 +1695,7 @@ export function ProjectTaskReportsView({
     if (reportTypeFilter !== "all") {
       parts.push(getTaskReportTypeSpec(reportTypeFilter).shortLabel);
     }
-    return parts.length > 0 ? parts.join(" · ") : "全部来源";
+    return parts.length > 0 ? parts.join(" · ") : "筛选";
   }, [reportTypeFilter, sourceFilter, statusFilter]);
   const hasRightDockUtilityCluster = (() => {
     try {
@@ -2157,7 +2167,7 @@ export function ProjectTaskReportsView({
                   data-testid="task-reports-retry-button"
                   disabled={loading}
                   onClick={() => void loadReports({ showLoading: true })}
-                  className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  className="gs-btn-ghost shrink-0 h-[28px] rounded-[6px] border-0 px-2.5 text-[11px] font-medium disabled:opacity-50"
                 >
                   重试
                 </button>
@@ -2786,7 +2796,7 @@ export function ProjectTaskReportsView({
                         }`}
                       >
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {getTaskReportTypeSpec(item.reportType).shortLabel}
                         </span>
                         <button
@@ -2826,7 +2836,7 @@ export function ProjectTaskReportsView({
                     {summary!.recentDesignAndResearchHighlights!.length} 条结论
                   </span>
                 </div>
-                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary!.recentDesignAndResearchHighlights!.map((item) => {
                     const cardKey = `summary-design:${item.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2844,13 +2854,13 @@ export function ProjectTaskReportsView({
                             headerLabel: "近期策划与调研结论",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                          <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {getTaskReportTypeSpec(item.reportType).shortLabel}
                           </span>
                           <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
@@ -2893,7 +2903,7 @@ export function ProjectTaskReportsView({
                     <span>近期 QA 验收与排错动态</span>
                   </h3>
                 </div>
-                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary!.recentQaAndBugfixHighlights!.map((item) => {
                     const cardKey = `summary-qa:${item.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2911,13 +2921,13 @@ export function ProjectTaskReportsView({
                             headerLabel: "近期 QA 验收与排错动态",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                          <span className={`shrink-0 text-[11px] font-semibold ${getRollupQaBadgeTextClass(item.badgeLabel)}`}>
                             {item.badgeLabel}
                           </span>
                           <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
@@ -2967,7 +2977,7 @@ export function ProjectTaskReportsView({
                   暂无结构化决策记录。
                 </p>
               ) : (
-                <div className="gs-doc-entry-list flex flex-col gap-3">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary.recentDecisions.map((d, idx) => {
                     const cardKey = `summary-decision:${d.taskId}:${idx}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2985,7 +2995,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "关键决策与取舍",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -2994,7 +3004,7 @@ export function ProjectTaskReportsView({
                           <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                             {d.title}
                           </span>
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
+                          <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                             {OWNER_LABEL_MAP[d.owner] ?? d.owner}
                           </span>
                         </div>
@@ -3060,7 +3070,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "技术方案与选型",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable border-t border-[var(--border,var(--gs-hairline))] pt-2.5 pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -3109,7 +3119,7 @@ export function ProjectTaskReportsView({
               {!summary || summary.architectureHighlights.length === 0 ? (
                 <p className="text-xs gs-text-muted">暂无架构设计记录。</p>
               ) : (
-                <div className="gs-doc-entry-list flex flex-col gap-3">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary.architectureHighlights.map((ah) => {
                     const cardKey = `summary-arch:${ah.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -3127,7 +3137,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "整体架构设计演进",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -3189,7 +3199,7 @@ export function ProjectTaskReportsView({
 
                 <div
                   data-testid="task-report-meta-line"
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
                 >
                   <span className="inline-flex items-center gap-1.5 text-[var(--foreground,var(--gs-text))]">
                     <StatusSignalIndicator
@@ -3198,7 +3208,6 @@ export function ProjectTaskReportsView({
                     />
                     <span>{getStatusMeta(activeReport.status).label}</span>
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span className="min-w-0 truncate max-w-[160px]">
                     {activeReport.roleLabel}
                   </span>
@@ -3208,13 +3217,9 @@ export function ProjectTaskReportsView({
                     );
                     if (!rel) return null;
                     return (
-                      <>
-                        <span aria-hidden="true" className="opacity-50">·</span>
-                        <span className="tabular-nums">{rel}</span>
-                      </>
+                      <span className="tabular-nums">{rel}</span>
                     );
                   })()}
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span
                     data-testid="task-report-type-badge"
                     className="inline-flex items-center gap-1"
@@ -3222,7 +3227,6 @@ export function ProjectTaskReportsView({
                     <StudioIcon name={activeTypeIcon} size="xs" />
                     <span>{activeTypeSpec.label}</span>
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <button
                     type="button"
                     data-testid="task-report-meta-open-task"
@@ -3238,7 +3242,6 @@ export function ProjectTaskReportsView({
                     <span>{formatReportShortRef(activeReport.taskId)}</span>
                     <StudioIcon name="arrow-up-right" size="xs" />
                   </button>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <button
                     type="button"
                     data-testid="report-mobile-meta-toggle"
@@ -3291,7 +3294,7 @@ export function ProjectTaskReportsView({
                 )}
 
                 {activeReport.completeness.missingSections.length > 0 && !editing && (
-                  <div className="gs-v3-compare-bar py-1 text-[12px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
+                  <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 py-1 text-[12px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
                     <span>
                       待补充维度：
                       {activeReport.completeness.missingSections
@@ -3586,7 +3589,7 @@ export function ProjectTaskReportsView({
               <span className="min-w-0 max-w-full break-all font-mono text-[12px] gs-text-muted">
                 {activeLegacyArtifact.path}
               </span>
-              <div className="gs-v3-compare-bar py-1 text-xs gs-text-secondary leading-relaxed">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 py-1 text-xs gs-text-secondary leading-relaxed">
                 <strong className="text-[var(--gs-text-strong)]">未纳入 Wiki：</strong>
                 {activeLegacyArtifact.exclusionDetail}
               </div>

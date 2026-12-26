@@ -6,7 +6,6 @@ import {
   RUN_STATUS_LABELS,
   TASK_STATUS_LABELS,
   formatTimeShort,
-  taskStatusBadgeClass,
 } from "../../lib/format";
 import type {
   DagTaskPanePayload,
@@ -17,7 +16,15 @@ import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { ArtifactPreview } from "../ArtifactPreview";
 import { TaskChatPanel } from "../TaskChatPanel";
 import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
+
+function dagTaskStatusTone(status: string): StatusDotTone {
+  if (status === "in_progress") return "success";
+  if (status === "in_review") return "warning";
+  if (status === "blocked" || status === "changes_requested") return "danger";
+  return "neutral";
+}
 
 const GATE_STATUS_LABELS: Readonly<Record<string, string>> = {
   pending: "待处理",
@@ -146,8 +153,9 @@ export function DagTaskRightDockPane({
       <div className="shrink-0 border-b border-[var(--border,var(--gs-hairline))] px-3.5 py-2 space-y-1">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {task && (
-            <span className={`px-1.5 py-0.5 ${taskStatusBadgeClass(task.status)}`}>
-              {TASK_STATUS_LABELS[task.status]}
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
+              <StatusDot tone={dagTaskStatusTone(task.status)} size={6} />
+              <span>{TASK_STATUS_LABELS[task.status]}</span>
             </span>
           )}
           {assignee ? (
@@ -216,7 +224,7 @@ export function DagTaskRightDockPane({
         {detail && section === "artifacts" && (
           <div className="space-y-4">
             {detail.task.description && (
-              <div className="gs-surface-subtle rounded-xl border p-3 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap leading-relaxed">
+              <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap leading-relaxed">
                 {detail.task.description}
               </div>
             )}
@@ -241,7 +249,7 @@ export function DagTaskRightDockPane({
                 <h4 className="gs-section-label">
                   子任务 ({detail.subtasks.length})
                 </h4>
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {detail.subtasks.map((sub) => (
                     <button
                       key={sub.id}
@@ -253,7 +261,7 @@ export function DagTaskRightDockPane({
                           fromRightDock: true,
                         })
                       }
-                      className="gs-card gs-card-interactive flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-[var(--gs-text)]"
+                      className="flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-xs text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       <span className="min-w-0 flex-1 truncate">{sub.title}</span>
                       <span className="text-[11px] gs-text-muted shrink-0">
@@ -288,7 +296,7 @@ export function DagTaskRightDockPane({
                 <p className="gs-text-muted">暂无闸门记录</p>
               ) : (
                 detail.gates.map((g) => (
-                  <div key={g.id} className="gs-card rounded-xl border p-3 space-y-2">
+                  <div key={g.id} className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 font-medium text-[var(--gs-text)] break-words">
                         {g.title}
@@ -306,7 +314,7 @@ export function DagTaskRightDockPane({
                           onClick={() =>
                             void quickDecideGate(g.id, "changes_requested")
                           }
-                          className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1 text-[11px] disabled:opacity-50"
+                          className="border-0 rounded-[6px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-2.5 h-[24px] text-[11px] font-medium text-[var(--destructive,var(--gs-danger))] disabled:opacity-50"
                         >
                           打回修改
                         </button>
@@ -333,7 +341,7 @@ export function DagTaskRightDockPane({
                 <p className="gs-text-muted">暂无卡点记录</p>
               ) : (
                 detail.blockers.map((b) => (
-                  <div key={b.id} className="gs-card rounded-xl border p-3 space-y-2">
+                  <div key={b.id} className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 font-medium text-[var(--gs-text)] break-words">
                         {b.title}
@@ -367,7 +375,8 @@ export function DagTaskRightDockPane({
               {detail.runs.length === 0 ? (
                 <p className="gs-text-muted">尚未触发过运行</p>
               ) : (
-                detail.runs.map((r) => (
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
+                {detail.runs.map((r) => (
                   <button
                     key={r.id}
                     type="button"
@@ -378,7 +387,7 @@ export function DagTaskRightDockPane({
                         fromRightDock: true,
                       })
                     }
-                    className="gs-doc-entry flex w-full flex-col items-stretch overflow-hidden rounded-md px-2 py-1.5 text-left space-y-1 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="flex w-full flex-col items-stretch overflow-hidden rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left space-y-1 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <div className="flex w-full items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 truncate font-medium text-[var(--foreground,var(--gs-text))]">
@@ -397,7 +406,8 @@ export function DagTaskRightDockPane({
                       </span>
                     </div>
                   </button>
-                ))
+                ))}
+                </div>
               )}
             </div>
           </div>

@@ -165,10 +165,10 @@ export function ConnectorsRightDockPane({
 
   const wsBadge =
     wsStatus === "connected"
-      ? { label: "在线", tone: "success" as const, cls: "gs-badge gs-badge-neutral" }
+      ? { label: "在线", tone: "success" as const, textCls: "text-[var(--muted-foreground,var(--gs-text-muted))]" }
       : wsStatus === "connecting"
-        ? { label: "重连中", tone: "warning" as const, cls: "gs-badge gs-badge-warning" }
-        : { label: "离线", tone: "danger" as const, cls: "gs-badge gs-badge-danger" };
+        ? { label: "重连中", tone: "warning" as const, textCls: "text-[var(--warning,var(--gs-warning))]" }
+        : { label: "离线", tone: "danger" as const, textCls: "text-[var(--destructive,var(--gs-danger))]" };
 
   return (
     <div
@@ -198,8 +198,9 @@ export function ConnectorsRightDockPane({
             </button>
           ) : null}
         </div>
-        <span className={`${wsBadge.cls} shrink-0 px-1.5 py-0 text-[11px]`}>
-          {wsBadge.label}
+        <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] ${wsBadge.textCls}`}>
+          <StatusDot tone={wsBadge.tone} size={6} />
+          <span>{wsBadge.label}</span>
         </span>
       </div>
 
@@ -214,7 +215,7 @@ export function ConnectorsRightDockPane({
             <button
               type="button"
               onClick={() => void loadStatuses(true)}
-              className="gs-btn-ghost shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium"
+              className="gs-btn-ghost shrink-0 rounded-md border-0 px-2 py-0.5 text-[11px] font-medium"
             >
               重试
             </button>
@@ -234,14 +235,14 @@ export function ConnectorsRightDockPane({
             {/* 1. Plugins & MCP servers */}
             <section
               data-testid="connectors-section-plugins"
-              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
+              className="border-t border-[var(--border,var(--gs-hairline))] pt-3 first:border-t-0 first:pt-0 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">插件与 MCP 服务</h4>
                 <button
                   type="button"
                   onClick={() => openSettings("plugins", "plugin-store")}
-                  className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   插件商店
                 </button>
@@ -254,14 +255,14 @@ export function ConnectorsRightDockPane({
                   {normalizedQuery ? "未匹配到相关插件或 MCP 服务。" : "暂无已发现的插件或 MCP 服务。"}
                 </p>
               ) : (
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {filteredPlugins.map((plugin) => {
                     const active = plugin.installed && plugin.enabled;
                     const mcpName = plugin.manifest.contributes?.mcpServerName;
                     return (
                       <div
                         key={plugin.manifest.id}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-1"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                           <StatusDot
@@ -280,12 +281,10 @@ export function ConnectorsRightDockPane({
                           </div>
                         </div>
                         <span
-                          className={`shrink-0 px-1.5 py-0 text-[11px] ${
-                            active
-                              ? "gs-badge gs-badge-neutral"
-                              : plugin.installed
-                                ? "gs-badge gs-badge-neutral"
-                                : "gs-badge gs-badge-warning"
+                          className={`shrink-0 text-[11px] ${
+                            !plugin.installed
+                              ? "text-[var(--warning,var(--gs-warning))] font-medium"
+                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                           }`}
                         >
                           {active
@@ -304,14 +303,14 @@ export function ConnectorsRightDockPane({
             {/* 2. ACP CLI Providers & Agents */}
             <section
               data-testid="connectors-section-acp"
-              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
+              className="border-t border-[var(--border,var(--gs-hairline))] pt-3 first:border-t-0 first:pt-0 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">ACP CLI 提供商与代理</h4>
                 <button
                   type="button"
                   onClick={() => openSettings("models")}
-                  className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   模型设置
                 </button>
@@ -324,11 +323,11 @@ export function ConnectorsRightDockPane({
                   {normalizedQuery ? "未匹配到相关 ACP CLI 或代理。" : "尚未探测到可用的 ACP CLI 或代理。"}
                 </p>
               ) : (
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {filteredProviders.map((provider) => (
                     <div
                       key={provider.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
+                      className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-1"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <StatusDot tone={provider.available ? "success" : "neutral"} size={6} />
@@ -342,7 +341,7 @@ export function ConnectorsRightDockPane({
                           </div>
                         </div>
                       </div>
-                      <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {provider.available ? "可用" : "不可用"}
                       </span>
                     </div>
@@ -351,12 +350,15 @@ export function ConnectorsRightDockPane({
                     filteredAgents.map((agent) => (
                       <div
                         key={agent.id}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-1"
                       >
-                        <div className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text)]">
-                          {agent.name}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <StatusDot tone={agent.default ? "success" : "neutral"} size={6} />
+                          <div className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text)]">
+                            {agent.name}
+                          </div>
                         </div>
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {agent.default ? "默认" : "已注册"}
                         </span>
                       </div>
@@ -369,15 +371,21 @@ export function ConnectorsRightDockPane({
             {showUnitySection && (
             <section
               data-testid="connectors-section-unity"
-              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
+              className="border-t border-[var(--border,var(--gs-hairline))] pt-3 first:border-t-0 first:pt-0 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">Unity 桥接</h4>
                 {unityPlugin && (
-                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-                    {unityPlugin.installed && unityPlugin.enabled
-                      ? "插件已启用"
-                      : "未启用"}
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <StatusDot
+                      tone={unityPlugin.installed && unityPlugin.enabled ? "success" : "neutral"}
+                      size={6}
+                    />
+                    <span>
+                      {unityPlugin.installed && unityPlugin.enabled
+                        ? "插件已启用"
+                        : "未启用"}
+                    </span>
                   </span>
                 )}
               </div>
@@ -392,15 +400,21 @@ export function ConnectorsRightDockPane({
                   <div className="flex items-center justify-between gap-2">
                     <span className="gs-text-muted">WebGL 构建</span>
                     <span
-                      className={
+                      className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] ${
                         unityStatus.inspection.webglBuildReady
-                          ? "gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
-                          : "gs-badge gs-badge-warning px-1.5 py-0 text-[11px]"
-                      }
+                          ? "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          : "text-[var(--warning,var(--gs-warning))] font-medium"
+                      }`}
                     >
-                      {unityStatus.inspection.webglBuildReady
-                        ? "已就绪"
-                        : "待构建"}
+                      <StatusDot
+                        tone={unityStatus.inspection.webglBuildReady ? "success" : "warning"}
+                        size={6}
+                      />
+                      <span>
+                        {unityStatus.inspection.webglBuildReady
+                          ? "已就绪"
+                          : "待构建"}
+                      </span>
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -427,14 +441,14 @@ export function ConnectorsRightDockPane({
             {showNetworkSection && (
             <section
               data-testid="connectors-section-network"
-              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
+              className="border-t border-[var(--border,var(--gs-hairline))] pt-3 first:border-t-0 first:pt-0 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">局域网与远程中继</h4>
                 <button
                   type="button"
                   onClick={() => openSettings("network")}
-                  className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                  className="border-0 bg-transparent p-0 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   网络设置
                 </button>
@@ -456,8 +470,9 @@ export function ConnectorsRightDockPane({
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="gs-text-muted">WebSocket</span>
-                    <span className={`${wsBadge.cls} px-1.5 py-0 text-[11px]`}>
-                      {wsBadge.label}
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] ${wsBadge.textCls}`}>
+                      <StatusDot tone={wsBadge.tone} size={6} />
+                      <span>{wsBadge.label}</span>
                     </span>
                   </div>
                   {lanDiscoveryStatus && (
@@ -476,19 +491,31 @@ export function ConnectorsRightDockPane({
                     <div className="flex items-center justify-between gap-2">
                       <span className="gs-text-muted">远程中继</span>
                       <span
-                        className={`px-1.5 py-0 text-[11px] ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] ${
                           relayConfig.status.state === "connected"
-                            ? "gs-badge gs-badge-neutral"
+                            ? "text-[var(--muted-foreground,var(--gs-text-muted))]"
                             : relayConfig.enabled
-                              ? "gs-badge gs-badge-warning"
-                              : "gs-badge gs-badge-neutral"
+                              ? "text-[var(--warning,var(--gs-warning))] font-medium"
+                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                         }`}
                       >
-                        {relayConfig.status.state === "connected"
-                          ? "已连接"
-                          : relayConfig.enabled
-                            ? relayConfig.status.state
-                            : "未启用"}
+                        <StatusDot
+                          tone={
+                            relayConfig.status.state === "connected"
+                              ? "success"
+                              : relayConfig.enabled
+                                ? "warning"
+                                : "neutral"
+                          }
+                          size={6}
+                        />
+                        <span>
+                          {relayConfig.status.state === "connected"
+                            ? "已连接"
+                            : relayConfig.enabled
+                              ? relayConfig.status.state
+                              : "未启用"}
+                        </span>
                       </span>
                     </div>
                   )}
