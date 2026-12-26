@@ -36,10 +36,12 @@ import { UnifiedChatHeader } from "./chat/UnifiedChatHeader";
 import { UNIFIED_USER_BUBBLE_CLASS } from "./chat/UnifiedMessageStream";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { EmptyState } from "./ui/EmptyState";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
+import "../styles/v3/settings-global-v2.css";
 
 export function DiscussionsView() {
   const {
@@ -419,7 +421,7 @@ export function DiscussionsView() {
   return (
     <div
       data-testid="discussions-view"
-      className="gs-v3-page-shell gs-discussions-container"
+      className="gs-v3-page-shell gs-discussions-container gs-p5-container"
     >
       <UnifiedChatHeader
         testId="discussions-page-header"
@@ -434,7 +436,7 @@ export function DiscussionsView() {
           can("discuss") ? (
             <Button
               variant="primary"
-              size="sm"
+              size="md"
               leadingIcon="plus"
               testId="new-discussion-button"
               onClick={handleOpenCreate}
@@ -444,30 +446,27 @@ export function DiscussionsView() {
           ) : undefined
         }
       />
-      <div className="gs-v3-page-scroll space-y-3 p-4 sm:p-5">
+      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-5 flex flex-col">
 
       {filteredDiscussions.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-10 text-center space-y-3">
-          <StudioIcon name="lightbulb" size="2xl" tone="warning" className="mx-auto opacity-80" />
-          <div className="text-sm font-semibold text-[var(--gs-text)]">
-            还没有进行中的方案讨论
-          </div>
-          <p className="mx-auto max-w-md text-xs gs-text-muted">
-            想探讨新玩法、调整数值机制、或者让 AI 先读一下项目代码再给重构方案？开一个讨论室就能直接聊，确认后再一键转研发流水线。
-          </p>
-          {can("discuss") && (
-            <button
-              type="button"
-              onClick={handleOpenCreate}
-              className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2 text-xs font-semibold "
-            >
-              <StudioIcon name="plus" size="md" />
-              <span>开第一个方案讨论</span>
-            </button>
-          )}
+        <div className="flex flex-1 items-center justify-center py-12">
+          <EmptyState
+            icon="lightbulb"
+            title="还没有进行中的方案讨论"
+            description="探讨新玩法、调整数值机制，或让 AI 先读项目代码再给方案；定稿后一键转研发流水线。"
+            primaryAction={
+              can("discuss")
+                ? {
+                    label: "新建讨论",
+                    icon: "plus",
+                    onClick: handleOpenCreate,
+                  }
+                : undefined
+            }
+          />
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="flex flex-1 min-h-0 flex-col gap-3">
           {/* 移动端紧凑讨论切换条（桌面端由 Col 2 统一承载，彻底消除嵌套侧栏） */}
           <div
             data-testid="discussions-mobile-picker"
@@ -498,33 +497,37 @@ export function DiscussionsView() {
 
           <div
             data-testid="discussions-workspace-layout"
-            className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(260px,300px)]"
+            className="gs-p5-discussions-grid flex-1 min-h-0"
           >
             {/* 主栏：能力包切换条 + 流式 Markdown 对话 */}
-            <div className="min-w-0 flex flex-col rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] overflow-hidden min-h-[540px] max-h-[calc(100vh-11rem)]">
-            {activeDiscussion && (
+            <div className="min-w-0 flex flex-1 flex-col rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] overflow-hidden min-h-[560px]">
+            {loadingDetail && !detail ? (
+              <div className="flex flex-1 items-center justify-center gap-2 py-16 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <StudioIcon name="loader" size="md" spin />
+                <span>加载讨论记录…</span>
+              </div>
+            ) : activeDiscussion && (
               <>
-                <div className="gs-hairline-b flex items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2.5">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text))]">
-                      {activeDiscussion.title}
-                    </h2>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      <span className="inline-flex items-center gap-1">
-                        <StudioIcon
-                          name={activeDiscussion.mode === "editable" ? "edit" : "eye"}
-                          size="xs"
-                          tone="success"
-                        />
-                        {DISCUSSION_MODE_LABELS[activeDiscussion.mode]}
-                      </span>
-                      {activeDiscussion.externalSessionId && (
+                <div className="gs-hairline-b flex items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--foreground,var(--gs-text-secondary))]">
+                      <StudioIcon
+                        name={activeDiscussion.mode === "editable" ? "edit" : "eye"}
+                        size="xs"
+                        tone={activeDiscussion.mode === "editable" ? "warning" : "muted"}
+                      />
+                      {DISCUSSION_MODE_LABELS[activeDiscussion.mode]}
+                    </span>
+                    <span aria-hidden="true" className="opacity-45">·</span>
+                    <span>{activeDiscussion.capabilityIds.length} 个能力包</span>
+                    {activeDiscussion.externalSessionId && (
+                      <>
+                        <span aria-hidden="true" className="opacity-45">·</span>
                         <span className="font-mono">
-                          会话: {activeDiscussion.externalSessionId.slice(0, 10)}
+                          会话 {activeDiscussion.externalSessionId.slice(0, 10)}
                         </span>
-                      )}
-                      <span>{activeDiscussion.capabilityIds.length} 个能力包</span>
-                    </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
@@ -570,15 +573,12 @@ export function DiscussionsView() {
                 </div>
 
                 {/* 消息滚动区 */}
-                <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-4 space-y-3">
-                  {loadingDetail && !detail && (
-                    <div className="text-xs gs-text-muted">加载讨论记录...</div>
-                  )}
-
+                <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-5">
+                  <div className="mx-auto w-full max-w-[760px] space-y-4">
                   {activeDiscussion.topicMd && (
-                    <div className="gs-ring-hairline rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 text-xs">
-                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                        初始讨论主题 / 背景
+                    <div className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-3 text-xs">
+                      <div className="mb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
+                        初始讨论主题
                       </div>
                       <MarkdownContent
                         content={activeDiscussion.topicMd}
@@ -722,7 +722,7 @@ export function DiscussionsView() {
                                     href={url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-accent)]"
+                                    className="inline-flex items-center gap-1 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-1 text-[11px] text-[var(--foreground,var(--gs-accent))] hover:bg-[var(--surface-hover)]"
                                   >
                                     <StudioIcon name="paperclip" size="xs" />
                                     {att.name}
@@ -743,7 +743,7 @@ export function DiscussionsView() {
                       className="space-y-2 py-1"
                     >
                       <div className="flex items-center gap-2 text-[12px] text-[var(--muted-foreground)]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand)] gs-dot-breathe" />
+                        <StatusDot tone="accent" size={6} pulse />
                         <span className="font-medium text-[var(--foreground)]">
                           AI 正在结合能力包调研与起草方案…
                         </span>
@@ -766,6 +766,7 @@ export function DiscussionsView() {
                       )}
                     </div>
                   )}
+                  </div>
                 </div>
 
                 <UnifiedChatComposer
@@ -931,16 +932,17 @@ export function DiscussionsView() {
           {/* 右栏：方案结论草稿 + 一键转化落地 */}
           {activeDiscussion && (
             <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2.5 text-xs">
+              <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--gs-text)]">
-                    方案定稿草稿 (Markdown)
+                  <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
+                    方案定稿草稿
                   </span>
                   {canDiscuss && (
                     <Button
                       variant="ghost"
                       size="sm"
                       leadingIcon="save"
+                      disabled={!summaryDraft.trim() && !activeDiscussion.summaryMd}
                       loading={savingSummary}
                       onClick={() => void handleSaveSummary()}
                     >
@@ -953,15 +955,15 @@ export function DiscussionsView() {
                   disabled={!canDiscuss}
                   value={summaryDraft}
                   onChange={(e) => setSummaryDraft(e.target.value)}
-                  placeholder="整理或粘贴最终拍板的方案结论；一键转工作流或任务时会自动带入这里的内容（留空则默认取 AI 最新一条完整方案）。"
-                  className="w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px] text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none"
+                  placeholder="整理最终拍板的方案结论；转工作流或任务时会自动带入（留空则取 AI 最新方案）。"
+                  className="gs-input gs-p5-no-resize w-full rounded-[8px] px-3 py-2 text-[12px] leading-relaxed text-[var(--foreground,var(--gs-text))]"
                 />
               </div>
 
               {/* 一键转化操作区 */}
-              <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2 text-xs">
-                <div className="font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
-                  <StudioIcon name="rocket" size="sm" className="text-[var(--gs-accent)]" />
+              <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 space-y-2 text-xs">
+                <div className="font-semibold text-[var(--foreground,var(--gs-text))] flex items-center gap-1.5">
+                  <StudioIcon name="rocket" size="sm" className="text-[var(--muted-foreground,var(--gs-accent))]" />
                   <span>一键落地转化</span>
                 </div>
 
@@ -969,7 +971,7 @@ export function DiscussionsView() {
                   <>
                     <Button
                       variant="primary"
-                      size="lg"
+                      size="md"
                       fullWidth
                       leadingIcon="play"
                       testId="promote-workflow-button"
@@ -987,12 +989,12 @@ export function DiscussionsView() {
                         })
                       }
                     >
-                      按工作流流水线启动
+                      按工作流启动
                     </Button>
 
                     <Button
-                      variant="secondary"
-                      size="lg"
+                      variant="ghost"
+                      size="md"
                       fullWidth
                       leadingIcon="check-circle"
                       testId="promote-task-button"
@@ -1004,15 +1006,15 @@ export function DiscussionsView() {
                         setPromoteTaskOpen(true);
                       }}
                     >
-                      转为单个研发任务
+                      转为研发任务
                     </Button>
                   </>
                 )}
 
                 {canCapManage && (
                   <Button
-                    variant="secondary"
-                    size="lg"
+                    variant="ghost"
+                    size="md"
                     fullWidth
                     leadingIcon="bookmark-plus"
                     onClick={() => {
@@ -1029,7 +1031,7 @@ export function DiscussionsView() {
 
                 {(activeDiscussion.promotedTaskId ||
                   activeDiscussion.promotedWorkflowRunId) && (
-                  <div className="pt-1 border-t border-[var(--gs-border)] space-y-1 text-[11px]">
+                  <div className="pt-2 gs-hairline-t space-y-1 text-[11px]">
                     {activeDiscussion.promotedTaskId && (
                       <button
                         type="button"
@@ -1060,8 +1062,8 @@ export function DiscussionsView() {
               </div>
 
               {(detail?.attachments ?? []).length > 0 && (
-                <div className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2 text-xs">
-                  <div className="font-semibold text-[var(--gs-text)]">
+                <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 space-y-2 text-xs">
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                     参考附件 ({detail!.attachments.length})
                   </div>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
@@ -1074,7 +1076,7 @@ export function DiscussionsView() {
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-accent)]"
+                        className="flex items-center justify-between rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] text-[var(--foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover)]"
                       >
                         <span className="truncate">{att.name}</span>
                         <span className="text-[11px] gs-text-muted shrink-0 ml-2">

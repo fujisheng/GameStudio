@@ -17,6 +17,7 @@ import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { EmptyState } from "../ui/EmptyState";
 import { FilterTrigger } from "../ui/FilterTrigger";
 import { IconActionButton } from "../ui/IconActionButton";
 import { QuietTabs } from "../ui/QuietTabs";
@@ -25,6 +26,7 @@ import { StudioSelect } from "../ui/StudioSelect";
 import { InlineMenu, PageHeader } from "../v3/pages/PageHeader";
 import { MemberTemplateEditorModal } from "./MemberTemplateEditorModal";
 import { StudioMembersPanel } from "./StudioMembersPanel";
+import "../../styles/v3/settings-global-v2.css";
 
 export function MemberTemplatesView({ embedded = false }: { embedded?: boolean } = {}) {
   const studio = useOptionalStudio();
@@ -200,7 +202,8 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
         </div>
       )}
 
-      <div className={embedded ? "space-y-4" : "gs-v3-page-scroll mx-auto w-full max-w-5xl p-4 sm:p-6 space-y-4"}>
+      <div className={embedded ? "gs-p5-container space-y-4" : "gs-v3-page-scroll gs-p5-container p-4 sm:p-6"}>
+        <div className={embedded ? "space-y-4" : "mx-auto w-full max-w-[1120px] space-y-4"}>
 
       {error && (
         <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-danger))]">
@@ -244,7 +247,7 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
       )}
 
       {/* Quiet Tabs + Single Search/Filter row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b">
         <QuietTabs
           variant="underline"
           height="subbar"
@@ -304,14 +307,30 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
 
       {tab === "member" && (
         <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {filteredTemplates.length === 0 ? (
+            <EmptyState
+              size="sm"
+              icon="users"
+              title="暂无符合条件的角色模板"
+              description="调整搜索筛选条件，或新建一个可复用的角色模板。"
+            />
+          ) : (
+          <div className="gs-p5-card-grid-2">
             {filteredTemplates.map((tpl) => {
               const isBot = isBotMemberKind(tpl.kind);
+              const catLabel = formatTemplateCategoryLabel(tpl.category);
+              const profileLabel = formatBehaviorProfileLabel(tpl.behaviorProfile);
+              const metaParts = [
+                catLabel,
+                ...(profileLabel && profileLabel !== catLabel ? [profileLabel] : []),
+                formatReadScopeLabel(tpl.readScope?.tier, true),
+                `v${tpl.templateVersion}`,
+              ];
               return (
                 <div
                   key={tpl.id}
                   data-testid={`template-card-${tpl.slug}`}
-                  className="flex items-start justify-between gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4"
+                  className="flex h-full items-start justify-between gap-3 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <MemberAvatar
@@ -325,9 +344,11 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                         <span className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                           {tpl.name}
                         </span>
-                        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {isBot ? "机器人" : "人类"}
-                        </span>
+                        {!tpl.name.includes(isBot ? "机器人" : "人类") && (
+                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            {isBot ? "机器人" : "人类"}
+                          </span>
+                        )}
                         {tpl.trust === "untrusted" && (
                           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
                             <StatusDot tone="warning" size={5} />
@@ -340,16 +361,16 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
-                        <span>{formatTemplateCategoryLabel(tpl.category)}</span>
-                        <span>·</span>
-                        <span>{formatBehaviorProfileLabel(tpl.behaviorProfile)}</span>
-                        <span>·</span>
-                        <span>{formatReadScopeLabel(tpl.readScope?.tier, true)}</span>
-                        <span className="tabular-nums">· v{tpl.templateVersion}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                        {metaParts.map((part, idx) => (
+                          <span key={`${part}-${idx}`} className="inline-flex items-center gap-1.5">
+                            {idx > 0 ? <span aria-hidden="true" className="opacity-45">·</span> : null}
+                            <span>{part}</span>
+                          </span>
+                        ))}
                       </div>
                       {tpl.description && (
-                        <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                        <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           {tpl.description}
                         </p>
                       )}
@@ -450,62 +471,67 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                 </div>
               );
             })}
-            {filteredTemplates.length === 0 && (
-              <div className="md:col-span-2 rounded-xl border border-dashed border-[var(--gs-border)] py-10 text-center text-xs text-[var(--gs-text-muted)]">
-                暂无符合条件的模板，点击右上角「新建模板」创建一个吧。
-              </div>
-            )}
           </div>
+          )}
         </div>
       )}
 
       {tab === "org" && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        orgTemplates.length === 0 ? (
+          <EmptyState size="sm" icon="users" title="暂无团队预设" description="团队预设用于一键组建新项目初始编制。" />
+        ) : (
+        <div className="gs-p5-card-grid-2">
           {orgTemplates.map((ot) => (
             <div
               key={ot.id}
-              className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2"
+              className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                <span className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   {ot.name}
                 </span>
-                <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)] tabular-nums">
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                   {ot.slots.length} 个席位 · v{ot.templateVersion}
                 </span>
               </div>
               {ot.description && (
-                <p className="text-[12px] leading-relaxed text-[var(--gs-text-secondary)]">
+                <p className="text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   {ot.description}
                 </p>
               )}
-              <div className="text-[11px] text-[var(--gs-text-muted)]">
+              <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {formatTemplateSourceLabel(ot.source)} · 上限 {ot.maxBots} 个机器人 / {ot.maxOrgDepth} 层
               </div>
             </div>
           ))}
         </div>
+        )
       )}
 
       {tab === "archetypes" && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        archetypes.length === 0 ? (
+          <EmptyState size="sm" icon="layers" title="暂无基础原型" description="系统基础角色原型将显示在此处。" />
+        ) : (
+        <div className="gs-p5-card-grid-2">
           {archetypes.map((a) => (
             <div
               key={a.id}
-              className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-1.5"
+              className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-1.5"
             >
-              <div className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                 {a.name}
               </div>
-              <div className="text-[12px] text-[var(--gs-text-secondary)]">
+              <div className="text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 {a.description || "基础角色原型"}
               </div>
             </div>
           ))}
         </div>
+        )
       )}
 
       {!embedded && tab === "studio-members" && <StudioMembersPanel embedded />}
+        </div>
       </div>
 
       {editorTarget.open && (

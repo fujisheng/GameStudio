@@ -147,7 +147,7 @@ export function PairingQrCodeCard({
   return (
     <div
       data-testid={`${testIdPrefix}-card`}
-      className="max-w-full overflow-hidden rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3"
+      className="gs-squircle gs-ring-hairline max-w-full overflow-hidden rounded-[12px] bg-[var(--surface,var(--gs-surface))] p-3"
     >
       <div className="flex flex-wrap items-start gap-3">
         <div className="shrink-0">
@@ -156,7 +156,7 @@ export function PairingQrCodeCard({
               data-testid={`${testIdPrefix}-error`}
               role="alert"
               style={{ width: size, height: size }}
-              className="gs-callout gs-callout-danger flex items-center justify-center rounded-md border p-2 text-center text-[11px]"
+              className="gs-callout gs-callout-danger flex items-center justify-center rounded-[8px] p-2 text-center text-[11px]"
             >
               {renderError}
             </div>
@@ -171,7 +171,7 @@ export function PairingQrCodeCard({
               width={size}
               height={size}
               shapeRendering="crispEdges"
-              className="block shrink-0 rounded-md border border-[var(--gs-border)]"
+              className="block shrink-0 rounded-[6px] gs-ring-hairline"
             >
               <rect
                 x={0}
@@ -186,7 +186,7 @@ export function PairingQrCodeCard({
             <div
               data-testid={`${testIdPrefix}-loading`}
               style={{ width: size, height: size }}
-              className="flex items-center justify-center rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] gs-text-muted"
+              className="flex items-center justify-center rounded-[6px] gs-ring-hairline bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[11px] gs-text-muted"
             >
               <StudioIcon name="loader" size="sm" spin />
             </div>

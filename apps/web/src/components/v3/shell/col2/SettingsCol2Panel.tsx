@@ -78,7 +78,7 @@ export function SettingsCol2Panel({
         testId="col2-settings-panel"
         title="设置"
         onCollapse={onCollapse}
-        searchPlaceholder="搜索设置项、模型或快捷键..."
+        searchPlaceholder="搜索设置项..."
         searchValue={searchQuery}
         onSearchChange={onSearchQueryChange}
         searchInputTestId="settings-search-input"
@@ -148,7 +148,7 @@ export function SettingsCol2Panel({
           {SETTINGS_GROUPS.map((group) => (
             <MasterListGroup
               key={group.id}
-              label={group.id === "connections" ? `${group.label} · 低频` : group.label}
+              label={group.label}
               testId={`settings-nav-group-${group.id}`}
             >
               {group.sectionIds.map((sectionId) => {

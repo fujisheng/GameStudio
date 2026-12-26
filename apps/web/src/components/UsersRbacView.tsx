@@ -12,10 +12,13 @@ import { ApiError, api } from "../lib/api";
 import { PERMISSION_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
 import { Button } from "./ui/Button";
+import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
+import { EmptyState } from "./ui/EmptyState";
 import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
+import "../styles/v3/settings-global-v2.css";
 
 const ALL_PERMISSIONS = Object.keys(PERMISSION_LABELS) as UserPermission[];
 
@@ -43,6 +46,7 @@ export function UsersRbacView() {
   );
 
   const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
 
   const [saving, setSaving] = useState(false);
@@ -221,20 +225,33 @@ export function UsersRbacView() {
           </Button>
         }
       />
-      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-6">
+      <div className="gs-v3-page-scroll gs-p5-container p-4 sm:p-6">
+        <div className="mx-auto w-full max-w-[1120px] space-y-4">
 
       {banner && (
-        <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
+        <div className="gs-callout gs-callout-success rounded-[8px] px-3 py-2 text-xs gs-status-text-success">
           {banner}
         </div>
       )}
       {errorMsg && !modalOpen && (
-        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger">
+        <div role="alert" className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-xs gs-status-text-danger">
           {errorMsg}
         </div>
       )}
 
-      <div className="grid gap-3 md:grid-cols-2">
+      {users.length === 0 ? (
+        <EmptyState
+          icon="users"
+          title="暂无协作账号"
+          description="创建团队成员或访客账号，配置可见项目与功能权限。"
+          primaryAction={{
+            label: "新建账号",
+            icon: "plus",
+            onClick: openCreateModal,
+          }}
+        />
+      ) : (
+      <div className={users.length === 1 ? "flex flex-col gap-3" : "gs-p5-card-grid-2"}>
         {users.map((u) => {
           const isSelf = currentUser?.id === u.id;
           const visibleLabel =
@@ -247,6 +264,13 @@ export function UsersRbacView() {
                       a.projectId,
                   )
                   .join("、") || "无授权项目";
+          const permList = u.permissions ?? [];
+          const permSummary =
+            permList.length >= ALL_PERMISSIONS.length
+              ? `全部权限 (${permList.length}/${ALL_PERMISSIONS.length})`
+              : permList.length > 0
+                ? permList.map((p) => PERMISSION_LABELS[p]?.label ?? p).join(" · ")
+                : "仅只读查看";
 
           return (
             <div
@@ -266,7 +290,7 @@ export function UsersRbacView() {
                       @{u.username}
                     </span>
                     {isSelf && (
-                      <span className="text-[11px] text-[var(--brand,var(--gs-accent))]">
+                      <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         当前登录
                       </span>
                     )}
@@ -279,7 +303,7 @@ export function UsersRbacView() {
                           ? "制作人"
                           : "协作成员"}
                     </span>
-                    <span className="opacity-45">·</span>
+                    <span aria-hidden="true" className="opacity-45">·</span>
                     <span
                       className={`inline-flex items-center gap-1.5 ${
                         u.isActive
@@ -287,80 +311,72 @@ export function UsersRbacView() {
                           : "text-[var(--destructive,var(--gs-danger))]"
                       }`}
                     >
-                      <StatusDot tone={u.isActive ? "neutral" : "danger"} size={5} />
+                      <StatusDot tone={u.isActive ? "success" : "danger"} size={5} />
                       <span>{u.isActive ? "已启用" : "已停用"}</span>
                     </span>
-                    <span className="opacity-45">·</span>
+                    <span aria-hidden="true" className="opacity-45">·</span>
                     <span className="min-w-0 break-words">可见：{visibleLabel}</span>
                   </div>
                   </div>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1">
-                {(u.permissions ?? []).map((p) => (
-                  <span
-                    key={p}
-                    className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                  >
-                    {PERMISSION_LABELS[p]?.label ?? p}
-                  </span>
-                ))}
-              </div>
-
-              <div className="flex items-center justify-end gap-1 border-t border-[var(--gs-hairline)] pt-2">
-                <IconActionButton
-                  icon="shield"
-                  label="配置权限"
-                  onClick={() => openEditModal(u)}
-                />
-                <InlineMenu
-                  align="end"
-                  trigger={(tp) => (
-                    <IconActionButton
-                      {...tp}
-                      icon="more-horizontal"
-                      label={`管理账号 ${u.username}`}
-                      testId={`user-more-${u.username}`}
-                    />
-                  )}
-                  items={[
-                    {
-                      id: "edit-perms",
-                      label: "配置权限",
-                      icon: "shield",
-                      onSelect: () => openEditModal(u),
-                    },
-                    {
-                      id: "reset-pwd",
-                      label: "重置密码",
-                      icon: "key",
-                      onSelect: () => {
-                        setResetTarget(u);
-                        setResetPasswordVal("");
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <InlineMenu
+                    align="end"
+                    trigger={(tp) => (
+                      <IconActionButton
+                        {...tp}
+                        icon="more-horizontal"
+                        label={`管理账号 ${u.username}`}
+                        testId={`user-more-${u.username}`}
+                      />
+                    )}
+                    items={[
+                      {
+                        id: "edit-perms",
+                        label: "配置权限",
+                        icon: "shield",
+                        onSelect: () => openEditModal(u),
                       },
-                    },
-                    {
-                      id: "toggle-active",
-                      label: u.isActive ? "停用账号" : "启用账号",
-                      icon: u.isActive ? "user-x" : "user-check",
-                      onSelect: () => void handleToggleActive(u),
-                    },
-                    {
-                      id: "delete-user",
-                      label: "删除账号",
-                      icon: "trash",
-                      tone: "danger" as const,
-                      dividerBefore: true,
-                      onSelect: () => void handleDeleteUser(u),
-                    },
-                  ]}
-                />
+                      {
+                        id: "reset-pwd",
+                        label: "重置密码",
+                        icon: "key",
+                        onSelect: () => {
+                          setResetTarget(u);
+                          setResetPasswordVal("");
+                        },
+                      },
+                      ...(!isSelf
+                        ? [
+                            {
+                              id: "toggle-active",
+                              label: u.isActive ? "停用账号" : "启用账号",
+                              icon: u.isActive ? ("user-x" as const) : ("user-check" as const),
+                              onSelect: () => void handleToggleActive(u),
+                            },
+                            {
+                              id: "delete-user",
+                              label: "删除账号",
+                              icon: "trash" as const,
+                              tone: "danger" as const,
+                              dividerBefore: true,
+                              onSelect: () => setDeleteTarget(u),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="gs-hairline-t pt-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span className="min-w-0 truncate">{permSummary}</span>
               </div>
             </div>
           );
         })}
       </div>
+      )}
 
       {/* 新建/编辑账号权限弹窗 */}
       <Dialog
@@ -391,7 +407,7 @@ export function UsersRbacView() {
         }
       >
         <form id="user-rbac-form" onSubmit={handleSaveUser} className="space-y-4 text-xs">
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className={`grid gap-3 ${editingUser ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
                 <label className="space-y-1">
                   <span className="text-[11px] gs-text-muted">用户名 *</span>
                   <input
@@ -661,6 +677,22 @@ export function UsersRbacView() {
           />
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `删除账号「${deleteTarget.displayName}」` : "删除账号"}
+        description="删除后该账号将无法继续登录工作台，操作不可撤销。"
+        confirmLabel="确认删除"
+        tone="danger"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          await handleDeleteUser(target);
+        }}
+      />
+        </div>
       </div>
     </div>
   );

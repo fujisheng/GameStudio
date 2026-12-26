@@ -70,8 +70,8 @@ export function ProjectPulseCard({
       ? "danger"
       : health === "attention"
         ? "warning"
-        : pulse.runningCount > 0
-          ? "accent"
+        : health === "normal" || pulse.runningCount > 0
+          ? "success"
           : "neutral";
   const engineLabel = ENGINE_LABELS[pulse.engineType] ?? pulse.engineType;
   const snippetTime = formatRelativeTime(directorSnippet?.at);
@@ -86,7 +86,7 @@ export function ProjectPulseCard({
       interactive
       testId={`project-pulse-card-${projectId}`}
       onClick={() => onEnterBoard(projectId)}
-      className="gs-v2-proj-card gs-squircle flex flex-col gap-3"
+      className="gs-v2-proj-card gs-squircle flex h-full flex-col gap-3"
     >
       {/* Header */}
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -110,18 +110,18 @@ export function ProjectPulseCard({
               {projectName}
             </button>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {effectiveNeedsYouCount > 0 ? (
+              {effectiveNeedsYouCount > 0 && (health === "risk" || pulse.runningCount > 0) ? (
                 <StatusDot
-                  tone={health === "risk" ? "danger" : pulse.runningCount > 0 ? "success" : "neutral"}
+                  tone={health === "risk" ? "danger" : "success"}
                   size={6}
                   pulse={pulse.runningCount > 0}
-                  label={health === "risk" ? "有风险" : pulse.runningCount > 0 ? "运行中" : "活跃"}
+                  label={health === "risk" ? "有风险" : "运行中"}
                 />
               ) : null}
               <span className="whitespace-nowrap">{engineLabel}</span>
               {pulse.runningCount > 0 ? (
                 <>
-                  <span>·</span>
+                  <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
                   <span className="whitespace-nowrap tabular-nums">{pulse.runningCount} 运行中</span>
                 </>
               ) : null}
@@ -206,22 +206,30 @@ export function ProjectPulseCard({
 
       {/* Director snippet */}
       {directorSnippet?.text ? (
-        <p className="line-clamp-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+        <p className="line-clamp-2 text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           {directorSnippet.text}
           {snippetTime ? (
-            <span className="ml-1.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              · {snippetTime}
-            </span>
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1.5 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              >
+                ·
+              </span>
+              <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                {snippetTime}
+              </span>
+            </>
           ) : null}
         </p>
       ) : (
-        <p className="text-[12px] leading-5 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+        <p className="gs-p5-pulse-empty-snippet text-[11px] leading-[18px]">
           暂无最新汇报
         </p>
       )}
 
       {/* Footer: running member avatars + actions */}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 gs-hairline-t pt-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           {runningMembers.length > 0 ? (
             <>

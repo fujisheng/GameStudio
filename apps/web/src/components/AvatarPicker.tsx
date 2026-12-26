@@ -44,6 +44,7 @@ export function AvatarPicker({
 }: AvatarPickerProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -127,6 +128,7 @@ export function AvatarPicker({
     setErrorMsg(null);
     setStatusMsg(null);
     setBusy(true);
+    setUploading(true);
     try {
       const res = await api.uploadMyAvatar(file);
       onUserUpdated(res.user);
@@ -134,6 +136,7 @@ export function AvatarPicker({
     } catch (err) {
       reportError(err instanceof ApiError ? err.message : "上传头像失败");
     } finally {
+      setUploading(false);
       setBusy(false);
     }
   };
@@ -171,7 +174,7 @@ export function AvatarPicker({
             testId="avatar-picker-preview"
           />
           <div className="min-w-0 space-y-0.5">
-            <div className="text-xs font-semibold text-[var(--gs-text)]">
+            <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
               {hasCustomAvatar
                 ? "自定义头像"
                 : `预设 · ${activePreset.name}（${activeToneMeta.shortLabel}）`}
@@ -194,6 +197,7 @@ export function AvatarPicker({
           <Button
             variant="ghost"
             size="md"
+            leadingIcon="grid-overview"
             disabled={busy}
             testId="avatar-open-modal-button"
             onClick={() => setModalOpen(true)}
@@ -204,7 +208,7 @@ export function AvatarPicker({
             variant="ghost"
             size="md"
             leadingIcon="plus"
-            loading={busy}
+            loading={uploading}
             disabled={busy}
             testId="avatar-upload-button"
             onClick={() => inputRef.current?.click()}
@@ -264,9 +268,7 @@ export function AvatarPicker({
 
       <div
         data-testid="avatar-preset-grid"
-        className={`grid gap-2 ${
-          compact ? "grid-cols-4 sm:grid-cols-6" : "grid-cols-4 sm:grid-cols-6"
-        }`}
+        className="grid grid-cols-4 gap-2 sm:grid-cols-6"
       >
         {V3_HUMAN_AVATAR_PRESETS.map((preset) => {
           const isSelected =
@@ -283,7 +285,7 @@ export function AvatarPicker({
               onClick={() =>
                 void applyPresetAndTone(preset.id, preset.defaultTone)
               }
-              className={`group flex flex-col items-center gap-1.5 rounded-xl border-0 p-2 transition-colors disabled:opacity-60 ${
+              className={`group flex flex-col items-center gap-1 rounded-[10px] border-0 px-1.5 py-2 transition-colors disabled:opacity-60 ${
                 isSelected
                   ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
                   : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
@@ -299,7 +301,7 @@ export function AvatarPicker({
               />
               {!compact && (
                 <span
-                  className={`max-w-full truncate text-[11px] leading-none ${
+                  className={`max-w-full truncate text-[11px] leading-[15px] ${
                     isSelected
                       ? "font-semibold text-[var(--gs-text)]"
                       : "gs-text-muted group-hover:text-[var(--gs-text-secondary)]"

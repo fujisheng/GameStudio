@@ -220,6 +220,7 @@ export function SettingsProjectAutomationsSection({
             trailingIcon="arrow-up-right"
             testId="settings-jump-project-config"
             onClick={handleOpenInProjectConfig}
+            className="max-w-full"
           >
             前往「{effectiveProject.name}」团队 → 项目配置
           </Button>
@@ -236,20 +237,20 @@ export function SettingsProjectAutomationsSection({
       {nonArchivedProjects.length === 0 ? (
         <div
           data-testid="settings-org-automations-empty"
-          className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
+          className="gs-settings-list gs-squircle px-4 py-6 text-center text-xs gs-text-muted"
         >
           暂无可用项目。项目级自动化与成本护栏按单个项目生效，创建项目后可在此选择管理。
         </div>
       ) : accessibleProjects.length === 0 ? (
         <div
           data-testid="settings-org-automations-no-permission"
-          className="gs-settings-list px-4 py-6 text-center text-xs gs-text-muted"
+          className="gs-settings-list gs-squircle px-4 py-6 text-center text-xs gs-text-muted"
         >
           当前账户没有可访问项目的查看权限，无法管理项目级自动化与成本护栏。请联系管理员分配项目访问权限。
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="gs-settings-list">
+          <div className="gs-settings-list gs-squircle">
             <SettingsRow
               testId="settings-row-automation-project"
               label="作用项目"
@@ -273,7 +274,7 @@ export function SettingsProjectAutomationsSection({
             <div
               data-testid="settings-org-automations-error"
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] gs-ring-hairline bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-danger))]"
             >
               <span className="min-w-0 flex-1 break-words">
                 加载项目成员失败：{membersError}
@@ -297,7 +298,7 @@ export function SettingsProjectAutomationsSection({
             >
               <Suspense
                 fallback={
-                  <div className="gs-settings-list p-4">
+                  <div className="gs-settings-list gs-squircle p-4">
                     <Skeleton variant="rect" height={72} />
                   </div>
                 }
@@ -328,7 +329,8 @@ export function SettingsProjectAutomationsSection({
               >
                 <Button
                   variant="danger"
-                  size="lg"
+                  size="md"
+                  leadingIcon="trash"
                   testId="settings-project-delete-btn"
                   onClick={() => setDeleteDialogOpen(true)}
                 >

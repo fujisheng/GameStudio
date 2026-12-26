@@ -3,7 +3,7 @@ import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { GlobalOverviewFilter } from "../../../lib/v3/workspace-state";
 import { StudioIcon, type StudioIconName } from "../../icons";
-import { CountBadge } from "../../ui/Badge";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot } from "../../ui/StatusDot";
 
 interface NavRowProps {
@@ -46,13 +46,15 @@ function NavRow({
       />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {count !== undefined && count > 0 ? (
-        badge ? (
-          <CountBadge count={count} tone={countTone} size="sm" />
-        ) : (
-          <span className="text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            {count}
-          </span>
-        )
+        <span
+          className={`text-[11px] leading-[15px] tabular-nums ${
+            badge && countTone === "warning"
+              ? "font-medium text-[var(--warning,var(--gs-warning))]"
+              : "text-[var(--faint-foreground,var(--gs-text-subtle))]"
+          }`}
+        >
+          {count}
+        </span>
       ) : null}
     </button>
   );
@@ -103,11 +105,11 @@ export function GlobalSidebar() {
       className="flex h-full min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2.5 py-3"
     >
       {/* Header */}
-      <div className="px-1.5">
-        <div className="truncate text-[14px] font-semibold text-[var(--gs-text-strong)]">
+      <div className="px-2">
+        <div className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
           全局总览
         </div>
-        <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
+        <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           工作室项目与跨项目协作
         </div>
       </div>
@@ -169,15 +171,13 @@ export function GlobalSidebar() {
             快速进入项目
           </span>
           {studio.can("project_manage") ? (
-            <button
-              type="button"
-              data-testid="sidebar-new-project-button"
+            <IconActionButton
+              icon="plus"
+              size="sm"
+              label="新建项目"
+              testId="sidebar-new-project-button"
               onClick={() => studio.openCreateProjectModal("idea")}
-              aria-label="新建项目"
-              className="rounded p-0.5 text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text-strong)]"
-            >
-              <StudioIcon name="plus" size="xs" />
-            </button>
+            />
           ) : null}
         </div>
         {sortedProjects.length === 0 ? (
@@ -200,7 +200,7 @@ export function GlobalSidebar() {
                 key={proj.id}
                 type="button"
                 onClick={() => studio.openProjectView(proj.id, "overview", { navigationMode: "peer" })}
-                className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--gs-text)] transition-colors hover:bg-[var(--gs-surface-hover)]"
+                className="flex h-8 w-full items-center gap-2 rounded-md border-0 bg-transparent px-2 text-left text-[12px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <StatusDot
                   tone={isNeedsYou ? "warning" : isRunning ? "success" : "neutral"}
@@ -283,7 +283,7 @@ export function GlobalSidebar() {
         <div className="flex items-center gap-2">
           <StatusDot
             tone={studio.wsStatus === "connected" ? "success" : "warning"}
-            size={7}
+            size={6}
           />
           <span className="text-[12px] font-medium text-[var(--gs-text-strong)]">
             工作室总管

@@ -21,6 +21,7 @@ const StudioMembersPanel = lazy(() =>
   })),
 );
 import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
+import "../styles/v3/settings-global-v2.css";
 import { Button } from "./ui/Button";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Skeleton } from "./ui/Skeleton";
@@ -1710,7 +1711,7 @@ export function StudioSettingsView({
             : ""
         }
       >
-      <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[920px]" : ""}`}>
+      <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[840px]" : ""}`}>
         {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
         {!externalSidebarNav ? (
         <aside className="gs-settings-sidebar md:sticky md:top-0">
@@ -1960,7 +1961,7 @@ export function StudioSettingsView({
                 <header
                   data-testid="settings-section-header"
                   data-v3-title-row="true"
-                  className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] -mx-6 px-6 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
+                  className="gs-v2-page-header sticky top-0 z-20 hidden lg:flex h-[48px] px-4 mb-4 bg-[var(--page-canvas,var(--gs-surface))]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[13px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -2008,9 +2009,33 @@ export function StudioSettingsView({
                   </div>
                 </header>
               ) : null}
-              <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))] pb-2 lg:pb-3 lg:gs-hairline-b">
-                {activeSectionMeta.description}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 gs-v3-settings-desc-divider">
+                <p className="text-[13px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {activeSectionMeta.description}
+                </p>
+                {section === "models" && (
+                  <div className="flex lg:hidden items-center gap-1.5">
+                    {modelPool.entries.length > 0 && (
+                      <IconActionButton
+                        icon="sliders"
+                        label="试测选模"
+                        active={matrixSandboxOpen}
+                        size="md"
+                        onClick={() => setMatrixSandboxOpen((prev) => !prev)}
+                      />
+                    )}
+                    <Button
+                      variant="primary"
+                      size="md"
+                      leadingIcon="plus"
+                      disabled={!canManage}
+                      onClick={() => setModelPickerOpen(true)}
+                    >
+                      选择模型
+                    </Button>
+                  </div>
+                )}
+              </div>
 
               {loadingData &&
                 !studioSettings &&
@@ -2060,7 +2085,7 @@ export function StudioSettingsView({
                           label: item.label,
                           hint: item.hint,
                         }))}
-                        className="w-full sm:w-[196px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -2092,7 +2117,7 @@ export function StudioSettingsView({
                             label: `${formatSendShortcutLabel()} 发送`,
                           },
                         ]}
-                        className="w-full sm:w-[190px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -2109,7 +2134,7 @@ export function StudioSettingsView({
                         aria-label="专业工程视图"
                         data-testid="pro-mode-toggle"
                         onClick={() => setProMode(!proMode)}
-                        className="inline-flex shrink-0 items-center rounded-full py-0.5 transition"
+                        className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                       >
                         <span
                           className="gs-switch-track"
@@ -2141,7 +2166,7 @@ export function StudioSettingsView({
                         onClick={() =>
                           setNotificationsEnabled(!notificationsEnabled)
                         }
-                        className="inline-flex shrink-0 items-center rounded-full py-0.5 transition"
+                        className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                       >
                         <span
                           className="gs-switch-track"
@@ -2180,7 +2205,7 @@ export function StudioSettingsView({
                           label: o.label,
                           hint: o.hint,
                         }))}
-                        className="w-full sm:w-[220px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -2196,7 +2221,7 @@ export function StudioSettingsView({
                     <SettingsRow
                       testId="settings-row-rerun-onboarding"
                       label="重新运行首次引导"
-                      hint="不会清除现有项目与成员，仅重新走 6 步配置（账户 / AI 环境 / 外观 / 首个项目）"
+                      hint="不会清除现有项目与成员，仅重新走首次引导配置"
                     >
                       <Button
                         variant="ghost"
@@ -2246,13 +2271,13 @@ export function StudioSettingsView({
                   >
                     <div
                       data-testid="settings-row-ui-font"
-                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-4 py-3 text-xs min-w-0"
+                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs min-w-0"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-[var(--gs-text)]">
+                        <div className="text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text))]">
                           界面字体
                         </div>
-                        <div className="mt-0.5 text-[11px] gs-text-muted leading-snug">
+                        <div className="mt-0.5 text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           导航与按钮
                         </div>
                       </div>
@@ -2289,13 +2314,13 @@ export function StudioSettingsView({
 
                     <div
                       data-testid="settings-row-chat-font"
-                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-4 py-3 text-xs min-w-0"
+                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs min-w-0"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-[var(--gs-text)]">
+                        <div className="text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text))]">
                           对话字体
                         </div>
-                        <div className="mt-0.5 text-[11px] gs-text-muted leading-snug">
+                        <div className="mt-0.5 text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           对话与输入框
                         </div>
                       </div>
@@ -2344,13 +2369,13 @@ export function StudioSettingsView({
 
                     <div
                       data-testid="settings-row-code-font"
-                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-4 py-3 text-xs min-w-0"
+                      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-4 gap-y-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs min-w-0"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-[var(--gs-text)]">
+                        <div className="text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text))]">
                           代码字体
                         </div>
-                        <div className="mt-0.5 text-[11px] gs-text-muted leading-snug">
+                        <div className="mt-0.5 text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           代码与 Diff
                         </div>
                       </div>
@@ -2441,7 +2466,7 @@ export function StudioSettingsView({
 
                       <div
                         data-testid="typography-preview-code"
-                        className="gs-keep-dark gs-terminal overflow-hidden rounded-xl border"
+                        className="gs-keep-dark gs-terminal overflow-hidden rounded-[10px] gs-ring-hairline"
                       >
                         <pre className="gs-code-block-pre font-mono whitespace-pre-wrap break-words px-3 py-2 text-[var(--gs-terminal-text)]">
                           <code>
@@ -2457,7 +2482,7 @@ export function StudioSettingsView({
               )}
 
               {section === "models" && (
-                <div className="space-y-4">
+                <div className="space-y-6">
                   <div
                     data-testid="settings-models-stack-links"
                     className="flex flex-wrap items-center gap-1.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[12px]"
@@ -2560,7 +2585,7 @@ export function StudioSettingsView({
                   <SettingsSection
                     id="settings-member-templates-section"
                     testId="settings-member-templates-card"
-                    title="成员模板库"
+                    title="角色模板库"
                     bare
                     highlighted={
                       highlightedAnchor === "settings-member-templates-section"
@@ -2581,7 +2606,7 @@ export function StudioSettingsView({
                           <MemberTemplatesView embedded />
                         </Suspense>
                       ) : (
-                        <div className="px-4 py-6 text-center text-xs gs-text-muted">
+                        <div className="gs-settings-list gs-squircle px-4 py-6 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                           成员模板功能已在下方「特性开关」中关闭
                         </div>
                       )}
@@ -2737,7 +2762,7 @@ export function StudioSettingsView({
                           { value: "12", label: "12 个" },
                           { value: "16", label: "16 个" },
                         ]}
-                        className="w-full sm:w-[140px]"
+                        className="w-full sm:w-[160px]"
                       />
                     </SettingsRow>
                     <SettingsRow label="组织汇报最大层级">
@@ -2757,7 +2782,7 @@ export function StudioSettingsView({
                           { value: "3", label: "3 层" },
                           { value: "4", label: "4 层" },
                         ]}
-                        className="w-full sm:w-[140px]"
+                        className="w-full sm:w-[160px]"
                       />
                     </SettingsRow>
                     <SettingsRow label="单机器人每日 Token 上限">
@@ -2836,13 +2861,13 @@ export function StudioSettingsView({
                       />
                     </SettingsRow>
 
-                    <div className="border-t border-[var(--gs-hairline)] px-4 py-2.5">
+                    <div className="px-4 py-2.5">
                       <button
                         type="button"
                         data-testid="settings-members-advanced-toggle"
                         aria-expanded={membersAdvancedOpen}
                         onClick={() => setMembersAdvancedOpen((v) => !v)}
-                        className="inline-flex min-h-[32px] items-center gap-1.5 text-xs font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                        className="inline-flex min-h-[28px] items-center gap-1.5 text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))] transition"
                       >
                         <StudioIcon
                           name={membersAdvancedOpen ? "chevron-down" : "chevron-right"}
@@ -2857,7 +2882,7 @@ export function StudioSettingsView({
                     </div>
 
                     {membersAdvancedOpen && (
-                      <div className="border-t border-[var(--gs-hairline)]">
+                      <div className="gs-settings-subgroup">
                         <SettingsRow label="消息跳数上限">
                           <StudioSelect
                             ariaLabel="消息跳数上限"
@@ -3144,7 +3169,7 @@ export function StudioSettingsView({
                           },
                           { value: "full_auto", label: "全自动" },
                         ]}
-                        className="w-full sm:w-[196px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3177,7 +3202,7 @@ export function StudioSettingsView({
                           setMaxConcurrentWorkers(next);
                           commitServerDraftPatch({ maxConcurrentWorkers: next });
                         }}
-                        className="w-[140px] max-w-full"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3192,7 +3217,7 @@ export function StudioSettingsView({
                           setMaxAutoHealRounds(next);
                           commitServerDraftPatch({ maxAutoHealRounds: next });
                         }}
-                        className="w-[140px] max-w-full"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3210,7 +3235,7 @@ export function StudioSettingsView({
                           setWorkerStallTimeoutSec(next);
                           commitServerDraftPatch({ workerStallTimeoutSec: next });
                         }}
-                        className="w-full sm:w-[170px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3289,7 +3314,7 @@ export function StudioSettingsView({
                           { value: "all", label: "全量盲审" },
                           { value: "off", label: "关闭" },
                         ]}
-                        className="w-full sm:w-[196px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3319,7 +3344,7 @@ export function StudioSettingsView({
                           { value: "no_ff", label: "保留分支历史（推荐）" },
                           { value: "squash", label: "压缩单次提交" },
                         ]}
-                        className="w-full sm:w-[196px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3378,7 +3403,7 @@ export function StudioSettingsView({
                           },
                           { value: "off", label: "仅手动复盘" },
                         ]}
-                        className="w-full sm:w-[196px] max-w-full min-w-0"
+                        className="w-full sm:w-[200px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3386,7 +3411,7 @@ export function StudioSettingsView({
                   <SettingsSection
                     id="settings-taste-profile-section"
                     testId="settings-taste-profile-card"
-                    title="工作室品味与软偏好（Taste Profile）"
+                    title="工作室品味与软偏好"
                     help={UI_HELP_COPY.studioTasteProfile}
                     highlighted={
                       highlightedAnchor === "settings-taste-profile-section"
@@ -3438,7 +3463,7 @@ export function StudioSettingsView({
                             }
                           }}
                           placeholder="新增一条跨项目审美/工程习惯偏好（上限 15 条）…"
-                          className="gs-input flex-1 min-w-[200px] h-8 px-2.5 text-xs"
+                          className="gs-input flex-1 min-w-[200px] h-8 rounded-[7px] px-2.5 text-base sm:text-xs"
                         />
                         <Button
                           variant="ghost"
@@ -3472,11 +3497,11 @@ export function StudioSettingsView({
                       </div>
 
                       {(studioTasteProfile?.items ?? []).length === 0 ? (
-                        <div className="text-[12px] gs-text-muted">
+                        <div className="py-5 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           暂未添加工作室级品味条款；新增后将自动注入所有项目的方案探索与交付审查提示中。
                         </div>
                       ) : (
-                        <div className="divide-y divide-[var(--gs-hairline)]">
+                        <div className="gs-settings-subgroup">
                           {(studioTasteProfile?.items ?? []).map((item) => (
                             <div
                               key={item.id}
@@ -3484,8 +3509,18 @@ export function StudioSettingsView({
                               className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
                             >
                               <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                                <span className="shrink-0 text-[11px] font-medium gs-text-muted">
-                                  {item.category}
+                                <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                  {item.category === "aesthetic"
+                                    ? "审美"
+                                    : item.category === "interaction"
+                                      ? "交互"
+                                      : item.category === "architecture"
+                                        ? "架构"
+                                        : item.category === "workflow"
+                                          ? "工作流"
+                                          : item.category === "guard"
+                                            ? "边界保护"
+                                            : item.category}
                                 </span>
                                 <span aria-hidden="true" className="shrink-0 text-[11px] gs-text-subtle">
                                   ·
@@ -3551,7 +3586,7 @@ export function StudioSettingsView({
                         (i) => i.kind === "provider",
                       ) ?? []
                     ).length === 0 ? (
-                      <div className="px-4 py-3 text-xs gs-text-muted">
+                      <div className="px-4 py-6 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                         暂无已启用的订阅提供方
                       </div>
                     ) : (
@@ -3597,20 +3632,38 @@ export function StudioSettingsView({
                             className="px-4 py-3 space-y-2.5 text-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="font-medium text-[var(--gs-text)]">
+                              <div className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))]">
                                 {item.displayName}
-                                <span className="ml-1.5 font-mono text-[11px] gs-text-muted">
+                                <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
                                   {item.providerId}
                                 </span>
                               </div>
                               <div className="flex items-center gap-2.5">
-                                <span className="text-[11px] gs-text-muted tabular-nums">
-                                  {item.quota.levelLabel}
-                                  {remainingPct !== null
-                                    ? ` · 剩 ${remainingPct}%`
-                                    : ""}
-                                  {" · "}
-                                  {getQuotaSourceLabel(item.quota.source)}
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[11px] tabular-nums ${
+                                    remainingPct === 0
+                                      ? "font-medium text-[var(--warning,var(--gs-warning))]"
+                                      : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                                  }`}
+                                >
+                                  <StatusDot
+                                    tone={
+                                      remainingPct === 0
+                                        ? "warning"
+                                        : remainingPct !== null && remainingPct > 20
+                                          ? "success"
+                                          : "neutral"
+                                    }
+                                    size={6}
+                                  />
+                                  <span>
+                                    {item.quota.levelLabel}
+                                    {remainingPct !== null
+                                      ? ` · 剩 ${remainingPct}%`
+                                      : ""}
+                                    {" · "}
+                                    {getQuotaSourceLabel(item.quota.source)}
+                                  </span>
                                 </span>
                                 {isAutoMetered && (
                                   <Button
@@ -3830,7 +3883,7 @@ export function StudioSettingsView({
                     }
                   >
                     {effectiveCooldowns.length === 0 ? (
-                      <div className="px-4 py-3 text-xs gs-text-muted">
+                      <div className="px-4 py-6 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                         当前无处于冷却期的订阅池
                       </div>
                     ) : (
@@ -3861,7 +3914,7 @@ export function StudioSettingsView({
                                 )}
                               </div>
                               {cd.lastError && (
-                                <div className="text-[11px] gs-text-muted truncate max-w-[520px]">
+                                <div className="text-[11px] gs-text-muted truncate">
                                   {cd.lastError}
                                 </div>
                               )}
@@ -3974,7 +4027,7 @@ export function StudioSettingsView({
                               }
                             }
                           }}
-                          className="gs-input h-8 w-28 rounded-lg border px-2.5 text-right text-xs tabular-nums"
+                          className="gs-input h-8 w-28 rounded-[7px] px-2.5 text-right text-base sm:text-xs tabular-nums"
                         />
                       </SettingsRow>
                     </SettingsSection>
@@ -3984,15 +4037,18 @@ export function StudioSettingsView({
                       testId="settings-org-budget-link-card"
                       title="多机器人协调预算护栏"
                     >
-                      <SettingsRow label="机器人每日 Token / 预算护栏已统一收口至「工作室 · 成员模板」">
+                      <SettingsRow
+                        label="角色模板预算护栏"
+                        hint="机器人每日 Token / 预算护栏已统一收口至「工作室 · 角色模板库」"
+                      >
                         <Button
                           variant="ghost"
                           size="md"
-                          trailingIcon="chevron-right"
+                          trailingIcon="arrow-right"
                           testId="settings-quotas-go-members-btn"
                           onClick={() => setSection("templates")}
                         >
-                          前往成员模板
+                          前往角色模板库
                         </Button>
                       </SettingsRow>
                     </SettingsSection>
@@ -4052,7 +4108,7 @@ export function StudioSettingsView({
                             { value: "10", label: "10%" },
                             { value: "15", label: "15%" },
                           ]}
-                          className="w-full sm:w-[172px] max-w-full min-w-0"
+                          className="w-full sm:w-[180px] max-w-full min-w-0"
                         />
                       </SettingsRow>
 
@@ -4128,7 +4184,7 @@ export function StudioSettingsView({
                               !enabled,
                             )
                           }
-                          className="inline-flex shrink-0 items-center rounded-full py-0.5 transition"
+                          className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                         >
                           <span
                             className="gs-switch-track"
@@ -4178,19 +4234,17 @@ export function StudioSettingsView({
                     }
                   >
                     <SettingsRow
-                      label={
-                        <span>
-                          连接通道：
-                          <span
-                            data-testid="settings-active-connection-channel"
-                            className="font-semibold"
-                          >
-                            {connectionChannel === "lan_direct"
-                              ? "局域网直连"
-                              : connectionChannel === "relay"
-                                ? "外网中转"
-                                : "本机 / 默认"}
-                          </span>
+                      label="连接通道"
+                      hint={
+                        <span
+                          data-testid="settings-active-connection-channel"
+                          className="font-medium text-[var(--foreground,var(--gs-text-secondary))]"
+                        >
+                          {connectionChannel === "lan_direct"
+                            ? "局域网直连"
+                            : connectionChannel === "relay"
+                              ? "外网中转"
+                              : "本机 / 默认"}
                         </span>
                       }
                     >
@@ -4320,7 +4374,7 @@ export function StudioSettingsView({
                     {canManage &&
                       (!lanDiscoveryStatus ||
                       (lanDiscoveryStatus.pairedDevices?.length ?? 0) === 0 ? (
-                        <div className="px-4 py-3 text-[11px] gs-text-muted">
+                        <div className="px-4 py-5 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           暂无已授权移动设备
                         </div>
                       ) : (
@@ -4361,7 +4415,7 @@ export function StudioSettingsView({
                                   setLanActionBusyId(null);
                                 }
                               }}
-                              className="hover:text-[var(--destructive,var(--gs-danger))]"
+                              className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                             >
                               撤销
                             </Button>
@@ -4503,7 +4557,7 @@ export function StudioSettingsView({
                             }
                           }}
                           placeholder="https://relay.your-domain.com"
-                          className="gs-input h-8 w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono disabled:opacity-60"
+                          className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono disabled:opacity-60"
                         />
                       </SettingsRow>
 
@@ -4528,7 +4582,7 @@ export function StudioSettingsView({
                             }
                           }}
                           placeholder="mac-mini-home"
-                          className="gs-input h-8 w-48 max-w-full rounded-lg border px-2.5 text-xs font-mono disabled:opacity-60"
+                          className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono disabled:opacity-60"
                         />
                       </SettingsRow>
 
@@ -4553,7 +4607,7 @@ export function StudioSettingsView({
                             }
                           }}
                           placeholder="工作室 Mac mini"
-                          className="gs-input h-8 w-48 max-w-full rounded-lg border px-2.5 text-xs disabled:opacity-60"
+                          className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs disabled:opacity-60"
                         />
                       </SettingsRow>
 
@@ -4585,7 +4639,7 @@ export function StudioSettingsView({
                               ? "已保存（留空不变）"
                               : "至少 8 位"
                           }
-                          className="gs-input h-8 w-48 max-w-full rounded-lg border px-2.5 text-xs font-mono disabled:opacity-60"
+                          className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono disabled:opacity-60"
                         />
                       </SettingsRow>
 
@@ -4608,7 +4662,7 @@ export function StudioSettingsView({
                       </SettingsRow>
 
                       {canManage && (
-                        <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 text-xs">
                           <Button
                             variant="ghost"
                             size="md"
@@ -4742,7 +4796,7 @@ export function StudioSettingsView({
                                   </Button>
                                 </div>
                               </div>
-                              <div className="w-full border-t border-[var(--gs-border)] pt-2">
+                              <div className="w-full gs-hairline-t pt-2.5">
                                 <PairingQrCodeCard
                                   pairingString={pairingResult.pairingString}
                                   title="手机扫码配对"
@@ -4843,7 +4897,7 @@ export function StudioSettingsView({
                         value={appServerUrl}
                         onChange={(e) => setAppServerUrl(e.target.value)}
                         placeholder="http://192.168.1.8:3900"
-                        className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+                        className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono"
                       />
                       <Button
                         variant="ghost"
@@ -4878,7 +4932,7 @@ export function StudioSettingsView({
                           setClientRelayPairingInput(e.target.value)
                         }
                         placeholder="gsrelay://pair?..."
-                        className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+                        className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono"
                       />
                       <Button
                         variant="ghost"
@@ -5136,7 +5190,7 @@ export function StudioSettingsView({
                         size="md"
                         leadingIcon="logout"
                         onClick={() => void logout()}
-                        className="hover:text-[var(--destructive,var(--gs-danger))]"
+                        className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                       >
                         退出登录
                       </Button>
