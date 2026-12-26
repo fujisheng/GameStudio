@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { EmptyState } from "./ui/EmptyState";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot } from "./ui/StatusDot";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
+import "../styles/v3/settings-global-v2.css";
 import type {
   MemberKind,
   Project,
@@ -534,30 +536,31 @@ export function NodesAndGovernanceView() {
               ]}
             />
             {activeGovTab === "runners" ? (
-              <button
-                type="button"
-                data-testid="nodes-open-token-modal-btn"
+              <Button
+                variant="primary"
+                size="md"
+                leadingIcon="plus"
+                testId="nodes-open-token-modal-btn"
                 onClick={() => setTokenModalOpen(true)}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
-                <StudioIcon name="plus" size="xs" />
-                <span>配对令牌</span>
-              </button>
+                配对令牌
+              </Button>
             ) : (
-              <button
-                type="button"
-                data-testid="nodes-open-project-modal-btn"
+              <Button
+                variant="primary"
+                size="md"
+                leadingIcon="plus"
+                testId="nodes-open-project-modal-btn"
                 onClick={() => setProjectModalOpen(true)}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-2.5 text-[12px] font-medium"
               >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建项目</span>
-              </button>
+                新建项目
+              </Button>
             )}
           </div>
         }
       />
-      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-6">
+      <div className="gs-v3-page-scroll gs-p5-container p-4 sm:p-6">
+        <div className="mx-auto w-full max-w-[1120px] space-y-5">
 
       {banner && (
         <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
@@ -573,7 +576,7 @@ export function NodesAndGovernanceView() {
         </div>
       )}
 
-      {governanceSection === "runners" && (
+      {activeGovTab === "runners" && (
         <div className="space-y-4">
           {/* Pairing Token Creator Modal */}
           <Dialog
@@ -581,8 +584,19 @@ export function NodesAndGovernanceView() {
             onClose={() => setTokenModalOpen(false)}
             title="生成 Runner 配对令牌"
             size="sm"
+            footer={
+              <>
+                <Button variant="ghost" size="lg" onClick={() => setTokenModalOpen(false)}>
+                  取消
+                </Button>
+                <Button type="submit" form="nodes-create-token-form" variant="primary" size="lg" leadingIcon="plus">
+                  生成令牌
+                </Button>
+              </>
+            }
           >
             <form
+              id="nodes-create-token-form"
               onSubmit={handleCreateToken}
               className="space-y-3 text-xs"
             >
@@ -592,24 +606,8 @@ export function NodesAndGovernanceView() {
                 value={tokenName}
                 onChange={(e) => setTokenName(e.target.value)}
                 placeholder="例如：MacBook-M3 或 Win-BuildNode"
-                className="gs-input w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none"
+                className="gs-input w-full rounded-[7px] px-3 py-2 text-xs text-[var(--foreground,var(--gs-text))]"
               />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTokenModalOpen(false)}
-                  className="gs-btn-ghost h-8 rounded-lg px-3 text-xs"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg gs-btn-primary px-3.5 text-xs font-medium"
-                >
-                  <StudioIcon name="plus" size="xs" />
-                  <span>生成令牌</span>
-                </button>
-              </div>
             </form>
           </Dialog>
 
@@ -617,12 +615,15 @@ export function NodesAndGovernanceView() {
           <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <StudioIcon name="key" size="md" className="text-[var(--brand,var(--gs-accent))]" />
-                <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
+                <StudioIcon name="key" size="sm" className="text-[var(--muted-foreground,var(--gs-accent))]" />
+                <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
                   Runner 配对令牌
                 </h3>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  {runnerTokens.length}
+                </span>
               </div>
-              <Button variant="ghost" size="md" onClick={() => setTokenModalOpen(true)}>
+              <Button variant="ghost" size="sm" onClick={() => setTokenModalOpen(true)}>
                 生成令牌
               </Button>
             </div>
@@ -656,25 +657,30 @@ export function NodesAndGovernanceView() {
               </div>
             )}
 
-            {runnerTokens.length > 0 && (
+            {runnerTokens.length === 0 && !createdToken ? (
+              <p className="py-2 text-[12px] text-[var(--faint-foreground,var(--gs-text-muted))]">
+                暂无已签发的配对令牌，点击「生成令牌」即可创建一次性接入命令。
+              </p>
+            ) : runnerTokens.length > 0 && (
               <div className="divide-y divide-[var(--border,var(--gs-hairline))] pt-1">
                 {runnerTokens.map((tok) => (
                   <div
                     key={tok.id}
                     className="flex items-center justify-between gap-2 py-2 text-xs"
                   >
-                    <div className="min-w-0">
-                      <span className="font-medium text-[var(--gs-text)]">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-medium text-[var(--foreground,var(--gs-text))]">
                         {tok.name}
                       </span>
-                      <span className="ml-2 text-[11px] gs-text-muted">
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {tok.runnerId
                           ? `已绑定 Runner ${tok.runnerId.slice(0, 8)}`
                           : "未配对"}
                       </span>
                       {tok.revokedAt && (
-                        <span className="ml-2 rounded bg-[var(--gs-danger-soft)] px-1.5 py-0.5 text-[11px] gs-status-text-danger">
-                          已吊销
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                          <StatusDot tone="danger" size={5} />
+                          <span>已吊销</span>
                         </span>
                       )}
                     </div>
@@ -709,19 +715,32 @@ export function NodesAndGovernanceView() {
 
           {/* Runners */}
           <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
-              在线与历史 Runner 节点 ({runners.length})
-            </h3>
+            <div className="flex items-center gap-2">
+              <StudioIcon name="server" size="sm" className="text-[var(--muted-foreground,var(--gs-text-muted))]" />
+              <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
+                在线与历史 Runner 节点 ({runners.length})
+              </h3>
+            </div>
             {runners.length === 0 ? (
-              <p className="text-xs gs-text-muted">
-                暂无 Runner 接入。请生成配对令牌并在本机执行接入命令。
-              </p>
+              <EmptyState
+                size="sm"
+                icon="server"
+                title="暂无 Runner 接入"
+                description="签发配对令牌并在算力节点执行接入命令即可上线。"
+                primaryAction={{
+                  label: "生成令牌",
+                  variant: "ghost",
+                  icon: "plus",
+                  onClick: () => setTokenModalOpen(true),
+                }}
+                className="py-4"
+              />
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="gs-p5-card-grid-2">
                 {runners.map((r) => (
                   <div
                     key={r.id}
-                    className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 space-y-2 text-xs"
+                    className="rounded-[10px] gs-ring-hairline bg-[var(--page-canvas,var(--gs-surface))] p-3 space-y-2 text-xs"
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
@@ -757,7 +776,7 @@ export function NodesAndGovernanceView() {
                       {r.installedAgents.map((ag) => (
                         <span
                           key={ag}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
+                          className="rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                         >
                           {ag}
                         </span>
@@ -765,7 +784,7 @@ export function NodesAndGovernanceView() {
                       {r.capabilities.map((cap) => (
                         <span
                           key={cap}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
+                          className="rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                         >
                           {cap}
                         </span>
@@ -779,7 +798,7 @@ export function NodesAndGovernanceView() {
                         <div className="flex flex-wrap gap-1.5">
                           {Object.entries(r.resourcePools).map(
                             ([poolName, cap]) => {
-                              const used = locks.locks.filter(
+                              const used = (locks?.locks ?? []).filter(
                                 (lk) =>
                                   lk.runnerId === r.id &&
                                   lk.resourceName === poolName,
@@ -795,7 +814,7 @@ export function NodesAndGovernanceView() {
                                   }`}
                                 >
                                   <span>{poolName}</span>
-                                  <span className="font-mono font-semibold text-[var(--gs-accent)]">
+                                  <span className={`font-mono font-semibold ${busy ? "text-[var(--warning,var(--gs-warning))]" : "text-[var(--foreground,var(--gs-text))]"}`}>
                                     {used}/{cap}
                                   </span>
                                 </span>
@@ -813,28 +832,34 @@ export function NodesAndGovernanceView() {
 
           {/* Active Locks & Wait Queue */}
           <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
-              两级资源锁与等待队列 (持有 {locks.locks.length} · 排队{" "}
-              {locks.waitQueue.length})
-            </h3>
-            {locks.locks.length === 0 ? (
-              <p className="text-xs gs-text-muted">当前无活跃独占锁</p>
+            <div className="flex items-center gap-2">
+              <StudioIcon name="lock" size="sm" className="text-[var(--muted-foreground,var(--gs-text-muted))]" />
+              <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
+                两级资源锁与等待队列 (持有 {(locks?.locks ?? []).length} · 排队{" "}
+                {(locks?.waitQueue ?? []).length})
+              </h3>
+            </div>
+            {(locks?.locks ?? []).length === 0 ? (
+              <div className="flex items-center gap-2 py-2 text-[12px] text-[var(--faint-foreground,var(--gs-text-muted))]">
+                <StatusDot tone="success" size={6} />
+                <span>当前无活跃独占锁，所有资源槽位空闲。</span>
+              </div>
             ) : (
-              <div className="space-y-2">
-                {locks.locks.map((lock) => (
+              <div className="divide-y divide-[var(--border,var(--gs-border-subtle))]">
+                {(locks?.locks ?? []).map((lock) => (
                   <div
                     key={lock.id}
                     data-testid={`lock-row-${lock.lockKey}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gs-warning-border)] bg-[var(--gs-surface-subtle)] p-3 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                   >
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-1.5">
                         <StudioIcon name="lock" size="sm" tone="warning" />
-                        <span className="font-mono font-semibold text-[var(--gs-text)] truncate">
+                        <span className="font-mono font-semibold text-[var(--foreground,var(--gs-text))] truncate">
                           {lock.lockKey}
                         </span>
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
-                          {lock.scope}
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                          · {lock.scope}
                         </span>
                       </div>
                       <div className="text-[11px] gs-text-muted">
@@ -867,12 +892,12 @@ export function NodesAndGovernanceView() {
               </div>
             )}
 
-            {locks.waitQueue.length > 0 && (
+            {(locks?.waitQueue ?? []).length > 0 && (
               <div className="space-y-1.5 pt-2 border-t border-[var(--gs-border)]">
                 <h4 className="text-xs font-medium text-[var(--gs-text-secondary)]">
                   锁等待队列
                 </h4>
-                {locks.waitQueue.map((item) => (
+                {(locks?.waitQueue ?? []).map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--gs-text-secondary)]"
@@ -952,8 +977,8 @@ export function NodesAndGovernanceView() {
                 }
                 className="w-full"
                 options={[
-                  { value: "shared_locked", label: "shared_locked" },
-                  { value: "git_worktree", label: "git_worktree" },
+                  { value: "shared_locked", label: "共享加锁" },
+                  { value: "git_worktree", label: "Git Worktree" },
                 ]}
               />
               <input
@@ -961,23 +986,16 @@ export function NodesAndGovernanceView() {
                 value={projDesc}
                 onChange={(e) => setProjDesc(e.target.value)}
                 placeholder="项目简介"
-                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
+                className="gs-input rounded-[7px] px-3 py-1.5 text-[var(--foreground,var(--gs-text))]"
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setProjectModalOpen(false)}
-                className="gs-btn-ghost h-8 rounded-lg px-3 text-xs"
-              >
+              <Button variant="ghost" size="lg" onClick={() => setProjectModalOpen(false)}>
                 取消
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg gs-btn-primary h-8 px-4 font-medium"
-              >
+              </Button>
+              <Button type="submit" variant="primary" size="lg">
                 创建项目
-              </button>
+              </Button>
             </div>
           </form>
           </Dialog>
@@ -996,20 +1014,24 @@ export function NodesAndGovernanceView() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <StatusDot
+                          tone={p.status === "paused" ? "warning" : "success"}
+                          size={6}
+                        />
                         <span className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
                           {p.name}
                         </span>
                         <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           P{p.priority}
                         </span>
-                        <span className="opacity-45 text-[11px]">·</span>
+                        <span aria-hidden="true" className="opacity-45 text-[11px]">·</span>
                         <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           {ENGINE_TYPE_LABELS[p.engineType]} ·{" "}
                           {PROJECT_STATUS_LABELS[p.status]}
                         </span>
                       </div>
                       <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {p.slug} · {p.defaultWorkspaceMode} · 分支{" "}
+                        {p.slug} · {p.defaultWorkspaceMode === "shared_locked" ? "共享加锁" : p.defaultWorkspaceMode === "git_worktree" ? "Git Worktree" : p.defaultWorkspaceMode} · 分支{" "}
                         {p.baseBranch}
                       </p>
                     </div>
@@ -1057,8 +1079,10 @@ export function NodesAndGovernanceView() {
                         <Button
                           variant="ghost"
                           size="md"
+                          leadingIcon="trash"
                           testId={`project-delete-trigger-${p.slug}`}
                           onClick={() => setPendingDeleteProjectId(p.id)}
+                          className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                         >
                           移除项目
                         </Button>
@@ -1120,8 +1144,8 @@ export function NodesAndGovernanceView() {
                                 setBindRepoKind(next as RepoKind)
                               }
                               options={[
-                                { value: "git", label: "git" },
-                                { value: "folder", label: "folder" },
+                                { value: "git", label: "Git 仓库" },
+                                { value: "folder", label: "本地目录" },
                               ]}
                             />
                             <input
@@ -1555,6 +1579,7 @@ export function NodesAndGovernanceView() {
           </section>
         </div>
       )}
+        </div>
       </div>
     </div>
   );

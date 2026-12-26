@@ -917,5 +917,12 @@ describe("3. Wiki Interactive Component Experience", () => {
     expect(
       within(view).queryByTestId("wiki-active-filters-bar"),
     ).not.toBeInTheDocument();
+
+    // 元数据行不包含独立孤立中点分隔符（避免移动端折行悬空 ·）
+    const metaLine = within(view).getByTestId("wiki-doc-meta-line");
+    const standaloneDots = Array.from(metaLine.children).filter(
+      (el) => (el.textContent ?? "").trim() === "·",
+    );
+    expect(standaloneDots).toHaveLength(0);
   });
 });

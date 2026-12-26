@@ -202,24 +202,26 @@ function AccountSecurityModalDialog() {
         </div>
       }
     >
-        <div className="space-y-4 pt-1 text-xs">
+        <div className="divide-y divide-[var(--border,var(--gs-hairline))] text-xs">
           {user.mustChangePassword && (
-            <div className="gs-callout gs-callout-warning flex items-start gap-2.5 rounded-xl px-3.5 py-3">
-              <StudioIcon name="shield-alert" size="md" tone="warning" className="mt-0.5" />
-              <div>
-                <div className="font-semibold gs-status-text-warning">
-                  正在使用系统初始默认口令
+            <div className="pb-4">
+              <div className="gs-callout gs-callout-warning flex items-start gap-2.5 rounded-[10px] px-3.5 py-3">
+                <StudioIcon name="shield-alert" size="md" tone="warning" className="mt-0.5" />
+                <div>
+                  <div className="font-semibold gs-status-text-warning">
+                    正在使用系统初始默认口令
+                  </div>
+                  <p className="mt-0.5 text-[var(--gs-text-secondary)] leading-relaxed">
+                    强烈建议立即修改管理员用户名与密码；修改完成后重启服务也不会重新生成默认账号。
+                  </p>
                 </div>
-                <p className="mt-0.5 text-[var(--gs-text-secondary)] leading-relaxed">
-                  强烈建议立即修改管理员用户名与密码；修改完成后重启服务也不会重新生成默认账号。
-                </p>
               </div>
             </div>
           )}
 
           {/* 个人头像 */}
-          <div className="gs-card rounded-xl border p-4 space-y-3">
-            <div className="text-xs font-semibold text-[var(--gs-text)]">
+          <div className="py-3 first:pt-1 space-y-2.5">
+            <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               个人头像
             </div>
             <AvatarPicker user={user} onUserUpdated={setUser} compact />
@@ -228,14 +230,14 @@ function AccountSecurityModalDialog() {
           {/* 基本资料 */}
           <form
             onSubmit={handleSaveProfile}
-            className="gs-card rounded-xl border p-4 space-y-3"
+            className="py-3 space-y-2.5"
           >
-            <div className="text-xs font-semibold text-[var(--gs-text)]">
+            <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               登录身份与显示名
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium gs-text-muted">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   登录用户名
                 </span>
                 <input
@@ -243,11 +245,11 @@ function AccountSecurityModalDialog() {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="gs-input w-full rounded-xl border px-3 py-2 text-xs"
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium gs-text-muted">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   页面显示昵称
                 </span>
                 <input
@@ -255,7 +257,7 @@ function AccountSecurityModalDialog() {
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="gs-input w-full rounded-xl border px-3 py-2 text-xs"
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>
             </div>
@@ -272,7 +274,7 @@ function AccountSecurityModalDialog() {
             <div className="flex justify-end">
               <Button
                 type="submit"
-                variant="ghost"
+                variant="secondary"
                 size="md"
                 loading={profileSaving}
               >
@@ -284,15 +286,15 @@ function AccountSecurityModalDialog() {
           {/* 修改密码 */}
           <form
             onSubmit={handleChangePassword}
-            className="gs-card rounded-xl border p-4 space-y-3"
+            className="py-3 space-y-2.5"
           >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StudioIcon name="key" size="sm" tone="muted" />
               <span>修改登录密码</span>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium gs-text-muted">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   当前密码
                 </span>
                 <input
@@ -300,12 +302,12 @@ function AccountSecurityModalDialog() {
                   required
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="默认 gamestudio"
-                  className="gs-input w-full rounded-xl border px-3 py-2 text-xs"
+                  placeholder="输入当前登录密码"
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium gs-text-muted">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   新密码（≥6位）
                 </span>
                 <input
@@ -313,11 +315,11 @@ function AccountSecurityModalDialog() {
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="gs-input w-full rounded-xl border px-3 py-2 text-xs"
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>
               <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium gs-text-muted">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   确认新密码
                 </span>
                 <input
@@ -325,7 +327,7 @@ function AccountSecurityModalDialog() {
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="gs-input w-full rounded-xl border px-3 py-2 text-xs"
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>
             </div>
@@ -333,7 +335,7 @@ function AccountSecurityModalDialog() {
               <div
                 data-testid="account-security-password-strength"
                 data-strength={passwordStrength.level}
-                className="flex items-center gap-2 text-[11px] gs-text-muted"
+                className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
               >
                 <span>密码强度</span>
                 <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))]">
@@ -345,7 +347,7 @@ function AccountSecurityModalDialog() {
                     }}
                   />
                 </div>
-                <span className="font-medium text-[var(--gs-text-secondary)]">
+                <span className="font-medium text-[var(--foreground,var(--gs-text-secondary))]">
                   {passwordStrength.label}
                 </span>
               </div>
@@ -375,38 +377,38 @@ function AccountSecurityModalDialog() {
           {/* 活跃会话（当前设备） */}
           <div
             data-testid="account-security-sessions"
-            className="gs-card rounded-xl border p-4 space-y-2.5"
+            className="py-3 space-y-2"
           >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StudioIcon name="smartphone" size="sm" tone="muted" />
               <span>活跃会话</span>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5">
               <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-[var(--gs-text)]">
+                <div className="truncate text-xs font-medium text-[var(--foreground,var(--gs-text))]">
                   {describeCurrentDevice()}
                 </div>
-                <div className="text-[11px] gs-text-muted">本机 · 当前会话</div>
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">本机 · 当前会话</div>
               </div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]">
                 <StatusDot tone="success" size={6} />
                 <span>当前</span>
               </span>
             </div>
-            <div className="text-[11px] gs-text-muted leading-relaxed">
+            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] leading-relaxed">
               修改密码后，其他设备（手机 / 中转 / Web）的旧会话会被安全注销，需要重新登录或配对。
             </div>
           </div>
 
           {/* 权限只读概览 */}
-          <div className="gs-surface-subtle rounded-xl border p-4 space-y-2.5">
-            <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+          <div className="pt-4 pb-1 space-y-2.5">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StudioIcon name="shield-check" size="sm" tone="success" />
               <span>当前账号权限范围</span>
             </div>
-            <div className="text-[11px] gs-text-muted">
+            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               可见项目：
-              <span className="text-[var(--gs-text)] font-medium">
+              <span className="text-[var(--foreground,var(--gs-text))] font-medium">
                 {visibleProjectNames}
               </span>
             </div>

@@ -53,6 +53,29 @@ const GRADE_META: Readonly<
   },
 };
 
+const CHECK_STATUS_META: Readonly<
+  Record<
+    "pass" | "warn" | "missing",
+    { label: string; tone: "success" | "warning" | "danger"; textCls: string }
+  >
+> = {
+  pass: {
+    label: "已通过",
+    tone: "success",
+    textCls: "text-[var(--success,var(--gs-success))]",
+  },
+  warn: {
+    label: "部分通过",
+    tone: "warning",
+    textCls: "text-[var(--warning,var(--gs-warning))]",
+  },
+  missing: {
+    label: "缺失",
+    tone: "danger",
+    textCls: "text-[var(--destructive,var(--gs-danger))]",
+  },
+};
+
 function formatTime(ts: number): string {
   try {
     return new Date(ts).toLocaleString("zh-CN", {
@@ -212,7 +235,7 @@ export function ProjectStructureStandardizationPanel({
               </p>
             )}
             {audit && (
-              <div className={embedded ? "pt-1.5 w-full" : "pt-1.5 max-w-xs"}>
+              <div className={embedded ? "pt-2.5 pb-2 w-full" : "pt-2.5 pb-2 max-w-xs"}>
                 <ProgressBar
                   value={audit.complianceScore}
                   max={100}
@@ -228,7 +251,7 @@ export function ProjectStructureStandardizationPanel({
               </div>
             )}
             {audit?.workspaceRoot && (
-              <p className="truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <p className="truncate font-mono text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 工作区：{audit.workspaceRoot}
               </p>
             )}
@@ -357,18 +380,26 @@ export function ProjectStructureStandardizationPanel({
                 </span>
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-2 text-xs">
+              <div className="grid gap-2.5 sm:grid-cols-2 text-xs">
                 <button
                   type="button"
                   data-testid="structure-mode-non_destructive"
                   data-active={mode === "non_destructive" ? "true" : "false"}
                   onClick={() => setMode("non_destructive")}
-                  className="gs-v2-std-mode-btn rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-accent-soft))]"
+                  className="gs-v2-std-mode-btn rounded-xl p-3 text-left"
                 >
-                  <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                    无损规范化（推荐）
+                  <div className="flex items-center justify-between gap-2 font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                    <span>无损规范化（推荐）</span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        mode === "non_destructive"
+                          ? "bg-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-transparent shadow-[0_0_0_1px_color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)]"
+                      }`}
+                    />
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))]">
                     原地保留原项目文件，三账本与四域 Wiki 补齐于{" "}
                     <code className="font-mono text-[11px]">docs/</code>
                     ，清单、门禁与运行态中间产物隔离在{" "}
@@ -381,28 +412,36 @@ export function ProjectStructureStandardizationPanel({
                   data-testid="structure-mode-organize_docs"
                   data-active={mode === "organize_docs" ? "true" : "false"}
                   onClick={() => setMode("organize_docs")}
-                  className="gs-v2-std-mode-btn rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/55 p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-accent-soft))]"
+                  className="gs-v2-std-mode-btn rounded-xl p-3 text-left"
                 >
-                  <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                    标准目录整理（可回滚）
+                  <div className="flex items-center justify-between gap-2 font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                    <span>标准目录整理（可回滚）</span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        mode === "organize_docs"
+                          ? "bg-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-transparent shadow-[0_0_0_1px_color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)]"
+                      }`}
+                    />
                   </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))]">
                     归位核心文档至{" "}
                     <code className="font-mono text-[11px]">
                       docs/&#123;design,tech,art,qa&#125;
                     </code>{" "}
-                    并补齐 Frontmatter，支持一键回滚。
+                    并补齐 Frontmatter，支持一键安全回滚。
                   </p>
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-x-4 gap-y-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={ensureLedgers}
                     onChange={(e) => setEnsureLedgers(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>补齐三账本</span>
                 </label>
@@ -411,7 +450,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureStandardDirs}
                     onChange={(e) => setEnsureStandardDirs(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>补齐四域目录</span>
                 </label>
@@ -420,7 +459,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureAgentsMd}
                     onChange={(e) => setEnsureAgentsMd(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>缺失时生成根目录 AGENTS.md</span>
                 </label>
@@ -429,7 +468,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureGateConfig}
                     onChange={(e) => setEnsureGateConfig(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>缺失时生成门禁配置</span>
                 </label>
@@ -440,7 +479,7 @@ export function ProjectStructureStandardizationPanel({
                     onChange={(e) =>
                       setQuarantineLegacyProcessDocs(e.target.checked)
                     }
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>隔离过程/未规范文档出 Wiki</span>
                 </label>
@@ -451,7 +490,7 @@ export function ProjectStructureStandardizationPanel({
                         type="checkbox"
                         checked={annotateFrontmatter}
                         onChange={(e) => setAnnotateFrontmatter(e.target.checked)}
-                        className="gs-checkbox"
+                        className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                       />
                       <span>为无头文档补写 Frontmatter</span>
                     </label>
@@ -466,7 +505,7 @@ export function ProjectStructureStandardizationPanel({
 
               <div className="flex items-center justify-end pt-1">
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   leadingIcon="sparkles"
                   loading={applying}
@@ -486,33 +525,35 @@ export function ProjectStructureStandardizationPanel({
                 {audit.checks.length} 通过）
               </h3>
               <div className="divide-y divide-[var(--border,var(--gs-border))]">
-                {audit.checks.map((chk) => (
-                  <div
-                    key={chk.id}
-                    className="flex items-start gap-2.5 py-2.5"
-                  >
-                    <span className="mt-1.5 shrink-0">
-                      <StatusDot
-                        tone={
-                          chk.status === "pass"
-                            ? "success"
-                            : chk.status === "warn"
-                              ? "warning"
-                              : "danger"
-                        }
-                        size={6}
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-[var(--foreground,var(--gs-text))]">
-                        {chk.title}
+                {audit.checks.map((chk) => {
+                  const statusMeta = CHECK_STATUS_META[chk.status];
+                  return (
+                    <div
+                      key={chk.id}
+                      data-testid={`structure-check-${chk.id}`}
+                      data-status={chk.status}
+                      className="flex items-start gap-2.5 py-2.5"
+                    >
+                      <span className="mt-[6px] flex h-[6px] w-[6px] shrink-0 items-center justify-center">
+                        <StatusDot tone={statusMeta.tone} size={6} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium leading-[18px] text-[var(--foreground,var(--gs-text))]">
+                          {chk.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {chk.detail}
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {chk.detail}
-                      </div>
+                      <span
+                        data-testid={`structure-check-status-${chk.id}`}
+                        className={`shrink-0 text-[11px] font-medium leading-[18px] tabular-nums ${statusMeta.textCls}`}
+                      >
+                        {statusMeta.label}
+                      </span>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 

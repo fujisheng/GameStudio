@@ -53,7 +53,7 @@ import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { Menu, useMenuTrigger, type MenuItem } from "../../ui/Menu";
+import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
@@ -71,12 +71,13 @@ const MSG_TYPE_OPTIONS: ReadonlyArray<{
   value: "chat" | "question" | "status" | "handoff";
   label: string;
   shortLabel: string;
+  description: string;
   icon: StudioIconName;
 }> = [
-  { value: "chat", label: "对话", shortLabel: "对话", icon: "message" },
-  { value: "question", label: "提问", shortLabel: "提问", icon: "lightbulb" },
-  { value: "status", label: "进度（不唤醒 Bot）", shortLabel: "进度", icon: "activity" },
-  { value: "handoff", label: "移交", shortLabel: "移交", icon: "zap" },
+  { value: "chat", label: "对话", shortLabel: "对话", description: "默认协作交流", icon: "message" },
+  { value: "question", label: "提问", shortLabel: "提问", description: "仅针对问题答疑", icon: "lightbulb" },
+  { value: "status", label: "进度（不唤醒机器人）", shortLabel: "进度", description: "同步进展不触发回复", icon: "activity" },
+  { value: "handoff", label: "移交", shortLabel: "移交", description: "转交负责岗位推进", icon: "zap" },
 ];
 
 const MENTION_TOKEN_RE =
@@ -385,6 +386,7 @@ export function GroupChatView({
   const msgTypeItems: MenuItem[] = MSG_TYPE_OPTIONS.map((opt) => ({
     id: opt.value,
     label: opt.label,
+    description: opt.description,
     icon: opt.icon,
     checked: msgType === opt.value,
     testId: `group-msg-type-${opt.value}`,
@@ -416,7 +418,7 @@ export function GroupChatView({
         leading={
           <span
             aria-hidden="true"
-            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+            className="inline-flex h-[20px] w-[20px] -mr-1 shrink-0 items-center justify-center rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             #
           </span>
@@ -451,7 +453,7 @@ export function GroupChatView({
         }
         belowHeader={
           searchOpen ? (
-            <div className="gs-hairline-b flex shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-2">
+            <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
               <StudioIcon name="search" size="xs" tone="muted" />
               <input
                 type="text"
@@ -459,12 +461,16 @@ export function GroupChatView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索消息内容或发言人…"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-subtle))]"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
               />
               {searchQuery ? (
-                <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
-                  清除
-                </Button>
+                <IconActionButton
+                  icon="close"
+                  size="sm"
+                  label="清空搜索"
+                  tooltip="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                />
               ) : null}
             </div>
           ) : null
@@ -491,7 +497,7 @@ export function GroupChatView({
             description={
               searchQuery
                 ? "尝试更换搜索关键词。"
-                : "输入 @ 提及成员或 Bot 发起协作讨论。"
+                : "输入 @ 提及成员或机器人发起协作讨论。"
             }
           />
         ) : (
@@ -529,9 +535,8 @@ export function GroupChatView({
                       onActionDone={() => void loadMessages()}
                     />
                   </div>
-                  <div className="flex items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
-                    <span>{formatCommTime(msg.createdAt)}</span>
-                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div className="flex items-center justify-end gap-1 leading-[16px] text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    <div className="-my-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                       <IconActionButton
                         icon="message"
                         size="sm"
@@ -541,6 +546,7 @@ export function GroupChatView({
                         onClick={() => openThreadDock(msg.id)}
                       />
                     </div>
+                    <span>{formatCommTime(msg.createdAt)}</span>
                   </div>
                   {replies.length > 0 ? (
                     <button
@@ -597,7 +603,7 @@ export function GroupChatView({
                     </button>
                     {isBot ? (
                       <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] text-[var(--muted-foreground)]">
-                        Bot
+                        机器人
                       </span>
                     ) : null}
                     {msg.hopCount > 0 ? (
@@ -605,7 +611,7 @@ export function GroupChatView({
                         hop {msg.hopCount}
                       </span>
                     ) : null}
-                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                       {formatCommTime(msg.createdAt)}
                     </span>
                     <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
@@ -644,17 +650,19 @@ export function GroupChatView({
 
                   {mentionedMembers.length > 0 ? (
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {mentionedMembers.map((m) => (
-                        <button
-                          key={m.memberId}
-                          type="button"
-                          data-testid={`group-mention-link-${m.memberId}`}
-                          onClick={() => openMemberProfile(m.memberId, m.displayName)}
-                          className="gs-comm-mention text-[12px] leading-[16px] hover:underline"
-                        >
-                          @{m.displayName}
-                        </button>
-                      ))}
+                      {mentionedMembers
+                        .filter((m) => !msg.bodyMd.includes(`@${m.displayName}`))
+                        .map((m) => (
+                          <button
+                            key={m.memberId}
+                            type="button"
+                            data-testid={`group-mention-link-${m.memberId}`}
+                            onClick={() => openMemberProfile(m.memberId, m.displayName)}
+                            className="gs-comm-mention text-[12px] leading-[16px] hover:underline"
+                          >
+                            @{m.displayName}
+                          </button>
+                        ))}
                     </div>
                   ) : null}
 
@@ -669,11 +677,11 @@ export function GroupChatView({
                       type="button"
                       data-testid={`group-msg-replies-${msg.id}`}
                       onClick={() => openThreadDock(msg.id)}
-                      className="mt-1.5 inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      className="gs-comm-link mt-1.5 inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       <span className="tabular-nums">{replies.length} 条线程回复</span>
                       {lastReply ? (
-                        <span className="text-[var(--muted-foreground)]">
+                        <span className="text-[var(--muted-foreground)] tabular-nums">
                           {formatCommTime(lastReply.createdAt)}
                         </span>
                       ) : null}
@@ -695,7 +703,7 @@ export function GroupChatView({
         textareaRef={textareaRef}
         value={draft}
         onChange={updateDraft}
-        placeholder={`发消息到 #${thread.title}，@ 成员触发 AI 回复…`}
+        placeholder={`发消息到 # ${thread.title}，@ 成员触发 AI 回复…`}
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,
@@ -859,15 +867,60 @@ export function GroupChatView({
                 testId="group-msg-type-trigger"
                 onClick={() => setMsgTypeMenuOpen((v) => !v)}
               />
-              <Menu
+              <ComposerPopoverAnchor
                 open={msgTypeMenuOpen}
-                items={msgTypeItems}
                 anchorRef={msgTypeBtnRef}
-                ignoreOutsideRefs={[msgTypeBtnRef]}
+                onClose={() => setMsgTypeMenuOpen(false)}
+                width={236}
+                maxHeight={260}
+                align="start"
+                role="menu"
                 ariaLabel="选择消息类型"
                 testId="group-msg-type-menu"
-                onClose={() => setMsgTypeMenuOpen(false)}
-              />
+              >
+                <div className="space-y-0.5 p-1">
+                  {msgTypeItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={Boolean(item.checked)}
+                      data-testid={item.testId}
+                      onClick={item.onSelect}
+                      className={`flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors ${
+                        item.checked
+                          ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      }`}
+                    >
+                      {item.icon ? (
+                        <StudioIcon
+                          name={item.icon}
+                          size="sm"
+                          className="shrink-0 text-[var(--muted-foreground)]"
+                        />
+                      ) : null}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12px] font-medium leading-[16px]">
+                          {item.label}
+                        </span>
+                        {item.description ? (
+                          <span className="block truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+                            {item.description}
+                          </span>
+                        ) : null}
+                      </span>
+                      {item.checked ? (
+                        <StudioIcon
+                          name="check"
+                          size="xs"
+                          className="shrink-0 text-[var(--foreground)]"
+                        />
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </ComposerPopoverAnchor>
             </>
           ),
         }}

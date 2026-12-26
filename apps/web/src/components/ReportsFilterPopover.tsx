@@ -162,7 +162,7 @@ export function ReportsFilterPopover({
         left: `${coords.left}px`,
         zIndex: 85,
       }}
-      className="gs-v3-filter-popover gs-ring-hairline-menu gs-squircle p-3 flex flex-col gap-3 gs-scroll-pane"
+      className="gs-v3-filter-popover gs-ring-hairline-menu gs-squircle p-2.5 flex flex-col gap-2.5 gs-scroll-pane"
     >
       {/* 状态 */}
       <div className="flex flex-col gap-1.5">

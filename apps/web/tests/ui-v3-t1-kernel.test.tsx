@@ -1077,11 +1077,9 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
 
     const bellBtn = await screen.findByTestId("v1-footer-notifications-btn");
     await waitFor(() => {
-      expect(screen.getByTestId("v1-footer-notifications-dot")).toHaveAttribute(
-        "data-dot-tone",
-        "brand",
-      );
+      expect(bellBtn).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("v1-footer-notifications-dot")).toBeNull();
     expect(bellBtn.textContent?.trim()).toBe("");
 
     // Left sidebar preview switches center ONLY (does NOT open right dock)

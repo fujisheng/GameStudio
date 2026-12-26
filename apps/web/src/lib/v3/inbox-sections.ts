@@ -361,6 +361,10 @@ function formatWorkItemKey(item: Pick<WorkItem, "number">): string | null {
     : null;
 }
 
+export function normalizeWorkItemTitlePrefix(raw: string): string {
+  return raw.replace(/^#(\d+)(?=\s|$)/, "WI-$1");
+}
+
 /**
  * Pure Turn-Based 4-section inbox classifier:
  * - `needs_me` (轮到你): All 7 NeedsYouSource items (deduped, minus pending-undo and snoozed).
@@ -406,7 +410,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
       projectId: item.projectId,
       projectName: resolveProjectName(item.projectId, item.projectName, projectLookup),
       itemKey: item.itemKey ?? null,
-      title: item.title,
+      title: normalizeWorkItemTitlePrefix(item.title),
       summary: item.summary || item.rationale || "",
       priority: item.priority ?? null,
       timestamp: item.createdAt ?? 0,
@@ -449,7 +453,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
             typeof job.workItemNumber === "number"
               ? `WI-${job.workItemNumber}`
               : job.roleLabel?.trim() || null,
-          title: job.title,
+          title: normalizeWorkItemTitlePrefix(job.title),
           summary: job.blockedReason.trim(),
           priority: job.priority ?? null,
           timestamp: job.updatedAt ?? job.createdAt ?? 0,
@@ -458,7 +462,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
             kind: "work_item",
             projectId: job.projectId,
             itemId: rawWiId,
-            title: job.title,
+            title: normalizeWorkItemTitlePrefix(job.title),
           },
         });
         continue;
@@ -516,7 +520,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
         typeof job.workItemNumber === "number"
           ? `WI-${job.workItemNumber}`
           : job.roleLabel?.trim() || null,
-      title: job.title,
+      title: normalizeWorkItemTitlePrefix(job.title),
       summary: stepSummary,
       priority: job.priority ?? null,
       timestamp: job.updatedAt ?? job.createdAt ?? 0,
@@ -543,7 +547,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
         projectId: wi.projectId,
         projectName: resolveProjectName(wi.projectId, null, projectLookup),
         itemKey: formatWorkItemKey(wi),
-        title: wi.title,
+        title: normalizeWorkItemTitlePrefix(wi.title),
         summary: wi.descriptionMd?.trim().slice(0, 100) || "指派给你 · 进行中",
         priority: wi.priority ?? null,
         timestamp: wi.updatedAt ?? wi.createdAt ?? 0,
@@ -551,7 +555,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
           kind: "work_item",
           projectId: wi.projectId,
           itemId: rawId,
-          title: wi.title,
+          title: normalizeWorkItemTitlePrefix(wi.title),
         },
       });
     } else if (WAITING_WORK_ITEM_STATUS_SET.has(wi.status)) {
@@ -565,7 +569,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
         projectId: wi.projectId,
         projectName: resolveProjectName(wi.projectId, null, projectLookup),
         itemKey: formatWorkItemKey(wi),
-        title: wi.title,
+        title: normalizeWorkItemTitlePrefix(wi.title),
         summary:
           wi.blockedReason?.trim() ||
           wi.descriptionMd?.trim().slice(0, 120) ||
@@ -577,7 +581,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
           kind: "work_item",
           projectId: wi.projectId,
           itemId: rawId,
-          title: wi.title,
+          title: normalizeWorkItemTitlePrefix(wi.title),
         },
       });
     }

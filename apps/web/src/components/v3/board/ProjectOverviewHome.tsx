@@ -124,7 +124,7 @@ export function ProjectOverviewHome({
     return data.workItems.filter((item) => {
       if (item.archivedAt != null) return false;
       if (q) {
-        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        const hay = `#${item.number} WI-${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (effectiveQuickFilter === "needs_you" && item.status !== "needs_you") return false;
@@ -269,7 +269,7 @@ export function ProjectOverviewHome({
   return (
     <div
       data-testid="project-overview-home"
-      className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-4 py-3 lg:px-5 lg:py-4"
+      className="gs-v3-board-page mx-auto w-full max-w-[1160px] px-4 pt-3 pb-6 lg:px-5 lg:pt-4 lg:pb-7"
     >
       {embeddedInBoardShell ? null : (
         <BoardHeader
@@ -355,8 +355,29 @@ export function ProjectOverviewHome({
             }}
           />
 
-          <div className="gs-overview-body-grid grid grid-cols-1 gap-4">
-            <div className="gs-overview-body-main min-w-0 space-y-4">
+          <div className="gs-overview-body-grid">
+            <div className="gs-overview-body-main">
+              <Card testId="overview-director-digest" padding="md" className="gs-v2-board-card-shell gs-squircle gs-overview-digest-card space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="gs-v3-board-section-title">主管摘要</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      v3
+                        ? v3.enterProjectComm(project.id, { selection: { kind: "supervisor" } })
+                        : studio?.openProjectView?.(project.id, "comm", { navigationMode: "peer" })
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    <span>联系主管</span>
+                    <StudioIcon name="arrow-right" size="xs" aria-hidden />
+                  </button>
+                </div>
+                <p className="gs-v2-board-card-title text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  {formatOverviewDirectorDigest(data)}
+                </p>
+              </Card>
+
               <KeyTasksList
                 items={displayedKeyTasks}
                 onOpenWorkItem={onOpenWorkItem}
@@ -373,9 +394,10 @@ export function ProjectOverviewHome({
                         navigationMode: "peer",
                       })
                     }
-                    className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
-                    全部报告
+                    <span>全部报告</span>
+                    <StudioIcon name="arrow-right" size="xs" aria-hidden />
                   </button>
                 </div>
                 {data.recentReports.length === 0 ? (
@@ -411,27 +433,7 @@ export function ProjectOverviewHome({
               </Card>
             </div>
 
-            <div className="min-w-0 space-y-4">
-              <Card testId="overview-director-digest" padding="md" className="gs-v2-board-card-shell gs-squircle space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="gs-v3-board-section-title">主管摘要</h2>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      v3
-                        ? v3.enterProjectComm(project.id, { selection: { kind: "supervisor" } })
-                        : studio?.openProjectView?.(project.id, "comm", { navigationMode: "peer" })
-                    }
-                    className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                  >
-                    联系主管
-                  </button>
-                </div>
-                <p className="text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  {formatOverviewDirectorDigest(data)}
-                </p>
-              </Card>
-
+            <div className="gs-overview-body-side">
               <Card testId="overview-member-activity" padding="none" className="gs-v2-board-card-shell gs-squircle overflow-hidden">
                 <div className="gs-hairline-b px-3.5 py-2.5">
                   <h2 className="gs-v3-board-section-title">成员活动</h2>

@@ -139,9 +139,9 @@ export function NeedsYouQueuePane({
                 <Card
                   key={item.id}
                   padding="sm"
-                  variant="subtle"
+                  variant="default"
                   testId={`needs-you-item-${item.id}`}
-                  className="flex flex-col gap-2"
+                  className="gs-ring-hairline gs-squircle flex flex-col gap-2 border-0"
                 >
                   <button
                     type="button"
@@ -190,7 +190,7 @@ export function NeedsYouQueuePane({
                         }))
                       }
                       placeholder="可选补充说明…"
-                      className="h-7 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-subtle)] outline-none focus:border-[var(--gs-accent)]"
+                      className="gs-input h-7 rounded-[7px] px-2 text-[12px]"
                     />
                   ) : null}
 

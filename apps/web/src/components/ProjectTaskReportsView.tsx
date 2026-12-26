@@ -49,6 +49,7 @@ import {
 } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import { useOptionalRightDockActions } from "../lib/right-dock";
 import {
   ExplorePlanPanel,
   type ExplorePlanExpandedTicketSummary,
@@ -1512,8 +1513,15 @@ export function ProjectTaskReportsView({
         ? `批注 (${activeTargetTotalAnnotationCount})`
         : "批注转任务";
 
+  const rightDockActions = useOptionalRightDockActions();
   const showLeftAnnotationsDrawer =
     annotationsOpen && Boolean(activeAnnotationTarget);
+
+  useEffect(() => {
+    if (showLeftAnnotationsDrawer && isLgDesktop) {
+      rightDockActions?.closeRightDock();
+    }
+  }, [isLgDesktop, rightDockActions, showLeftAnnotationsDrawer]);
 
   useBackOverlay(
     showLeftAnnotationsDrawer && !isLgDesktop,
@@ -2008,7 +2016,7 @@ export function ProjectTaskReportsView({
                 onClick={handleSelectRollup}
                 className="inline-flex h-[24px] shrink-0 items-center border-0 bg-transparent p-0 text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
               >
-                任务报告
+                {target.kind === "creative_plan" ? "创意方案" : "任务报告"}
               </button>
               <span aria-hidden="true" className="gs-v2-rw-crumb-sep">
                 /
@@ -2099,7 +2107,7 @@ export function ProjectTaskReportsView({
                 items={headerMoreMenuItems}
                 onClose={() => setHeaderMoreOpen(false)}
               />
-              {activeTargetOpenAnnotationCount > 0 && (
+              {activeTargetOpenAnnotationCount > 0 && !annotationsOpen && (
                 <Button
                   variant="primary"
                   size="md"
@@ -2112,7 +2120,7 @@ export function ProjectTaskReportsView({
                     handleOpenAnnotationsDrawer(firstOpen?.id);
                   }}
                 >
-                  转总控 {activeTargetOpenAnnotationCount}
+                  转总控 ({activeTargetOpenAnnotationCount})
                 </Button>
               )}
             </>
@@ -2151,7 +2159,7 @@ export function ProjectTaskReportsView({
                 items={headerMoreMenuItems}
                 onClose={() => setHeaderMoreOpen(false)}
               />
-              {activeTargetOpenAnnotationCount > 0 && (
+              {activeTargetOpenAnnotationCount > 0 && !annotationsOpen && (
                 <Button
                   variant="primary"
                   size="md"
@@ -2164,7 +2172,7 @@ export function ProjectTaskReportsView({
                     handleOpenAnnotationsDrawer(firstOpen?.id);
                   }}
                 >
-                  转总控 {activeTargetOpenAnnotationCount}
+                  转总控 ({activeTargetOpenAnnotationCount})
                 </Button>
               )}
             </>
@@ -2195,7 +2203,7 @@ export function ProjectTaskReportsView({
             role="tablist"
             aria-label="文档视图切换"
             data-testid="mobile-docs-domain-switcher"
-            className="flex items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5 lg:hidden"
+            className="gs-mobile-docs-switcher flex items-center gap-1 rounded-[8px] p-0.5 lg:hidden"
           >
             <button
               type="button"
@@ -2203,7 +2211,7 @@ export function ProjectTaskReportsView({
               aria-selected={true}
               data-testid="mobile-docs-switch-reports"
               data-active="true"
-              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface-selected,var(--page-canvas))] px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+              className="gs-mobile-docs-switcher-tab inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
             >
               <StudioIcon name="file-text" size="xs" aria-hidden />
               <span>任务报告</span>
@@ -2236,7 +2244,7 @@ export function ProjectTaskReportsView({
                 data-testid="task-reports-search-input"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索任务报告、文档或决策…"
+                placeholder="搜索报告、决策或选型…"
                 className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
               />
               {query ? (
@@ -2689,44 +2697,6 @@ export function ProjectTaskReportsView({
       </aside>
       )}
 
-      {/* 桌面端按需批注栏（独立于内层 <aside>，默认关闭以保证 Col 3 全宽阅读） */}
-      {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
-        <div
-          data-testid="task-report-annotations-sidebar"
-          data-placement="left"
-          className="gs-left-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
-        >
-          <ReportAnnotationsPanel
-            projectId={projectId}
-            targetKind={activeAnnotationTarget.targetKind}
-            targetKey={activeAnnotationTarget.targetKey}
-            targetTitle={activeAnnotationTarget.targetTitle}
-            sourceTaskId={activeAnnotationTarget.sourceTaskId}
-            placement="left"
-            controller={drawerAnnotationsController}
-            hoveredAnnotationId={hoveredAnnotationId}
-            onHoverAnnotation={setHoveredAnnotationId}
-            focusAnnotationId={drawerFocusAnnotationId}
-            onLocateAnnotation={handleLocateAnnotation}
-            onOpenCoordinatorChat={() =>
-              openProjectView?.(projectId, "comm", {
-                navigationMode: "drill",
-              })
-            }
-            onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
-            onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
-            onAnnotationsChanged={() => {
-              void loadAnnotationCounts();
-              bumpDocsDataVersion(projectId);
-            }}
-            onClose={() => {
-              setAnnotationsOpen(false);
-              setDrawerFocusAnnotationId(null);
-            }}
-          />
-        </div>
-      )}
-
       {/* Mobile 44px 单层阅读顶栏（固定在滚动容器外，零双顶栏） */}
       {!isLgDesktop && mobilePane === "reader" && (
         <header
@@ -2972,7 +2942,7 @@ export function ProjectTaskReportsView({
                 <span className="text-[11px] gs-text-muted">技术选型 / 过程产物</span>
                 <div className="text-[20px] font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
                   {summary?.totalTechChoicesCount ?? 0}
-                  <span className="text-sm font-normal gs-text-muted">
+                  <span className="text-[15px] font-medium gs-text-muted">
                     {" "}
                     / {summary?.totalProcessArtifactsCount ?? 0}
                   </span>
@@ -2985,7 +2955,7 @@ export function ProjectTaskReportsView({
             {(summary?.recentVisualDeliverables?.length ?? 0) > 0 && (
               <section className="gs-doc-section flex flex-col gap-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                     <StudioIcon name="image" size="sm" tone="muted" />
                     <span>近期视觉与交互成品</span>
                   </h3>
@@ -2993,7 +2963,13 @@ export function ProjectTaskReportsView({
                     {summary!.recentVisualDeliverables!.length} 项交付
                   </span>
                 </div>
-                <div className="gs-report-two-col min-w-0">
+                <div
+                  className={
+                    summary!.recentVisualDeliverables!.length === 1
+                      ? "grid grid-cols-1 gap-3 min-w-0"
+                      : "gs-report-two-col min-w-0"
+                  }
+                >
                   {summary!.recentVisualDeliverables!.map((item) => {
                     const cardKey = `summary-visual:${item.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -3056,7 +3032,7 @@ export function ProjectTaskReportsView({
             {(summary?.recentDesignAndResearchHighlights?.length ?? 0) > 0 && (
               <section className="gs-doc-section flex flex-col gap-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                     <StudioIcon name="lightbulb" size="sm" tone="muted" />
                     <span>近期策划与调研结论</span>
                   </h3>
@@ -3126,7 +3102,7 @@ export function ProjectTaskReportsView({
             {(summary?.recentQaAndBugfixHighlights?.length ?? 0) > 0 && (
               <section className="gs-doc-section flex flex-col gap-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                     <StudioIcon name="shield-check" size="sm" tone="muted" />
                     <span>近期 QA 验收与排错动态</span>
                   </h3>
@@ -3192,7 +3168,7 @@ export function ProjectTaskReportsView({
             {/* 核心决策汇总 */}
             <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                   <StudioIcon name="shield-check" size="sm" tone="muted" />
                   <span>跨任务关键决策汇总</span>
                 </h3>
@@ -3245,7 +3221,7 @@ export function ProjectTaskReportsView({
                           }}
                           className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] inline-flex items-center gap-1 max-w-full min-w-0"
                         >
-                          <span className="max-w-[180px] truncate">
+                          <span className="max-w-[260px] truncate">
                             {d.taskTitle}
                           </span>
                           <StudioIcon name="arrow-right" size="xs" className="shrink-0" />
@@ -3269,7 +3245,7 @@ export function ProjectTaskReportsView({
             {/* 技术选型汇总 */}
             <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                   <StudioIcon name="cpu" size="sm" tone="muted" />
                   <span>技术方案与选型理由汇总</span>
                 </h3>
@@ -3280,7 +3256,13 @@ export function ProjectTaskReportsView({
               {!summary || summary.recentTechChoices.length === 0 ? (
                 <p className="text-xs gs-text-muted">暂无技术选型记录。</p>
               ) : (
-                <div className="gs-report-two-col">
+                <div
+                  className={
+                    summary.recentTechChoices.length === 1
+                      ? "grid grid-cols-1 gap-3 min-w-0"
+                      : "gs-report-two-col"
+                  }
+                >
                   {summary.recentTechChoices.map((tc, idx) => {
                     const cardKey = `summary-tech:${tc.taskId}:${idx}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -3339,7 +3321,7 @@ export function ProjectTaskReportsView({
             {/* 整体架构演进摘要 */}
             <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                <h3 className="inline-flex items-center gap-2 text-[15px] font-semibold text-[var(--gs-text-strong)]">
                   <StudioIcon name="network" size="sm" tone="muted" />
                   <span>整体架构设计演进</span>
                 </h3>
@@ -3413,7 +3395,7 @@ export function ProjectTaskReportsView({
               ref={articleRef}
               data-testid="task-report-detail-view"
               onContextMenu={handleOpenDetailArticleContextMenu}
-              className="gs-report-annotation-scope relative mx-auto w-full max-w-[720px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-12 gs-view-enter"
+              className="gs-report-annotation-scope relative mx-auto w-full max-w-[760px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-12 gs-view-enter"
             >
               {/* 头部信息与单行安静圆点元信息（主操作统一收口至顶部 48px PageHeader） */}
               <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-3.5 lg:pb-4">
@@ -3679,7 +3661,7 @@ export function ProjectTaskReportsView({
           const activePlan = creativePlans.find((p) => p.id === target.planId);
           if (!activePlan) {
             return (
-              <div className="mx-auto w-full max-w-[840px] py-16 text-center text-xs gs-text-muted">
+              <div className="mx-auto w-full max-w-[760px] py-16 text-center text-xs gs-text-muted">
                 未找到该创意报告，可能已被移除。
               </div>
             );
@@ -3811,7 +3793,7 @@ export function ProjectTaskReportsView({
             ref={articleRef}
             data-testid="legacy-process-artifact-view"
             onContextMenu={handleOpenLegacyArticleContextMenu}
-            className="gs-report-annotation-scope relative mx-auto w-full max-w-[720px] min-w-0 flex flex-col gap-5 pb-12 gs-view-enter"
+            className="gs-report-annotation-scope relative mx-auto w-full max-w-[760px] min-w-0 flex flex-col gap-5 pb-12 gs-view-enter"
           >
             <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-4">
               <h1 className="gs-report-h1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
@@ -3991,6 +3973,44 @@ export function ProjectTaskReportsView({
           </article>
         )}
       </main>
+
+      {/* 桌面端按需右侧批注抽屉（停靠正文列右侧，默认关闭以保证 Col 3 全宽阅读） */}
+      {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
+        <div
+          data-testid="task-report-annotations-sidebar"
+          data-placement="right"
+          className="gs-right-annotations-drawer hidden lg:flex w-[300px] shrink-0 flex-col min-h-0 bg-[var(--sidebar,var(--gs-sidebar))]"
+        >
+          <ReportAnnotationsPanel
+            projectId={projectId}
+            targetKind={activeAnnotationTarget.targetKind}
+            targetKey={activeAnnotationTarget.targetKey}
+            targetTitle={activeAnnotationTarget.targetTitle}
+            sourceTaskId={activeAnnotationTarget.sourceTaskId}
+            placement="right"
+            controller={drawerAnnotationsController}
+            hoveredAnnotationId={hoveredAnnotationId}
+            onHoverAnnotation={setHoveredAnnotationId}
+            focusAnnotationId={drawerFocusAnnotationId}
+            onLocateAnnotation={handleLocateAnnotation}
+            onOpenCoordinatorChat={() =>
+              openProjectView?.(projectId, "comm", {
+                navigationMode: "drill",
+              })
+            }
+            onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+            onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
+            onAnnotationsChanged={() => {
+              void loadAnnotationCounts();
+              bumpDocsDataVersion(projectId);
+            }}
+            onClose={() => {
+              setAnnotationsOpen(false);
+              setDrawerFocusAnnotationId(null);
+            }}
+          />
+        </div>
+      )}
       </div>
 
       {showLeftAnnotationsDrawer && !isLgDesktop && activeAnnotationTarget && (
@@ -4016,7 +4036,7 @@ export function ProjectTaskReportsView({
                 targetKey={activeAnnotationTarget.targetKey}
                 targetTitle={activeAnnotationTarget.targetTitle}
                 sourceTaskId={activeAnnotationTarget.sourceTaskId}
-                placement="left"
+                placement="right"
                 controller={drawerAnnotationsController}
                 hoveredAnnotationId={hoveredAnnotationId}
                 onHoverAnnotation={setHoveredAnnotationId}

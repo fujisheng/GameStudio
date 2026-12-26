@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,6 +58,78 @@ const MarkdownInternalContext = createContext<MarkdownInternalContextValue>({
   pluginSnapshot: [],
 });
 
+const CODE_LANG_DISPLAY_MAP: Readonly<Record<string, string>> = {
+  csharp: "C#",
+  cs: "C#",
+  cpp: "C++",
+  "c++": "C++",
+  fsharp: "F#",
+  fs: "F#",
+  "objective-c": "Obj-C",
+  objc: "Obj-C",
+};
+
+function formatCodeLanguageDisplay(language: string): string {
+  const normalized = (language || "text").trim().toLowerCase() || "text";
+  return CODE_LANG_DISPLAY_MAP[normalized] ?? normalized.toUpperCase();
+}
+
+function CodeBlockEnhancer({
+  language,
+  children,
+}: {
+  language: string;
+  children: ReactNode;
+}) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const autoWrappedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const root = wrapperRef.current;
+    if (!root) return;
+    const block = root.querySelector<HTMLElement>('[data-testid="markdown-code-block"]');
+    if (!block) return;
+
+    const rawLang = (block.getAttribute("data-language") || language || "text")
+      .trim()
+      .toLowerCase();
+    const displayLabel = formatCodeLanguageDisplay(rawLang);
+    const header = block.querySelector<HTMLElement>(".gs-terminal-header");
+    if (header) {
+      const langSpans = Array.from(header.querySelectorAll<HTMLElement>("span"));
+      const labelSpan = langSpans.find(
+        (el) => el.textContent?.trim().toUpperCase() === rawLang.toUpperCase(),
+      );
+      if (labelSpan && labelSpan.textContent?.trim() !== displayLabel) {
+        labelSpan.textContent = displayLabel;
+        labelSpan.style.textTransform = "none";
+      } else if (labelSpan && CODE_LANG_DISPLAY_MAP[rawLang]) {
+        labelSpan.style.textTransform = "none";
+      }
+
+      if (
+        !autoWrappedRef.current &&
+        typeof window !== "undefined" &&
+        window.innerWidth < 640
+      ) {
+        const wrapBtn = Array.from(header.querySelectorAll<HTMLButtonElement>("button")).find(
+          (btn) => btn.textContent?.trim() === "自动换行",
+        );
+        if (wrapBtn) {
+          autoWrappedRef.current = true;
+          wrapBtn.click();
+        }
+      }
+    }
+  });
+
+  return (
+    <div ref={wrapperRef} className="contents">
+      {children}
+    </div>
+  );
+}
+
 function PlainCodeFallback({
   language,
   code,
@@ -78,14 +151,14 @@ function PlainCodeFallback({
   return (
     <div
       data-testid="markdown-code-block"
-      className="gs-keep-dark gs-terminal my-3 overflow-hidden rounded-xl border"
+      className="gs-keep-dark gs-terminal my-3.5 overflow-hidden rounded-[12px] border border-[var(--gs-terminal-border)]"
     >
-      <div className="gs-terminal-header flex items-center justify-between border-b px-3 py-1.5 text-[11px]">
-        <span className="font-mono uppercase tracking-wider">{language || "text"}</span>
+      <div className="gs-terminal-header flex min-h-[34px] items-center justify-between border-b border-[var(--gs-terminal-border)] px-3 py-1 text-[11px]">
+        <span className="font-mono tracking-wider">{formatCodeLanguageDisplay(language)}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+          className="inline-flex h-[24px] items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-[11px] text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
         >
           {copied ? (
             <>
@@ -275,7 +348,7 @@ function MarkdownBlockquote({
     );
   }
   return (
-    <blockquote className="my-3 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+    <blockquote className="my-3.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-4 py-2.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
       {children}
     </blockquote>
   );
@@ -470,7 +543,7 @@ function MarkdownCode({
       context,
     );
     if (matched) {
-      return (
+      const slot = (
         <PluginErrorBoundary
           pluginId={matched.plugin.id}
           pluginName={matched.plugin.name}
@@ -487,6 +560,10 @@ function MarkdownCode({
           />
         </PluginErrorBoundary>
       );
+      if (matched.plugin.id === "gs.code-script") {
+        return <CodeBlockEnhancer language={language}>{slot}</CodeBlockEnhancer>;
+      }
+      return slot;
     }
     return <PlainCodeFallback language={language} code={rawCode} />;
   }
@@ -516,7 +593,7 @@ function MarkdownCode({
 
   return (
     <code
-      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-surface-subtle)]/85 px-1.5 py-[1px] font-mono text-[12px] text-[var(--gs-text-strong)]`}
+      className={`${inlineBreakClass} rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-[1px] font-mono text-[12px] text-[var(--foreground,var(--gs-text-strong))]`}
     >
       {children}
     </code>
@@ -527,7 +604,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h1: ({ id, children }) => (
     <h1
       id={id}
-      className="mt-4 mb-2 text-[17px] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text-strong)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
+      className="mt-6 mb-2.5 text-[18px] font-semibold tracking-[-0.015em] leading-[26px] text-[var(--foreground,var(--gs-text-strong))] border-b border-[var(--border,var(--gs-hairline))] pb-2 break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h1>
@@ -535,7 +612,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h2: ({ id, children }) => (
     <h2
       id={id}
-      className="mt-3.5 mb-1.5 text-[15px] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]"
+      className="mt-6 mb-2 text-[16px] font-semibold tracking-[-0.01em] leading-[24px] text-[var(--foreground,var(--gs-text-strong))] break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h2>
@@ -543,7 +620,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h3: ({ id, children }) => (
     <h3
       id={id}
-      className="mt-3 mb-1 text-[14px] font-semibold leading-[1.45] text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]"
+      className="mt-5 mb-1.5 text-[14px] font-semibold leading-[22px] text-[var(--foreground,var(--gs-text-strong))] break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h3>
@@ -551,7 +628,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h4: ({ id, children }) => (
     <h4
       id={id}
-      className="mt-2.5 mb-1 text-[13px] font-semibold leading-[1.45] text-[var(--gs-text-secondary)]"
+      className="mt-4 mb-1 text-[13px] font-semibold leading-[20px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
     >
       {children}
     </h4>
@@ -616,28 +693,50 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     <EmbeddedScrollRegion
       axes="horizontal"
       ariaLabel="数据表格"
-      className="my-3 border-y border-[var(--gs-hairline)]"
+      className="my-4 min-w-0 max-w-full overflow-x-auto border-y border-[var(--border,var(--gs-hairline))]"
     >
-      <table className="min-w-full border-collapse text-left text-[12px]">
+      <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
         {children}
       </table>
     </EmbeddedScrollRegion>
   ),
   thead: ({ children }) => (
-    <thead className="border-b border-[var(--gs-border)] text-[var(--gs-text-secondary)] font-semibold">
+    <thead className="border-b border-[var(--surface-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))]/50 text-[var(--muted-foreground,var(--gs-text-secondary))] font-medium">
       {children}
     </thead>
   ),
   th: ({ children, style }) => (
-    <th style={style} className="border-b border-[var(--gs-hairline)] px-3 py-2">
+    <th
+      style={style}
+      data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
+      className="border-b border-[var(--surface-border,var(--gs-hairline))] px-3 py-2 text-[12px] font-medium whitespace-nowrap"
+    >
       {children}
     </th>
   ),
-  td: ({ children, style }) => (
-    <td style={style} className="border-b border-[var(--gs-hairline)] px-3 py-2 text-[var(--gs-text)]">
-      {children}
-    </td>
-  ),
+  td: ({ children, style }) => {
+    const rawCell = extractReactPlainText(children).trim();
+    const content =
+      rawCell === "PASS" ? (
+        <span
+          data-status-token="pass"
+          className="font-medium text-[var(--success,var(--gs-success))]"
+        >
+          通过
+        </span>
+      ) : (
+        children
+      );
+    return (
+      <td
+        style={style}
+        data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
+        className="border-b border-[var(--border,var(--gs-hairline))] px-3 py-2 text-[var(--foreground,var(--gs-text))] align-top"
+      >
+        {content}
+      </td>
+    );
+  },
   img: MarkdownImg,
   a: MarkdownAnchor,
   code: MarkdownCode,

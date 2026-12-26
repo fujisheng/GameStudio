@@ -20,6 +20,7 @@ import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMicroBadge } from "../board/WorkItemCard";
+import { getWorkerStatusLabel } from "../../lib/inspector-ordering";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
 import {
   buildEntityChainNodes,
@@ -52,6 +53,49 @@ const STATUS_OPTIONS = [
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
 ];
+
+const ITEM_TYPE_LABELS: Record<string, string> = {
+  task: "任务",
+  milestone: "里程碑",
+  epic: "史诗",
+  bug: "缺陷",
+  decision: "决策",
+};
+
+const WORK_ITEM_EVENT_LABELS: Record<string, string> = {
+  created: "创建",
+  updated: "更新",
+  comment: "评论",
+  ask: "发起拍板",
+  decision: "答复",
+  answered: "已答复",
+  status_changed: "状态变更",
+  status_change: "状态变更",
+  assigned: "指派",
+  unassigned: "取消指派",
+  claimed: "认领",
+  unclaimed: "取消认领",
+  archived: "归档",
+  blocked: "标记受阻",
+  waiting: "等待外部",
+  dispatched: "派发工单",
+  dependency: "依赖",
+  dependency_added: "添加依赖",
+  dependency_removed: "移除依赖",
+  dependency_blocked: "依赖受阻",
+  dependency_resolved: "解除依赖",
+  checklist: "检查项",
+  checklist_added: "添加检查项",
+  checklist_updated: "更新检查项",
+  review: "审阅",
+  review_approved: "审阅通过",
+  review_rejected: "审阅退回",
+  reopened: "重新打开",
+};
+
+function formatStatusLabel(raw: string): string {
+  return STATUS_OPTIONS.find((o) => o.value === raw)?.label ?? raw;
+}
 
 function toDateInput(ts: number | null): string {
   if (!ts) return "";
@@ -135,6 +179,7 @@ export function WorkItemDetailBody({
   const payload = { projectId, itemId };
   const onTitleChangeRef = useRef(onTitleChange);
   onTitleChangeRef.current = onTitleChange;
+  const lastEmittedTitleRef = useRef<string | null>(null);
   const openPane = (pane: { kind: string; payload: { projectId: string; jobId: string } }) => {
     if (pane.kind === "worker_session") onOpenTicket?.(pane.payload.jobId);
   };
@@ -174,7 +219,11 @@ export function WorkItemDetailBody({
         }
       }
       setItemIndexById(idxMap);
-      onTitleChangeRef.current?.(`#${dRes.item.number} ${dRes.item.title}`);
+      const nextTitle = `${formatWorkItemKey(dRes.item)} ${dRes.item.title}`;
+      if (lastEmittedTitleRef.current !== nextTitle) {
+        lastEmittedTitleRef.current = nextTitle;
+        onTitleChangeRef.current?.(nextTitle);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载任务详情失败");
     } finally {
@@ -456,7 +505,7 @@ export function WorkItemDetailBody({
       data-testid="work-item-right-dock-pane"
       data-layout={layout}
     >
-      {layout === "dock" && (
+      {layout === "dock" && entityChainNodes.length > 1 && (
         <nav
           aria-label="关联实体链"
           data-testid="right-dock-entity-chain"
@@ -509,8 +558,8 @@ export function WorkItemDetailBody({
       {/* Header */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-[11px] text-[var(--gs-text-muted)]">
-            {formatWorkItemKey(item)} · {item.itemType} · {item.priority.toUpperCase()} · v{item.version}
+          <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            {formatWorkItemKey(item)} · {ITEM_TYPE_LABELS[item.itemType] ?? item.itemType} · {item.priority.toUpperCase()} · v{item.version}
           </span>
           <button
             type="button"
@@ -556,26 +605,26 @@ export function WorkItemDetailBody({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleAnswer(opt.label)}
-                  className="rounded-lg border-0 bg-[var(--surface,var(--gs-surface))] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  className="gs-ring-hairline rounded-[7px] border-0 bg-[var(--surface,var(--gs-surface))] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
           )}
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-1.5">
             <input
               type="text"
               value={answerText}
               onChange={(e) => setAnswerText(e.target.value)}
               placeholder="补充说明或直接答复…"
-              className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px]"
+              className="h-8 flex-1 rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none"
             />
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleAnswer()}
-              className="rounded-lg border-0 bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-accent-fg)]"
+              className="h-8 shrink-0 rounded-[7px] border-0 bg-[var(--primary,var(--gs-accent))] px-3 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90 disabled:opacity-50"
             >
               答复
             </button>
@@ -596,7 +645,21 @@ export function WorkItemDetailBody({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[var(--gs-text-muted)]">执行人</label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">执行人</label>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleClaimToggle()}
+              className="rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--brand-soft,var(--gs-accent-soft))]"
+            >
+              {item.assigneeMemberId && item.assigneeMemberId === studio?.currentMemberId
+                ? "取消认领"
+                : item.assigneeMemberId
+                  ? "转给我"
+                  : "认领"}
+            </button>
+          </div>
           <StudioSelect
             testId="work-item-assignee-select"
             ariaLabel="执行人"
@@ -626,22 +689,22 @@ export function WorkItemDetailBody({
       </div>
 
       {pendingStatus && (
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2">
-          <div className="text-[11px] text-[var(--gs-text-secondary)]">
-            切换到「{pendingStatus}」需填写原因：
+        <div className="rounded-[8px] gs-ring-hairline bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-2">
+          <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            切换到「{formatStatusLabel(pendingStatus)}」需填写原因：
           </div>
           <input
             type="text"
             value={reasonDraft}
             onChange={(e) => setReasonDraft(e.target.value)}
-            className="w-full rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-xs"
+            className="h-8 w-full rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] outline-none"
             placeholder="请填写说明…"
           />
           <div className="flex justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setPendingStatus(null)}
-              className="rounded border-0 bg-transparent px-2 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="rounded-[6px] border-0 bg-transparent px-2.5 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               取消
             </button>
@@ -649,7 +712,7 @@ export function WorkItemDetailBody({
               type="button"
               disabled={!reasonDraft.trim()}
               onClick={() => void handleTransition(pendingStatus, reasonDraft)}
-              className="rounded border-0 bg-[var(--gs-accent)] px-2 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
+              className="rounded-[6px] border-0 bg-[var(--primary,var(--gs-accent))] px-2.5 py-1 text-[11px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] disabled:opacity-50"
             >
               确认
             </button>
@@ -685,18 +748,6 @@ export function WorkItemDetailBody({
             />
           )}
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleClaimToggle()}
-          className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--brand-soft,var(--gs-accent-soft))]"
-        >
-          {item.assigneeMemberId && item.assigneeMemberId === studio?.currentMemberId
-            ? "取消认领"
-            : item.assigneeMemberId
-              ? "转给我"
-              : "认领"}
-        </button>
       </div>
 
       {(item.requester || item.requesterMemberId || item.reviewer || item.reviewerMemberId || watcherBadges.length > 0) && (
@@ -814,11 +865,11 @@ export function WorkItemDetailBody({
               const next = fromDateInput(e.target.value);
               if (next !== item.startAt) void handlePatch({ startAt: next });
             }}
-            className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-xs"
+            className="h-8 w-full rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] outline-none"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[var(--gs-text-muted)]">截止日期</label>
+          <label className="mb-1 block text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">截止日期</label>
           <input
             type="date"
             defaultValue={toDateInput(item.dueAt)}
@@ -826,13 +877,13 @@ export function WorkItemDetailBody({
               const next = fromDateInput(e.target.value);
               if (next !== item.dueAt) void handlePatch({ dueAt: next });
             }}
-            className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-xs"
+            className="h-8 w-full rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] outline-none"
           />
         </div>
       </div>
 
       <div className="flex items-center gap-3">
-        <span className="text-[11px] text-[var(--gs-text-muted)] shrink-0">进度</span>
+        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">进度</span>
         <input
           type="range"
           min={0}
@@ -840,7 +891,7 @@ export function WorkItemDetailBody({
           step={5}
           value={item.progressPct}
           onChange={(e) => void handlePatch({ progressPct: Number(e.target.value) })}
-          className="flex-1"
+          className="flex-1 cursor-pointer accent-[var(--foreground,var(--gs-text-strong))]"
         />
         <span className="w-8 text-right tabular-nums text-[11px] text-[var(--gs-text-secondary)]">
           {item.progressPct}%
@@ -885,8 +936,8 @@ export function WorkItemDetailBody({
           </Button>
         </div>
         {detail.linkedTickets.length === 0 ? (
-          <div className="text-[11px] text-[var(--gs-text-muted)]">
-            纯人工任务可直接标记完成；如需代理执行可点击上方派发。
+          <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            纯人工任务可直接标记完成；如需代理执行可点击右侧「派发」。
           </div>
         ) : (
           <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
@@ -903,7 +954,9 @@ export function WorkItemDetailBody({
                 className="flex w-full items-center justify-between rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <span className="truncate text-[var(--foreground,var(--gs-text))]">{t.title}</span>
-                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{t.status}</span>
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {getWorkerStatusLabel(t.status)}
+                </span>
               </button>
             ))}
           </div>
@@ -1026,17 +1079,17 @@ export function WorkItemDetailBody({
             </div>
           ))}
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-1.5">
           <input
             type="text"
             value={checklistInput}
             onChange={(e) => setChecklistInput(e.target.value)}
             placeholder="添加检查项…"
-            className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-xs"
+            className="h-8 flex-1 rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] outline-none"
           />
           <Button
-            variant="ghost"
-            size="sm"
+            variant="secondary"
+            size="md"
             disabled={!checklistInput.trim()}
             onClick={() =>
               void api
@@ -1056,13 +1109,13 @@ export function WorkItemDetailBody({
       {/* Comments & audit trail */}
       <section className="space-y-2 border-t border-[var(--gs-border)] pt-3">
         <h4 className="font-medium text-[var(--gs-text)]">动态与评论</h4>
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-1.5">
           <input
             type="text"
             value={commentInput}
             onChange={(e) => setCommentInput(e.target.value)}
             placeholder="添加评论…"
-            className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-xs"
+            className="h-8 flex-1 rounded-[7px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] outline-none"
           />
           <button
             type="button"
@@ -1075,7 +1128,11 @@ export function WorkItemDetailBody({
                   return load();
                 })
             }
-            className="rounded-lg border-0 bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
+            className={`h-8 shrink-0 rounded-[7px] border-0 px-3 text-[12px] font-medium transition ${
+              commentInput.trim()
+                ? "bg-[var(--primary,var(--gs-accent))] text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90"
+                : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] cursor-not-allowed"
+            }`}
           >
             发送
           </button>
@@ -1084,7 +1141,7 @@ export function WorkItemDetailBody({
           {detail.events.slice(-20).reverse().map((ev) => (
             <div
               key={ev.id}
-              className="rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
+              className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px]"
             >
               <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 <span>
@@ -1093,11 +1150,17 @@ export function WorkItemDetailBody({
                     fallbackLabel: "系统",
                     currentMemberId: studio?.currentMemberId ?? null,
                   }).displayName}{" "}
-                  · {ev.kind}
+                  · {WORK_ITEM_EVENT_LABELS[ev.kind] ?? ev.kind}
                 </span>
-                <span>{new Date(ev.createdAt).toLocaleTimeString()}</span>
+                <span className="tabular-nums">
+                  {new Date(ev.createdAt).toLocaleTimeString("zh-CN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </span>
               </div>
-              {ev.bodyMd && <div className="mt-0.5 text-[var(--gs-text)]">{ev.bodyMd}</div>}
+              {ev.bodyMd && <div className="mt-0.5 text-[var(--foreground,var(--gs-text))]">{ev.bodyMd}</div>}
             </div>
           ))}
         </div>

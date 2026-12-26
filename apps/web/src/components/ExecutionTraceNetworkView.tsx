@@ -422,8 +422,9 @@ export function ExecutionTraceNetworkView({
     if (nodes.length === 0) {
       return {
         positions: new Map<string, PositionedNode>(),
-        width: 356,
+        width: 300,
         height: 168,
+        maxCols: 1,
       };
     }
 
@@ -484,7 +485,7 @@ export function ExecutionTraceNetworkView({
       ...sortedLayers.map((layer) => byLayer.get(layer)?.length ?? 0),
     );
     const width = Math.max(
-      356,
+      300,
       PAD * 2 + maxCols * NODE_W + Math.max(0, maxCols - 1) * COL_GAP,
     );
     const height = Math.max(
@@ -512,7 +513,7 @@ export function ExecutionTraceNetworkView({
       });
     });
 
-    return { positions, width, height };
+    return { positions, width, height, maxCols };
   }, [effectiveTrace?.nodes]);
 
   const edgeRenderItems = useMemo(() => {
@@ -685,7 +686,7 @@ export function ExecutionTraceNetworkView({
         <button
           type="button"
           onClick={onRefresh}
-          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-medium"
+          className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <StudioIcon name="refresh" size="xs" />
           <span>重新加载</span>
@@ -849,7 +850,7 @@ export function ExecutionTraceNetworkView({
           className={filteredSteps.length > 0 ? "gs-timeline-rail" : ""}
         >
           {filteredSteps.length === 0 ? (
-            <div className="gs-empty-state py-6 text-[12px] gs-text-muted">
+            <div className="py-6 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               当前筛选条件下暂无匹配的执行步骤。
             </div>
           ) : (
@@ -976,15 +977,22 @@ export function ExecutionTraceNetworkView({
         {graphView === "svg" ? (
           <div
             data-testid="trace-collaboration-network"
-            className="gs-trace-canvas rounded-2xl p-2.5 space-y-2.5 overflow-x-auto"
+            className={`gs-trace-canvas rounded-[10px] gs-ring-hairline p-2.5 space-y-2.5 ${
+              layout.maxCols <= 1 ? "overflow-x-hidden" : "overflow-x-auto"
+            }`}
           >
             <svg
               role="img"
               aria-label="总控与子代理协作关系网"
-              width={layout.width}
-              height={layout.height}
+              {...(layout.maxCols > 1
+                ? { width: layout.width, height: layout.height }
+                : {})}
               viewBox={`0 0 ${layout.width} ${layout.height}`}
-              className="block min-w-full"
+              className={
+                layout.maxCols <= 1
+                  ? "block w-full max-w-full h-auto"
+                  : "block min-w-full"
+              }
             >
               <defs>
                 <marker
@@ -1085,6 +1093,58 @@ export function ExecutionTraceNetworkView({
                 );
               })}
 
+              {/* 0 步空态轻量虚线待机连线 */}
+              {edgeRenderItems.length === 0 && layout.positions.size >= 2
+                ? (() => {
+                    const ordered = Array.from(layout.positions.values()).sort(
+                      (a, b) => a.layer - b.layer || a.x - b.x,
+                    );
+                    const fromPos = ordered[0]!;
+                    const toPos = ordered[1]!;
+                    const sameLayer = Math.abs(toPos.y - fromPos.y) < NODE_H * 0.5;
+                    const x1 = sameLayer ? fromPos.x + NODE_W : fromPos.x + NODE_W / 2;
+                    const y1 = sameLayer ? fromPos.y + NODE_H / 2 : fromPos.y + NODE_H;
+                    const x2 = sameLayer ? toPos.x : toPos.x + NODE_W / 2;
+                    const y2 = sameLayer ? toPos.y + NODE_H / 2 : toPos.y;
+                    const midX = (x1 + x2) / 2;
+                    const midY = (y1 + y2) / 2;
+                    return (
+                      <g data-testid="trace-standby-edge">
+                        <line
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          stroke="var(--gs-border-strong)"
+                          strokeWidth={1.25}
+                          strokeDasharray="4 4"
+                          markerEnd="url(#trace-arrow-muted)"
+                        />
+                        <rect
+                          x={midX - 30}
+                          y={midY - 9.5}
+                          width={60}
+                          height={19}
+                          rx={9.5}
+                          fill="var(--gs-surface)"
+                          stroke="var(--gs-border-strong)"
+                          strokeWidth={0.9}
+                        />
+                        <text
+                          x={midX}
+                          y={midY + 3.5}
+                          textAnchor="middle"
+                          fill="var(--gs-text-muted)"
+                          fontSize={11}
+                          fontWeight={500}
+                        >
+                          待机就绪
+                        </text>
+                      </g>
+                    );
+                  })()
+                : null}
+
               {/* 协作节点 */}
               {Array.from(layout.positions.values()).map(({ node, x, y }) => {
                 const selected = selectedNodeId === node.id;
@@ -1101,7 +1161,10 @@ export function ExecutionTraceNetworkView({
                   node.kind === "worker"
                     ? `${node.roleLabel} · ${node.taskTitle ?? ""}`
                     : node.label;
-                const runtimeLine = `${node.agentId} · ${node.effectiveModelLabel}`;
+                const runtimeLine =
+                  node.kind === "user" || node.agentId === "human"
+                    ? node.effectiveModelLabel || "人类指令"
+                    : `${node.agentId} · ${node.effectiveModelLabel}`;
                 const effTierLabel =
                   node.kind === "worker" ? formatEffectiveTierLabel(node) : null;
                 const effEffort =
@@ -1181,7 +1244,7 @@ export function ExecutionTraceNetworkView({
               })}
             </svg>
 
-            <div className="flex flex-wrap items-center gap-3 px-1.5 pt-1 border-t border-[var(--gs-hairline)] text-[11px] gs-text-muted">
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 px-1.5 pt-2.5 pb-0.5 border-t border-[var(--gs-hairline)] text-[11px] gs-text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-0.5 w-3 rounded-full bg-[var(--gs-accent)]" />
                 <span>派发</span>
@@ -1198,15 +1261,15 @@ export function ExecutionTraceNetworkView({
                 <span className="inline-block h-0.5 w-3 rounded-full bg-[var(--gs-success)]" />
                 <span>交付</span>
               </span>
-              <span className="ml-auto opacity-80">点击节点筛选</span>
+              <span className="ml-auto text-[var(--muted-foreground,var(--gs-text-muted))]">点击节点筛选</span>
             </div>
           </div>
         ) : (
           <div
             data-testid="trace-edges-table"
-            className="gs-card rounded-2xl border p-3 space-y-2.5"
+            className="space-y-2"
           >
-            <div className="gs-wiki-search-shell relative flex items-center rounded-xl px-2.5">
+            <div className="gs-wiki-search-shell relative flex items-center rounded-[8px] px-2.5">
               <StudioIcon name="search" size="sm" tone="muted" />
               <input
                 type="text"
@@ -1214,18 +1277,18 @@ export function ExecutionTraceNetworkView({
                 value={edgeSearch}
                 onChange={(e) => setEdgeSearch(e.target.value)}
                 placeholder="检索执行体、协作动作或摘要…"
-                className="w-full bg-transparent px-2 py-1.5 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
+                className="w-full bg-transparent px-2 py-1.5 text-xs text-[var(--gs-text)] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] focus:outline-none"
               />
             </div>
 
             {filteredEdges.length === 0 ? (
-              <div className="py-5 text-center text-[12px] gs-text-muted">
+              <div className="py-5 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 暂无匹配的协作关系边。
               </div>
             ) : (
               <div
                 ref={edgesScrollRef}
-                className="gs-stack-tight max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
+                className="divide-y divide-[var(--border,var(--gs-hairline))] max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
               >
                 {filteredEdges.map((edge) => {
                   const fromNode = nodeMap.get(edge.fromNodeId);
@@ -1242,14 +1305,14 @@ export function ExecutionTraceNetworkView({
                           toggleNodeFilter(edge.toNodeId);
                         }
                       }}
-                      className="gs-surface-subtle cursor-pointer rounded-xl border border-[var(--gs-hairline)] px-3 py-2 text-xs hover:border-[var(--gs-border-strong)] transition space-y-1"
+                      className="cursor-pointer rounded-[6px] px-2 py-2 text-xs hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition space-y-1"
                     >
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         <span className="min-w-0 truncate max-w-[140px] font-semibold text-[var(--gs-text)]">
                           {fromNode?.roleLabel ?? edge.fromNodeId}
                         </span>
                         <StudioIcon name="arrow-right" size="xs" tone="muted" className="shrink-0" />
-                        <span className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[160px] px-1.5 py-0.5 text-[11px]">
+                        <span className="max-w-[160px] truncate text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           {edge.label}
                           {edge.count > 1 ? ` ×${edge.count}` : ""}
                         </span>
@@ -1257,12 +1320,12 @@ export function ExecutionTraceNetworkView({
                         <span className="min-w-0 truncate max-w-[140px] font-semibold text-[var(--gs-text)]">
                           {toNode?.roleLabel ?? edge.toNodeId}
                         </span>
-                        <span className="ml-auto text-[11px] gs-text-muted">
+                        <span className="ml-auto text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {getWorkerStatusLabel(edge.status)}
                         </span>
                       </div>
                       {edge.latestSummary && (
-                        <p className="text-[11px] gs-text-muted line-clamp-2 leading-relaxed">
+                        <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] line-clamp-2 leading-relaxed">
                           {edge.latestSummary}
                         </p>
                       )}
@@ -1335,7 +1398,7 @@ export function ExecutionTraceNetworkView({
 
           {/* 子代理列表（最新在前） */}
           {workerNodes.length === 0 ? (
-            <div className="gs-empty-state py-4 text-[12px] gs-text-muted">
+            <div className="py-4 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               当前批次暂无后台子代理。
             </div>
           ) : (

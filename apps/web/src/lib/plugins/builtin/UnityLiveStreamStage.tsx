@@ -69,6 +69,8 @@ export interface UnityLiveStreamStageProps {
   modeSwitcher: ReactNode;
   onBackToChat: () => void;
   onLiveActiveChange?: (active: boolean) => void;
+  onOpenProjectSettings?: () => void;
+  onSwitchToWebgl?: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   toolbarSlots?: PreviewToolbarSlots;
@@ -167,6 +169,8 @@ export function UnityLiveStreamStage({
   liveMode = "editor_play",
   modeSwitcher,
   onLiveActiveChange,
+  onOpenProjectSettings,
+  onSwitchToWebgl,
   isFullscreen = false,
   onToggleFullscreen,
   toolbarSlots,
@@ -1750,7 +1754,7 @@ export function UnityLiveStreamStage({
                 role="menuitem"
                 data-testid="unity-live-play-btn"
                 onClick={() => void handleControl({ action: "play" })}
-                className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <StudioIcon name="play" size="xs" />
                 <span>进入 Play</span>
@@ -1761,7 +1765,7 @@ export function UnityLiveStreamStage({
                 role="menuitem"
                 data-testid="unity-live-play-btn"
                 onClick={() => void handleControl({ action: "play" })}
-                className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <StudioIcon name="play" size="xs" />
                 <span>继续</span>
@@ -1772,7 +1776,7 @@ export function UnityLiveStreamStage({
                 role="menuitem"
                 data-testid="unity-live-pause-btn"
                 onClick={() => void handleControl({ action: "pause" })}
-                className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <StudioIcon name="pause" size="xs" />
                 <span>暂停</span>
@@ -1784,7 +1788,7 @@ export function UnityLiveStreamStage({
               role="menuitem"
               data-testid="unity-live-step-btn"
               onClick={() => void handleControl({ action: "step" })}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
             >
               <StudioIcon name="activity" size="xs" />
               <span>单步</span>
@@ -1795,7 +1799,7 @@ export function UnityLiveStreamStage({
               role="menuitem"
               data-testid="unity-live-reload-btn"
               onClick={() => void handleControl({ action: "reload_scene" })}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
             >
               <StudioIcon name="refresh" size="xs" />
               <span>重载场景</span>
@@ -1810,7 +1814,7 @@ export function UnityLiveStreamStage({
                 void handleCaptureScreenshot();
                 toolbarSlots?.closeOverflowMenu();
               }}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-md border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2 py-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition disabled:opacity-50"
             >
               <StudioIcon name="image" size="xs" />
               <span>截帧</span>
@@ -2121,11 +2125,11 @@ export function UnityLiveStreamStage({
             ) : state === "building_player" ? (
               <div
                 data-testid="unity-live-building-card"
-                className="gs-wiki-paper max-w-md w-full rounded-2xl p-4 space-y-3 text-left m-3"
+                className="gs-v2-preview-card gs-ring-hairline gs-squircle max-w-md w-full rounded-2xl p-5 space-y-3 text-left m-3"
               >
                 <div className="flex items-center gap-2.5">
                   <StudioIcon name="loader" size="md" spin />
-                  <span className="text-[13px] font-semibold text-[var(--gs-text)]">
+                  <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     正在后台构建真机包…
                   </span>
                 </div>
@@ -2138,7 +2142,7 @@ export function UnityLiveStreamStage({
                   <button
                     type="button"
                     onClick={() => void handleStopLive()}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium"
+                    className="gs-v2-btn-ghost h-7 px-2.5 text-xs font-medium"
                   >
                     <StudioIcon name="stop" size="xs" />
                     <span>取消</span>
@@ -2179,6 +2183,8 @@ export function UnityLiveStreamStage({
                   disabled={busyAction !== null || !inspection?.isUnityProject}
                   busy={busyAction === "start"}
                   onStart={() => void handleStartLive(false)}
+                  onOpenProjectSettings={onOpenProjectSettings}
+                  onSwitchToWebgl={onSwitchToWebgl}
                   secondaryAction={
                     liveMode === "packaged" &&
                     currentError &&
@@ -2187,7 +2193,7 @@ export function UnityLiveStreamStage({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleStartLive(true)}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-50"
+                        className="gs-v2-btn-ghost h-8 px-3 text-xs font-medium"
                       >
                         <StudioIcon name="wrench" size="xs" />
                         <span>重新构建</span>

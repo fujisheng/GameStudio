@@ -49,6 +49,15 @@ export interface TurnBasedInboxViewProps {
   undoWindowMs?: number;
 }
 
+function normalizeWorkItemKey(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hashMatch = trimmed.match(/^#(\d+)$/);
+  if (hashMatch) return `WI-${hashMatch[1]}`;
+  return trimmed;
+}
+
 function formatRelativeClock(ts: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
@@ -498,6 +507,11 @@ export function TurnBasedInboxView({
     () => countTurnBasedInbox(filteredScopedSections),
     [filteredScopedSections],
   );
+  const totalScoped =
+    scopedCounts.needsMe +
+    scopedCounts.working +
+    scopedCounts.updates +
+    scopedCounts.waiting;
 
   const richProjectFilter =
     scope === "current_project" ? (currentProjectId ?? "all") : "all";
@@ -639,7 +653,7 @@ export function TurnBasedInboxView({
     scope === "all"
       ? "全部项目"
       : currentProject
-        ? `仅 ${currentProject.name}`
+        ? `仅${currentProject.name}`
         : "仅当前项目";
 
   const renderUndoToast = () =>
@@ -757,34 +771,8 @@ export function TurnBasedInboxView({
                 pulse={selectedItem.section === "working"}
               />
               <span>{getSectionLabel(selectedItem.section)}</span>
-              <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
+              <span aria-hidden="true" className="text-[var(--muted-foreground)]">·</span>
               <span>{selectedItem.projectName}</span>
-              {selectedItem.itemKey ? (
-                <>
-                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
-                  <span className="font-mono tabular-nums text-[var(--muted-foreground)]">
-                    {selectedItem.itemKey}
-                  </span>
-                </>
-              ) : null}
-              <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
-              <span>{selectedItem.sourceLabel}</span>
-              {priorityText ? (
-                <>
-                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
-                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--foreground)]">
-                    {priorityText}
-                  </span>
-                </>
-              ) : null}
-              {selectedItem.timestamp > 0 ? (
-                <>
-                  <span aria-hidden="true" className="text-[var(--faint-foreground)]">·</span>
-                  <span className="tabular-nums text-[var(--faint-foreground)]">
-                    {formatRelativeClock(selectedItem.timestamp)}
-                  </span>
-                </>
-              ) : null}
             </div>
 
             <h2 className="m-0 text-[20px] font-semibold leading-[28px] text-[var(--foreground)]">
@@ -795,13 +783,35 @@ export function TurnBasedInboxView({
               <p className="m-0 whitespace-pre-wrap text-[14px] leading-[22px] text-[var(--foreground)]">
                 {selectedItem.summary || "点击右上角可在右侧栏对照查看关联上下文。"}
               </p>
+              <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 pt-3.5 gs-hairline-t text-[12px] sm:grid-cols-4">
+                <div className="space-y-0.5">
+                  <dt className="text-[11px] text-[var(--muted-foreground)]">所属项目</dt>
+                  <dd className="m-0 truncate font-medium text-[var(--foreground)]">{selectedItem.projectName}</dd>
+                </div>
+                <div className="space-y-0.5">
+                  <dt className="text-[11px] text-[var(--muted-foreground)]">来源类型</dt>
+                  <dd className="m-0 truncate font-medium text-[var(--foreground)]">{selectedItem.sourceLabel}</dd>
+                </div>
+                <div className="space-y-0.5">
+                  <dt className="text-[11px] text-[var(--muted-foreground)]">编号 / 优先级</dt>
+                  <dd className="m-0 truncate font-mono font-medium tabular-nums text-[var(--foreground)]">
+                    {[normalizeWorkItemKey(selectedItem.itemKey), priorityText].filter(Boolean).join(" · ") || "—"}
+                  </dd>
+                </div>
+                <div className="space-y-0.5">
+                  <dt className="text-[11px] text-[var(--muted-foreground)]">更新时间</dt>
+                  <dd className="m-0 truncate font-medium tabular-nums text-[var(--foreground)]">
+                    {selectedItem.timestamp > 0 ? formatRelativeClock(selectedItem.timestamp) : "刚刚"}
+                  </dd>
+                </div>
+              </dl>
             </div>
 
             {isNeedsMe ? (
               <div className="flex flex-col gap-3">
                 {supportsReply ? (
-                  <input
-                    type="text"
+                  <textarea
+                    rows={2}
                     data-testid="inbox-detail-reply-input"
                     value={detailDraft}
                     onChange={(ev) =>
@@ -811,7 +821,7 @@ export function TurnBasedInboxView({
                       }))
                     }
                     placeholder="补充说明或拍板理由（可选）…"
-                    className="gs-v2-ib-reply-input h-[34px] w-full"
+                    className="gs-v2-ib-reply-textarea !px-5 w-full"
                   />
                 ) : null}
 
@@ -973,7 +983,7 @@ export function TurnBasedInboxView({
               <FilterTrigger
                 {...tp}
                 label={`${scopeLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`}
-                active={scope !== "all" || sortMode !== "newest"}
+                active={false}
                 testId="inbox-filter-trigger"
               />
             )}
@@ -1055,6 +1065,39 @@ export function TurnBasedInboxView({
             </div>
           ) : null}
 
+          {totalScoped === 0 && !hasRichGateOrBlockerCards ? (
+            <div
+              data-testid="triage-empty-state"
+              className="flex flex-col items-center justify-center gap-2.5 py-20 text-center"
+            >
+              <StudioIcon name="check-circle" size="md" tone="muted" />
+              <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                {scope === "current_project" && !currentProjectId
+                  ? "请先选择项目"
+                  : scope === "current_project" && currentProject
+                    ? `${currentProject.name} 暂无待办`
+                    : "待办已全部处理"}
+              </div>
+              <p className="m-0 max-w-[360px] text-[12px] leading-[18px] text-[var(--muted-foreground)]">
+                {scope === "current_project" && !currentProjectId
+                  ? "在左侧切换项目，或切换至「全部项目」查看跨项目待办"
+                  : scope === "current_project" && allSections.needs_me.length > 0
+                    ? `其余项目仍有 ${allSections.needs_me.length} 项待拍板`
+                    : "当前范围内没有待办或运行中事项"}
+              </p>
+              {scope === "current_project" && allSections.needs_me.length > 0 ? (
+                <button
+                  type="button"
+                  data-testid="inbox-empty-view-all-btn"
+                  onClick={() => setInboxScope("all")}
+                  className="gs-v2-ib-btn gs-v2-ib-btn-pri mt-1 h-[30px] px-3.5 text-[12px]"
+                >
+                  查看全部项目
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <>
           {/* Section 1: 轮到你 */}
           <section data-testid="inbox-section-needs-me" aria-label="轮到你">
             <div className="gs-v2-ib-sec-head">
@@ -1065,7 +1108,9 @@ export function TurnBasedInboxView({
                   {scopedCounts.needsMe}
                 </span>
               </span>
-              <span className="gs-v2-ib-sec-hint">拍板后支持 2.5s 撤销</span>
+              {scopedCounts.needsMe > 0 ? (
+                <span className="gs-v2-ib-sec-hint">拍板后支持 2.5 秒撤销</span>
+              ) : null}
             </div>
 
             {hasRichGateOrBlockerCards ? (
@@ -1080,14 +1125,12 @@ export function TurnBasedInboxView({
             {visibleNeedsMeItems.length === 0 && !hasRichGateOrBlockerCards ? (
               <div
                 data-testid="triage-empty-state"
-                className="gs-v2-ib-list-box gs-v2-ib-empty"
+                className="gs-v2-ib-list-box"
               >
-                {scope === "current_project" && !currentProjectId
-                  ? "请先在左侧选择项目，或切换为「全部项目」。"
-                  : "当前范围内没有待拍板事项。"}
+                <div className="gs-v2-ib-empty">当前范围内没有待拍板事项</div>
               </div>
             ) : (
-              visibleNeedsMeItems.map((item) => {
+              visibleNeedsMeItems.map((item, idx) => {
                 const options = item.options ?? [];
                 const primaryOpt = options[0] ?? {
                   label: getDefaultPrimaryLabel(item),
@@ -1125,7 +1168,7 @@ export function TurnBasedInboxView({
                             <>
                               <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
                               <span className="font-mono tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                                {item.itemKey}
+                                {normalizeWorkItemKey(item.itemKey)}
                               </span>
                             </>
                           ) : null}
@@ -1134,7 +1177,7 @@ export function TurnBasedInboxView({
                           {item.timestamp > 0 ? (
                             <>
                               <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
-                              <span className="tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                              <span className="tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                                 {formatRelativeClock(item.timestamp)}
                               </span>
                             </>
@@ -1207,7 +1250,9 @@ export function TurnBasedInboxView({
                           className={`gs-v2-ib-btn ${
                             primaryOpt.tone === "danger"
                               ? "gs-v2-ib-btn-danger"
-                              : "gs-v2-ib-btn-soft-pri"
+                              : idx === 0
+                                ? "gs-v2-ib-btn-pri"
+                                : "gs-v2-ib-btn-soft-pri"
                           }`}
                         >
                           {primaryOpt.label}
@@ -1226,7 +1271,9 @@ export function TurnBasedInboxView({
                             className={`gs-v2-ib-btn ${
                               secondaryOpt.tone === "danger"
                                 ? "gs-v2-ib-btn-danger"
-                                : "gs-v2-ib-btn-ghost-plain"
+                                : idx > 0
+                                  ? "gs-v2-ib-btn-soft-pri"
+                                  : "gs-v2-ib-btn-ghost-plain"
                             }`}
                           >
                             {secondaryOpt.label}
@@ -1327,7 +1374,7 @@ export function TurnBasedInboxView({
                     </div>
                     {item.itemKey ? (
                       <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {item.itemKey}
+                        {normalizeWorkItemKey(item.itemKey)}
                       </span>
                     ) : null}
                   </button>
@@ -1401,7 +1448,7 @@ export function TurnBasedInboxView({
                         />
                       ) : null}
                       {item.timestamp > 0 ? (
-                        <span className="ml-0.5 text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        <span className="ml-0.5 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {formatRelativeClock(item.timestamp)}
                         </span>
                       ) : null}
@@ -1471,6 +1518,8 @@ export function TurnBasedInboxView({
               )}
             </div>
           </section>
+            </>
+          )}
 
           {recentResolved.length > 0 ? (
             <section data-testid="triage-recent-resolved" aria-label="最近已处理">
@@ -1488,7 +1537,7 @@ export function TurnBasedInboxView({
                       <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {entry.title}
                       </div>
-                      <div className="truncate text-[12px] leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {entry.projectName} · {entry.label}
                       </div>
                     </div>

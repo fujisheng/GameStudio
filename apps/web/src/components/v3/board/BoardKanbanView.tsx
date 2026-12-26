@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Task, WorkItem, WorkItemStatus } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../../lib/api";
 import { StudioIcon } from "../../icons";
@@ -102,6 +102,31 @@ export function BoardKanbanView({
   const [dragOverCol, setDragOverCol] = useState<KanbanFiveColumnKey | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
   const [mobileLane, setMobileLane] = useState<"all" | KanbanFiveColumnKey>("all");
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollTrackRef = useRef<HTMLDivElement | null>(null);
+  const [scrollEdges, setScrollEdges] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  const syncScrollEdges = useCallback(() => {
+    const el = scrollTrackRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollEdges((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    syncScrollEdges();
+    const el = scrollTrackRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncScrollEdges());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [doneExpanded, mobileLane, syncScrollEdges, workItems.length, jobs.length, dagTasks.length]);
 
   const linkedIds = useMemo(() => {
     const ids = new Set<string>();
@@ -172,8 +197,17 @@ export function BoardKanbanView({
         ]}
       />
 
-      <div className="gs-v2-board-scroll-wrap">
-      <div className="gs-v2-board-scroll">
+      <div
+        ref={scrollWrapRef}
+        data-can-scroll-left={scrollEdges.left ? "true" : "false"}
+        data-can-scroll-right={scrollEdges.right ? "true" : "false"}
+        className="gs-v2-board-scroll-wrap flex min-h-0 flex-1 flex-col"
+      >
+      <div
+        ref={scrollTrackRef}
+        onScroll={syncScrollEdges}
+        className="gs-v2-board-scroll min-h-0 flex-1"
+      >
         {KANBAN_FIVE_COLUMNS.map((col) => {
           if (mobileLane !== "all" && mobileLane !== col.key) return null;
           const bucket = columns[col.key];
@@ -261,8 +295,8 @@ export function BoardKanbanView({
 
               <div
                 data-testid={useVirtualContainer ? "kanban-done-virtual-viewport" : undefined}
-                className={`flex min-h-0 flex-1 flex-col gap-2 pt-1 ${
-                  useVirtualContainer ? "max-h-[560px] overflow-y-auto" : ""
+                className={`flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-1 ${
+                  useVirtualContainer ? "max-h-[560px]" : ""
                 }`}
               >
                 {totalCount === 0 ? (
@@ -313,7 +347,7 @@ export function BoardKanbanView({
                           <span className="gs-dot-success h-1.5 w-1.5 shrink-0 rounded-full" />
                         ) : null}
                       </div>
-                      <div className="line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                      <div className="gs-v2-board-card-title line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                         {job.taskTitle}
                       </div>
                     </button>
@@ -332,7 +366,7 @@ export function BoardKanbanView({
                       <StudioIcon name="git-branch" size="xs" />
                       <span className="truncate">DAG 任务</span>
                     </div>
-                    <div className="line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                    <div className="gs-v2-board-card-title line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                       {task.title}
                     </div>
                   </button>

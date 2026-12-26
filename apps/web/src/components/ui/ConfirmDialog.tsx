@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { StudioIcon } from "../icons";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 
@@ -95,7 +96,21 @@ export function ConfirmDialog({
       onClose={() => {
         if (!pending) onCancel();
       }}
-      title={title}
+      title={
+        tone === "danger" ? (
+          <span className="inline-flex items-center gap-2">
+            <StudioIcon
+              name="alert-triangle"
+              size="sm"
+              tone="danger"
+              className="shrink-0 !text-[var(--destructive,var(--gs-danger))]"
+            />
+            <span>{title}</span>
+          </span>
+        ) : (
+          title
+        )
+      }
       description={description}
       role={role}
       size="sm"
@@ -109,8 +124,13 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant={tone === "danger" ? "danger" : tone === "warning" ? "warning" : "primary"}
+            dangerSolid={tone === "danger"}
             size="lg"
-            className="min-h-[44px] sm:min-h-0 flex-1 sm:flex-none"
+            className={`min-h-[44px] sm:min-h-0 flex-1 sm:flex-none${
+              tone === "danger"
+                ? " disabled:!opacity-100 disabled:!bg-[var(--destructive-soft,var(--gs-danger-soft))] disabled:!text-[var(--destructive,var(--gs-danger))] disabled:!border-[var(--destructive,var(--gs-danger))]/25"
+                : ""
+            }`}
             onClick={() => {
               void handleConfirm();
             }}
@@ -147,7 +167,11 @@ export function ConfirmDialog({
                 void handleConfirm();
               }
             }}
-            className="h-8 w-full rounded-md border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2.5 text-[13px] text-[var(--gs-text)] outline-none placeholder:text-[var(--gs-text-subtle)] focus:border-[var(--gs-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--gs-ring)]"
+            className={`h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-subtle))] ${
+              tone === "danger"
+                ? "focus:border-[var(--destructive,var(--gs-danger))] focus-visible:ring-2 focus-visible:ring-[var(--destructive,var(--gs-danger))]/35"
+                : "focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--gs-ring)]"
+            }`}
           />
         </div>
       ) : null}

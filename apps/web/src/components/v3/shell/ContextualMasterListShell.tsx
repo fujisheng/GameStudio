@@ -186,7 +186,7 @@ export function ContextualMasterListShell({
           <StudioIcon
             name="search"
             size="sm"
-            className="mr-2 shrink-0 text-[var(--faint-foreground)]"
+            className="mr-2 shrink-0 text-[var(--muted-foreground)]"
           />
           <input
             ref={inputRef}
@@ -198,7 +198,7 @@ export function ContextualMasterListShell({
             value={searchValue}
             onChange={(ev) => onSearchChange(ev.target.value)}
             onKeyDown={handleSearchKeyDown}
-            className="min-w-0 flex-1 border-0 bg-transparent text-[12px] leading-4 text-[var(--foreground)] outline-none placeholder:text-[var(--faint-foreground)]"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[12px] leading-4 text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
           />
           {searchValue ? (
             <button
@@ -216,7 +216,7 @@ export function ContextualMasterListShell({
           ) : (
             <kbd
               aria-hidden="true"
-              className="ml-1 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] bg-[var(--surface-hover)] font-mono text-[11px] leading-none text-[var(--faint-foreground)]"
+              className="ml-1 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] bg-[var(--surface-hover)] font-mono text-[11px] leading-none text-[var(--muted-foreground)]"
             >
               /
             </kbd>

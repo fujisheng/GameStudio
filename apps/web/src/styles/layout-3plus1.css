@@ -4,6 +4,22 @@
  * dynamic Windows 138px frameless safe-area routing.
  */
 
+:root,
+html[data-theme="light"] {
+  --gs-v5-col4-default-w: 400px;
+  --gs-progress-track-bg: color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent);
+}
+
+html[data-theme="dark"] {
+  --gs-progress-track-bg: color-mix(in oklab, var(--foreground, var(--gs-text)) 17%, transparent);
+}
+
+@media (max-width: 1280px) {
+  :root {
+    --gs-v5-col4-default-w: 360px;
+  }
+}
+
 .gs-v5-shell {
   position: relative;
   display: flex;
@@ -88,6 +104,10 @@
   font-weight: 600;
   line-height: 1;
   pointer-events: none;
+}
+
+.gs-v5-col1[data-expanded="false"] .gs-v5-rail-badge {
+  box-shadow: 0 0 0 2px var(--app-shell, var(--gs-bg));
 }
 
 /* Col 2: Unified Contextual Master List (260px default, 220..320px resize) */

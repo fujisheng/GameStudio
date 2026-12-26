@@ -262,6 +262,54 @@ export function ProjectPreviewView({
       : containerWidth > 0 && containerWidth < 540;
 
   useEffect(() => {
+    if (!modeSlotEl || typeof document === "undefined") return;
+    const syncWebglIcon = () => {
+      const webglBtn = modeSlotEl.querySelector<HTMLButtonElement>(
+        '[data-testid="unity-mode-webgl"]',
+      );
+      if (!webglBtn) return;
+      const existingIcon = webglBtn.querySelector<SVGElement>(
+        '[data-preview-webgl-icon="true"]',
+      );
+      if (isCompactToolbar) {
+        existingIcon?.remove();
+        return;
+      }
+      webglBtn.classList.add("inline-flex", "items-center", "gap-1");
+      if (!webglBtn.querySelector("svg")) {
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("data-preview-webgl-icon", "true");
+        svg.setAttribute("width", "12");
+        svg.setAttribute("height", "12");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "1.75");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "shrink-0");
+        const circle = document.createElementNS(svgNS, "circle");
+        circle.setAttribute("cx", "12");
+        circle.setAttribute("cy", "12");
+        circle.setAttribute("r", "10");
+        const pathA = document.createElementNS(svgNS, "path");
+        pathA.setAttribute("d", "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20");
+        const pathB = document.createElementNS(svgNS, "path");
+        pathB.setAttribute("d", "M2 12h20");
+        svg.append(circle, pathA, pathB);
+        webglBtn.prepend(svg);
+      }
+    };
+    syncWebglIcon();
+    if (typeof MutationObserver === "undefined") return;
+    const obs = new MutationObserver(() => syncWebglIcon());
+    obs.observe(modeSlotEl, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [isCompactToolbar, modeSlotEl]);
+
+  useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     const sync = () => {
@@ -697,6 +745,18 @@ export function ProjectPreviewView({
     }
   };
 
+  const engineDisplayLabel =
+    project.engineType === "custom"
+      ? "自定义引擎"
+      : project.engineType === "web"
+        ? "Web"
+        : project.engineType === "unity"
+          ? "Unity"
+          : project.engineType === "godot"
+            ? "Godot"
+            : project.engineType === "unreal"
+              ? "Unreal"
+              : String(project.engineType).toUpperCase();
   const effectiveLogicalSize = resolveEffectiveLogicalSize(viewport);
   const viewportSummary = formatViewportSummaryLabel(viewport);
   const renderScaleNote = resolveRenderScaleDescription(viewport);
@@ -1176,7 +1236,9 @@ export function ProjectPreviewView({
               <span className="truncate font-semibold">
                 {activePluginMatch
                   ? activePluginMatch.plugin.name
-                  : `${project.engineType.toUpperCase()} 预览`}
+                  : project.engineType === "custom"
+                    ? "自定义引擎预览"
+                    : `${engineDisplayLabel} 预览`}
               </span>
               {liveActive ? (
                 <span
@@ -1267,11 +1329,15 @@ export function ProjectPreviewView({
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
-              icon={variant === "dock" ? "arrow-left" : "arrow-right"}
+              icon={variant === "dock" ? "arrow-left" : "external-link"}
               label={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
               testId="preview-layout-mode-toggle"
               data-layout-target={variant === "dock" ? "page" : "dock"}
-              tooltip={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
+              tooltip={
+                variant === "dock"
+                  ? "在主画布展开预览"
+                  : "在右侧栏打开预览"
+              }
               onClick={handleSwitchLayoutMode}
               className="hidden lg:inline-flex"
             />
@@ -1322,7 +1388,7 @@ export function ProjectPreviewView({
         {isFullscreen && (
           <div
             data-testid="preview-fullscreen-controls"
-            className="gs-preview-fullscreen-controls pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-end gap-1.5"
+            className="gs-preview-fullscreen-controls pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-end gap-1.5 p-3"
           >
             {viewport.profileId !== "responsive" && (
               <StudioTooltip content="切换横竖屏" placement="bottom">
@@ -1385,7 +1451,9 @@ export function ProjectPreviewView({
           className={
             isFullscreen
               ? "gs-preview-fullscreen-body relative flex-1 min-h-0 w-full h-full overflow-hidden p-0 flex items-center justify-center"
-              : "flex-1 min-h-0 overflow-hidden p-1.5 sm:p-2 flex items-center justify-center"
+              : variant === "page"
+                ? "flex-1 min-h-0 overflow-hidden p-4 sm:p-5 flex items-center justify-center"
+                : "flex-1 min-h-0 overflow-hidden p-2 flex items-center justify-center"
           }
         >
           {activePluginMatch ? (
@@ -1433,7 +1501,7 @@ export function ProjectPreviewView({
                   {disabledMatchingPlugin.installed ? "已禁用" : "未安装"}
                 </h2>
                 <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] leading-4">
-                  {project.engineType.toUpperCase()} 预览需在插件 Store 启用该插件。
+                  {engineDisplayLabel} 预览需在插件商店启用该插件。
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1444,7 +1512,7 @@ export function ProjectPreviewView({
                   testId="preview-open-plugin-store"
                   onClick={handleOpenPluginStore}
                 >
-                  前往插件 Store
+                  前往插件商店
                 </Button>
                 <Button variant="ghost" size="md" onClick={onBackToChat}>
                   返回
@@ -1459,15 +1527,17 @@ export function ProjectPreviewView({
                 </span>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text))] truncate">
-                    {project.engineType.toUpperCase()} 原生引擎工程
+                    {project.engineType === "custom"
+                      ? "自定义引擎工程"
+                      : `${engineDisplayLabel} 原生引擎工程`}
                   </h2>
-                  <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate">
-                    暂无匹配的预览插件
+                  <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    当前项目暂无内置预览插件，可在插件商店安装或配置自定义预览。
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle,var(--gs-border))] bg-[var(--surface-muted,var(--gs-surface-subtle))] px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">工程路径</div>
                   <div className="mt-0.5 font-mono text-[12px] text-[var(--foreground,var(--gs-text))] truncate">
@@ -1511,13 +1581,13 @@ export function ProjectPreviewView({
 
               <div className="flex items-center justify-end">
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="md"
                   leadingIcon="blocks"
                   testId="preview-open-plugin-store"
                   onClick={handleOpenPluginStore}
                 >
-                  插件 Store
+                  插件商店
                 </Button>
               </div>
             </div>

@@ -602,6 +602,72 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     expect(await screen.findByTestId("workflows-view")).toBeTruthy();
     r4.unmount();
 
+    // Verify equal-height template grid, short dependency refs (← 3a, 3b), and no duplicate top-right play icon
+    const origTemplates = mockStudioState.workflowTemplates;
+    mockStudioState.workflowTemplates = [
+      {
+        id: "wf-short-ref",
+        slug: "short-ref-flow",
+        name: "双并行验收流",
+        description: "测试短引用与等高网格",
+        scope: "studio",
+        isBuiltin: true,
+        stages: [
+          {
+            key: "s3a",
+            name: "3a. 引擎联调",
+            descriptionTemplate: "",
+            taskType: "code",
+            capabilitySlugs: [],
+            capabilityIds: [],
+            dependsOn: [],
+            preferredAgentId: null,
+            requireGate: false,
+            gateType: "custom",
+            workspaceMode: "inherit",
+          },
+          {
+            key: "s3b",
+            name: "3b. Unity UI 回归",
+            descriptionTemplate: "",
+            taskType: "qa",
+            capabilitySlugs: [],
+            capabilityIds: [],
+            dependsOn: [],
+            preferredAgentId: null,
+            requireGate: false,
+            gateType: "custom",
+            workspaceMode: "inherit",
+          },
+          {
+            key: "s4",
+            name: "4. 发行验收",
+            descriptionTemplate: "",
+            taskType: "qa",
+            capabilitySlugs: [],
+            capabilityIds: [],
+            dependsOn: ["s3a", "s3b"],
+            preferredAgentId: null,
+            requireGate: true,
+            gateType: "playable_qa_review",
+            workspaceMode: "inherit",
+          },
+        ],
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ] as never;
+    const r4b = render(<WorkflowsView />);
+    const grid = await screen.findByTestId("workflows-template-grid");
+    expect(grid.style.alignItems).toBe("stretch");
+    const tplCard = screen.getByTestId("workflow-template-short-ref-flow");
+    expect(tplCard).toHaveTextContent("← 3a, 3b");
+    expect(tplCard).not.toHaveTextContent("← 3a. 引擎联调");
+    expect(within(tplCard).queryByLabelText("启动工作流")).toBeNull();
+    expect(within(tplCard).getByRole("button", { name: "启动" })).toBeInTheDocument();
+    r4b.unmount();
+    mockStudioState.workflowTemplates = origTemplates;
+
     render(<NodesAndGovernanceView />);
     expect(within(await screen.findByTestId("nodes-governance-view")).getByText(/节点与治理/)).toBeTruthy();
   });

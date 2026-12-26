@@ -336,8 +336,14 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
     expect(screen.getByTestId("right-dock-more-menu-trigger")).toBeInTheDocument();
     expect(screen.getByTestId("right-dock-close-btn")).toBeInTheDocument();
 
-    const closeBtn = screen.getByTestId(`right-dock-tab-close-${tab1.id}`);
-    expect(closeBtn.className).toContain("opacity-0");
+    const activeCloseBtn = screen.getByTestId(`right-dock-tab-close-${tab1.id}`);
+    expect(activeCloseBtn.className).toContain("w-[24px]");
+    expect(activeCloseBtn.className).toContain("opacity-75");
+    expect(activeCloseBtn.className).toContain("pointer-events-auto");
+
+    const inactiveCloseBtn = screen.getByTestId(`right-dock-tab-close-${tab2.id}`);
+    expect(inactiveCloseBtn.className).toContain("opacity-0");
+    expect(inactiveCloseBtn.className).toContain("pointer-events-none");
 
     // Clicking shell open-in-main promotes knowledge_doc to center editor and closes this tab
     fireEvent.click(screen.getByTestId("right-dock-open-in-main"));

@@ -7,6 +7,7 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { isAbortError, searchStudio } from "../../../lib/api-v3/search";
+import { formatOrgRoleLabel } from "../../../lib/org-labels";
 import { useOptionalStudio } from "../../../lib/store";
 import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
 import { formatBrowserShortcut, formatModKey } from "../../../lib/platform-shortcuts";
@@ -44,11 +45,38 @@ const ACTION_LOCAL_GROUPS = new Set([
   "快捷操作",
 ]);
 
+const WORK_ITEM_STATUS_LABELS: Readonly<Record<string, string>> = {
+  planned: "待办",
+  in_progress: "进行中",
+  waiting: "等待外部",
+  needs_you: "待拍板",
+  blocked: "受阻",
+  done: "已完成",
+  canceled: "已取消",
+  cancelled: "已取消",
+};
+
+const REPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  backlog: "待整理",
+  ready: "就绪",
+  queued: "排队中",
+  in_progress: "进行中",
+  blocked: "阻塞中",
+  in_review: "待验收",
+  changes_requested: "待修改",
+  done: "已完成",
+  succeeded: "已成功",
+  failed: "失败",
+  cancelled: "已取消",
+  canceled: "已取消",
+};
+
 interface PaletteItem {
   id: string;
   group: string;
   label: string;
   hint?: string;
+  monoHint?: boolean;
   icon: StudioIconName;
   keyBadge?: string;
   kindBadge?: string;
@@ -282,7 +310,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         id: `proj-board-${p.id}`,
         group: "项目",
         label: `${p.name} · 看板`,
-        hint: p.slug,
+        hint: p.id === activeProjectId ? "当前" : p.slug,
+        monoHint: p.id !== activeProjectId,
         icon: "kanban",
         onSelect: () => {
           studio.openProjectView(p.id, "overview", { navigationMode: "peer" });
@@ -292,7 +321,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           studio.openRightDockPane({
             kind: "project_overview",
             singletonKey: `overview:${p.id}`,
-            title: `概览 · ${p.name}`,
+            title: `运行中控台 · ${p.name}`,
             payload: { projectId: p.id },
           });
           onClose();
@@ -302,7 +331,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         id: `proj-comm-${p.id}`,
         group: "项目",
         label: `${p.name} · 沟通`,
-        hint: p.slug,
+        hint: p.id === activeProjectId ? "当前" : p.slug,
+        monoHint: p.id !== activeProjectId,
         icon: "message",
         onSelect: () => {
           studio.openProjectView(p.id, "comm", { navigationMode: "peer" });
@@ -327,7 +357,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           id: `wi-${wi.id}`,
           group: "工作项",
           label: `${keyLabel ? `${keyLabel} ` : ""}${wi.title.trim()}`,
-          hint: wi.status,
+          hint: wi.status ? (WORK_ITEM_STATUS_LABELS[wi.status] ?? wi.status) : undefined,
           icon: "kanban",
           onSelect: openWi,
           onOpenInDock: openWi,
@@ -348,7 +378,11 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           id: `member-${m.memberId}`,
           group: "成员",
           label: m.displayName,
-          hint: m.orgRole || (m.kind === "bot" ? "Bot" : "成员"),
+          hint: m.orgRole
+            ? formatOrgRoleLabel(m.orgRole)
+            : m.kind === "bot"
+              ? "机器人"
+              : "成员",
           icon: m.kind === "bot" ? "bot" : "user",
           onSelect: openMem,
           onOpenInDock: openMem,
@@ -405,7 +439,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           id: `report-${rep.taskId}`,
           group: "文档与报告",
           label: rep.title || rep.taskId,
-          hint: rep.status || "任务报告",
+          hint: rep.status ? (REPORT_STATUS_LABELS[rep.status] ?? rep.status) : "任务报告",
           icon: "file-text",
           onSelect: openRep,
           onOpenInDock: openRepCenter,
@@ -474,7 +508,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       {
         id: "dock-trace",
         group: "右侧查看器",
-        label: "协作轨迹",
+        label: "执行轨迹与队列",
         icon: "network",
         onSelect: () => {
           studio.openRightDockPane({ kind: "trace", payload: { projectId: activeProjectId } });
@@ -574,10 +608,20 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       {
         id: "action-templates",
         group: "管理",
-        label: "成员模板与能力",
-        icon: "blocks",
+        label: "角色模板库",
+        icon: "users",
         onSelect: () => {
           studio.setActiveTab("member_templates");
+          onClose();
+        },
+      },
+      {
+        id: "action-capabilities",
+        group: "管理",
+        label: "通用能力库",
+        icon: "blocks",
+        onSelect: () => {
+          studio.setActiveTab("capabilities");
           onClose();
         },
       },
@@ -682,7 +726,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             studio.openRightDockPane({
               kind: "project_overview",
               singletonKey: `overview:${targetProjectId}`,
-              title: `概览 · ${hit.title}`,
+              title: `运行中控台 · ${hit.title}`,
               payload: { projectId: targetProjectId },
             });
             onClose();
@@ -868,7 +912,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       testId="command-palette-dialog"
     >
       <div className="flex flex-col gap-2 overflow-x-hidden">
-        <div className="flex shrink-0 items-center gap-2 rounded-[8px] gs-ring-hairline bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9">
+        <div className="flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9 transition-colors focus-within:border-[var(--foreground,var(--gs-border-strong))]">
           <StudioIcon
             name={searchStatus === "loading" && trimmedQuery ? "loader" : "search"}
             size="sm"
@@ -919,9 +963,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               <StudioIcon name="close" size="xs" />
             </button>
           ) : null}
-          <kbd className="hidden sm:inline px-1 text-[11px] font-mono text-[var(--muted-foreground,var(--gs-text-muted))]">
-            Esc
-          </kbd>
           <button
             type="button"
             data-testid="command-palette-mobile-cancel"
@@ -953,7 +994,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
         <div
           data-testid="command-palette-results"
-          className="max-h-[min(52dvh,360px)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane py-1"
+          className="max-h-[min(52dvh,360px)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather py-1"
         >
           {filtered.length === 0 ? (
             <div className="px-3 py-8 text-center space-y-1.5">
@@ -966,7 +1007,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             <div role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-2">
               {grouped.map(([groupName, entries]) => (
                 <div key={groupName} className="flex flex-col gap-0.5 min-w-0">
-                  <div className="px-2.5 pt-1 text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <div className="px-2.5 pt-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {groupName}
                   </div>
                   {entries.map(({ item, flatIndex }) => {
@@ -1011,11 +1052,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                             </span>
                           ) : null}
                           {item.kindBadge ? (
-                            <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {item.kindBadge}
                             </span>
                           ) : item.hint ? (
-                            <span className="max-w-[120px] shrink-0 truncate text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                            <span
+                              className={`max-w-[168px] shrink-0 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]${item.monoHint ? " font-mono" : ""}`}
+                            >
                               {renderHighlighted(item.hint, query)}
                             </span>
                           ) : null}
@@ -1034,9 +1077,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-t pt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          <span className="hidden sm:inline font-mono">
-            {`↑↓ 选择 · ↵ 打开 · ${formatModKey("Enter")} 右侧栏打开/主区打开 · Esc 关闭`}
+        <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-t pt-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <span className="hidden sm:inline">
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↑↓</kbd> 选择 ·{" "}
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↵</kbd> 打开 ·{" "}
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">{formatModKey("Enter")}</kbd> 右侧栏打开 ·{" "}
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">Esc</kbd> 关闭
           </span>
           <span className="sm:hidden truncate">
             {isUsingRemote && remoteResult?.hasMore

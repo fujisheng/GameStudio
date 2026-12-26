@@ -614,7 +614,7 @@ function parseSequenceDiagram(lines: string[]): ParsedDiagram {
     }
 
     const msgMatch =
-      /^([A-Za-z0-9_.-]+)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))([+-]?)\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(
+      /^([A-Za-z0-9_.-]+?)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))([+-]?)\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(
         trimmed,
       );
     if (msgMatch) {

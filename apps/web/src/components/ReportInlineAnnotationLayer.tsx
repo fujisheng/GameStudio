@@ -16,10 +16,13 @@ import type {
 } from "../lib/api";
 import {
   ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX,
+  buildAnnotatableTextIndex,
   clientRectsToRelative,
   deduplicateOverlappingAnnotationRects,
+  findSectionElement,
   hitTestAnnotationAtPoint,
   isNodeInsideAnnotationUi,
+  layoutMarginPins,
   resolveAnnotationLayouts,
   type RelativeRect,
   type ResolvedAnnotationLayout,
@@ -82,15 +85,206 @@ function clampCardLeft(
   return Math.max(8, Math.min(preferredLeft, maxLeft));
 }
 
+const COMPACT_STRIP_RE = /[\s,，.。;；:：!！?？()（）【】[\]「」""''\-—–·]/g;
+
+function makeRangeFromIndexedSpan(
+  doc: Document,
+  chars: ReturnType<typeof buildAnnotatableTextIndex>["chars"],
+  startIdx: number,
+  endIdxExclusive: number,
+): Range | null {
+  const startEntry = chars[startIdx];
+  const endEntry = chars[endIdxExclusive - 1];
+  if (!startEntry || !endEntry) return null;
+  try {
+    const range = doc.createRange();
+    range.setStart(startEntry.start.node, startEntry.start.offset);
+    range.setEnd(endEntry.end.node, endEntry.end.offset);
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+function resolveFuzzyQuoteRange(
+  root: HTMLElement,
+  quoteText: string,
+): Range | null {
+  const cleanQuote = quoteText.replace(/\s+/g, " ").trim();
+  if (!cleanQuote) return null;
+  const index = buildAnnotatableTextIndex(root);
+  if (!index.text || index.chars.length === 0) return null;
+  const doc = root.ownerDocument || document;
+  const qLen = cleanQuote.length;
+  const minAnchor = Math.min(6, Math.max(4, Math.ceil(qLen * 0.35)));
+  const maxGap = 16;
+
+  // Tier 1a: longest matching suffix + nearby remaining prefix (handles small missing/inserted words)
+  let bestSpan: { start: number; end: number; score: number } | null = null;
+  for (let sufLen = qLen - 1; sufLen >= minAnchor; sufLen -= 1) {
+    const suffix = cleanQuote.slice(qLen - sufLen);
+    const sufPos = index.text.indexOf(suffix);
+    if (sufPos === -1) continue;
+    const remPrefix = cleanQuote.slice(0, qLen - sufLen).trim();
+    let candidate: { start: number; end: number; score: number } | null = null;
+    if (remPrefix.length >= 2) {
+      const winStart = Math.max(0, sufPos - remPrefix.length - maxGap);
+      const windowText = index.text.slice(winStart, sufPos);
+      const preExact = windowText.lastIndexOf(remPrefix);
+      if (preExact !== -1) {
+        candidate = {
+          start: winStart + preExact,
+          end: sufPos + sufLen,
+          score: remPrefix.length + sufLen,
+        };
+      } else {
+        const probeLen = Math.min(remPrefix.length, 3);
+        for (let len = remPrefix.length - 1; len >= probeLen; len -= 1) {
+          const sub = remPrefix.slice(0, len);
+          const subIdx = windowText.lastIndexOf(sub);
+          if (subIdx !== -1) {
+            candidate = {
+              start: winStart + subIdx,
+              end: sufPos + sufLen,
+              score: len + sufLen,
+            };
+            break;
+          }
+        }
+      }
+    }
+    bestSpan = candidate ?? { start: sufPos, end: sufPos + sufLen, score: sufLen };
+    break;
+  }
+
+  // Tier 1b: longest matching prefix + nearby remaining suffix
+  if (!bestSpan || bestSpan.score < qLen - 2) {
+    for (let preLen = qLen - 1; preLen >= minAnchor; preLen -= 1) {
+      const prefix = cleanQuote.slice(0, preLen);
+      const prePos = index.text.indexOf(prefix);
+      if (prePos === -1) continue;
+      const remSuffix = cleanQuote.slice(preLen).trim();
+      if (remSuffix.length >= 2) {
+        const winStart = prePos + preLen;
+        const winEnd = Math.min(
+          index.text.length,
+          winStart + remSuffix.length + maxGap,
+        );
+        const windowText = index.text.slice(winStart, winEnd);
+        const sufExact = windowText.indexOf(remSuffix);
+        if (sufExact !== -1) {
+          const score = preLen + remSuffix.length;
+          if (!bestSpan || score > bestSpan.score) {
+            bestSpan = {
+              start: prePos,
+              end: winStart + sufExact + remSuffix.length,
+              score,
+            };
+          }
+          break;
+        }
+      }
+      if (!bestSpan || preLen > bestSpan.score) {
+        bestSpan = { start: prePos, end: prePos + preLen, score: preLen };
+      }
+      break;
+    }
+  }
+
+  if (bestSpan) {
+    const ranged = makeRangeFromIndexedSpan(
+      doc,
+      index.chars,
+      bestSpan.start,
+      bestSpan.end,
+    );
+    if (ranged) return ranged;
+  }
+
+  // Tier 1c: longest contiguous substring (>= 40% length)
+  const minSub = Math.min(6, Math.max(4, Math.ceil(qLen * 0.4)));
+  for (let len = qLen - 1; len >= minSub; len -= 1) {
+    for (let start = 0; start <= qLen - len; start += 1) {
+      const slice = cleanQuote.slice(start, start + len).trim();
+      if (slice.length < minSub) continue;
+      const pos = index.text.indexOf(slice);
+      if (pos !== -1) {
+        const ranged = makeRangeFromIndexedSpan(
+          doc,
+          index.chars,
+          pos,
+          pos + slice.length,
+        );
+        if (ranged) return ranged;
+      }
+    }
+  }
+
+  // Tier 2: compact match stripping whitespace and punctuation
+  const compactQuote = cleanQuote.replace(COMPACT_STRIP_RE, "");
+  if (compactQuote.length >= 4) {
+    let compactText = "";
+    const origMap: number[] = [];
+    for (let i = 0; i < index.text.length; i += 1) {
+      const ch = index.text[i]!;
+      if (!COMPACT_STRIP_RE.test(ch)) {
+        compactText += ch;
+        origMap.push(i);
+      }
+      COMPACT_STRIP_RE.lastIndex = 0;
+    }
+    const cPos = compactText.indexOf(compactQuote);
+    if (cPos !== -1) {
+      const startOrig = origMap[cPos]!;
+      const endOrig = origMap[cPos + compactQuote.length - 1]! + 1;
+      const ranged = makeRangeFromIndexedSpan(doc, index.chars, startOrig, endOrig);
+      if (ranged) return ranged;
+    }
+  }
+
+  return null;
+}
+
+function resolveSectionAnchorRange(sectionEl: HTMLElement): Range | null {
+  const target =
+    sectionEl.querySelector("h1, h2, h3, h4, p, li") ?? sectionEl;
+  if (!target.textContent?.trim()) return null;
+  try {
+    const doc = sectionEl.ownerDocument || document;
+    const range = doc.createRange();
+    range.selectNodeContents(target);
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+function extractRangeRelativeRects(
+  range: Range,
+  containerRect: DOMRect,
+  firstLineOnly = false,
+): RelativeRect[] {
+  try {
+    const rawRects = Array.from(range.getClientRects?.() ?? []);
+    let rects = clientRectsToRelative(rawRects, containerRect);
+    if (rects.length === 0) {
+      const bound = range.getBoundingClientRect?.();
+      if (bound && bound.width > 0.5 && bound.height > 0.5) {
+        rects = clientRectsToRelative([bound], containerRect);
+      }
+    }
+    return firstLineOnly ? rects.slice(0, 1) : rects;
+  } catch {
+    return [];
+  }
+}
+
 function formatShortTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -156,15 +350,81 @@ export function ReportInlineAnnotationLayer({
     const cRect = container.getBoundingClientRect();
     if (cRect.width > 0) {
       setContainerWidth(cRect.width);
-      const parentWidth = container.parentElement?.getBoundingClientRect().width ?? 0;
-      const roomOnSides = parentWidth > 0 ? parentWidth - cRect.width : 0;
-      setHasOuterMargin(roomOnSides >= 96);
+      const parentEl = container.parentElement;
+      const parentRect = parentEl?.getBoundingClientRect();
+      const scrollbarW = parentEl
+        ? Math.max(0, parentEl.offsetWidth - parentEl.clientWidth)
+        : 0;
+      const rightRoom = parentRect ? parentRect.right - scrollbarW - cRect.right : 0;
+      setHasOuterMargin(rightRoom >= 56);
     }
-    const nextLayouts = resolveAnnotationLayouts(
+    const baseLayouts = resolveAnnotationLayouts(
       container,
       controller.annotations,
     );
-    setLayouts(nextLayouts);
+    let desiredTopChanged = false;
+
+    const recovered = baseLayouts.map((layout) => {
+      if (layout.hasRangeMatch || layout.rects.length > 0) {
+        return layout;
+      }
+      const quote = layout.annotation.anchor.quoteText?.trim() ?? "";
+      const sectionEl =
+        layout.sectionEl ??
+        findSectionElement(container, layout.annotation.anchor.sectionKey);
+
+      let matchedRange: Range | null = null;
+      let firstLineOnly = false;
+      if (quote) {
+        matchedRange =
+          (sectionEl ? resolveFuzzyQuoteRange(sectionEl, quote) : null) ??
+          resolveFuzzyQuoteRange(container, quote);
+      }
+      if (!matchedRange && sectionEl) {
+        matchedRange = resolveSectionAnchorRange(sectionEl);
+        firstLineOnly = true;
+      }
+      if (!matchedRange) {
+        return layout;
+      }
+      const fallbackRects = extractRangeRelativeRects(
+        matchedRange,
+        cRect,
+        firstLineOnly,
+      );
+      const nextDesiredTop =
+        fallbackRects.length > 0
+          ? Math.max(4, fallbackRects[0]!.top)
+          : layout.desiredTop;
+      if (nextDesiredTop !== layout.desiredTop) {
+        desiredTopChanged = true;
+      }
+      return {
+        ...layout,
+        rects: fallbackRects,
+        hasRangeMatch: true,
+        desiredTop: nextDesiredTop,
+        sectionEl,
+      };
+    });
+
+    if (desiredTopChanged) {
+      const pinMap = layoutMarginPins(
+        recovered.map((item) => ({
+          id: item.annotation.id,
+          desiredTop: item.desiredTop,
+        })),
+        { pinHeight: 24, gap: 6, minTop: 4 },
+      );
+      setLayouts(
+        recovered.map((item) => ({
+          ...item,
+          pinTop: pinMap.get(item.annotation.id) ?? item.desiredTop,
+        })),
+      );
+    } else {
+      setLayouts(recovered);
+    }
   }, [active, containerRef, controller.annotations]);
 
   const scheduleRecompute = useCallback(() => {
@@ -193,6 +453,9 @@ export function ReportInlineAnnotationLayer({
         ? new ResizeObserver(() => scheduleRecompute())
         : null;
     resizeObserver?.observe(container);
+    if (container.parentElement) {
+      resizeObserver?.observe(container.parentElement);
+    }
 
     const mutationObserver =
       typeof MutationObserver !== "undefined"
@@ -839,30 +1102,34 @@ export function ReportInlineAnnotationLayer({
 
         if (rects.length > 0) {
           const suppressedIndices = suppressedRectMap.get(ann.id);
-          return rects.map((rect, idx) => {
-            const isSuppressed = suppressedIndices?.has(idx) ?? false;
-            return (
-              <span
-                key={`${ann.id}-rect-${idx}`}
-                data-testid={
-                  idx === 0
-                    ? `annotation-quote-underline-${ann.id}`
-                    : undefined
-                }
-                data-annotation-id={ann.id}
-                data-status={ann.status}
-                data-active={isHighlighted ? "true" : "false"}
-                data-overlap-suppressed={isSuppressed ? "true" : "false"}
-                className="gs-annotation-underline-rect pointer-events-none absolute"
-                style={{
-                  left: `${rect.left}px`,
-                  top: `${rect.top}px`,
-                  width: `${rect.width}px`,
-                  height: `${rect.height + ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX}px`,
-                }}
-              />
-            );
-          });
+          return (
+            <span key={`${ann.id}-group`} className="contents">
+              {rects.map((rect, idx) => {
+                const isSuppressed = suppressedIndices?.has(idx) ?? false;
+                return (
+                  <span
+                    key={`${ann.id}-rect-${idx}`}
+                    data-testid={
+                      idx === 0
+                        ? `annotation-quote-underline-${ann.id}`
+                        : undefined
+                    }
+                    data-annotation-id={ann.id}
+                    data-status={ann.status}
+                    data-active={isHighlighted ? "true" : "false"}
+                    data-overlap-suppressed={isSuppressed ? "true" : "false"}
+                    className="gs-annotation-underline-rect pointer-events-none absolute"
+                    style={{
+                      left: `${rect.left}px`,
+                      top: `${rect.top}px`,
+                      width: `${rect.width}px`,
+                      height: `${rect.height + ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX}px`,
+                    }}
+                  />
+                );
+              })}
+            </span>
+          );
         }
 
         if (hasRangeMatch) {
@@ -919,12 +1186,16 @@ export function ReportInlineAnnotationLayer({
           const targetId = cluster.primary.annotation.id;
           const count = cluster.items.length;
           const clusterIds = cluster.items.map((l) => l.annotation.id);
+          const primaryIdx = controller.annotations.findIndex((a) => a.id === targetId);
+          const primaryIndex = primaryIdx >= 0 ? primaryIdx + 1 : 1;
+          const pinLabel = count > 1 ? `#${primaryIndex} (${count})` : `#${primaryIndex}`;
           return (
             <button
               key={`cluster-${cluster.key}`}
               type="button"
               data-testid={`annotation-margin-pin-${targetId}`}
               data-annotation-cluster="true"
+              data-annotation-index={String(primaryIndex)}
               data-cluster-count={String(count)}
               data-annotation-ids={clusterIds.join(",")}
               data-annotation-id={targetId}
@@ -934,10 +1205,10 @@ export function ReportInlineAnnotationLayer({
               style={{ top: `${cluster.top}px`, right: "0px" }}
               title={
                 cluster.openCount > 0
-                  ? `${count} 条批注（${cluster.openCount} 待处理）· 点击查看`
-                  : `${count} 条批注 · 点击查看`
+                  ? `${count > 1 ? `${count} 条批注` : `批注 #${primaryIndex}`}（${cluster.openCount} 待处理）· 点击查看`
+                  : `${count > 1 ? `${count} 条批注` : `批注 #${primaryIndex}`} · 点击查看`
               }
-              aria-label={`查看段落批注（共 ${count} 条，待处理 ${cluster.openCount} 条）`}
+              aria-label={`查看段落批注（#${primaryIndex}，共 ${count} 条，待处理 ${cluster.openCount} 条）`}
               onMouseEnter={() => onHoverAnnotation?.(targetId)}
               onMouseLeave={() => onHoverAnnotation?.(null)}
               onClick={(e) => {
@@ -947,7 +1218,7 @@ export function ReportInlineAnnotationLayer({
               className="gs-v3-annotation-cluster-btn pointer-events-auto absolute z-20"
             >
               <StudioIcon name="annotate" size="xs" strokeWidth={1.6} aria-hidden />
-              <span>{count}</span>
+              <span className="tabular-nums">{pinLabel}</span>
             </button>
           );
         })}

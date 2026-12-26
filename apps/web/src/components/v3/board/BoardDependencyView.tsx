@@ -25,16 +25,15 @@ export interface BoardDependencyViewProps {
   onAddDependency?: (upstreamId: string, downstreamId: string) => Promise<void> | void;
 }
 
-const NODE_W = 212;
-const NODE_H = 74;
-const COL_GAP = 72;
+const NODE_W = 260;
+const NODE_H = 80;
 const ROW_GAP = 22;
-const PAD_X = 28;
-const PAD_Y = 28;
+const PAD_X = 32;
+const PAD_Y = 24;
 
 const STATUS_TONE: Record<string, StatusDotTone> = {
   planned: "neutral",
-  in_progress: "accent",
+  in_progress: "info",
   needs_you: "warning",
   blocked: "danger",
   waiting: "neutral",
@@ -112,13 +111,39 @@ export function BoardDependencyView({
     [dependencies, itemIdSet],
   );
 
+  const { connectedItems, isolatedItems, incoming, outgoing } = useMemo(() => {
+    const connectedIds = new Set<string>();
+    const inc = new Map<string, string[]>();
+    const out = new Map<string, string[]>();
+    for (const it of visibleItems) {
+      inc.set(it.id, []);
+      out.set(it.id, []);
+    }
+    for (const d of visibleDeps) {
+      connectedIds.add(d.dependsOnItemId);
+      connectedIds.add(d.itemId);
+      inc.get(d.itemId)?.push(d.dependsOnItemId);
+      out.get(d.dependsOnItemId)?.push(d.itemId);
+    }
+    return {
+      connectedItems: visibleItems.filter((it) => connectedIds.has(it.id)),
+      isolatedItems: visibleItems.filter((it) => !connectedIds.has(it.id)),
+      incoming: inc,
+      outgoing: out,
+    };
+  }, [visibleDeps, visibleItems]);
+
   const criticalState = useMemo<{
     result: CriticalPathResult | null;
     cycleError: string | null;
   }>(() => {
+    // Only compute critical path over connected dependency nodes so isolated milestones never hijack it
+    if (visibleDeps.length === 0 || connectedItems.length === 0) {
+      return { result: null, cycleError: null };
+    }
     try {
       return {
-        result: computeCriticalPath(visibleItems, visibleDeps),
+        result: computeCriticalPath(connectedItems, visibleDeps),
         cycleError: null,
       };
     } catch (err) {
@@ -130,22 +155,23 @@ export function BoardDependencyView({
         cycleError: err instanceof Error ? err.message : "无法解析依赖关系",
       };
     }
-  }, [visibleDeps, visibleItems]);
+  }, [connectedItems, visibleDeps]);
 
-  const { nodes, width, height } = useMemo<{
+  const { nodes, isolatedBandY, width, height } = useMemo<{
     nodes: LayoutNode[];
+    isolatedBandY: number | null;
     width: number;
     height: number;
   }>(() => {
-    if (visibleItems.length === 0) return { nodes: [], width: 640, height: 260 };
-    const depthById = new Map<string, number>();
+    if (visibleItems.length === 0) {
+      return { nodes: [], isolatedBandY: null, width: 760, height: 260 };
+    }
 
+    const activeForDag = connectedItems.length > 0 ? connectedItems : visibleItems;
+    const activeOrphans = connectedItems.length > 0 ? isolatedItems : [];
+
+    const depthById = new Map<string, number>();
     if (criticalState.result) {
-      const incoming = new Map<string, string[]>();
-      for (const it of visibleItems) incoming.set(it.id, []);
-      for (const d of visibleDeps) {
-        incoming.get(d.itemId)?.push(d.dependsOnItemId);
-      }
       for (const id of criticalState.result.topoOrder) {
         const preds = incoming.get(id) ?? [];
         let depth = 0;
@@ -155,12 +181,12 @@ export function BoardDependencyView({
         depthById.set(id, depth);
       }
     } else {
-      visibleItems.forEach((it, idx) => depthById.set(it.id, idx % 3));
+      activeForDag.forEach((it, idx) => depthById.set(it.id, idx % 3));
     }
 
     const columns = new Map<number, WorkItem[]>();
     let maxDepth = 0;
-    for (const it of visibleItems) {
+    for (const it of activeForDag) {
       const d = depthById.get(it.id) ?? 0;
       maxDepth = Math.max(maxDepth, d);
       const list = columns.get(d) ?? [];
@@ -168,27 +194,119 @@ export function BoardDependencyView({
       columns.set(d, list);
     }
 
+    // Barycenter ordering per column to eliminate unnecessary edge crossings
+    const rowIndexById = new Map<string, number>();
     let maxRows = 1;
+    for (let d = 0; d <= maxDepth; d += 1) {
+      const colItems = columns.get(d) ?? [];
+      if (d > 0) {
+        colItems.sort((a, b) => {
+          const avg = (id: string) => {
+            const preds = (incoming.get(id) ?? []).filter((p) => rowIndexById.has(p));
+            if (preds.length === 0) return Number.POSITIVE_INFINITY;
+            return preds.reduce((sum, p) => sum + (rowIndexById.get(p) ?? 0), 0) / preds.length;
+          };
+          return avg(a.id) - avg(b.id);
+        });
+      }
+      maxRows = Math.max(maxRows, colItems.length);
+      colItems.forEach((item, idx) => rowIndexById.set(item.id, idx));
+    }
+
+    const colGap = maxDepth <= 1 ? 148 : maxDepth === 2 ? 112 : 92;
+    const dagHeight = maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP;
+    const dagContentW = (maxDepth + 1) * NODE_W + maxDepth * colGap;
+    const colsPerRow = activeOrphans.length > 0 ? Math.min(3, Math.max(2, activeOrphans.length)) : 0;
+    const orphanContentW =
+      colsPerRow > 0 ? colsPerRow * NODE_W + Math.max(0, colsPerRow - 1) * ROW_GAP : 0;
+    const totalW = Math.max(760, PAD_X * 2 + Math.max(dagContentW, orphanContentW));
+    const dagOffsetX = Math.round((totalW - dagContentW) / 2);
+
+    // Compute initial centered Y per column, then center parent nodes right-to-left over their children
+    const yById = new Map<string, number>();
+    for (let d = maxDepth; d >= 0; d -= 1) {
+      const colItems = columns.get(d) ?? [];
+      const colHeight = colItems.length * NODE_H + Math.max(0, colItems.length - 1) * ROW_GAP;
+      const baseOffsetY = PAD_Y + Math.round((dagHeight - colHeight) / 2);
+      if (d === maxDepth) {
+        colItems.forEach((item, row) => {
+          yById.set(item.id, baseOffsetY + row * (NODE_H + ROW_GAP));
+        });
+      } else {
+        const desiredList = colItems.map((item, row) => {
+          const childrenYs = (outgoing.get(item.id) ?? [])
+            .map((cid) => yById.get(cid))
+            .filter((val): val is number => typeof val === "number");
+          const fallbackY = baseOffsetY + row * (NODE_H + ROW_GAP);
+          const desiredY =
+            childrenYs.length > 0
+              ? Math.round(childrenYs.reduce((sum, y) => sum + y, 0) / childrenYs.length)
+              : fallbackY;
+          return { item, desiredY };
+        });
+        desiredList.sort((a, b) => a.desiredY - b.desiredY);
+        const placedYs: number[] = [];
+        for (const entry of desiredList) {
+          const prevY = placedYs.length > 0 ? placedYs[placedYs.length - 1]! : null;
+          const nextY =
+            prevY === null ? entry.desiredY : Math.max(entry.desiredY, prevY + NODE_H + ROW_GAP);
+          placedYs.push(nextY);
+        }
+        const maxAllowedY = PAD_Y + dagHeight - NODE_H;
+        if (placedYs.length > 0 && placedYs[placedYs.length - 1]! > maxAllowedY) {
+          const shift = placedYs[placedYs.length - 1]! - maxAllowedY;
+          for (let i = 0; i < placedYs.length; i += 1) {
+            placedYs[i] = Math.max(PAD_Y, placedYs[i]! - shift);
+          }
+        }
+        // Final forward clamp to guarantee zero overlap
+        for (let i = 1; i < placedYs.length; i += 1) {
+          if (placedYs[i]! < placedYs[i - 1]! + NODE_H + ROW_GAP) {
+            placedYs[i] = placedYs[i - 1]! + NODE_H + ROW_GAP;
+          }
+        }
+        desiredList.forEach((entry, idx) => {
+          yById.set(entry.item.id, placedYs[idx]!);
+        });
+      }
+    }
+
     const placed: LayoutNode[] = [];
     for (let d = 0; d <= maxDepth; d += 1) {
       const colItems = columns.get(d) ?? [];
-      maxRows = Math.max(maxRows, colItems.length);
-      colItems.forEach((item, row) => {
+      colItems.forEach((item) => {
         placed.push({
           item,
           depth: d,
-          x: PAD_X + d * (NODE_W + COL_GAP),
-          y: PAD_Y + row * (NODE_H + ROW_GAP),
+          x: dagOffsetX + d * (NODE_W + colGap),
+          y: yById.get(item.id) ?? PAD_Y,
         });
       });
     }
 
-    return {
-      nodes: placed,
-      width: Math.max(640, PAD_X * 2 + (maxDepth + 1) * NODE_W + maxDepth * COL_GAP),
-      height: Math.max(240, PAD_Y * 2 + maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP),
-    };
-  }, [criticalState.result, visibleDeps, visibleItems]);
+    let maxDagBottom = PAD_Y + dagHeight;
+    for (const n of placed) {
+      maxDagBottom = Math.max(maxDagBottom, n.y + NODE_H);
+    }
+    let totalH = Math.max(220, maxDagBottom + PAD_Y);
+    let bandY: number | null = null;
+
+    if (activeOrphans.length > 0) {
+      const orphanOffsetX = Math.round((totalW - orphanContentW) / 2);
+      bandY = maxDagBottom + 44;
+      const orphanStartY = bandY + 28;
+      activeOrphans.forEach((item, idx) => {
+        const col = idx % colsPerRow;
+        const row = Math.floor(idx / colsPerRow);
+        const x = orphanOffsetX + col * (NODE_W + ROW_GAP);
+        const y = orphanStartY + row * (NODE_H + ROW_GAP);
+        totalH = Math.max(totalH, y + NODE_H + PAD_Y);
+        placed.push({ item, depth: -1, x, y });
+      });
+    }
+
+    return { nodes: placed, isolatedBandY: bandY, width: totalW, height: totalH };
+  }, [connectedItems, criticalState.result, incoming, isolatedItems, outgoing, visibleItems]);
 
   const nodePosById = useMemo(() => {
     const map = new Map<string, LayoutNode>();
@@ -280,13 +398,19 @@ export function BoardDependencyView({
           </div>
 
           <div className="flex items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
-              关键边
-            </span>
+            {highlightCritical && criticalEdgeSet.size > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
+                关键边
+              </span>
+            ) : null}
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
               普通依赖
+            </span>
+            <span data-testid="dependency-legend-blocked" className="inline-flex items-center gap-1.5">
+              <StatusDot tone="danger" size={6} />
+              阻塞
             </span>
             {onAddDependency ? (
               <Button
@@ -401,6 +525,11 @@ export function BoardDependencyView({
                 </span>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <span>{dur}h</span>
+                  {isBlocked ? (
+                    <span className="text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]">
+                      阻塞
+                    </span>
+                  ) : null}
                   {isCritical ? (
                     <span className="text-[11px] font-medium leading-[15px] text-[var(--gs-accent-text,var(--gs-accent))]">
                       关键
@@ -425,64 +554,131 @@ export function BoardDependencyView({
       </div>
 
       {/* Desktop horizontal DAG canvas */}
-      <div className="gs-v3-dep-canvas gs-squircle hidden flex-1 md:block">
+      <div className="gs-v3-dep-canvas gs-squircle hidden flex-1 md:flex">
         {hostedInPageHeader ? (
           <div
             data-testid="dependency-floating-legend"
-            className="gs-ring-hairline absolute right-3 top-3 z-20 inline-flex h-7 items-center gap-3 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            className="gs-hairline-b flex h-10 shrink-0 items-center justify-between gap-3 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_45%,transparent)] px-3.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
-            <span className="inline-flex items-center gap-1.5 tabular-nums">
-              <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
-              关键路径{criticalState.result ? ` ${criticalState.result.totalHours}h` : ""}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
-              普通依赖
-            </span>
+            <div className="flex items-center gap-4">
+              {highlightCritical && criticalEdgeSet.size > 0 ? (
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <span className="inline-block h-[2px] w-3.5 rounded-full bg-[var(--brand,var(--gs-accent))]" />
+                  关键路径{criticalState.result ? ` ${criticalState.result.totalHours}h` : ""}
+                </span>
+              ) : null}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-[1px] w-3.5 bg-[var(--muted-foreground,var(--gs-border-strong))]" />
+                普通依赖
+              </span>
+              <span data-testid="dependency-legend-blocked" className="inline-flex items-center gap-1.5">
+                <StatusDot tone="danger" size={6} />
+                阻塞
+              </span>
+            </div>
             {onAddDependency ? (
-              <button
-                type="button"
-                onClick={() => setAdding((v) => !v)}
-                className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-              >
-                + 新建依赖
-              </button>
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border,var(--gs-border))]" />
+                <button
+                  type="button"
+                  onClick={() => setAdding((v) => !v)}
+                  className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  + 新建依赖
+                </button>
+              </div>
             ) : null}
           </div>
         ) : null}
-        <div className="relative" style={{ width: `${width}px`, height: `${height}px` }}>
+        <div className="flex flex-1 overflow-auto p-3">
+        <div className="relative m-auto shrink-0" style={{ width: `${width}px`, height: `${height}px` }}>
           <svg
             aria-hidden="true"
             width={width}
             height={height}
             className="pointer-events-none absolute inset-0"
           >
-            {visibleDeps.map((dep) => {
-              const from = nodePosById.get(dep.dependsOnItemId);
-              const to = nodePosById.get(dep.itemId);
-              if (!from || !to) return null;
-              const x1 = from.x + NODE_W;
-              const y1 = from.y + NODE_H / 2;
-              const x2 = to.x;
-              const y2 = to.y + NODE_H / 2;
-              const cOffset = Math.max(28, Math.abs(x2 - x1) * 0.45);
-              const isCritical = criticalEdgeSet.has(`${dep.dependsOnItemId}->${dep.itemId}`);
-              return (
-                <path
-                  key={`${dep.dependsOnItemId}->${dep.itemId}`}
-                  d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
-                  fill="none"
-                  stroke={
-                    isCritical
-                      ? "var(--brand, var(--gs-accent))"
-                      : "var(--faint-foreground, var(--gs-border-strong))"
-                  }
-                  strokeWidth={isCritical ? 2 : 1.25}
-                  data-critical={isCritical ? "true" : "false"}
-                />
-              );
-            })}
+            <defs>
+              <marker
+                id="dep-arrow-normal"
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto"
+              >
+                <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-foreground, var(--gs-border-strong))" />
+              </marker>
+              <marker
+                id="dep-arrow-critical"
+                viewBox="0 0 8 8"
+                refX="7"
+                refY="4"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto"
+              >
+                <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--brand, var(--gs-accent))" />
+              </marker>
+            </defs>
+            {visibleDeps
+              .slice()
+              .sort((a, b) => {
+                const aCrit = criticalEdgeSet.has(`${a.dependsOnItemId}->${a.itemId}`) ? 1 : 0;
+                const bCrit = criticalEdgeSet.has(`${b.dependsOnItemId}->${b.itemId}`) ? 1 : 0;
+                return aCrit - bCrit;
+              })
+              .map((dep) => {
+                const from = nodePosById.get(dep.dependsOnItemId);
+                const to = nodePosById.get(dep.itemId);
+                if (!from || !to) return null;
+                const x1 = from.x + NODE_W;
+                const y1 = from.y + NODE_H / 2;
+                const x2 = to.x - 3;
+                const y2 = to.y + NODE_H / 2;
+                const cOffset = Math.max(36, Math.abs(x2 - x1) * 0.45);
+                const isCritical = criticalEdgeSet.has(`${dep.dependsOnItemId}->${dep.itemId}`);
+                return (
+                  <g key={`${dep.dependsOnItemId}->${dep.itemId}`}>
+                    <path
+                      d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke={
+                        isCritical
+                          ? "var(--brand, var(--gs-accent))"
+                          : "var(--muted-foreground, var(--gs-border-strong))"
+                      }
+                      strokeOpacity={isCritical ? 1 : 0.55}
+                      strokeWidth={isCritical ? 2 : 1.25}
+                      markerEnd={
+                        isCritical ? "url(#dep-arrow-critical)" : "url(#dep-arrow-normal)"
+                      }
+                      data-critical={isCritical ? "true" : "false"}
+                    />
+                    <circle
+                      cx={x1}
+                      cy={y1}
+                      r={2.5}
+                      fill={
+                        isCritical
+                          ? "var(--brand, var(--gs-accent))"
+                          : "var(--muted-foreground, var(--gs-border-strong))"
+                      }
+                    />
+                  </g>
+                );
+              })}
           </svg>
+
+          {isolatedBandY !== null ? (
+            <div
+              style={{ left: PAD_X, top: isolatedBandY, right: PAD_X }}
+              className="gs-hairline-t pointer-events-none absolute pt-2 text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+            >
+              独立工作项 ({nodes.filter((n) => n.depth === -1).length})
+            </div>
+          ) : null}
 
           {nodes.map(({ item, x, y }) => {
             const isCritical = criticalNodeSet.has(item.id);
@@ -496,16 +692,10 @@ export function BoardDependencyView({
                 data-critical={isCritical ? "true" : "false"}
                 data-blocked={isBlocked ? "true" : "false"}
                 onClick={() => onOpenWorkItem(item.id)}
-                className={`gs-squircle absolute flex w-[212px] flex-col items-stretch overflow-hidden gap-1 rounded-[var(--radius-board-card,8px)] border-0 px-3 py-2.5 text-left text-[var(--foreground,var(--gs-text))] shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
-                  isBlocked
-                    ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]"
-                    : isCritical
-                      ? "bg-[var(--brand-soft,var(--surface-selected,var(--gs-accent-soft)))]"
-                      : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                }`}
+                className="gs-v3-dep-node gs-squircle outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                 style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                     <StatusDot
                       tone={STATUS_TONE[item.status] ?? "neutral"}
@@ -516,18 +706,24 @@ export function BoardDependencyView({
                   </span>
                   <span className="tabular-nums">{dur}h</span>
                 </div>
-                <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                <div className="w-full truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                   {item.title}
                 </div>
-                <div className="flex items-center justify-between text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
-                  {isCritical ? (
-                    <span className="font-medium text-[var(--brand,var(--gs-accent-text))]">关键</span>
-                  ) : null}
+                  <span className="inline-flex shrink-0 items-center gap-1.5">
+                    {isBlocked ? (
+                      <span className="font-medium text-[var(--destructive,var(--gs-danger))]">阻塞</span>
+                    ) : null}
+                    {isCritical ? (
+                      <span className="font-medium text-[var(--brand,var(--gs-accent-text))]">关键</span>
+                    ) : null}
+                  </span>
                 </div>
               </button>
             );
           })}
+        </div>
         </div>
       </div>
     </div>

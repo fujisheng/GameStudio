@@ -357,6 +357,27 @@ describe("2. Architecture Diagrams Plugin (Mermaid Flowchart / State / Sequence 
     expect(svgs[3]?.textContent).toContain("Web 工作台");
   });
 
+  it("parses sequenceDiagram lazy participant IDs before -->> without phantom trailing hyphen participants", () => {
+    const md = [
+      "```mermaid",
+      "sequenceDiagram",
+      "  Pool-->>Sim: 回收对象",
+      "  game-pool-->>sim-core: 回传结果",
+      "```",
+    ].join("\n");
+
+    render(<MarkdownContent content={md} />);
+    const svg = screen.getByTestId("markdown-diagram-svg");
+    expect(svg.textContent).toContain("Pool");
+    expect(svg.textContent).toContain("Sim");
+    expect(svg.textContent).toContain("回收对象");
+    expect(svg.textContent).toContain("game-pool");
+    expect(svg.textContent).toContain("sim-core");
+    expect(svg.textContent).not.toContain("Pool-");
+    expect(svg.textContent).not.toContain("game-pool-");
+    expect(svg.querySelectorAll('line[stroke-dasharray]').length).toBeGreaterThanOrEqual(2);
+  });
+
   it("degrades malformed diagram syntax gracefully with readable source fallback", () => {
     render(
       <MarkdownContent content={"```mermaid\nflowchart TB\n   \n```"} />,
@@ -844,6 +865,22 @@ describe("6. Wiki View & Settings Center Integration", () => {
     const codeCard = container.querySelector('[data-testid="markdown-code-block"]');
     expect(codeCard?.getAttribute("data-language")).toBe("csharp");
     expect(codeCard?.textContent).toContain("Assets/Scripts/PlayerMotor.cs");
+    expect(codeCard?.querySelector(".gs-terminal-header")?.textContent).toContain("C#");
+    expect(codeCard?.querySelector(".gs-terminal-header")?.textContent).not.toContain("CSHARP");
+  });
+
+  it("maps standalone PASS table cells to 通过 and preserves data-align attributes", () => {
+    const md = [
+      "| 模块 | 预算 (ms) | 当前实测 (ms) | 达标 |",
+      "| :--- | ---: | ---: | :--- |",
+      "| 敌兵 AI | 2.4 | 1.9 | PASS |",
+    ].join("\n");
+
+    const { container } = render(<MarkdownContent content={md} />);
+    const tds = Array.from(container.querySelectorAll("td"));
+    expect(tds[2]?.getAttribute("data-align")).toBe("right");
+    expect(tds[3]?.getAttribute("data-align")).toBe("left");
+    expect(tds[3]?.textContent?.trim()).toBe("通过");
   });
 
   it("validates plugin metadata via @gamestudio/protocol Zod schema on register and preserves DOM node identity on inline context re-renders", () => {

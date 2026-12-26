@@ -273,15 +273,15 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function formatDateTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -425,6 +425,7 @@ export function ProjectKnowledgeBaseView({
   const { scrollRef: readerScrollRef } = useScrollFeather<HTMLElement>();
   const readerContainerRef = useRef<HTMLElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
+  const inlineEditorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const attachReaderRef = useCallback(
     (node: HTMLElement | null) => {
       readerContainerRef.current = node;
@@ -756,9 +757,19 @@ export function ProjectKnowledgeBaseView({
     [items, filters],
   );
 
+  // Mobile Wiki pins canonical ledgers in kb-ledgers-strip above the list; hide duplicates
+  // unless the user explicitly filters by ledger source or enters a search query.
+  const listFilteredItems = useMemo(
+    () =>
+      filters.source !== "ledger" && filters.query.trim() === ""
+        ? filteredItems.filter((item) => !item.isLedger)
+        : filteredItems,
+    [filteredItems, filters.source, filters.query],
+  );
+
   const { active: activeDocs, historical: historicalDocs } = useMemo(
-    () => partitionWikiItems(filteredItems),
-    [filteredItems],
+    () => partitionWikiItems(listFilteredItems),
+    [listFilteredItems],
   );
 
   const docTypeCounts = useMemo<Record<WikiDocTypeFilter, number>>(() => {
@@ -1041,6 +1052,68 @@ export function ProjectKnowledgeBaseView({
 
   const isEditDirty = editingDoc && editDraft !== (fileContent ?? "");
   editDirtyRef.current = isEditDirty;
+
+  const applyMarkdownFormat = useCallback(
+    (kind: "h2" | "bold" | "inline-code" | "code-block" | "list" | "quote" | "link") => {
+      const textarea = inlineEditorTextareaRef.current;
+      const value = editDraft;
+      const start = textarea?.selectionStart ?? value.length;
+      const end = textarea?.selectionEnd ?? value.length;
+      const selected = value.slice(start, end);
+      let insert = "";
+      let cursorStartOffset = 0;
+      let cursorEndOffset = 0;
+      if (kind === "h2") {
+        const prefix = start > 0 && value[start - 1] !== "\n" ? "\n## " : "## ";
+        const text = selected || "小节标题";
+        insert = `${prefix}${text}`;
+        cursorStartOffset = prefix.length;
+        cursorEndOffset = insert.length;
+      } else if (kind === "bold") {
+        const text = selected || "重点文字";
+        insert = `**${text}**`;
+        cursorStartOffset = 2;
+        cursorEndOffset = 2 + text.length;
+      } else if (kind === "inline-code") {
+        const text = selected || "code";
+        insert = `\`${text}\``;
+        cursorStartOffset = 1;
+        cursorEndOffset = 1 + text.length;
+      } else if (kind === "code-block") {
+        const prefix = start > 0 && value[start - 1] !== "\n" ? "\n```ts\n" : "```ts\n";
+        const text = selected || "// 代码";
+        insert = `${prefix}${text}\n\`\`\``;
+        cursorStartOffset = prefix.length;
+        cursorEndOffset = prefix.length + text.length;
+      } else if (kind === "list") {
+        const prefix = start > 0 && value[start - 1] !== "\n" ? "\n- " : "- ";
+        const text = selected || "列表项";
+        insert = `${prefix}${text}`;
+        cursorStartOffset = prefix.length;
+        cursorEndOffset = insert.length;
+      } else if (kind === "quote") {
+        const prefix = start > 0 && value[start - 1] !== "\n" ? "\n> " : "> ";
+        const text = selected || "引用内容";
+        insert = `${prefix}${text}`;
+        cursorStartOffset = prefix.length;
+        cursorEndOffset = insert.length;
+      } else {
+        const text = selected || "链接文本";
+        insert = `[${text}](https://)`;
+        cursorStartOffset = 1;
+        cursorEndOffset = 1 + text.length;
+      }
+      const next = `${value.slice(0, start)}${insert}${value.slice(end)}`;
+      setEditDraft(next);
+      requestAnimationFrame(() => {
+        const el = inlineEditorTextareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(start + cursorStartOffset, start + cursorEndOffset);
+      });
+    },
+    [editDraft],
+  );
 
   const handleStartInlineEdit = useCallback(() => {
     if (!activeItem || !EDITABLE_WIKI_KINDS.has(activeItem.kind)) return;
@@ -1793,7 +1866,9 @@ export function ProjectKnowledgeBaseView({
           {hasRightDockUtilityCluster && (
             <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
           )}
-          <span className="gs-v2-rw-crumb-title shrink-0">Wiki 文档</span>
+          <span className="gs-v2-rw-crumb-title shrink-0">
+            {activeItem?.isLedger && !createOpen ? "核心三账本" : "Wiki 文档"}
+          </span>
           {breadcrumbLeafTitle && (
             <>
               <span aria-hidden="true" className="gs-v2-rw-crumb-sep">
@@ -1956,7 +2031,7 @@ export function ProjectKnowledgeBaseView({
             role="tablist"
             aria-label="文档视图切换"
             data-testid="mobile-docs-domain-switcher"
-            className="flex items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5 lg:hidden"
+            className="gs-mobile-docs-switcher flex items-center gap-1 rounded-[8px] p-0.5 lg:hidden"
           >
             <button
               type="button"
@@ -1965,7 +2040,7 @@ export function ProjectKnowledgeBaseView({
               data-testid="mobile-docs-switch-reports"
               data-active="false"
               onClick={() => openProjectView?.(projectId, "reports", { navigationMode: "peer" })}
-              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
+              className="gs-mobile-docs-switcher-tab inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               <StudioIcon name="file-text" size="xs" aria-hidden />
               <span>任务报告</span>
@@ -1976,74 +2051,62 @@ export function ProjectKnowledgeBaseView({
               aria-selected={true}
               data-testid="mobile-docs-switch-wiki"
               data-active="true"
-              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface-selected,var(--page-canvas))] px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+              className="gs-mobile-docs-switcher-tab inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
             >
               <StudioIcon name="book-open" size="xs" aria-hidden />
               <span>项目 Wiki</span>
             </button>
           </div>
-          {/* 第 1 行：标题 + 篇数 + 极简圆形 + 与 ↻ */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="shrink-0 text-[12px] font-semibold tracking-tight text-[var(--muted-foreground,var(--gs-text-muted))]">
-                Wiki
-              </h1>
-              <span className="min-w-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums truncate">
-                {counts.all}
-              </span>
-            </div>
-            <div className="flex items-center gap-0.5 shrink-0">
-              <IconActionButton
-                testId="kb-aside-new-doc-btn"
-                size="sm"
-                icon="plus"
-                label="新建文档"
-                onClick={() => {
-                  setEditingDoc(false);
-                  setCreateOpen(true);
-                  setMobilePane("reader");
-                }}
+          {/* 单行搜索框 + 行内新建 / 刷新（与任务报告 1:1 对齐） */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
+              <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                data-testid="kb-search-input"
+                value={filters.query}
+                onChange={(e) => updateFilter("query", e.target.value)}
+                placeholder="搜索 Wiki 标题、路径或正文…"
+                className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
               />
-              <IconActionButton
-                testId="kb-aside-refresh-btn"
-                size="sm"
-                icon="refresh"
-                label="刷新 Wiki"
-                loading={loadingList}
-                onClick={() => void loadKnowledge({ showLoading: true })}
-              />
+              {filters.query ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索词"
+                  onClick={() => updateFilter("query", "")}
+                  className="gs-icon-btn absolute right-1.5 inline-flex h-[24px] w-[24px] items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
+                >
+                  <StudioIcon name="close" size="xs" />
+                </button>
+              ) : (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[11px] gs-text-muted"
+                >
+                  /
+                </kbd>
+              )}
             </div>
-          </div>
-
-          {/* 第 2 行：单行带 / 键帽提示搜索框 */}
-          <div className="gs-wiki-search-shell relative flex w-full min-w-0 items-center rounded-lg">
-            <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              data-testid="kb-search-input"
-              value={filters.query}
-              onChange={(e) => updateFilter("query", e.target.value)}
-              placeholder="搜索 Wiki 文档、路径或正文…"
-              className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+            <IconActionButton
+              testId="kb-aside-new-doc-btn"
+              size="sm"
+              icon="plus"
+              label="新建文档"
+              onClick={() => {
+                setEditingDoc(false);
+                setCreateOpen(true);
+                setMobilePane("reader");
+              }}
             />
-            {filters.query ? (
-              <button
-                type="button"
-                aria-label="清空搜索词"
-                onClick={() => updateFilter("query", "")}
-                className="gs-icon-btn absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
-              >
-                <StudioIcon name="close" size="xs" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[11px] gs-text-muted"
-              >
-                /
-              </kbd>
-            )}
+            <IconActionButton
+              testId="kb-aside-refresh-btn"
+              size="sm"
+              icon="refresh"
+              label="刷新 Wiki"
+              loading={loadingList}
+              onClick={() => void loadKnowledge({ showLoading: true })}
+            />
           </div>
 
           {/* 第 3 行：零边框纯文字筛选/排序行 */}
@@ -2158,7 +2221,7 @@ export function ProjectKnowledgeBaseView({
                 title="0-Token 刷新核心三账本"
                 disabled={refreshingLedgers}
                 onClick={() => void handleRefreshLedgers()}
-                className="border-0 bg-transparent p-0.5 rounded text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-40 transition"
+                className="border-0 bg-transparent p-0.5 rounded text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-40 transition"
               >
                 <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
               </button>
@@ -2213,7 +2276,7 @@ export function ProjectKnowledgeBaseView({
                 </div>
               ))}
             </div>
-          ) : filteredItems.length === 0 ? (
+          ) : filteredItems.length === 0 || (filtersActive && listFilteredItems.length === 0) ? (
             <div data-testid="wiki-empty-state" className="px-2 py-6">
               <EmptyState
                 icon="folder-open"
@@ -2256,7 +2319,7 @@ export function ProjectKnowledgeBaseView({
                     </span>
                   </button>
                   {activeSectionExpanded && (
-                    <div className="gs-wiki-doc-list">
+                    <div className="gs-wiki-doc-list pl-1">
                       {activeDocs.map((item) => renderDocRow(item, false))}
                     </div>
                   )}
@@ -2288,7 +2351,7 @@ export function ProjectKnowledgeBaseView({
                     </span>
                   </button>
                   {showHistoricalSection && (
-                    <div className="gs-wiki-doc-list">
+                    <div className="gs-wiki-doc-list pl-1">
                       {historicalDocs.map((item) => renderDocRow(item, true))}
                     </div>
                   )}
@@ -2341,19 +2404,16 @@ export function ProjectKnowledgeBaseView({
           </div>
         )}
 
-      {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
-      <main
-        ref={attachReaderRef}
-        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
-          mobilePane === "list" ? "hidden lg:flex" : "flex"
-        }`}
-      >
-        <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border,var(--gs-border))] lg:hidden">
-          <IconActionButton
-            testId="wiki-mobile-back-to-list"
-            icon="arrow-left"
-            label="返回目录"
-            className="lg:hidden"
+      {/* Mobile 44px 单层阅读顶栏（固定在滚动容器外，与任务报告 1:1 对齐） */}
+      {!isLgDesktop && mobilePane === "reader" && (
+        <header
+          data-testid="mobile-top-bar"
+          className="gs-v3-mobile-report-bar lg:hidden"
+        >
+          <button
+            type="button"
+            data-testid="wiki-mobile-back-to-list"
+            aria-label="返回目录"
             onClick={() => {
               setCreateOpen(false);
               if (typeof exitMobileSubPane === "function") {
@@ -2362,27 +2422,39 @@ export function ProjectKnowledgeBaseView({
                 setMobilePane("list");
               }
             }}
-          />
+            className="gs-v3-mobile-back-btn lg:hidden"
+          >
+            <StudioIcon name="chevron-left" size="sm" />
+            <span>返回</span>
+          </button>
+
+          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            {createOpen ? "新建 Wiki 文档" : (activeItem?.title ?? "项目 Wiki")}
+          </span>
 
           {activeItem && !createOpen ? (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="wiki-mobile-annotations-btn"
+                aria-label={wikiToggleButtonLabel}
+                title={wikiToggleButtonLabel}
                 onClick={() => {
                   setDrawerFocusAnnotationId(null);
                   setAnnotationsOpen((v) => !v);
                 }}
-                className={`inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
-                  annotationsOpen
-                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                }`}
+                className="gs-mob-icon-btn relative"
               >
-                <StudioIcon name="edit" size="xs" />
-                <span>{wikiToggleButtonLabel}</span>
+                <StudioIcon name="annotate" size="sm" />
+                {activeDocOpenAnnotationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-[6px] right-[6px] h-[6px] w-[6px] rounded-full bg-[var(--warning,var(--gs-warning))]"
+                  />
+                )}
               </button>
               <MobileActionOverflowMenu
+                borderless
                 testId="wiki-mobile-more-actions"
                 ariaLabel="文档更多操作"
                 items={((): MobileOverflowActionItem[] => {
@@ -2394,6 +2466,20 @@ export function ProjectKnowledgeBaseView({
                       onClick: () => handleCopyPath(activeItem.path),
                     },
                   ];
+                  if (isEditableActiveDoc) {
+                    list.push({
+                      id: "edit-doc",
+                      label: editingDoc ? "退出编辑" : "编辑文档",
+                      icon: "edit",
+                      onClick: () => {
+                        if (editingDoc) {
+                          handleRequestCancelEdit();
+                        } else {
+                          handleStartInlineEdit();
+                        }
+                      },
+                    });
+                  }
                   if (activeItem.kind === "markdown" && !activeItem.isLedger) {
                     list.push(
                       {
@@ -2438,7 +2524,16 @@ export function ProjectKnowledgeBaseView({
               />
             </div>
           ) : null}
-        </div>
+        </header>
+      )}
+
+      {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
+      <main
+        ref={attachReaderRef}
+        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-8 sm:py-7 ${
+          mobilePane === "list" ? "hidden lg:flex" : "flex"
+        }`}
+      >
         <div
           key={createOpen ? "create" : (activeItem?.path ?? "empty")}
           className="gs-view-enter flex-1 min-w-0 flex flex-col"
@@ -2447,7 +2542,7 @@ export function ProjectKnowledgeBaseView({
             <form
               data-testid="kb-create-form"
               onSubmit={handleCreateDoc}
-              className="mx-auto w-full max-w-[780px] gs-doc-surface py-2 flex flex-col gap-5"
+              className="mx-auto w-full max-w-[760px] gs-doc-surface py-2 flex flex-col gap-5"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[var(--gs-wiki-hairline)] pb-4">
                 <div className="flex flex-col gap-1">
@@ -2587,7 +2682,9 @@ export function ProjectKnowledgeBaseView({
             <article
               ref={articleRef}
               onContextMenu={handleOpenWikiArticleContextMenu}
-              className="relative mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 pr-0 lg:pr-10"
+              className={`gs-report-annotation-scope relative mx-auto w-full min-w-0 flex flex-col gap-5 lg:gap-6 pb-12 pr-0 ${
+                editingDoc && editPreviewOpen ? "max-w-[1160px]" : "max-w-[760px]"
+              }`}
             >
               {/* 安静文档头部元信息（主操作与编辑已统一收口至顶部 48px PageHeader） */}
               <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-3.5 lg:pb-4">
@@ -2595,7 +2692,10 @@ export function ProjectKnowledgeBaseView({
                   {activeItem.title}
                 </h2>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div
+                  data-testid="wiki-doc-meta-line"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
                   <button
                     type="button"
                     title={`点击复制路径：${activeItem.path}`}
@@ -2607,60 +2707,42 @@ export function ProjectKnowledgeBaseView({
                       <StudioIcon name="check" size="xs" tone="primary" className="shrink-0" />
                     )}
                   </button>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span>{CATEGORY_LABEL_MAP[activeItem.category]}</span>
                   {activeItem.docType &&
                     DOC_TYPE_LABEL_MAP[activeItem.docType] !==
                       CATEGORY_LABEL_MAP[activeItem.category] && (
-                      <>
-                        <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                        <span className="hidden sm:inline">
-                          {DOC_TYPE_LABEL_MAP[activeItem.docType]}
-                        </span>
-                      </>
+                      <span className="hidden sm:inline">
+                        {DOC_TYPE_LABEL_MAP[activeItem.docType]}
+                      </span>
                     )}
                   {activeItemStatus && activeItemStatus !== "canonical" && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">·</span>
-                      <span className={activeIsHistorical ? "gs-status-text-warning" : ""}>
-                        {DOC_STATUS_META[activeItemStatus].label}
-                      </span>
-                    </>
+                    <span className={activeIsHistorical ? "gs-status-text-warning" : ""}>
+                      {DOC_STATUS_META[activeItemStatus].label}
+                    </span>
                   )}
                   {activeItem.docVersion && (
-                    <>
-                      <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                      <span className="hidden sm:inline font-mono text-[11px]">
-                        v{activeItem.docVersion}
-                      </span>
-                    </>
+                    <span className="hidden sm:inline font-mono text-[11px]">
+                      v{activeItem.docVersion}
+                    </span>
                   )}
-                  <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
                   <span className="hidden sm:inline tabular-nums">
                     {formatFileSize(activeItem.sizeBytes)}
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span className="tabular-nums">
                     更新于 {formatDateTime(activeItem.updatedAt)}
                   </span>
                   {readingMinutes !== null && (
-                    <>
-                      <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                      <span className="hidden sm:inline tabular-nums">
-                        约 {readingMinutes} 分钟阅读
-                      </span>
-                    </>
+                    <span className="hidden sm:inline tabular-nums">
+                      约 {readingMinutes} 分钟阅读
+                    </span>
                   )}
                   {activeItemOutsideFilter && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">·</span>
-                      <span
-                        data-testid="wiki-outside-filter-badge"
-                        className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                      >
-                        当前筛选外
-                      </span>
-                    </>
+                    <span
+                      data-testid="wiki-outside-filter-badge"
+                      className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                    >
+                      当前筛选外
+                    </span>
                   )}
                 </div>
               </header>
@@ -2720,45 +2802,126 @@ export function ProjectKnowledgeBaseView({
                       {editError}
                     </div>
                   )}
-                  <div
-                    className={
-                      editPreviewOpen
-                        ? "grid grid-cols-1 xl:grid-cols-2 gap-4 min-w-0"
-                        : "flex flex-col min-w-0"
-                    }
-                  >
-                    <textarea
-                      data-testid="kb-inline-editor-textarea"
-                      value={editDraft}
-                      onChange={(e) => setEditDraft(e.target.value)}
-                      spellCheck={false}
-                      autoFocus
-                      aria-label={`编辑 ${activeItem.title}`}
-                      className="w-full min-h-[460px] rounded-xl border border-[var(--gs-hairline)] bg-[var(--surface,var(--gs-surface))] p-4 font-mono text-[13px] leading-relaxed text-[var(--foreground,var(--gs-text))] resize-y outline-none focus:border-[var(--gs-border-strong)]"
-                    />
-                    {editPreviewOpen && (
-                      <div
-                        data-testid="kb-inline-editor-preview"
-                        className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--surface-subtle,var(--gs-surface-subtle))] p-4 min-h-[460px] overflow-y-auto gs-scroll-pane min-w-0"
-                      >
+                  <div className="gs-ring-hairline rounded-[12px] overflow-hidden bg-[var(--surface,var(--gs-surface))] min-w-0">
+                    {/* 安静 36px Markdown 编辑工具栏 */}
+                    <div
+                      data-testid="kb-inline-editor-toolbar"
+                      className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 border-b border-[var(--border,var(--gs-wiki-hairline))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 min-w-0"
+                    >
+                      <div className="flex flex-wrap items-center gap-0.5 min-w-0">
                         {activeItem.kind === "markdown" ? (
-                          <MarkdownContent
-                            content={stripMarkdownFrontmatter(editDraft)}
-                            className="gs-wiki-prose"
-                            context={{
-                              surface: "wiki",
-                              projectId,
-                              docPath: activeItem.path,
-                              onOpenKnowledgeDoc: handleMarkdownKnowledgeDocLink,
-                            }}
-                          />
+                          <>
+                            {(
+                              [
+                                { id: "h2", label: "H2", title: "插入二级标题" },
+                                { id: "bold", label: "粗体", title: "加粗选区" },
+                                { id: "inline-code", label: "代码", title: "行内代码" },
+                                { id: "code-block", label: "代码块", title: "插入代码块" },
+                                { id: "list", label: "列表", title: "无序列表" },
+                                { id: "quote", label: "引用", title: "引用块" },
+                                { id: "link", label: "链接", title: "插入链接" },
+                              ] as const
+                            ).map((tool) => (
+                              <button
+                                key={tool.id}
+                                type="button"
+                                title={tool.title}
+                                aria-label={tool.title}
+                                onClick={() => applyMarkdownFormat(tool.id)}
+                                className="inline-flex h-[24px] items-center justify-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition-colors"
+                              >
+                                {tool.label}
+                              </button>
+                            ))}
+                          </>
                         ) : (
-                          <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-                            {editDraft}
-                          </pre>
+                          <span className="px-1.5 font-mono text-[11px] uppercase text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            {activeItem.kind}
+                          </span>
                         )}
                       </div>
-                    )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                          {isEditDirty && (
+                            <span
+                              title="有未保存更改"
+                              className="inline-block h-[6px] w-[6px] rounded-full bg-[var(--warning,var(--gs-warning))]"
+                            />
+                          )}
+                          <span>
+                            {editDraft.length === 0 ? 0 : editDraft.split(/\r?\n/).length} 行 ·{" "}
+                            {editDraft.length} 字
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-1 lg:hidden">
+                          <button
+                            type="button"
+                            onClick={() => setEditPreviewOpen((v) => !v)}
+                            className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                          >
+                            {editPreviewOpen ? "编辑" : "预览"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={handleRequestCancelEdit}
+                            className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                          >
+                            取消
+                          </button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            loading={savingEdit}
+                            onClick={() => void handleSaveInlineEdit()}
+                          >
+                            保存
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className={
+                        editPreviewOpen
+                          ? "grid grid-cols-1 xl:grid-cols-2 min-w-0 divide-y xl:divide-y-0 xl:divide-x divide-[var(--border,var(--gs-wiki-hairline))]"
+                          : "flex flex-col min-w-0"
+                      }
+                    >
+                      <textarea
+                        ref={inlineEditorTextareaRef}
+                        data-testid="kb-inline-editor-textarea"
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        spellCheck={false}
+                        autoFocus
+                        aria-label={`编辑 ${activeItem.title}`}
+                        className="w-full min-h-[460px] border-0 bg-transparent p-4 font-mono text-[13px] leading-[1.68] text-[var(--foreground,var(--gs-text))] resize-y outline-none"
+                      />
+                      {editPreviewOpen && (
+                        <div
+                          data-testid="kb-inline-editor-preview"
+                          className="bg-[var(--page-canvas,var(--gs-bg))] p-4 min-h-[460px] overflow-y-auto gs-scroll-pane min-w-0"
+                        >
+                          {activeItem.kind === "markdown" ? (
+                            <MarkdownContent
+                              content={stripMarkdownFrontmatter(editDraft)}
+                              className="gs-wiki-prose"
+                              context={{
+                                surface: "wiki",
+                                projectId,
+                                docPath: activeItem.path,
+                                onOpenKnowledgeDoc: handleMarkdownKnowledgeDocLink,
+                              }}
+                            />
+                          ) : (
+                            <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+                              {editDraft}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : activeItem.kind === "video" ? (
@@ -3087,22 +3250,23 @@ export function ProjectKnowledgeBaseView({
         <div
           ref={govScrollRef}
           data-testid="wiki-governance-panel"
-          className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto gs-scroll-pane min-w-0"
+          className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto gs-scroll-pane min-w-0 p-1"
         >
-          <div className="flex items-center justify-end pb-1 border-b border-[var(--gs-wiki-hairline)]">
-            <button
-              type="button"
-              data-testid="wiki-goto-task-reports"
+          <div className="flex items-center justify-end pb-2.5 border-b border-[var(--border,var(--gs-wiki-hairline))]">
+            <Button
+              variant="ghost"
+              size="sm"
+              trailingIcon="arrow-up-right"
+              testId="wiki-goto-task-reports"
               onClick={() => {
                 setGovernanceOpen(false);
                 openProjectView?.(projectId, "reports", {
                   navigationMode: "drill",
                 });
               }}
-              className="border-0 bg-transparent px-1.5 py-0.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
-              前往任务报告 ↗
-            </button>
+              前往任务报告
+            </Button>
           </div>
           {(listing?.governance?.excludedItems ?? []).map((ex) => (
             <div
@@ -3117,7 +3281,7 @@ export function ProjectKnowledgeBaseView({
                   >
                     {ex.title}
                   </span>
-                  <span className="shrink-0 text-[11px] gs-text-muted">
+                  <span className="shrink-0 rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {EXCLUSION_REASON_LABEL_MAP[ex.exclusionReason]}
                   </span>
                 </div>
@@ -3130,7 +3294,7 @@ export function ProjectKnowledgeBaseView({
               </div>
               {ex.kind === "markdown" && (
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   testId="wiki-promote-doc-btn"
                   disabled={updatingAdmissionPath === ex.path}

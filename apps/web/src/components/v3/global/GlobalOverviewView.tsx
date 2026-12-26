@@ -16,6 +16,7 @@ import { StatusDot } from "../../ui/StatusDot";
 import { StudioIcon } from "../../icons";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { ProjectPulseCard } from "./ProjectPulseCard";
+import "../../../styles/v3/settings-global-v2.css";
 
 const LazyNeedsYouQueuePane = lazy(() =>
   import("./NeedsYouQueuePane").then((m) => ({
@@ -182,10 +183,13 @@ export function GlobalOverviewView() {
           />
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <IconActionButton
-            icon="zap"
-            label="全局执行队列"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="activity"
             testId="global-open-queue-btn"
+            title="打开全局执行队列"
+            aria-label="全局执行队列"
             onClick={() =>
               (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
                 kind: "global_queue",
@@ -193,7 +197,9 @@ export function GlobalOverviewView() {
                 payload: {},
               })
             }
-          />
+          >
+            执行队列
+          </Button>
           <IconActionButton
             icon="refresh"
             label="刷新全局总览"
@@ -215,7 +221,7 @@ export function GlobalOverviewView() {
       </header>
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3 lg:px-6 lg:py-5">
-        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-5">
           {/* Mobile filter & refresh actions */}
           <div className="flex items-center justify-between gap-2 lg:hidden">
             <InlineMenu
@@ -260,7 +266,7 @@ export function GlobalOverviewView() {
                 onClick={() => v3?.setGlobalFilter("all")}
                 className={kpiCardClass(filter === "all")}
               >
-                <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span className="gs-v3-global-kpi-label text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   全部项目
                 </span>
                 <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
@@ -275,8 +281,12 @@ export function GlobalOverviewView() {
                 onClick={() => v3?.setGlobalFilter("running")}
                 className={kpiCardClass(filter === "running")}
               >
-                <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  <StatusDot tone="success" size={6} />
+                <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <StatusDot
+                    tone={totals.runningAgents > 0 ? "success" : "neutral"}
+                    pulse={totals.runningAgents > 0}
+                    size={6}
+                  />
                   运行中 Agent
                 </span>
                 <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
@@ -291,7 +301,7 @@ export function GlobalOverviewView() {
                 onClick={() => v3?.setGlobalFilter("needs_you")}
                 className={kpiCardClass(filter === "needs_you")}
               >
-                <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot
                     tone={(v3?.needsYouCount ?? totals.needsYou) > 0 ? "warning" : "neutral"}
                     size={6}
@@ -311,7 +321,7 @@ export function GlobalOverviewView() {
                   onClick={() => v3?.setGlobalFilter("attention")}
                   className={kpiCardClass(filter === "attention")}
                 >
-                  <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <span className="gs-v3-global-kpi-label text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     今日花费
                   </span>
                   <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
@@ -327,7 +337,7 @@ export function GlobalOverviewView() {
                   onClick={() => v3?.setGlobalFilter("attention")}
                   className={kpiCardClass(filter === "attention")}
                 >
-                  <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <span className="gs-v3-global-kpi-label text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     预算剩余
                   </span>
                   <span className="gs-v3-global-kpi-value gs-type-title-lg font-semibold tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
@@ -343,7 +353,7 @@ export function GlobalOverviewView() {
                   onClick={() => v3?.setGlobalFilter("attention")}
                   className={kpiCardClass(filter === "attention")}
                 >
-                  <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <StatusDot tone={totals.attentionProjects > 0 ? "warning" : "neutral"} size={6} />
                     需关注项目
                   </span>
@@ -402,7 +412,21 @@ export function GlobalOverviewView() {
             />
           ) : (
             <>
-              <div className="gs-v3-global-project-grid">
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    项目脉冲
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                    {visibleCards.length}
+                  </span>
+                </div>
+              </div>
+              <div
+                data-card-count={String(visibleCards.length)}
+                className="gs-v3-global-project-grid"
+              >
                 {visibleCards.map((card) => (
                   <ProjectPulseCard
                     key={card.pulse.projectId || card.pulse.id}
@@ -417,6 +441,7 @@ export function GlobalOverviewView() {
                   />
                 ))}
               </div>
+            </div>
 
               {filter === "attention" && collapsedNormalCount > 0 ? (
                 <div

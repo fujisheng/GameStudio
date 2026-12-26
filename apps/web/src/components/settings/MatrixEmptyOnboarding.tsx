@@ -182,7 +182,7 @@ export function MatrixEmptyOnboarding({
           </div>
           {discovered.length > 0 && canManage && (
             <Button
-              variant="primary"
+              variant={selectedKeys.size > 0 ? "ghost" : "primary"}
               size="md"
               leadingIcon="sparkles"
               testId="matrix-empty-quick-select"
@@ -312,7 +312,7 @@ export function MatrixEmptyOnboarding({
           已勾选 {selectedKeys.size} 个模型
         </span>
         <Button
-          variant="primary"
+          variant={selectedKeys.size > 0 ? "primary" : "ghost"}
           size="md"
           trailingIcon="arrow-right"
           disabled={!canManage || selectedKeys.size === 0}

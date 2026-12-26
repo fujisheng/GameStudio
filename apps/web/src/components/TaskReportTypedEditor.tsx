@@ -429,7 +429,7 @@ export function TaskReportTypedEditor({
     <form
       data-testid="task-report-editor-form"
       onSubmit={(e) => void handleSubmit(e)}
-      className="gs-wiki-paper rounded-2xl p-6 flex flex-col gap-5 min-w-0"
+      className="gs-v2-rw-card gs-ring-hairline rounded-[12px] p-5 sm:p-6 flex flex-col gap-5 min-w-0"
     >
       <div className="flex items-center justify-between border-b border-[var(--gs-wiki-hairline)] pb-3 gap-2">
         <div className="min-w-0">
@@ -491,7 +491,7 @@ export function TaskReportTypedEditor({
       {/* ============ 领域专属编辑区 ============ */}
       <div
         data-testid="task-report-typed-editor-section"
-        className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-4 flex flex-col gap-3.5 text-xs min-w-0"
+        className="rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] p-4 flex flex-col gap-3.5 text-xs min-w-0"
       >
         <div className="text-xs font-semibold text-[var(--gs-text-strong)]">
           {currentSpec.label} · 专属内容
@@ -1499,7 +1499,7 @@ export function TaskReportTypedEditor({
           type="submit"
           data-testid="task-report-save-btn"
           disabled={saving}
-          className="gs-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+          className="gs-btn-primary inline-flex h-[32px] items-center rounded-[7px] px-4 text-[12px] font-semibold disabled:opacity-50"
         >
           {saving ? "保存中…" : "保存结构化报告"}
         </button>

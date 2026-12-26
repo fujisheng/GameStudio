@@ -26,6 +26,7 @@ import {
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { StudioIcon } from "./icons";
+import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import "../styles/v3/reports-wiki-v2.css";
@@ -37,7 +38,7 @@ export interface ReportAnnotationsPanelProps {
   targetTitle: string;
   sourceTaskId?: string | null;
   layout?: "sidebar" | "inline" | "compact";
-  placement?: "left" | "compact";
+  placement?: "left" | "right" | "compact";
   controller?: TargetReportAnnotationsController;
   hoveredAnnotationId?: string | null;
   onHoverAnnotation?: (id: string | null) => void;
@@ -54,15 +55,15 @@ export interface ReportAnnotationsPanelProps {
 
 type StatusFilter = "all" | ReportAnnotationStatus;
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function formatShortTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -89,8 +90,10 @@ export function ReportAnnotationsPanel({
   onClose,
   refreshTrigger = 0,
 }: ReportAnnotationsPanelProps) {
-  const effectivePlacement: "left" | "compact" =
-    placement ?? (layout === "compact" ? "compact" : "left");
+  const effectivePlacement: "left" | "right" | "compact" =
+    placement ?? (layout === "compact" ? "compact" : "right");
+  const isDrawerPlacement =
+    effectivePlacement === "left" || effectivePlacement === "right";
 
   // 独立状态模式（兼容 InspectorTaskReportBody 等未传入共享 controller 的宿主）
   const [localAnnotations, setLocalAnnotations] = useState<ReportAnnotation[]>(
@@ -510,7 +513,7 @@ export function ReportAnnotationsPanel({
                       )}
                     </div>
                     {ann.anchor.quoteText && (
-                      <div className="italic break-words [overflow-wrap:anywhere] line-clamp-2">
+                      <div className="not-italic break-words [overflow-wrap:anywhere] line-clamp-2">
                         「{ann.anchor.quoteText}」
                       </div>
                     )}
@@ -800,8 +803,8 @@ export function ReportAnnotationsPanel({
       {/* 头部标题与筛选 */}
       <div
         className={`flex flex-col gap-2.5 min-w-0 ${
-          effectivePlacement === "left"
-            ? "px-4 pt-4 pb-3 border-b border-[var(--gs-wiki-hairline)] shrink-0"
+          isDrawerPlacement
+            ? "px-3.5 pt-3.5 pb-3 border-b border-[var(--gs-wiki-hairline)] shrink-0"
             : "pb-2 border-b border-[var(--gs-wiki-hairline)]"
         }`}
       >
@@ -826,16 +829,12 @@ export function ReportAnnotationsPanel({
             />
           </div>
           {onClose && (
-            <button
-              type="button"
-              data-testid="close-left-annotations-drawer"
-              aria-label="收起批注栏"
+            <IconActionButton
+              icon="close"
+              label="关闭批注抽屉"
+              testId="close-annotations-drawer"
               onClick={onClose}
-              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
-            >
-              <StudioIcon name="arrow-left" size="xs" />
-              <span>返回列表</span>
-            </button>
+            />
           )}
         </div>
 
@@ -867,10 +866,10 @@ export function ReportAnnotationsPanel({
         </div>
       </div>
 
-      {/* 主体内容（左侧抽屉独立滚动，紧凑模式顺流排布） */}
+      {/* 主体内容（侧边抽屉独立滚动，紧凑模式顺流排布） */}
       <div
         className={
-          effectivePlacement === "left"
+          isDrawerPlacement
             ? "flex-1 min-h-0 overflow-y-auto overflow-x-hidden gs-scroll-pane px-3.5 py-3 flex flex-col gap-3.5"
             : "flex flex-col gap-3.5 min-w-0"
         }
@@ -888,7 +887,7 @@ export function ReportAnnotationsPanel({
           </div>
         )}
 
-        {effectivePlacement === "left" ? (
+        {isDrawerPlacement ? (
           <>
             {renderAnnotationList()}
             {renderConvertConsole()}

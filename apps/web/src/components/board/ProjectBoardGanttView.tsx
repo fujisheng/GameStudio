@@ -7,7 +7,6 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import {
-  GANTT_ROW_HEIGHT,
   GANTT_ZOOM_PX_PER_DAY,
   bucketTimelineRowsForAgenda,
   buildGanttTicks,
@@ -51,6 +50,8 @@ interface UndoEntry {
   prevDueAt: number | null;
   label: string;
 }
+
+const GANTT_LOCAL_ROW_HEIGHT = 40;
 
 const ZOOM_OPTIONS: Array<{ value: GanttZoomLevel; label: string }> = [
   { value: "day", label: "日" },
@@ -159,10 +160,15 @@ export function ProjectBoardGanttView({
   const rangeStartAt = timeline?.rangeStartAt ?? nowMs - 7 * DAY_MS;
   const rangeEndAt = timeline?.rangeEndAt ?? nowMs + 21 * DAY_MS;
   const pxPerDay = GANTT_ZOOM_PX_PER_DAY[zoom];
-  const canvasWidth = computeGanttCanvasWidth(rangeStartAt, rangeEndAt, zoom);
+  const baseCanvasWidth = computeGanttCanvasWidth(rangeStartAt, rangeEndAt, zoom);
+  const canvasWidth = Math.max(baseCanvasWidth, viewportW);
+  const visualRangeEndAt = useMemo(
+    () => Math.max(rangeEndAt, rangeStartAt + (canvasWidth / Math.max(1, pxPerDay)) * DAY_MS),
+    [canvasWidth, pxPerDay, rangeEndAt, rangeStartAt],
+  );
   const ticks = useMemo(
-    () => buildGanttTicks(rangeStartAt, rangeEndAt, zoom),
-    [rangeStartAt, rangeEndAt, zoom],
+    () => buildGanttTicks(rangeStartAt, visualRangeEndAt, zoom),
+    [rangeStartAt, visualRangeEndAt, zoom],
   );
 
   // Build flat display rows with optional group headers
@@ -195,7 +201,12 @@ export function ProjectBoardGanttView({
     return flat;
   }, [scheduledRows, groupBy, collapsedGroups]);
 
-  const virtual = computeGanttVirtualRange(displayRows.length, scrollTop, viewportH);
+  const virtual = computeGanttVirtualRange(
+    displayRows.length,
+    scrollTop,
+    viewportH,
+    GANTT_LOCAL_ROW_HEIGHT,
+  );
 
   const rowBarMap = useMemo(() => {
     const map = new Map<string, { x: number; width: number; centerY: number }>();
@@ -212,6 +223,7 @@ export function ProjectBoardGanttView({
         rowIndex: idx,
         scrollLeft: 0,
         viewportWidth: canvasWidth + 1000,
+        rowHeight: GANTT_LOCAL_ROW_HEIGHT,
       });
       map.set(r.id, { x: geom.x, width: geom.width, centerY: geom.centerY });
     });
@@ -397,7 +409,7 @@ export function ProjectBoardGanttView({
                     className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-2 text-left text-[12px] leading-4 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span className="truncate font-medium text-[var(--gs-text)]">
-                      {row.number ? `#${row.number} ` : ""}
+                      {row.number ? `WI-${row.number} ` : ""}
                       {row.title}
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums text-[var(--gs-text-muted)]">
@@ -420,39 +432,47 @@ export function ProjectBoardGanttView({
       className="gs-v2-board-surface gs-squircle relative flex flex-col overflow-hidden"
       data-testid="board-gantt-view"
     >
-      {/* Toolbar: hidden when hosted in v3 PageHeader; replaced by lightweight corner micro-strip */}
+      {/* Toolbar: dedicated 36px strip when hosted in v3 PageHeader (zero collision with week ticks) */}
       {hostedInPageHeader ? (
-        <div
-          data-testid="gantt-floating-microbar"
-          className="gs-ring-hairline absolute right-2.5 top-1.5 z-20 inline-flex h-[28px] items-center gap-0.5 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-        >
-          <div role="tablist" aria-label="甘特缩放" className="inline-flex items-center gap-0.5">
-            {ZOOM_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="tab"
-                aria-selected={zoom === opt.value}
-                data-active={zoom === opt.value ? "true" : "false"}
-                onClick={() => setZoom(opt.value)}
-                className={`inline-flex h-[24px] items-center rounded-[5px] border-0 px-2 text-[11px] font-medium leading-[15px] transition-colors ${
-                  zoom === opt.value
-                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+        <div className="gs-hairline-b flex h-9 shrink-0 items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_45%,transparent)] px-3">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <span className="truncate tabular-nums">
+              {scheduledRows.length} 项已排期
+              {links.length > 0 ? ` · ${links.length} 条依赖` : ""}
+            </span>
           </div>
-          <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--border,var(--gs-border))]" />
-          <button
-            type="button"
-            onClick={handleJumpToday}
-            className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+          <div
+            data-testid="gantt-floating-microbar"
+            className="inline-flex h-[28px] shrink-0 items-center gap-0.5 rounded-[6px] text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
-            今日
-          </button>
+            <div role="tablist" aria-label="甘特缩放" className="inline-flex items-center gap-0.5">
+              {ZOOM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={zoom === opt.value}
+                  data-active={zoom === opt.value ? "true" : "false"}
+                  onClick={() => setZoom(opt.value)}
+                  className={`inline-flex h-[24px] items-center rounded-[5px] border-0 px-2 text-[11px] font-medium leading-[15px] transition-colors ${
+                    zoom === opt.value
+                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span aria-hidden="true" className="mx-1 h-3 w-px bg-[var(--border,var(--gs-border))]" />
+            <button
+              type="button"
+              onClick={handleJumpToday}
+              className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              今日
+            </button>
+          </div>
         </div>
       ) : (
         <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
@@ -513,7 +533,7 @@ export function ProjectBoardGanttView({
       )}
 
       {/* Split frozen left tree + right SVG/bars canvas */}
-      <div className="flex max-h-[520px] min-h-[260px]">
+      <div className="flex max-h-[600px] min-h-[320px]">
         {/* Left frozen tree */}
         <div className="gs-hairline-r flex w-[240px] shrink-0 flex-col bg-[var(--page-canvas,var(--gs-surface))]">
           <div className="gs-hairline-b flex h-9 shrink-0 items-center bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] px-3 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -539,7 +559,7 @@ export function ProjectBoardGanttView({
                             [entry.key]: !prev[entry.key],
                           }))
                         }
-                        style={{ height: GANTT_ROW_HEIGHT }}
+                        style={{ height: GANTT_LOCAL_ROW_HEIGHT }}
                         className="flex w-full items-center gap-1.5 border-0 border-b border-[var(--border,var(--gs-border))] bg-transparent px-2.5 text-left text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
                         <StudioIcon
@@ -563,19 +583,19 @@ export function ProjectBoardGanttView({
                           ? onOpenWorkItem(r.id)
                           : onOpenJob?.(r.id)
                       }
-                      style={{ height: GANTT_ROW_HEIGHT }}
-                      className="flex w-full items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 text-left text-[12px] leading-4 hover:bg-[var(--gs-surface-subtle)]"
+                      style={{ height: GANTT_LOCAL_ROW_HEIGHT }}
+                      className="flex w-full items-center justify-between gap-2 border-b border-[var(--border,var(--gs-border))] px-3 text-left text-[12px] leading-4 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
-                      <span className="truncate text-[var(--gs-text)]">
+                      <span className="truncate text-[var(--foreground,var(--gs-text))]">
                         {r.number ? (
-                          <span className="mr-1 font-mono text-[11px] leading-[15px] text-[var(--gs-text-muted)]">
-                            #{r.number}
+                          <span className="mr-1 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            WI-{r.number}
                           </span>
                         ) : null}
                         {r.title}
                       </span>
                       {r.isMilestone && (
-                        <span className="text-[11px] leading-[15px] text-[var(--gs-accent)]">◆</span>
+                        <span className="shrink-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent))]">◆</span>
                       )}
                     </button>
                   );
@@ -589,24 +609,33 @@ export function ProjectBoardGanttView({
         <div
           ref={rightScrollRef}
           onScroll={(e) => syncRightScroll(e.currentTarget)}
-          className="flex-1 overflow-auto relative"
+          className="relative flex-1 overflow-auto"
         >
           <div style={{ width: canvasWidth, position: "relative" }}>
             {/* Tick header */}
-            <div className="sticky top-0 z-10 h-9 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] flex items-center relative">
+            <div className="gs-hairline-b sticky top-0 z-10 flex h-9 items-center bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] relative">
               {ticks.map((t) => (
                 <div
                   key={t.key}
                   style={{ left: t.x, width: t.width }}
-                  className={`absolute top-0 bottom-0 border-r border-[var(--gs-border)] px-1.5 flex items-center text-[11px] leading-[15px] tabular-nums ${
+                  className={`absolute bottom-0 top-0 flex items-center border-r border-[var(--border,var(--gs-border))] px-1.5 text-[11px] leading-[15px] tabular-nums ${
                     t.isMajor
-                      ? "font-medium text-[var(--gs-text-secondary)]"
-                      : "text-[var(--gs-text-muted)]"
+                      ? "font-medium text-[var(--foreground,var(--gs-text-secondary))]"
+                      : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                   }`}
                 >
                   <span className="truncate">{t.label.replace(/\//g, "-")}</span>
                 </div>
               ))}
+              {todayX >= 0 && todayX <= canvasWidth && (
+                <span
+                  aria-hidden="true"
+                  style={{ left: todayX }}
+                  className="pointer-events-none absolute bottom-0 -translate-x-1/2 rounded-t-[4px] bg-[var(--brand,var(--gs-accent))] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--primary-foreground,var(--gs-surface))]"
+                >
+                  今日
+                </span>
+              )}
             </div>
 
             {/* Bars + SVG dependency layer */}
@@ -616,28 +645,55 @@ export function ProjectBoardGanttView({
                 <div
                   key={`g-${t.key}`}
                   style={{ left: t.x, width: t.width }}
-                  className={`pointer-events-none absolute top-0 bottom-0 border-r border-[var(--gs-border)]/60 ${
-                    t.isWeekend ? "bg-[var(--gs-surface-subtle)]/50" : ""
+                  className={`pointer-events-none absolute bottom-0 top-0 border-r border-[var(--border,var(--gs-border))]/60 ${
+                    t.isWeekend ? "bg-[var(--muted-fill,var(--gs-surface-subtle))]/45" : ""
                   }`}
                 />
               ))}
 
-              {/* Today reference line */}
+              {/* Today reference line (sits BEHIND bars & labels) */}
               {todayX >= 0 && todayX <= canvasWidth && (
                 <div
                   style={{ left: todayX }}
-                  className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-[var(--brand,var(--gs-accent))] opacity-70"
+                  className="pointer-events-none absolute bottom-0 top-0 z-[1] w-px bg-[var(--brand,var(--gs-accent))] opacity-65"
                 />
               )}
 
-              {/* Dependency SVG (no data-studio-icon, valid custom viewBox) */}
+              {/* Dependency SVG (neutral gray ordinary links + red dashed violated) */}
               {showDeps && links.length > 0 && (
                 <svg
-                  className="pointer-events-none absolute inset-0"
+                  className="pointer-events-none absolute inset-0 z-[2]"
                   width={canvasWidth}
                   height={Math.max(1, virtual.totalHeight)}
                   viewBox={`0 0 ${canvasWidth} ${Math.max(1, virtual.totalHeight)}`}
                 >
+                  <defs>
+                    <marker
+                      id="gantt-arrow-normal"
+                      viewBox="0 0 8 8"
+                      refX="7"
+                      refY="4"
+                      markerWidth="5"
+                      markerHeight="5"
+                      orient="auto"
+                    >
+                      <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-foreground, var(--gs-border-strong))" />
+                    </marker>
+                    <marker
+                      id="gantt-arrow-violated"
+                      viewBox="0 0 8 8"
+                      refX="7"
+                      refY="4"
+                      markerWidth="5"
+                      markerHeight="5"
+                      orient="auto"
+                    >
+                      <path
+                        d="M 0 1 L 7 4 L 0 7 z"
+                        fill="color-mix(in oklab, var(--destructive, var(--gs-danger)) 65%, var(--muted-foreground, var(--gs-border-strong)))"
+                      />
+                    </marker>
+                  </defs>
                   {links.map((link) => {
                     const d = computeDependencyLinkPath(link, rowBarMap);
                     if (!d) return null;
@@ -647,10 +703,18 @@ export function ProjectBoardGanttView({
                         d={d}
                         fill="none"
                         stroke={
-                          link.violated ? "var(--gs-danger)" : "var(--gs-border-strong)"
+                          link.violated
+                            ? "color-mix(in oklab, var(--destructive, var(--gs-danger)) 65%, var(--muted-foreground, var(--gs-border-strong)))"
+                            : "var(--muted-foreground, var(--gs-border-strong))"
                         }
-                        strokeWidth={link.violated ? 1.5 : 1}
+                        strokeOpacity={link.violated ? 0.65 : 0.45}
+                        strokeWidth={link.violated ? 1.25 : 1}
                         strokeDasharray={link.violated ? "4 2" : undefined}
+                        markerEnd={
+                          link.violated
+                            ? "url(#gantt-arrow-violated)"
+                            : "url(#gantt-arrow-normal)"
+                        }
                       />
                     );
                   })}
@@ -664,8 +728,8 @@ export function ProjectBoardGanttView({
                   return (
                     <div
                       key={`rg-${entry.key}`}
-                      style={{ top: rowIndex * GANTT_ROW_HEIGHT, height: GANTT_ROW_HEIGHT }}
-                      className="absolute left-0 right-0 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/60"
+                      style={{ top: rowIndex * GANTT_LOCAL_ROW_HEIGHT, height: GANTT_LOCAL_ROW_HEIGHT }}
+                      className="absolute left-0 right-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))]/55"
                     />
                   );
                 }
@@ -680,6 +744,7 @@ export function ProjectBoardGanttView({
                   rowIndex,
                   scrollLeft,
                   viewportWidth: viewportW,
+                  rowHeight: GANTT_LOCAL_ROW_HEIGHT,
                 });
                 const isDraggingThis = dragState?.row.id === r.id;
                 const dragOffsetX =
@@ -689,100 +754,151 @@ export function ProjectBoardGanttView({
                 const isDashed =
                   r.barSource === "estimated" || r.barSource === "inferred_dependency";
                 const overdue = r.healthFlags?.includes("overdue");
+                const isBlocked = r.status === "blocked" || r.status === "waiting";
+                const isPlanned = r.status === "planned";
+                const isDone = r.status === "done" || r.status === "canceled";
+                const barW = Math.max(16, geom.width + dragDeltaW);
+                const labelInside = barW >= 160;
+                const barSurfaceClass = isDashed
+                  ? "border border-dashed border-[var(--surface-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
+                  : overdue || isBlocked
+                    ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : isDone
+                      ? "bg-[var(--surface-selected,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                      : isPlanned
+                        ? "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
+                        : r.status === "needs_you"
+                          ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]";
+                const progressStripColor =
+                  overdue || isBlocked
+                    ? "bg-[var(--destructive,var(--gs-danger))]"
+                    : isDone
+                      ? "bg-[var(--success,var(--gs-success))]"
+                      : isPlanned
+                        ? "bg-[var(--muted-foreground,var(--gs-text-muted))]"
+                        : r.status === "needs_you"
+                          ? "bg-[var(--warning,var(--gs-warning))]"
+                          : "bg-[var(--brand,var(--gs-accent))]";
 
                 return (
                   <div
                     key={`rr-${r.id}`}
-                    style={{ top: rowIndex * GANTT_ROW_HEIGHT, height: GANTT_ROW_HEIGHT }}
-                    className="absolute left-0 right-0 border-b border-[var(--gs-border)]/70"
+                    style={{ top: rowIndex * GANTT_LOCAL_ROW_HEIGHT, height: GANTT_LOCAL_ROW_HEIGHT }}
+                    className="absolute left-0 right-0 z-[3] border-b border-[var(--border,var(--gs-border))]/70"
                   >
                     {geom.visible &&
                       (r.isMilestone ? (
-                        <button
-                          type="button"
-                          aria-label={`里程碑：${r.title}`}
-                          onClick={() => onOpenWorkItem(r.id)}
-                          title={`${r.title} (${fmtShort(r.dueAt)})`}
-                          style={{ left: geom.x + dragOffsetX - 5, top: 6 }}
-                          className="absolute inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 bg-transparent transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="block h-[10px] w-[10px] rotate-45 rounded-[2px] bg-[var(--brand,var(--gs-accent))]"
-                          />
-                        </button>
-                      ) : (
                         <div
-                          title={r.title}
-                          onPointerDown={(e) => {
-                            if (!r.canEditSchedule) return;
-                            e.preventDefault();
-                            setDragState({
-                              row: r,
-                              mode: "move",
-                              startClientX: e.clientX,
-                              deltaPx: 0,
-                            });
-                          }}
-                          onClick={() => {
-                            if (r.kind === "work_item") onOpenWorkItem(r.id);
-                            else onOpenJob?.(r.id);
-                          }}
-                          style={{
-                            left: geom.x + dragOffsetX,
-                            width: Math.max(16, geom.width + dragDeltaW),
-                            top: 7,
-                            height: 22,
-                          }}
-                          className={`group absolute flex items-center rounded-[6px] ${
-                            Math.max(16, geom.width + dragDeltaW) >= 36 ? "px-2" : "px-1"
-                          } text-[11px] font-medium leading-[15px] select-none ${
-                            r.canEditSchedule ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-                          } ${
-                            isDashed
-                              ? "border border-dashed border-[var(--surface-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                              : overdue
-                                ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
-                                : r.status === "done"
-                                  ? "bg-[var(--info-soft,var(--gs-info-soft))] text-[var(--info,var(--gs-info))]"
-                                  : r.status === "needs_you"
-                                    ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
-                                    : "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text))]"
-                          }`}
+                          style={{ left: geom.x + dragOffsetX - 5, top: 8 }}
+                          className="absolute flex items-center gap-1.5"
                         >
-                          {/* Progress fill */}
-                          {r.progressPct > 0 && !isDashed && (
+                          <button
+                            type="button"
+                            aria-label={`里程碑：${r.title}`}
+                            onClick={() => onOpenWorkItem(r.id)}
+                            title={`${r.title} (${fmtShort(r.dueAt)})`}
+                            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                          >
                             <span
-                              className="pointer-events-none absolute inset-y-0 left-0 rounded-l-md bg-[var(--gs-accent)]/25"
-                              style={{ width: `${Math.min(100, r.progressPct)}%` }}
+                              aria-hidden="true"
+                              className="block h-[11px] w-[11px] rotate-45 rounded-[2px] bg-[var(--brand,var(--gs-accent))]"
                             />
-                          )}
-                          {Math.max(16, geom.width + dragDeltaW) >= 36 && (
-                            <span className="relative truncate">{r.title}</span>
-                          )}
-
-                          {/* Actual CLI execution micro-track */}
-                          {r.executions.length > 0 && (
-                            <span className="pointer-events-none absolute -bottom-1 left-0 right-0 h-1 rounded-full bg-[var(--gs-success)]/60" />
-                          )}
-
-                          {/* Right resize handle */}
-                          {r.canEditSchedule && (
-                            <span
-                              onPointerDown={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                setDragState({
-                                  row: r,
-                                  mode: "resize_end",
-                                  startClientX: e.clientX,
-                                  deltaPx: 0,
-                                });
-                              }}
-                              className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize rounded-r-md hover:bg-[var(--gs-accent)]/30"
-                            />
-                          )}
+                          </button>
+                          <span className="pointer-events-none whitespace-nowrap rounded bg-[var(--surface,var(--gs-surface))]/90 px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))]">
+                            {r.title}
+                            {r.dueAt ? (
+                              <span className="ml-1 font-mono font-normal tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {fmtShort(r.dueAt)}
+                              </span>
+                            ) : null}
+                          </span>
                         </div>
+                      ) : (
+                        <>
+                          <div
+                            title={r.title}
+                            onPointerDown={(e) => {
+                              if (!r.canEditSchedule) return;
+                              e.preventDefault();
+                              setDragState({
+                                row: r,
+                                mode: "move",
+                                startClientX: e.clientX,
+                                deltaPx: 0,
+                              });
+                            }}
+                            onClick={() => {
+                              if (r.kind === "work_item") onOpenWorkItem(r.id);
+                              else onOpenJob?.(r.id);
+                            }}
+                            style={{
+                              left: geom.x + dragOffsetX,
+                              width: barW,
+                              top: 8,
+                              height: 24,
+                            }}
+                            className={`group absolute flex items-center overflow-hidden rounded-[6px] bg-[var(--page-canvas,var(--gs-surface))] px-2 text-[11px] font-medium leading-[15px] select-none ${
+                              r.canEditSchedule ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                            }`}
+                          >
+                            {/* Solid backing masks vertical Today line cleanly beneath tinted fill */}
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute inset-0 rounded-[6px] ${barSurfaceClass}`}
+                            />
+                            {/* Sleek 3px bottom progress strip (keeps label crisp & legible) */}
+                            {r.progressPct > 0 && !isDashed && (
+                              <span
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute bottom-0 left-0 h-[3px] rounded-bl-[6px] ${progressStripColor}`}
+                                style={{
+                                  width: `${Math.min(100, r.progressPct)}%`,
+                                  minWidth: "6px",
+                                }}
+                              />
+                            )}
+                            {labelInside ? (
+                              <span className="relative z-[1] truncate text-[var(--foreground,var(--gs-text-strong))]">
+                                {r.title}
+                              </span>
+                            ) : null}
+
+                            {/* Actual CLI execution micro-track */}
+                            {r.executions.length > 0 && (
+                              <span className="pointer-events-none absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--success,var(--gs-success))]" />
+                            )}
+
+                            {/* Right resize handle */}
+                            {r.canEditSchedule && (
+                              <span
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  setDragState({
+                                    row: r,
+                                    mode: "resize_end",
+                                    startClientX: e.clientX,
+                                    deltaPx: 0,
+                                  });
+                                }}
+                                className="absolute bottom-0 right-0 top-0 w-2 cursor-ew-resize rounded-r-[6px] hover:bg-[var(--brand,var(--gs-accent))]/25"
+                              />
+                            )}
+                          </div>
+                          {!labelInside ? (
+                            <span
+                              style={{ left: geom.x + dragOffsetX + barW + 8, top: 12 }}
+                              className={`pointer-events-none absolute z-[3] whitespace-nowrap rounded bg-[var(--surface,var(--gs-surface))]/90 px-1 text-[11px] font-medium leading-[16px] ${
+                                isDone
+                                  ? "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                                  : "text-[var(--foreground,var(--gs-text-strong))]"
+                              }`}
+                            >
+                              {r.title}
+                            </span>
+                          ) : null}
+                        </>
                       ))}
                   </div>
                 );
@@ -823,7 +939,7 @@ export function ProjectBoardGanttView({
                     onClick={() => onOpenWorkItem(row.id)}
                     className="truncate text-[var(--gs-text)] hover:text-[var(--gs-accent)]"
                   >
-                    {row.number ? `#${row.number} ` : ""}
+                    {row.number ? `WI-${row.number} ` : ""}
                     {row.title}
                   </button>
                   <button

@@ -226,6 +226,24 @@ describe("worker-stream-presenter (Orca-style collapsible event stream)", () => 
       expect(singleToolWithThought[0].summary.headline).toBe("思考并编辑 src/combat.ts");
     }
 
+    const zhVerbToolWithThought = groupWorkerStreamBlocks([
+      makeEntry({ id: "th-zh", seq: 1, kind: "thinking", body: "定位波次脚本" }),
+      makeEntry({
+        id: "tc-zh",
+        seq: 2,
+        kind: "tool_call",
+        toolCallId: "tc-zh",
+        toolTitle: "编辑 Assets/Scripts/Wave.cs",
+        toolKind: "edit",
+        toolStatus: "completed",
+      }),
+    ]);
+    if (zhVerbToolWithThought[0]?.type === "process_run") {
+      expect(zhVerbToolWithThought[0].summary.headline).toBe(
+        "思考并编辑 Assets/Scripts/Wave.cs",
+      );
+    }
+
     const completedBatch = groupWorkerStreamBlocks([
       makeEntry({ id: "th-1", seq: 1, kind: "thinking", body: "步骤1" }),
       makeEntry({

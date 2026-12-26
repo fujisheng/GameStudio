@@ -238,7 +238,7 @@ function inferToolCategory(
 }
 
 const LEADING_TOOL_VERB_RE =
-  /^(?:read_file|edit_file|write_file|run_command|run_checks|batch_search|mcp_gs-worker_\w+|read|edit|write|bash)\s+(.+)$/i;
+  /^(?:read_file|edit_file|write_file|run_command|run_checks|batch_search|mcp_gs-worker_\w+|read|edit|write|bash|编辑|读取|检索|执行|写入)\s+(.+)$/i;
 
 function stripLeadingToolVerbPrefix(text: string): string {
   const match = LEADING_TOOL_VERB_RE.exec(text);

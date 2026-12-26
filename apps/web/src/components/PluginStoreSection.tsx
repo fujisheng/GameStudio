@@ -434,7 +434,7 @@ export function PluginStoreSection({
       }
     >
       {/* 顶部子导航：Store 浏览 / 已安装管理 / 注册插件 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 sm:px-4">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-3.5 pt-2 pb-0 sm:px-4">
         <QuietTabs
           ariaLabel="插件商店分类"
           variant="underline"
@@ -463,7 +463,7 @@ export function PluginStoreSection({
         />
 
         {activeTab !== "register" && (
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 pb-2 min-w-0">
             <div className="relative min-w-[160px]">
               <StudioIcon
                 name="search"
@@ -478,7 +478,7 @@ export function PluginStoreSection({
                 placeholder="搜索插件名称或引擎…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="gs-input h-9 sm:h-8 w-full rounded-lg border pl-7 pr-2.5 text-base sm:text-xs"
+                className="gs-input h-8 w-full rounded-[7px] pl-7 pr-2.5 text-base sm:text-xs"
               />
             </div>
             <StudioSelect
@@ -632,8 +632,21 @@ export function PluginStoreSection({
           </div>
         </form>
       ) : filteredPlugins.length === 0 ? (
-        <div className="px-4 py-6 text-center text-[12px] gs-text-muted">
-          未找到符合筛选条件的插件
+        <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <StudioIcon name="search" size="md" className="opacity-50" />
+          <span>未找到符合筛选条件的插件</span>
+          {(searchQuery.trim() || kindFilter !== "all") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearchQuery("");
+                setKindFilter("all");
+              }}
+            >
+              清除筛选
+            </Button>
+          )}
         </div>
       ) : (
         filteredPlugins.map((rec) => {
@@ -666,7 +679,7 @@ export function PluginStoreSection({
             >
               <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--gs-text)]">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] gs-ring-hairline bg-[var(--page-canvas,var(--gs-bg))] text-[var(--foreground,var(--gs-text))]">
                     <StudioIcon
                       name={resolvePluginIconName(rec.manifest.icon)}
                       size="sm"
@@ -675,7 +688,7 @@ export function PluginStoreSection({
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
+                      <span className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))]">
                         {rec.manifest.name}
                       </span>
                       <span className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted">
@@ -714,38 +727,34 @@ export function PluginStoreSection({
                         仅桌面端可用：手机端仍可查看或启停服务端插件状态，外部链接将直接由手机系统浏览器打开。
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px] gs-text-muted">
-                      <span>
-                        {rec.manifest.source === "builtin"
-                          ? "内置"
-                          : rec.manifest.source === "local"
-                            ? "本地"
-                            : "扩展"}
-                      </span>
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      <span>{KIND_LABELS[rec.manifest.kind]}</span>
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                      <span className="font-mono">{id}</span>
-                      {rec.manifest.engineTypes.map((eng) => (
-                        <span key={eng} className="inline-flex items-center gap-1.5">
-                          <span aria-hidden="true" className="opacity-50">
-                            ·
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {Array.from(
+                        new Set(
+                          [
+                            rec.manifest.source === "builtin"
+                              ? "内置"
+                              : rec.manifest.source === "local"
+                                ? "本地"
+                                : "扩展",
+                            KIND_LABELS[rec.manifest.kind],
+                            id,
+                            ...rec.manifest.engineTypes.map((e) => e.toUpperCase()),
+                            ...rec.manifest.tags,
+                          ]
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        ),
+                      )
+                        .filter((item, idx, arr) => {
+                          const lower = item.toLowerCase();
+                          return arr.findIndex((x) => x.toLowerCase() === lower) === idx;
+                        })
+                        .map((part, idx) => (
+                          <span key={`${part}-${idx}`} className="inline-flex items-center gap-1.5">
+                            {idx > 0 ? <span aria-hidden="true" className="opacity-45">·</span> : null}
+                            <span className={part === id ? "font-mono" : undefined}>{part}</span>
                           </span>
-                          <span className="uppercase">{eng}</span>
-                        </span>
-                      ))}
-                      {rec.manifest.tags.map((tag) => (
-                        <span key={tag} className="inline-flex items-center gap-1.5">
-                          <span aria-hidden="true" className="opacity-50">
-                            ·
-                          </span>
-                          <span>{tag}</span>
-                        </span>
-                      ))}
+                        ))}
                     </div>
                   </div>
                 </div>
@@ -767,7 +776,7 @@ export function PluginStoreSection({
 
                   {!rec.installed ? (
                     <Button
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       leadingIcon="plus"
                       disabled={!canManage || isBusy}
@@ -789,11 +798,13 @@ export function PluginStoreSection({
                         <Button
                           variant="ghost"
                           size="sm"
+                          leadingIcon="trash"
                           disabled={!canManage || isBusy}
                           testId={`plugin-store-uninstall-${id}`}
                           onClick={() =>
                             void handleInstallOrUninstall(rec, false)
                           }
+                          className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                         >
                           卸载
                         </Button>
@@ -817,7 +828,7 @@ export function PluginStoreSection({
               </div>
 
               {isConfigOpen && hasSettings && (
-                <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-3 space-y-3">
+                <div className="rounded-[10px] gs-ring-hairline bg-[var(--page-canvas,var(--gs-bg))] p-3.5 space-y-3">
                   {hasSchemaSettings && (() => {
                     const saveState = configSaveStates[id] ?? { status: "idle", error: null };
                     return (
@@ -888,16 +899,17 @@ export function PluginStoreSection({
                                     flushPluginConfig(id);
                                   }
                                 }}
-                                className="gs-input h-9 sm:h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-base sm:text-xs font-mono"
+                                className="gs-input h-8 w-full sm:w-[220px] rounded-[7px] px-2.5 text-base sm:text-xs font-mono"
                               />
                             )}
                           </div>
                         );
                       })}
+                      {saveState.status !== "idle" && (
                       <div
                         data-testid={`plugin-store-config-status-${id}`}
                         aria-live="polite"
-                        className="flex items-center justify-end gap-2 pt-0.5 min-h-[18px] text-[11px]"
+                        className="flex items-center justify-end gap-2 pt-0.5 text-[11px]"
                       >
                         {saveState.status === "saving" && (
                           <span className="inline-flex items-center gap-1 gs-text-muted">
@@ -931,6 +943,7 @@ export function PluginStoreSection({
                           </span>
                         )}
                       </div>
+                      )}
                     </div>
                     );
                   })()}

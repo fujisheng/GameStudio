@@ -83,7 +83,7 @@ const VIEWPORT_PRESETS: ReadonlyArray<{
     orientation: "landscape",
     label: "iPad 横屏",
     meta: "2752×2064 · 4:3",
-    icon: "rotate-cw",
+    icon: "layers",
   },
   {
     id: "responsive",
@@ -338,7 +338,13 @@ export function PreviewCol2Panel({
               trailing={
                 active ? (
                   <StatusDot
-                    tone={previewState.liveActive ? "success" : "neutral"}
+                    tone={
+                      previewState.liveActive
+                        ? "success"
+                        : previewState.canPreview === false
+                          ? "warning"
+                          : "neutral"
+                    }
                     size={6}
                   />
                 ) : null
@@ -357,33 +363,54 @@ export function PreviewCol2Panel({
       </MasterListGroup>
 
       <MasterListGroup label="视口预设" testId="col2-preview-group-viewports">
-        {visiblePresets.map((preset) => (
-          <MasterListRow
-            key={preset.id}
-            testId={`col2-preview-viewport-${preset.id}`}
-            active={isPresetActive(preset)}
-            leading={
-              <StudioIcon
-                name={preset.icon}
-                size="sm"
-                className="text-[var(--muted-foreground)]"
-              />
-            }
-            title={preset.label}
-            meta={preset.meta}
-            onClick={() => {
-              if (!projectId) return;
-              const base = createViewportForProfile(
-                preset.profileId,
-                Boolean(previewState.viewport.showSafeArea),
-              );
-              const nextViewport = preset.orientation
-                ? { ...base, orientation: preset.orientation }
-                : base;
-              setPreviewCol2Viewport(projectId, nextViewport, "col2");
-            }}
-          />
-        ))}
+        {visiblePresets.map((preset) => {
+          const presetSelected = isPresetActive(preset);
+          return (
+            <MasterListRow
+              key={preset.id}
+              testId={`col2-preview-viewport-${preset.id}`}
+              active={false}
+              className={
+                presetSelected
+                  ? "text-[var(--foreground)] font-medium"
+                  : ""
+              }
+              leading={
+                <StudioIcon
+                  name={preset.icon}
+                  size="sm"
+                  className={
+                    presetSelected
+                      ? "text-[var(--foreground)]"
+                      : "text-[var(--muted-foreground)]"
+                  }
+                />
+              }
+              title={preset.label}
+              meta={preset.meta}
+              trailing={
+                presetSelected ? (
+                  <StudioIcon
+                    name="check"
+                    size="xs"
+                    className="text-[var(--foreground)]"
+                  />
+                ) : null
+              }
+              onClick={() => {
+                if (!projectId) return;
+                const base = createViewportForProfile(
+                  preset.profileId,
+                  Boolean(previewState.viewport.showSafeArea),
+                );
+                const nextViewport = preset.orientation
+                  ? { ...base, orientation: preset.orientation }
+                  : base;
+                setPreviewCol2Viewport(projectId, nextViewport, "col2");
+              }}
+            />
+          );
+        })}
       </MasterListGroup>
 
       <MasterListGroup

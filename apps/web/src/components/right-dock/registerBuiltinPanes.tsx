@@ -243,6 +243,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
         render: (ctx) => (
           <Suspense fallback={DockLoadingFallback}>
             <LazyPluginUtilityRightDockPane
+              tabId={ctx.tab.id}
               pluginId="gs.browser"
               active={ctx.active}
               payload={ctx.payload}

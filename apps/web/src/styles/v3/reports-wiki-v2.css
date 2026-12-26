@@ -187,20 +187,103 @@
 
 .gs-embedded-scroll-fade-right {
   z-index: 2;
+  width: 36px;
   background: linear-gradient(
     to left,
-    var(--surface-raised, var(--gs-surface-elevated)) 18%,
+    var(--page-canvas, var(--gs-surface)) 16%,
+    transparent
+  );
+}
+
+.gs-md-diagram .gs-embedded-scroll-fade-right {
+  background: linear-gradient(
+    to left,
+    var(--page-canvas, var(--gs-bg)) 18%,
     transparent
   );
 }
 
 .gs-keep-dark .gs-embedded-scroll-fade-right {
   z-index: 2;
+  width: 36px;
   background: linear-gradient(
     to left,
-    var(--gs-terminal-surface, var(--gs-terminal-bg, var(--surface-raised))) 20%,
+    var(--gs-terminal-bg, var(--surface-raised)) 22%,
     transparent
   );
+}
+
+/* Dark terminal scroll rail inside Light/Dark themes */
+.gs-keep-dark .gs-embedded-rail-x {
+  background-color: transparent;
+  border-top: 0;
+  height: 10px;
+  margin-top: 0;
+  padding: 2px 8px;
+}
+
+.gs-keep-dark .gs-embedded-rail-y {
+  background-color: var(--gs-terminal-header, var(--gs-terminal-bg));
+  border-left: var(--gs-ring-w, 1px) solid var(--gs-terminal-border, var(--border));
+  width: 14px;
+  margin-left: 0;
+  padding: 6px 2px;
+}
+
+.gs-keep-dark .gs-embedded-rail-track {
+  background-color: transparent;
+  border: 0;
+}
+
+.gs-keep-dark .gs-embedded-rail-thumb {
+  background-color: color-mix(in oklab, var(--gs-terminal-muted, var(--muted-foreground)) 48%, transparent);
+  opacity: 0.4;
+}
+
+.gs-keep-dark .gs-embedded-rail:hover .gs-embedded-rail-thumb,
+.gs-keep-dark .gs-embedded-rail:focus-visible .gs-embedded-rail-thumb {
+  opacity: 0.8;
+}
+
+/* Calm quiet scrollbar rail inside Diagram / Table cards */
+.gs-md-diagram .gs-embedded-rail-x,
+.gs-report-prose .gs-embedded-rail-x,
+.gs-wiki-prose .gs-embedded-rail-x {
+  height: 14px;
+  margin-top: 0;
+  padding: 2px 6px;
+}
+
+.gs-md-diagram .gs-embedded-rail-track,
+.gs-report-prose .gs-embedded-rail-track,
+.gs-wiki-prose .gs-embedded-rail-track {
+  background-color: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 80%, transparent);
+  border: 0;
+}
+
+.gs-md-diagram .gs-embedded-rail-thumb,
+.gs-report-prose .gs-embedded-rail-thumb,
+.gs-wiki-prose .gs-embedded-rail-thumb {
+  background-color: var(--faint-foreground, var(--gs-text-muted));
+  opacity: 0.45;
+}
+
+/* Unified Docs Col 2: borderless single filter row (no blue capsule pill) */
+[data-testid="col2-docs-panel"] .gs-filter-trigger,
+[data-testid="col2-docs-panel"] .gs-filter-trigger[data-active="true"] {
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
+[data-testid="col2-docs-panel"] .gs-filter-trigger:hover:not(:disabled),
+[data-testid="col2-docs-panel"] .gs-filter-trigger[data-open="true"] {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
 }
 
 /* Unified Docs Col 2 directory indentation (zero vertical tree lines) */
@@ -494,35 +577,62 @@
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
-/* IssueStudio-inspired inline annotations: soft amber fine underline + quiet right-margin 💬 N */
+/* IssueStudio-inspired inline annotations: amber dashed underline + quiet right-margin 💬 N */
 .gs-v2-reports-view .gs-annotation-underline-rect,
 .gs-v2-wiki-view .gs-annotation-underline-rect,
 .gs-report-annotation-scope .gs-annotation-underline-rect {
-  border-radius: 0;
-  background-color: transparent;
-  border-bottom: 1.5px solid color-mix(in oklab, var(--warning, var(--gs-warning)) 62%, transparent);
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 9%, transparent);
+  border-bottom: 2px dashed color-mix(in oklab, var(--warning, var(--gs-warning)) 92%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-status="converted"],
 .gs-v2-wiki-view .gs-annotation-underline-rect[data-status="converted"],
 .gs-report-annotation-scope .gs-annotation-underline-rect[data-status="converted"] {
   background-color: transparent;
-  border-bottom: 1.5px solid color-mix(in oklab, var(--muted-foreground, var(--gs-text-muted)) 45%, transparent);
+  border-bottom: 1.5px dashed color-mix(in oklab, var(--muted-foreground, var(--gs-text-muted)) 56%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-status="resolved"],
 .gs-v2-wiki-view .gs-annotation-underline-rect[data-status="resolved"],
 .gs-report-annotation-scope .gs-annotation-underline-rect[data-status="resolved"] {
   background-color: transparent;
-  border-bottom: 1px dotted color-mix(in oklab, var(--border, var(--gs-border)) 85%, transparent);
+  border-bottom: 1px dotted color-mix(in oklab, var(--border, var(--gs-border)) 90%, transparent);
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-active="true"],
 .gs-v2-wiki-view .gs-annotation-underline-rect[data-active="true"],
 .gs-report-annotation-scope .gs-annotation-underline-rect[data-active="true"] {
   border-radius: 2px;
-  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 12%, transparent);
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 18%, transparent);
   border-bottom: 2px solid var(--warning, var(--gs-warning));
+}
+
+.gs-v3-annotation-inline-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  color: color-mix(in oklab, var(--warning, var(--gs-warning)) 88%, var(--foreground, var(--gs-text-strong)));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.82;
+  cursor: pointer;
+  transition: background-color 110ms ease, opacity 110ms ease, color 110ms ease;
+}
+
+.gs-v3-annotation-inline-hint:hover,
+.gs-v3-annotation-inline-hint:focus-visible {
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--foreground, var(--gs-text-strong));
+  opacity: 1;
 }
 
 .gs-v2-reports-view .gs-annotation-underline-rect[data-overlap-suppressed="true"],
@@ -532,13 +642,69 @@
   border-bottom-color: transparent;
 }
 
+.gs-v2-reports-view .gs-annotation-index-badge,
+.gs-v2-wiki-view .gs-annotation-index-badge {
+  border: 0;
+  border-radius: 5px;
+  min-width: 20px;
+  height: 20px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gs-left-annotations-drawer .gs-quiet-tabs-subtle,
+.gs-right-annotations-drawer .gs-quiet-tabs-subtle {
+  display: flex;
+  width: 100%;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+}
+
+.gs-left-annotations-drawer .gs-quiet-tab-subtle,
+.gs-right-annotations-drawer .gs-quiet-tab-subtle {
+  flex: 1 1 0%;
+  min-width: 0;
+  justify-content: center;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 15px;
+  height: 24px;
+}
+
+.gs-left-annotations-drawer .gs-quiet-tab-subtle[data-active="true"],
+.gs-right-annotations-drawer .gs-quiet-tab-subtle[data-active="true"] {
+  background-color: var(--surface, var(--page-canvas));
+  box-shadow: var(--surface-shadow, none);
+}
+
+/* Restore Executive Summary heading hierarchy (P1-03) */
+.gs-v2-reports-view [data-annotation-section-key="executiveSummary"] > div:first-child {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground, var(--gs-text-strong));
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.gs-v2-reports-view [data-annotation-section-key="executiveSummary"] > div:first-child svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+}
+
 .gs-v3-annotation-cluster-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
   height: 24px;
-  min-width: 32px;
+  min-width: 34px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
@@ -550,21 +716,42 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
 }
 
 .gs-v3-annotation-cluster-btn[data-inset="true"] {
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
-  box-shadow: none;
+  background-color: var(--surface-raised, var(--gs-surface-subtle));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--border));
 }
 
-.gs-report-annotation-scope[data-annotations-inset="true"] {
-  padding-right: 42px;
+@media (min-width: 1024px) {
+  .gs-report-annotation-scope[data-annotations-inset="true"] {
+    padding-right: 44px;
+  }
+}
+
+.gs-mobile-docs-switcher {
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+}
+
+.gs-mobile-docs-switcher-tab[data-active="true"] {
+  background-color: var(--surface-raised, var(--page-canvas));
+  box-shadow: var(--surface-shadow, none);
+}
+
+html[data-theme="dark"] .gs-mobile-docs-switcher {
+  background-color: var(--surface, var(--gs-surface));
+}
+
+html[data-theme="dark"] .gs-mobile-docs-switcher-tab[data-active="true"] {
+  background-color: var(--surface-selected, var(--surface-raised));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, transparent);
 }
 
 .gs-v3-annotation-cluster-btn[data-has-open="true"] {
   color: var(--warning, var(--gs-warning));
-  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 11%, var(--page-canvas, var(--gs-surface)));
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 12%, var(--page-canvas, var(--gs-surface)));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--warning, var(--gs-warning)) 28%, transparent);
 }
 
 .gs-v3-annotation-cluster-btn:hover,
@@ -612,19 +799,22 @@
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-report-prose {
+.gs-report-prose,
+.gs-v2-wiki-view .gs-wiki-prose,
+.gs-v2-reports-view .gs-wiki-prose {
   min-width: 0;
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.72;
   color: var(--foreground, var(--gs-text));
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 @media (max-width: 639px) {
-  .gs-report-prose {
+  .gs-report-prose,
+  .gs-v2-wiki-view .gs-wiki-prose {
     font-size: 15px;
-    line-height: 1.72;
+    line-height: 1.74;
   }
 }
 
@@ -638,7 +828,22 @@
 }
 
 .gs-report-prose h1,
+.gs-v2-wiki-view .gs-wiki-prose h1,
+.gs-v2-reports-view .gs-wiki-prose h1 {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  padding-bottom: 8px;
+  margin-top: 1.6em;
+  margin-bottom: 0.65em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
 .gs-report-prose h2,
+.gs-v2-wiki-view .gs-wiki-prose h2,
+.gs-v2-reports-view .gs-wiki-prose h2,
 .gs-report-dock-prose h1,
 .gs-report-dock-prose h2 {
   font-size: 16px;
@@ -647,8 +852,8 @@
   letter-spacing: -0.01em;
   border-bottom: 0;
   padding-bottom: 0;
-  margin-top: 1.35em;
-  margin-bottom: 0.45em;
+  margin-top: 1.55em;
+  margin-bottom: 0.55em;
   color: var(--foreground, var(--gs-text-strong));
 }
 
@@ -656,15 +861,18 @@
 .gs-report-dock-prose h2 {
   font-size: 14px;
   line-height: 21px;
+  margin-top: 1.3em;
 }
 
 .gs-report-prose h3,
+.gs-v2-wiki-view .gs-wiki-prose h3,
+.gs-v2-reports-view .gs-wiki-prose h3,
 .gs-report-dock-prose h3 {
   font-size: 14px;
-  line-height: 21px;
+  line-height: 22px;
   font-weight: 600;
-  margin-top: 1.15em;
-  margin-bottom: 0.35em;
+  margin-top: 1.25em;
+  margin-bottom: 0.45em;
   color: var(--foreground, var(--gs-text-strong));
 }
 
@@ -673,27 +881,81 @@
   line-height: 20px;
 }
 
+.gs-report-prose h4,
+.gs-v2-wiki-view .gs-wiki-prose h4,
+.gs-v2-reports-view .gs-wiki-prose h4 {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  margin-top: 1.1em;
+  margin-bottom: 0.35em;
+  color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
 .gs-report-prose > :first-child,
+.gs-v2-wiki-view .gs-wiki-prose > :first-child,
+.gs-v2-reports-view .gs-wiki-prose > :first-child,
 .gs-report-dock-prose > :first-child {
   margin-top: 0;
 }
 
 .gs-report-prose > :last-child,
+.gs-v2-wiki-view .gs-wiki-prose > :last-child,
+.gs-v2-reports-view .gs-wiki-prose > :last-child,
 .gs-report-dock-prose > :last-child {
   margin-bottom: 0;
 }
 
 .gs-report-prose p,
 .gs-report-prose li,
+.gs-v2-wiki-view .gs-wiki-prose p,
+.gs-v2-wiki-view .gs-wiki-prose li,
 .gs-report-dock-prose p,
 .gs-report-dock-prose li {
-  line-height: 1.7;
+  line-height: 1.72;
   overflow-wrap: anywhere;
 }
 
+.gs-report-prose ul > li::marker,
+.gs-report-prose ol > li::marker,
+.gs-v2-wiki-view .gs-wiki-prose ul > li::marker,
+.gs-v2-wiki-view .gs-wiki-prose ol > li::marker {
+  color: var(--faint-foreground, var(--gs-text-muted));
+}
+
+.gs-report-prose ul + ol,
+.gs-report-prose ol + ul,
+.gs-v2-wiki-view .gs-wiki-prose ul + ol,
+.gs-v2-wiki-view .gs-wiki-prose ol + ul {
+  margin-top: 12px;
+}
+
+.gs-report-prose blockquote,
+.gs-v2-wiki-view .gs-wiki-prose blockquote,
+.gs-v2-reports-view .gs-wiki-prose blockquote {
+  margin: 14px 0;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+  padding: 10px 14px;
+  color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
+.gs-report-prose blockquote > p:first-child,
+.gs-v2-wiki-view .gs-wiki-prose blockquote > p:first-child {
+  margin-top: 0;
+}
+
+.gs-report-prose blockquote > p:last-child,
+.gs-v2-wiki-view .gs-wiki-prose blockquote > p:last-child {
+  margin-bottom: 0;
+}
+
 .gs-report-prose table,
+.gs-v2-wiki-view .gs-wiki-prose table,
 .gs-report-dock-prose table {
-  width: max-content;
+  width: 100%;
   min-width: 100%;
   border-collapse: collapse;
   font-size: 13px;
@@ -704,26 +966,181 @@
   font-size: 12px;
 }
 
+.gs-report-prose thead,
+.gs-v2-wiki-view .gs-wiki-prose thead,
+.gs-report-dock-prose thead {
+  background-color: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 55%, transparent);
+}
+
 .gs-report-prose th,
-.gs-report-prose td,
-.gs-report-dock-prose th,
-.gs-report-dock-prose td {
-  padding: 8px 12px;
+.gs-v2-wiki-view .gs-wiki-prose th,
+.gs-report-dock-prose th {
+  padding: 9px 12px;
   text-align: left;
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--surface-border, var(--gs-border));
+}
+
+.gs-report-prose td,
+.gs-v2-wiki-view .gs-wiki-prose td,
+.gs-report-dock-prose td {
+  padding: 9px 12px;
+  min-width: 72px;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: break-word;
+  color: var(--foreground, var(--gs-text));
   border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
-.gs-report-prose th,
-.gs-report-dock-prose th {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted-foreground, var(--gs-text-muted));
+.gs-report-prose tbody tr:hover td,
+.gs-v2-wiki-view .gs-wiki-prose tbody tr:hover td {
+  background-color: color-mix(in oklab, var(--surface-hover, var(--gs-surface-hover)) 45%, transparent);
 }
 
 .gs-report-prose tbody tr:last-child td,
+.gs-v2-wiki-view .gs-wiki-prose tbody tr:last-child td,
 .gs-report-dock-prose tbody tr:last-child td {
   border-bottom: 0;
+}
+
+/* Balanced table column proportions & right-to-left spacing (P1-06) */
+@media (min-width: 640px) {
+  .gs-report-prose table th:first-child:nth-last-child(n + 3),
+  .gs-report-prose table td:first-child:nth-last-child(n + 3),
+  .gs-v2-wiki-view .gs-wiki-prose table th:first-child:nth-last-child(n + 3),
+  .gs-v2-wiki-view .gs-wiki-prose table td:first-child:nth-last-child(n + 3) {
+    width: 36%;
+  }
+
+  .gs-report-prose table th:first-child:nth-last-child(4),
+  .gs-report-prose table td:first-child:nth-last-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table th:first-child:nth-last-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table td:first-child:nth-last-child(4) {
+    width: 44%;
+  }
+
+  .gs-report-prose table th:nth-child(2):nth-last-child(3),
+  .gs-report-prose table td:nth-child(2):nth-last-child(3),
+  .gs-report-prose table th:nth-child(3):nth-last-child(2),
+  .gs-report-prose table td:nth-child(3):nth-last-child(2),
+  .gs-v2-wiki-view .gs-wiki-prose table th:nth-child(2):nth-last-child(3),
+  .gs-v2-wiki-view .gs-wiki-prose table td:nth-child(2):nth-last-child(3),
+  .gs-v2-wiki-view .gs-wiki-prose table th:nth-child(3):nth-last-child(2),
+  .gs-v2-wiki-view .gs-wiki-prose table td:nth-child(3):nth-last-child(2) {
+    width: 22%;
+  }
+
+  .gs-report-prose table th:last-child:nth-child(4),
+  .gs-report-prose table td:last-child:nth-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table th:last-child:nth-child(4),
+  .gs-v2-wiki-view .gs-wiki-prose table td:last-child:nth-child(4) {
+    width: 12%;
+    text-align: right !important;
+    white-space: nowrap;
+  }
+}
+
+.gs-report-prose th[data-align="right"],
+.gs-report-prose td[data-align="right"],
+.gs-v2-wiki-view .gs-wiki-prose th[data-align="right"],
+.gs-v2-wiki-view .gs-wiki-prose td[data-align="right"] {
+  padding-right: 16px;
+}
+
+.gs-report-prose th[data-align="right"] + th:not([data-align="right"]),
+.gs-report-prose td[data-align="right"] + td:not([data-align="right"]),
+.gs-v2-wiki-view .gs-wiki-prose th[data-align="right"] + th:not([data-align="right"]),
+.gs-v2-wiki-view .gs-wiki-prose td[data-align="right"] + td:not([data-align="right"]) {
+  padding-left: 24px;
+}
+
+@media (max-width: 639px) {
+  .gs-v2-wiki-view .gs-wiki-prose th,
+  .gs-v2-wiki-view .gs-wiki-prose td,
+  .gs-report-prose th,
+  .gs-report-prose td {
+    min-width: 0;
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+
+  .gs-v2-wiki-view .gs-wiki-prose th:first-child:nth-last-child(n + 3),
+  .gs-v2-wiki-view .gs-wiki-prose td:first-child:nth-last-child(n + 3) {
+    width: 46%;
+  }
+
+  .gs-v2-wiki-view .gs-wiki-prose th[data-align="right"],
+  .gs-v2-wiki-view .gs-wiki-prose td[data-align="right"],
+  .gs-v2-wiki-view .gs-wiki-prose th:last-child,
+  .gs-v2-wiki-view .gs-wiki-prose td:last-child {
+    white-space: nowrap;
+  }
+
+  .gs-v2-wiki-view .gs-wiki-prose th[data-align="right"] + th:not([data-align="right"]),
+  .gs-v2-wiki-view .gs-wiki-prose td[data-align="right"] + td:not([data-align="right"]) {
+    padding-left: 12px;
+  }
+}
+
+.gs-report-prose :not(pre) > code,
+.gs-v2-wiki-view .gs-wiki-prose :not(pre) > code,
+.gs-v2-reports-view .gs-wiki-prose :not(pre) > code {
+  border-radius: 5px;
+  padding: 1px 5px;
+  margin: 0 2px;
+  font-size: 12px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text-strong));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+}
+
+.gs-report-prose .gs-md-code,
+.gs-v2-wiki-view .gs-wiki-prose .gs-md-code {
+  border-color: var(--gs-terminal-border, var(--border));
+  border-radius: 12px;
+}
+
+/* Soften pure-black code block contrast on Light mode & keep all syntax tokens legible */
+html[data-theme="light"] .gs-v2-wiki-view .gs-md-code.gs-keep-dark,
+html[data-theme="light"] .gs-v2-reports-view .gs-md-code.gs-keep-dark,
+html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark {
+  --gs-terminal-bg: color-mix(in oklab, var(--foreground) 89%, var(--page-canvas));
+  --gs-terminal-header: color-mix(in oklab, var(--foreground) 83%, var(--page-canvas));
+  --gs-terminal-border: color-mix(in oklab, var(--page-canvas) 16%, transparent);
+  --gs-terminal-text: color-mix(in oklab, var(--page-canvas) 94%, var(--foreground));
+  --gs-terminal-muted: color-mix(in oklab, var(--page-canvas) 78%, var(--foreground));
+  --gs-syntax-keyword: color-mix(in oklab, var(--category) 48%, var(--page-canvas));
+  --gs-syntax-type: color-mix(in oklab, var(--info) 46%, var(--page-canvas));
+  --gs-syntax-string: color-mix(in oklab, var(--success) 48%, var(--page-canvas));
+  --gs-syntax-number: color-mix(in oklab, var(--warning) 48%, var(--page-canvas));
+  --gs-syntax-comment: color-mix(in oklab, var(--page-canvas) 62%, var(--foreground));
+  --gs-syntax-variable: color-mix(in oklab, var(--page-canvas) 88%, var(--foreground));
+  --gs-syntax-function: color-mix(in oklab, var(--info) 44%, var(--page-canvas));
+  --gs-syntax-operator: color-mix(in oklab, var(--page-canvas) 84%, var(--foreground));
+  --gs-syntax-tag: color-mix(in oklab, var(--destructive) 42%, var(--page-canvas));
+  --gs-syntax-attr: color-mix(in oklab, var(--warning) 40%, var(--page-canvas));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--border));
+}
+
+html[data-theme="light"] .gs-v2-wiki-view .gs-md-code.gs-keep-dark .gs-terminal-header svg,
+html[data-theme="light"] .gs-v2-reports-view .gs-md-code.gs-keep-dark .gs-terminal-header svg,
+html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-header svg {
+  color: var(--gs-terminal-muted);
+}
+
+.gs-md-code [data-line-number] {
+  opacity: 0.88;
+}
+
+.gs-report-prose .gs-md-diagram,
+.gs-v2-wiki-view .gs-wiki-prose .gs-md-diagram {
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
 }
 
 .gs-report-prose pre,
@@ -732,13 +1149,54 @@
   overflow-x: auto;
 }
 
-.gs-report-prose [data-gs-embedded-scroll-root="true"] pre,
-.gs-report-dock-prose [data-gs-embedded-scroll-root="true"] pre,
-[data-testid="markdown-code-block"] [data-gs-embedded-scroll-root="true"] pre {
+.gs-report-prose [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap),
+.gs-report-dock-prose [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap),
+[data-testid="markdown-code-block"] [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap) {
   width: max-content;
   min-width: 100%;
   max-width: none;
   overflow-x: visible;
+}
+
+/* Mobile (<640px) code block auto-wrap & clean edge spacing (P1-10) */
+@media (max-width: 639px) {
+  .gs-v2-wiki-view [data-testid="markdown-code-block"] pre,
+  .gs-v2-reports-view [data-testid="markdown-code-block"] pre,
+  .gs-wiki-prose [data-testid="markdown-code-block"] pre {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .gs-v2-wiki-view [data-testid="markdown-code-block"] .gs-code-line,
+  .gs-v2-reports-view [data-testid="markdown-code-block"] .gs-code-line,
+  .gs-wiki-prose [data-testid="markdown-code-block"] .gs-code-line {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .gs-v2-wiki-view [data-testid="markdown-code-block"] [data-line-number],
+  .gs-v2-reports-view [data-testid="markdown-code-block"] [data-line-number],
+  .gs-wiki-prose [data-testid="markdown-code-block"] [data-line-number] {
+    width: 24px;
+    margin-right: 8px;
+    padding-right: 6px;
+  }
+
+  .gs-v2-wiki-view .gs-v2-rw-reader,
+  .gs-v2-reports-view .gs-v2-rw-reader {
+    scrollbar-width: none;
+  }
+
+  .gs-v2-wiki-view .gs-v2-rw-reader::-webkit-scrollbar,
+  .gs-v2-reports-view .gs-v2-rw-reader::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 .gs-report-lead {
@@ -768,7 +1226,8 @@
 
 .gs-report-hairline-table {
   width: 100%;
-  min-width: 440px;
+  min-width: 0;
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 18px;
@@ -931,6 +1390,12 @@
   border-right: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
+.gs-v2-reports-view .gs-right-annotations-drawer,
+.gs-v2-wiki-view .gs-right-annotations-drawer {
+  background-color: var(--sidebar, var(--gs-sidebar));
+  border-left: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
 .gs-v2-reports-view .gs-wiki-prose pre,
 .gs-v2-wiki-view .gs-wiki-prose pre,
 .gs-v2-reports-view .gs-wiki-prose table,
@@ -987,14 +1452,38 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   contain: layout style;
+  scrollbar-width: thin;
+  scrollbar-color: var(--input-border, var(--gs-border-strong)) transparent;
+}
+
+.gs-v2-diff-code-scroll::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+
+.gs-v2-diff-code-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.gs-v2-diff-code-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: var(--input-border, var(--gs-border-strong));
 }
 
 .gs-v2-diff-col-gutter {
-  width: 34px;
+  width: 42px;
+}
+
+.gs-v2-diff-shell[data-compact-dock="true"] .gs-v2-diff-col-gutter {
+  width: 30px;
 }
 
 .gs-v2-diff-col-sign {
-  width: 18px;
+  width: 20px;
+}
+
+.gs-v2-diff-shell[data-compact-dock="true"] .gs-v2-diff-col-sign {
+  width: 16px;
 }
 
 .gs-v2-diff-col-code {
@@ -1005,6 +1494,8 @@
   width: max-content;
   min-width: 100%;
   border-collapse: collapse;
+  font-size: 12px;
+  line-height: 20px;
 }
 
 .gs-v2-diff-shell .gs-diff-table[data-wrap="true"] {
@@ -1019,35 +1510,73 @@
   word-break: break-word;
 }
 
+.gs-v2-diff-shell .gs-diff-hunk-cell {
+  padding: 5px 12px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.gs-v2-diff-shell .gs-diff-code {
+  padding: 2px 12px 2px 6px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
 .gs-v2-diff-shell .gs-diff-line-add {
-  background-color: var(--success-soft, var(--gs-diff-add-bg));
+  background-color: color-mix(in oklab, var(--success, var(--gs-diff-add-accent)) 11%, transparent);
 }
 
 .gs-v2-diff-shell .gs-diff-line-delete {
-  background-color: var(--destructive-soft, var(--gs-diff-del-bg));
+  background-color: color-mix(in oklab, var(--destructive, var(--gs-diff-del-accent)) 11%, transparent);
 }
 
 .gs-v2-diff-shell .gs-diff-hunk-row {
-  background-color: var(--info-soft, var(--gs-diff-hunk-bg));
+  background-color: color-mix(in oklab, var(--info, var(--gs-info)) 9%, var(--surface, var(--gs-surface)));
   color: var(--muted-foreground, var(--gs-text-secondary));
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-hairline));
   border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-hairline));
 }
 
 .gs-v2-diff-shell .gs-diff-gutter {
-  padding-left: 4px;
-  padding-right: 4px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 20px;
   background-color: color-mix(in oklab, var(--sidebar, var(--gs-surface-subtle)) 55%, var(--surface, var(--gs-surface)));
   color: var(--faint-foreground, var(--gs-text-muted));
   border-right: var(--gs-ring-w, 1px) solid var(--border, var(--gs-hairline));
 }
 
-.gs-v2-diff-shell .gs-diff-line-add .gs-diff-gutter,
+.gs-v2-diff-shell[data-compact-dock="true"] .gs-diff-gutter {
+  width: 30px;
+  min-width: 30px;
+  max-width: 30px;
+  padding: 2px 4px;
+}
+
+.gs-v2-diff-shell[data-compact-dock="true"] .gs-diff-sign {
+  width: 16px;
+  min-width: 16px;
+  max-width: 16px;
+  padding: 2px 2px;
+}
+
+.gs-v2-diff-shell .gs-diff-line-add .gs-diff-gutter {
+  background-color: color-mix(in oklab, var(--success, var(--gs-diff-add-accent)) 14%, var(--surface, var(--gs-surface)));
+  color: var(--success, var(--gs-diff-add-accent));
+}
+
 .gs-v2-diff-shell .gs-diff-line-add .gs-diff-sign {
   color: var(--success, var(--gs-diff-add-accent));
 }
 
-.gs-v2-diff-shell .gs-diff-line-delete .gs-diff-gutter,
+.gs-v2-diff-shell .gs-diff-line-delete .gs-diff-gutter {
+  background-color: color-mix(in oklab, var(--destructive, var(--gs-diff-del-accent)) 14%, var(--surface, var(--gs-surface)));
+  color: var(--destructive, var(--gs-diff-del-accent));
+}
+
 .gs-v2-diff-shell .gs-diff-line-delete .gs-diff-sign {
   color: var(--destructive, var(--gs-diff-del-accent));
 }
@@ -1055,7 +1584,7 @@
 .gs-v2-changed-files-toggle {
   border: 0;
   border-radius: 6px;
-  padding: 4px 2px;
+  padding: 4px 8px;
   background-color: transparent;
   box-shadow: none;
   min-width: 0;

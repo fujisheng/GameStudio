@@ -7,6 +7,7 @@ import type {
 } from "@gamestudio/protocol";
 import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
+import { StudioIcon } from "../icons";
 import { StudioSelect } from "../ui/StudioSelect";
 import { ProgressBar } from "../ui/ProgressBar";
 import { HighlightedText } from "../ui/HighlightedText";
@@ -28,15 +29,15 @@ const STATUS_OPTIONS = [
   { value: "planned", label: "待办" },
   { value: "in_progress", label: "进行中" },
   { value: "waiting", label: "等待外部" },
-  { value: "needs_you", label: "待拍板" },
-  { value: "blocked", label: "受阻" },
+  { value: "needs_you", label: "待我拍板" },
+  { value: "blocked", label: "阻塞" },
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
 ];
 
 const STATUS_TONE: Record<WorkItemStatus, StatusDotTone> = {
   planned: "neutral",
-  in_progress: "accent",
+  in_progress: "info",
   waiting: "neutral",
   needs_you: "warning",
   blocked: "danger",
@@ -92,7 +93,7 @@ export function ProjectBoardListView({
 
   return (
     <div
-      className="gs-v2-board-surface gs-squircle overflow-hidden"
+      className="gs-v2-board-surface gs-board-list-wrap gs-squircle overflow-hidden"
       data-testid="board-list-view"
     >
       {/* Mobile (<768px) compact card rows */}
@@ -135,11 +136,20 @@ export function ProjectBoardListView({
                   </div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <StatusDot
-                    tone={STATUS_TONE[item.status] ?? "neutral"}
-                    size={6}
-                    pulse={item.status === "in_progress"}
-                  />
+                  {item.status === "done" ? (
+                    <StudioIcon
+                      name="check-circle"
+                      size="xs"
+                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      aria-hidden
+                    />
+                  ) : (
+                    <StatusDot
+                      tone={STATUS_TONE[item.status] ?? "neutral"}
+                      size={6}
+                      pulse={item.status === "in_progress"}
+                    />
+                  )}
                   <span>{statusLabel}</span>
                 </span>
               </div>
@@ -174,55 +184,95 @@ export function ProjectBoardListView({
       ) : (
       /* Desktop table */
       <div className="hidden overflow-x-auto md:block">
-      <table className="w-full min-w-[720px] border-collapse text-left text-[12px] leading-4">
+      <table className="gs-board-list-table w-full table-fixed border-collapse text-left text-[12px] leading-4">
         <thead>
           <tr className="gs-hairline-b bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <th className="px-3 py-2 w-20">编号</th>
-            <th className="px-3 py-2">标题</th>
-            <th className="px-3 py-2 w-28">状态</th>
-            <th className="px-3 py-2 w-20">优先级</th>
-            <th className="px-3 py-2 w-32">执行人</th>
-            <th className="px-3 py-2 w-28">截止日期</th>
-            <th className="px-3 py-2 w-24 text-right">进度</th>
+            <th className="gs-bl-col-key w-[68px] whitespace-nowrap px-3 py-2.5">编号</th>
+            <th className="gs-bl-col-title min-w-[160px] whitespace-nowrap px-3 py-2.5">标题</th>
+            <th className="gs-bl-col-status w-[124px] whitespace-nowrap px-3 py-2.5">状态</th>
+            <th className="gs-bl-col-priority w-[64px] whitespace-nowrap px-3 py-2.5">优先级</th>
+            <th className="gs-bl-col-assignee w-[124px] whitespace-nowrap px-3 py-2.5">执行人</th>
+            <th className="gs-bl-col-due w-[104px] whitespace-nowrap px-3 py-2.5">截止日期</th>
+            <th className="gs-bl-col-progress w-[124px] whitespace-nowrap px-3 py-2.5 text-right">进度</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => {
             const overdue = Boolean(item.healthFlags?.includes("overdue"));
+            const isClosed = item.status === "done" || item.status === "canceled";
+            const showPhase =
+              Boolean(item.phaseName?.trim()) &&
+              !(item.isMilestone && item.phaseName?.trim() === item.title.trim());
             return (
               <tr
                 key={item.id}
-                className="gs-v2-board-list-row group"
+                className={`gs-v2-board-list-row group ${isClosed ? "opacity-75" : ""}`}
               >
-                <td className="h-[38px] px-3 py-1.5 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <td className="gs-bl-col-key h-[42px] px-3 py-1.5 align-middle font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {formatWorkItemKey(item)}
                 </td>
-                <td className="h-[38px] px-3 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => onOpen(item.id)}
-                    className="text-left text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--brand,var(--gs-accent-text))]"
-                  >
-                    <HighlightedText text={item.title} query={searchQuery} />
-                  </button>
-                  {item.phaseName && (
-                    <span className="ml-2 inline-block whitespace-nowrap text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      ◇ {item.phaseName}
-                    </span>
-                  )}
+                <td className="gs-bl-col-title h-[42px] min-w-[160px] px-3 py-1.5 align-middle">
+                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                    {item.isMilestone ? (
+                      <span
+                        title="里程碑"
+                        className="shrink-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent))]"
+                      >
+                        ◆
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onOpen(item.id)}
+                      className={`min-w-0 flex-1 truncate text-left text-[13px] font-medium leading-[18px] hover:text-[var(--brand,var(--gs-accent-text))] ${
+                        isClosed
+                          ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
+                          : "text-[var(--foreground,var(--gs-text-strong))]"
+                      }`}
+                    >
+                      <HighlightedText text={item.title} query={searchQuery} />
+                    </button>
+                    {showPhase ? (
+                      <span className="gs-bl-phase-tag max-w-[136px] shrink-0 truncate whitespace-nowrap text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        ◇ {item.phaseName}
+                      </span>
+                    ) : null}
+                  </div>
                 </td>
-                <td className="h-[38px] px-3 py-1.5">
-                  <StudioSelect
-                    value={item.status}
-                    onChange={(v) => onStatusChange(item, v as WorkItemStatus)}
-                    options={STATUS_OPTIONS}
-                    size="sm"
+                <td className="gs-bl-col-status h-[42px] px-3 py-1.5 align-middle">
+                  <div className="flex w-full min-w-0 items-center gap-1.5">
+                    {item.status === "done" ? (
+                      <StudioIcon
+                        name="check-circle"
+                        size="xs"
+                        className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        aria-hidden
+                      />
+                    ) : (
+                      <StatusDot
+                        tone={STATUS_TONE[item.status] ?? "neutral"}
+                        size={6}
+                        pulse={item.status === "in_progress"}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <StudioSelect
+                        value={item.status}
+                        onChange={(v) => onStatusChange(item, v as WorkItemStatus)}
+                        options={STATUS_OPTIONS}
+                        size="sm"
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                </td>
+                <td className="gs-bl-col-priority h-[42px] px-3 py-1.5 align-middle">
+                  <PriorityMicroText
+                    priority={item.priority}
+                    className={isClosed ? "opacity-60" : ""}
                   />
                 </td>
-                <td className="h-[38px] px-3 py-1.5">
-                  <PriorityMicroText priority={item.priority} />
-                </td>
-                <td className="h-[38px] px-3 py-1.5">
+                <td className="gs-bl-col-assignee h-[42px] px-3 py-1.5 align-middle">
                   {item.assignee || item.assigneeMemberId ? (
                     (() => {
                       const resolved = item.assigneeMemberId
@@ -259,14 +309,18 @@ export function ProjectBoardListView({
                       );
                     })()
                   ) : (
-                    <div className="inline-flex items-center gap-1.5 text-[11px] leading-[15px]">
-                      <span className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                    <div className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px]">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
+                      />
+                      <span className="truncate text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         未指派
                       </span>
                       <button
                         type="button"
                         onClick={() => onClaim(item)}
-                        className="rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover:opacity-100 focus-visible:opacity-100"
+                        className="shrink-0 rounded px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover:opacity-100 focus-visible:opacity-100"
                       >
                         认领
                       </button>
@@ -274,7 +328,7 @@ export function ProjectBoardListView({
                   )}
                 </td>
                 <td
-                  className={`h-[38px] px-3 py-1.5 text-[12px] leading-4 tabular-nums ${
+                  className={`gs-bl-col-due h-[42px] whitespace-nowrap px-3 py-1.5 align-middle text-[12px] leading-4 tabular-nums ${
                     overdue
                       ? "font-medium text-[var(--destructive,var(--gs-danger))]"
                       : "text-[var(--muted-foreground,var(--gs-text-secondary))]"
@@ -282,11 +336,19 @@ export function ProjectBoardListView({
                 >
                   {fmtDate(item.dueAt)}
                 </td>
-                <td className="h-[38px] px-3 py-1.5 text-right tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                <td className="gs-bl-col-progress gs-board-progress-track h-[42px] px-3 py-1.5 align-middle text-right tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   <ProgressBar
                     value={item.progressPct}
                     size="sm"
-                    tone={item.status === "blocked" ? "danger" : item.status === "done" ? "success" : "accent"}
+                    tone={
+                      item.status === "blocked"
+                        ? "danger"
+                        : item.status === "done"
+                          ? "success"
+                          : item.status === "needs_you"
+                            ? "warning"
+                            : "accent"
+                    }
                     label={`${item.title} 进度`}
                     showValue
                   />

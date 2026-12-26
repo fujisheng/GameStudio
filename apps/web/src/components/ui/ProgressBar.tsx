@@ -53,8 +53,12 @@ export function ProgressBar({
         aria-valuenow={pct}
         data-testid={testId}
         data-tone={tone}
-        className="relative min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]"
-        style={{ height: `${height}px` }}
+        className="relative min-w-0 flex-1 overflow-hidden rounded-full"
+        style={{
+          height: `${height}px`,
+          backgroundColor:
+            "var(--gs-progress-track-bg, color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent))",
+        }}
       >
         <div
           data-testid="ui-progress-fill"

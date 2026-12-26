@@ -16,6 +16,8 @@ export const MIN_COL4_WIDTH = 320;
 export const MIN_COL4_WIN_FRAMELESS_WIDTH = 340;
 export const MAX_COL4_WIDTH = 680;
 export const DEFAULT_COL4_WIDTH = 400;
+export const DEFAULT_COL4_COMPACT_WIDTH = 360;
+export const COL4_COMPACT_VIEWPORT_MAX = 1280;
 export const DEFAULT_COL4_WIN_FRAMELESS_WIDTH = 440;
 
 export const DESKTOP_SPATIAL_BREAKPOINT = 1024;
@@ -272,7 +274,15 @@ export function resolveSpatialLayoutV5({
   let col2Width = col2Open ? clampCol2Width(state.col2DesiredWidth) : 0;
   let col2AutoCollapsed = false;
 
-  const desiredCol4 = col4Open ? clampCol4Width(state.col4DesiredWidth, isWinFrameless) : 0;
+  const defaultCol4ForPlatform = isWinFrameless
+    ? DEFAULT_COL4_WIN_FRAMELESS_WIDTH
+    : DEFAULT_COL4_WIDTH;
+  const rawDesiredCol4 = clampCol4Width(state.col4DesiredWidth, isWinFrameless);
+  const effectiveDesiredCol4 =
+    vw <= COL4_COMPACT_VIEWPORT_MAX && rawDesiredCol4 === defaultCol4ForPlatform
+      ? DEFAULT_COL4_COMPACT_WIDTH
+      : rawDesiredCol4;
+  const desiredCol4 = col4Open ? effectiveDesiredCol4 : 0;
   let col4Width = desiredCol4;
 
   const appliedTiers: OverflowCascadeTier[] = [];

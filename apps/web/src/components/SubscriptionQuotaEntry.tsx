@@ -16,7 +16,10 @@ import {
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
 import { Sheet, useIsCompactViewport } from "./ui/Sheet";
+import { StatusDot } from "./ui/StatusDot";
+import "../styles/v3/settings-global-v2.css";
 import type { WsConnectionStatus } from "../lib/ws";
 import {
   formatCompactNumber,
@@ -216,7 +219,10 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
             {item.displayName}
           </span>
           {roleHint && (
-            <span className="shrink-0 text-[11px] gs-text-muted">{roleHint}</span>
+            <>
+              <span aria-hidden="true" className="shrink-0 text-[11px] gs-text-subtle">·</span>
+              <span className="shrink-0 text-[11px] gs-text-muted">{roleHint}</span>
+            </>
           )}
         </div>
         <span
@@ -340,7 +346,7 @@ function SubscriptionItemRow({ item }: { item: SubscriptionQuotaItem }) {
           </span>
           {item.localUsage.activeRuns > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1 text-[var(--gs-text-secondary)]">
-              <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+              <StatusDot tone="success" size={6} pulse />
               {item.localUsage.activeRuns}
             </span>
           )}
@@ -624,6 +630,7 @@ export function SubscriptionQuotaEntry({
             data-testid="quota-popover-empty"
             className="px-3.5 py-6 text-center space-y-2"
           >
+            <StudioIcon name="activity" size="md" className="mx-auto text-[var(--muted-foreground,var(--gs-text-muted))] opacity-70" />
             <div className="text-[12px] font-medium text-[var(--gs-text)]">
               暂未检测到已启用的订阅
             </div>
@@ -664,9 +671,11 @@ export function SubscriptionQuotaEntry({
                     {usage.overall.totalTodayRuns} 次
                   </span>
                   {usage.overall.totalActiveRuns > 0 && (
-                    <span
-                      title={`${usage.overall.totalActiveRuns} 个任务运行中`}
-                      className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0"
+                    <StatusDot
+                      tone="success"
+                      size={6}
+                      pulse
+                      label={`${usage.overall.totalActiveRuns} 个任务运行中`}
                     />
                   )}
                 </span>
@@ -766,18 +775,18 @@ export function SubscriptionQuotaEntry({
             ? `更新于 ${formatUpdatedClock(usage.generatedAt)}`
             : "按需汇总"}
         </span>
-        <button
-          type="button"
-          data-testid="quota-popover-settings-button"
+        <Button
+          variant="ghost"
+          size="sm"
+          trailingIcon="chevron-right"
+          testId="quota-popover-settings-button"
           onClick={() => {
             closeAll();
             onOpenQuotaSettings();
           }}
-          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
         >
-          <span>额度与订阅</span>
-          <StudioIcon name="chevron-right" size="xs" tone="muted" />
-        </button>
+          额度与订阅
+        </Button>
       </div>
   );
 
@@ -793,7 +802,7 @@ export function SubscriptionQuotaEntry({
       style={popoverStyle}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="gs-quota-popover gs-squircle z-50 overflow-hidden rounded-[12px] border text-xs"
+      className="gs-quota-popover gs-squircle z-50 overflow-hidden rounded-[12px] text-xs"
     >
       {/* Flat Header */}
       <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -814,29 +823,26 @@ export function SubscriptionQuotaEntry({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            data-testid="quota-popover-refresh-button"
-            aria-label="刷新订阅额度"
-            title="刷新订阅额度与本地用量"
+          <IconActionButton
+            icon="refresh"
+            size="sm"
+            label="刷新订阅额度"
+            tooltip="刷新订阅额度与本地用量"
+            loading={refreshing || loading}
             disabled={refreshing || loading}
+            testId="quota-popover-refresh-button"
             onClick={() => void handleManualRefresh()}
-            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-50"
-          >
-            <StudioIcon name="refresh" size="xs" spin={refreshing || loading} />
-          </button>
-          <button
-            type="button"
-            data-testid="quota-popover-close-button"
-            aria-label="关闭额度概览"
+          />
+          <IconActionButton
+            icon="close"
+            size="sm"
+            label="关闭额度概览"
+            testId="quota-popover-close-button"
             onClick={() => {
               closeAll();
               triggerRef.current?.focus();
             }}
-            className="gs-icon-btn rounded p-1 gs-text-muted hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="close" size="xs" />
-          </button>
+          />
         </div>
       </div>
 

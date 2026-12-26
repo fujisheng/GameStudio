@@ -7,6 +7,7 @@ import {
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
   NEEDS_YOU_SOURCE_LABELS,
+  normalizeWorkItemTitlePrefix,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxRunningJobLike,
@@ -44,10 +45,10 @@ function formatShortRelative(ts?: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
   if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 60) return `${diffMin}分钟前`;
   const hr = Math.floor(diffMin / 60);
-  if (hr < 24) return `${hr}h`;
-  return `${Math.floor(hr / 24)}d`;
+  if (hr < 24) return `${hr}小时前`;
+  return `${Math.floor(hr / 24)}天前`;
 }
 
 const COMPACT_SOURCE_LABELS: Record<string, string> = {
@@ -376,7 +377,6 @@ export function InboxCol2Panel({
     const isNeedsMe = item.section === "needs_me";
     const isSnoozedWaiting = item.section === "waiting" && Boolean(item.isSnoozed);
     const primaryLabel = item.options?.[0]?.label || "批准";
-    const showQuickActions = isNeedsMe || isSnoozedWaiting;
 
     return (
       <div
@@ -397,19 +397,20 @@ export function InboxCol2Panel({
               handleSelectItem(item);
             }
           }}
-          className={`gs-v5-master-row flex w-full flex-col gap-0.5 rounded-[8px] px-2.5 py-2 text-left transition-colors ${
-            showQuickActions ? "pr-2.5 group-hover:pr-14 group-focus-within:pr-14" : ""
-          }`}
+          className="gs-v5-master-row flex w-full flex-col gap-0.5 rounded-[8px] px-2.5 py-2 text-left transition-colors"
         >
-          <span className="line-clamp-2 text-[13px] leading-[18px]">
-            {item.title}
+          <span className="line-clamp-2 text-pretty text-[13px] leading-[18px]">
+            {normalizeWorkItemTitlePrefix(item.title)}
           </span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground)]">
             <span className="shrink-0">
               {COMPACT_SOURCE_LABELS[item.sourceKind] ?? item.sourceLabel}
             </span>
             {inboxStore.scope === "all" && item.projectName ? (
-              <span className="min-w-0 truncate">{item.projectName}</span>
+              <>
+                <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                <span className="min-w-0 truncate">{item.projectName}</span>
+              </>
             ) : null}
             {item.timestamp > 0 ? (
               <span className="ml-auto shrink-0 font-mono tabular-nums">
@@ -420,7 +421,10 @@ export function InboxCol2Panel({
         </div>
 
         {isNeedsMe ? (
-          <div className="gs-col2-inbox-actions">
+          <div
+            data-active={isActive ? "true" : "false"}
+            className="gs-col2-inbox-actions"
+          >
             <IconActionButton
               icon="check"
               size="sm"
@@ -447,7 +451,10 @@ export function InboxCol2Panel({
         ) : null}
 
         {isSnoozedWaiting ? (
-          <div className="gs-col2-inbox-actions">
+          <div
+            data-active={isActive ? "true" : "false"}
+            className="gs-col2-inbox-actions"
+          >
             <IconActionButton
               icon="undo"
               size="sm"
@@ -472,7 +479,7 @@ export function InboxCol2Panel({
         title="收件箱"
         count={scopedCounts.needsMe > 0 ? scopedCounts.needsMe : undefined}
         onCollapse={onCollapse}
-        searchPlaceholder="搜索待拍板、决策、门禁..."
+        searchPlaceholder="搜索待拍板、决策、门禁…"
         searchValue={inboxStore.searchQuery}
         onSearchChange={setInboxSearchQuery}
         headerActions={[
@@ -514,8 +521,9 @@ export function InboxCol2Panel({
           <>
             <FilterTrigger
               ref={scopeBtnRef}
+              icon="layers"
               label={inboxStore.scope === "all" ? "全部项目" : "仅当前项目"}
-              active={inboxStore.scope !== "all"}
+              active={false}
               open={scopeMenuOpen}
               testId="col2-inbox-scope-toggle"
               onClick={() => setScopeMenuOpen((v) => !v)}
@@ -553,7 +561,7 @@ export function InboxCol2Panel({
           testId="col2-inbox-group-needs-me"
         >
           {filteredNeedsMe.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
+            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
               暂无待拍板事项
             </div>
           ) : (
@@ -568,7 +576,7 @@ export function InboxCol2Panel({
           testId="col2-inbox-group-working"
         >
           {filteredWorking.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
+            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
               暂无进行中任务
             </div>
           ) : (
@@ -584,7 +592,7 @@ export function InboxCol2Panel({
           testId="col2-inbox-group-updates"
         >
           {filteredUpdates.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
+            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
               暂无新交付报告
             </div>
           ) : (
@@ -600,7 +608,7 @@ export function InboxCol2Panel({
           testId="col2-inbox-group-waiting"
         >
           {filteredWaiting.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
+            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
               暂无延后事项
             </div>
           ) : (
@@ -623,7 +631,7 @@ export function InboxCol2Panel({
                 className="flex flex-col gap-0.5 rounded-[8px] px-2.5 py-1.5 text-[var(--muted-foreground)]"
               >
                 <span className="truncate text-[12px]">{entry.title}</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-[var(--faint-foreground)]">
+                <span className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
                   <StatusDot tone="neutral" size={5} />
                   <span className="truncate">{entry.label}</span>
                   {entry.projectName ? (

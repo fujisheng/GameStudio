@@ -141,7 +141,6 @@ function formatEntryClock(ts?: number | string | null): string {
     return d.toLocaleTimeString("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
-      second: "2-digit",
       hour12: false,
     });
   } catch {
@@ -1131,7 +1130,7 @@ export function WorkerLiveChatPanel({
                   )}
                 </div>
               ) : (
-                blocks.map((block) => {
+                blocks.map((block, blockIdx) => {
                   // 1) Initial task mandate (quiet inline editorial disclosure)
                   if (block.type === "origin_prompt") {
                     const entry = block.entry;
@@ -1786,10 +1785,18 @@ export function WorkerLiveChatPanel({
                         </div>
                       );
                     }
+                    const prevBlock = blockIdx > 0 ? blocks[blockIdx - 1] : null;
+                    const isConsecutiveDuplicateSystemNote =
+                      prevBlock?.type === "system_event" &&
+                      !(prevBlock.entry.subject && collabMeta[prevBlock.entry.subject]) &&
+                      prevBlock.entry.body.trim() === entry.body.trim();
+                    if (isConsecutiveDuplicateSystemNote) {
+                      return null;
+                    }
                     return (
                       <div
                         key={entry.id}
-                        className="flex items-center justify-center gap-2 py-0.5 text-[11px] gs-text-muted"
+                        className="mt-2 flex items-center justify-center gap-2 py-0.5 text-[11px] text-[var(--muted-foreground)]"
                       >
                         <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
                         <span className="truncate max-w-[85%]">{entry.body}</span>

@@ -172,7 +172,7 @@ export function TaskReportChangedFilesList({
                   <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                     <span
                       title={statusMeta.label}
-                      className={`${statusColorClass} w-3 shrink-0 text-center font-mono text-[11px] font-semibold`}
+                      className={`${statusColorClass} w-3.5 shrink-0 text-center font-mono text-[11px] font-semibold`}
                     >
                       {statusMeta.code}
                     </span>

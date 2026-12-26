@@ -29,6 +29,10 @@ import {
 import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
 import {
+  mergeNotificationEntries,
+  useNotificationsStore,
+} from "../../../lib/v3/notifications";
+import {
   deriveActiveDomain,
   useOptionalWorkspaceV3,
   type ActiveDomainV5,
@@ -166,6 +170,7 @@ export function PrimaryIconRail({
 }: PrimaryIconRailProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const notificationsStore = useNotificationsStore();
   const utilityBadges = usePluginUtilityBadges();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -300,7 +305,27 @@ export function PrimaryIconRail({
         ? "success"
         : null;
 
-  const hasUnreadNotifications = unreadNotificationsCount > 0;
+  const resolvedUnreadNotificationsCount = useMemo(() => {
+    if (!v3) {
+      return unreadNotificationsCount;
+    }
+    const entries = mergeNotificationEntries({
+      storeItems: notificationsStore.items,
+      readExternalIds: notificationsStore.readExternalIds,
+      orgInbox: v3.orgInbox?.deliveries
+        ? { deliveries: v3.orgInbox.deliveries }
+        : null,
+      pendingLanPairings: studio?.pendingLanPairings,
+    });
+    return entries.filter((item) => !item.read).length;
+  }, [
+    notificationsStore.items,
+    notificationsStore.readExternalIds,
+    studio?.pendingLanPairings,
+    unreadNotificationsCount,
+    v3,
+  ]);
+  const hasUnreadNotifications = resolvedUnreadNotificationsCount > 0;
   const inboxBadgeLabel =
     totalNeedsYouCount > 99 ? "99+" : String(totalNeedsYouCount);
 

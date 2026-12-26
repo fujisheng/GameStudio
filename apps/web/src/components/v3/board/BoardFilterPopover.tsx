@@ -139,6 +139,10 @@ export function BoardFilterPopover({
       ? Math.ceil(popoverRef.current.getBoundingClientRect().height)
       : 360;
     let left = rect.right - w;
+    // When triggered from Col 2 (left edge near rail), avoid covering Col 1 rail
+    if (left < 60 && vw >= 1024) {
+      left = Math.max(60, rect.left - 16);
+    }
     let top = rect.bottom + 6;
     if (top + popH > vh - VIEWPORT_MARGIN && rect.top - 6 - popH >= VIEWPORT_MARGIN) {
       top = rect.top - 6 - popH;
@@ -219,7 +223,7 @@ export function BoardFilterPopover({
       aria-label="看板筛选"
       data-testid="board-filter-popover"
       style={{ top: coords.top, left: coords.left, width: POPOVER_WIDTH }}
-      className="gs-v3-board-filter-popover gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(72vh,540px)] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface-raised,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
+      className="gs-v3-board-filter-popover gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(72vh,540px)] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
     >
       <div className="space-y-3">
         {/* 快捷聚焦（5 态） */}
@@ -346,11 +350,11 @@ export function BoardFilterPopover({
         {/* 负责人 & 里程碑/阶段 */}
         {showWorkItemViews ? (
           <section className="gs-hairline-t space-y-2 pt-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2">
+              <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 负责人
               </span>
-              <div className="w-[176px]">
+              <div className="min-w-0">
                 <StudioSelect
                   testId="board-member-filter"
                   ariaLabel="按负责人筛选"
@@ -359,15 +363,16 @@ export function BoardFilterPopover({
                   options={memberOptions}
                   preserveUnknownValue={false}
                   size="sm"
+                  className="w-full"
                 />
               </div>
             </div>
             {phaseOptions.length > 0 ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="shrink-0 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2">
+                <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                   里程碑 / 阶段
                 </span>
-                <div className="w-[176px]">
+                <div className="min-w-0">
                   <StudioSelect
                     testId="board-phase-filter"
                     ariaLabel="按里程碑或阶段筛选"
@@ -375,6 +380,7 @@ export function BoardFilterPopover({
                     onChange={onSelectPhaseFilter}
                     options={phaseSelectOptions}
                     size="sm"
+                    className="w-full"
                   />
                 </div>
               </div>
@@ -537,7 +543,16 @@ export function BoardFilterPopover({
             type="button"
             data-testid="board-clear-all-filters"
             onClick={onClearAll}
-            className="h-6 rounded-[6px] px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            className={`h-6 rounded-[6px] px-2 text-[11px] font-medium leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] ${
+              filterState.quickFilter === "none" &&
+              filterState.lifecycleFilter === "all" &&
+              filterState.priorityFilter === "all" &&
+              filterState.memberFilter === "all" &&
+              filterState.phaseFilter === "all" &&
+              !filterState.milestoneOnly
+                ? "text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-55"
+                : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+            }`}
           >
             清空筛选
           </button>

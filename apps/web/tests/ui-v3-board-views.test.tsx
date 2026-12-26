@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectOrgMember, WorkItem, WorkItemDependency, WorkItemDetail } from "@gamestudio/protocol";
@@ -163,10 +165,13 @@ describe("ui-v3 board views", () => {
     expect(screen.getByTestId("kanban-column-done")).toBeTruthy();
   });
 
-  it("renders ProjectBoardListView with 7 ordered columns and highlights search keywords", () => {
-    render(
+  it("renders ProjectBoardListView with 7 ordered columns, responsive @container rules, and unified done check icon", () => {
+    const { container } = render(
       <ProjectBoardListView
-        items={[makeItem({ id: "w-1", number: 42, title: "Boss 三阶段血条优化" })]}
+        items={[
+          makeItem({ id: "w-1", number: 42, title: "Boss 三阶段血条优化", phaseName: "M2 核心战斗闭环" }),
+          makeItem({ id: "w-2", number: 43, title: "音效回归", status: "done", progressPct: 100 }),
+        ]}
         projectMembers={MEMBERS}
         searchQuery="Boss"
         onOpen={vi.fn()}
@@ -174,12 +179,39 @@ describe("ui-v3 board views", () => {
         onStatusChange={vi.fn()}
       />,
     );
-    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent?.trim());
-    expect(headers).toEqual(["编号", "标题", "状态", "优先级", "执行人", "截止日期", "进度"]);
+    const listWrap = screen.getByTestId("board-list-view");
+    expect(listWrap.className).toContain("gs-board-list-wrap");
+    const table = container.querySelector("table")!;
+    expect(table.className).not.toContain("min-w-[740px]");
+    const headerEls = screen.getAllByRole("columnheader");
+    expect(headerEls.map((th) => th.textContent?.trim())).toEqual([
+      "编号",
+      "标题",
+      "状态",
+      "优先级",
+      "执行人",
+      "截止日期",
+      "进度",
+    ]);
+    expect(headerEls[1]!.className).toContain("min-w-[160px]");
+    expect(headerEls[5]!.className).toContain("gs-bl-col-due");
+    expect(container.querySelector(".gs-bl-phase-tag")?.textContent).toContain("M2 核心战斗闭环");
+    expect(container.querySelector(".gs-dot-success")).toBeNull();
+    expect(container.querySelector('svg[data-studio-icon="check-circle"]')).not.toBeNull();
     expect(screen.getByTestId("search-highlight").textContent).toBe("Boss");
+
+    const boardCss = fs.readFileSync(
+      path.resolve(__dirname, "../src/styles/v3/board.css"),
+      "utf8",
+    );
+    expect(boardCss).toContain("@container (max-width: 759px)");
+    expect(boardCss).toMatch(/@container \(max-width: 759px\)[\s\S]*?\.gs-bl-col-due\s*\{\s*display:\s*none;/);
+    expect(boardCss).toMatch(/\.gs-v2-board-scroll-wrap\s*\{[^}]*flex:\s*1 1 0%/);
+    expect(boardCss).toMatch(/\.gs-v2-board-scroll\s*\{[^}]*min-height:\s*0/);
+    expect(boardCss).toMatch(/@container \(min-width: 1080px\)[\s\S]*?grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   });
 
-  it("renders BoardDependencyView critical path nodes and shows readable cycle error", () => {
+  it("renders BoardDependencyView critical path nodes without isolated milestone hijack, shows blocked label/legend, centers parents, and reports cycle error", () => {
     const items = [
       makeItem({ id: "a", number: 1, title: "策划案", estimateHours: 4 }),
       makeItem({ id: "b", number: 2, title: "战斗原型", estimateHours: 10 }),
@@ -189,7 +221,7 @@ describe("ui-v3 board views", () => {
       { dependsOnItemId: "a", itemId: "b", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
     ];
     const onOpen = vi.fn();
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <BoardDependencyView
         items={items}
         dependencies={deps}
@@ -201,8 +233,58 @@ describe("ui-v3 board views", () => {
     expect(nodeB.getAttribute("data-critical")).toBe("true");
     fireEvent.click(nodeB);
     expect(onOpen).toHaveBeenCalledWith("b");
+    unmount();
 
-    rerender(
+    // Connected DAG + 168h isolated milestone + blocked node + 2 parent -> 2 children each
+    const richItems = [
+      makeItem({ id: "p1", number: 1, title: "压测主任务", estimateHours: 6 }),
+      makeItem({ id: "p2", number: 2, title: "公式主任务", estimateHours: 6 }),
+      makeItem({ id: "c1", number: 3, title: "子任务 3", estimateHours: 6 }),
+      makeItem({ id: "c2", number: 4, title: "子任务 4", estimateHours: 6 }),
+      makeItem({ id: "c3", number: 5, title: "子任务 5", estimateHours: 6 }),
+      makeItem({ id: "c4", number: 6, title: "子任务 6", estimateHours: 6 }),
+      makeItem({ id: "blk", number: 7, title: "签名证书阻塞", status: "blocked", estimateHours: 6 }),
+      makeItem({
+        id: "ms",
+        number: 9,
+        title: "M2 里程碑",
+        isMilestone: true,
+        estimateHours: null,
+        startAt: NOW - 3 * DAY,
+        dueAt: NOW + 4 * DAY,
+      }),
+    ];
+    const richDeps: WorkItemDependency[] = [
+      { dependsOnItemId: "p1", itemId: "c1", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
+      { dependsOnItemId: "p1", itemId: "c2", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
+      { dependsOnItemId: "p2", itemId: "c3", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
+      { dependsOnItemId: "p2", itemId: "c4", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
+    ];
+    const { container, rerender: rerenderRich } = render(
+      <BoardDependencyView
+        items={richItems}
+        dependencies={richDeps}
+        hostedInPageHeader
+        onOpenWorkItem={onOpen}
+      />,
+    );
+    expect(screen.getByTestId("dependency-node-ms").getAttribute("data-critical")).toBe("false");
+    expect(screen.getByTestId("dependency-node-c1").getAttribute("data-critical")).toBe("true");
+    const criticalPaths = container.querySelectorAll('svg path[data-critical="true"]');
+    expect(criticalPaths.length).toBeGreaterThan(0);
+    const legend = screen.getByTestId("dependency-floating-legend");
+    expect(legend.textContent).toContain("12h");
+    expect(legend.textContent).not.toContain("168h");
+    expect(screen.getByTestId("dependency-legend-blocked").textContent).toContain("阻塞");
+    const blkNode = screen.getByTestId("dependency-node-blk");
+    expect(blkNode.getAttribute("data-blocked")).toBe("true");
+    expect(blkNode.textContent).toContain("阻塞");
+
+    const topOf = (id: string) => parseFloat(screen.getByTestId(`dependency-node-${id}`).style.top);
+    expect(Math.abs(topOf("p1") - (topOf("c1") + topOf("c2")) / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(topOf("p2") - (topOf("c3") + topOf("c4")) / 2)).toBeLessThanOrEqual(2);
+
+    rerenderRich(
       <BoardDependencyView
         items={items}
         dependencies={[
@@ -212,6 +294,7 @@ describe("ui-v3 board views", () => {
         onOpenWorkItem={onOpen}
       />,
     );
+    void rerender;
     expect(screen.getByTestId("dependency-cycle-error").textContent).toContain("检测到循环依赖");
   });
 

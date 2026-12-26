@@ -9,6 +9,7 @@ import {
 } from "react";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
+import "../styles/v3/settings-global-v2.css";
 import type {
   Discussion,
   DiscussionAttachment,
@@ -41,12 +42,14 @@ import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { EmptyState } from "./ui/EmptyState";
 import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { RightDockUtilityCluster } from "./right-dock";
-import { InlineMenu } from "./v3/pages/PageHeader";
+import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
+import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 
 type StagePanelTab = "concept" | "specs" | "tasks" | "executing" | "preview";
 type SpecSubTab = "tech" | "art" | "gameplay" | "qa";
@@ -301,22 +304,27 @@ export function GameCreatorStudioView() {
 
   if (!activeProject) {
     return (
-      <div className="gs-surface mx-auto max-w-2xl rounded-3xl border border-dashed p-10 text-center space-y-4">
-        <StudioIcon name="gamepad" size="2xl" className="mx-auto text-[var(--gs-accent)]" />
-        <h2 className="text-lg font-bold">还没有选中任何游戏项目</h2>
-        <p className="text-xs gs-text-muted">
-          回到游戏大厅说出你的想法，或点击下方按钮开启第一个游戏项目。
-        </p>
-        {can("project_manage") && (
-          <button
-            type="button"
-            onClick={() => openCreateProjectModal("idea")}
-            className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-5 py-2.5 text-sm font-semibold "
-          >
-            <StudioIcon name="sparkles" size="md" />
-            <span>开始创作第一个游戏</span>
-          </button>
-        )}
+      <div
+        data-testid="game-creator-studio"
+        className="gs-v3-page-shell gs-p5-container w-full"
+      >
+        <PageHeader title="创作工作室" />
+        <div className="gs-v3-page-scroll flex items-center justify-center p-6">
+          <EmptyState
+            icon="gamepad"
+            title="还没有选中任何游戏项目"
+            description="回到全部项目选择工程，或直接创建第一个游戏项目。"
+            primaryAction={
+              can("project_manage")
+                ? {
+                    label: "新建项目",
+                    icon: "plus",
+                    onClick: () => openCreateProjectModal("idea"),
+                  }
+                : undefined
+            }
+          />
+        </div>
       </div>
     );
   }
@@ -671,6 +679,7 @@ export function GameCreatorStudioView() {
         className="gs-v2-page-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4"
       >
         <div className="flex min-w-0 items-center gap-2">
+          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
           {navigationBackTarget ? (
             <IconActionButton
               icon="arrow-left"
@@ -694,25 +703,30 @@ export function GameCreatorStudioView() {
             }))}
           />
           {activeDiscussion && (
-            <button
-              type="button"
-              onClick={() => void handleToggleMode()}
-              disabled={!canDiscuss}
-              className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-            >
-              {activeDiscussion.mode === "editable" && (
-                <StatusDot tone="warning" size={5} />
-              )}
-              <span>{activeDiscussion.mode === "editable" ? "可改文件" : "仅出方案"}</span>
-            </button>
+            <>
+              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+              <button
+                type="button"
+                onClick={() => void handleToggleMode()}
+                disabled={!canDiscuss}
+                className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              >
+                {activeDiscussion.mode === "editable" && (
+                  <StatusDot tone="warning" size={5} />
+                )}
+                <span>{activeDiscussion.mode === "editable" ? "可改文件" : "仅出方案"}</span>
+              </button>
+            </>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 text-[12px]">
+        <div className="flex shrink-0 items-center gap-1 text-[12px]">
           {canDiscuss && (
-            <button
-              type="button"
-              data-testid="open-midflight-revise-button"
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="edit"
+              testId="open-midflight-revise-button"
               onClick={() => {
                 setReviseTargetDoc(
                   stageTab === "specs"
@@ -723,31 +737,27 @@ export function GameCreatorStudioView() {
                 );
                 setReviseModalOpen(true);
               }}
-              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
             >
-              <StudioIcon name="edit" size="xs" />
-              <span>中途改方案</span>
-            </button>
+              中途改方案
+            </Button>
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="eye"
             onClick={() => setStageTab("preview")}
-            className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-md px-2.5 font-medium"
           >
-            <StudioIcon name="eye" size="xs" />
-            <span>
-              看效果{pendingApprovalCount > 0 ? ` (${pendingApprovalCount})` : ""}
-            </span>
-          </button>
+            看效果{pendingApprovalCount > 0 ? ` (${pendingApprovalCount})` : ""}
+          </Button>
           <RightDockUtilityCluster showDivider />
         </div>
       </header>
 
-      {/* 单行 5 阶段导览条 */}
+      {/* 单行 5 阶段导览条（底部下划线贴齐分割线） */}
       <div
         data-testid="creator-stage-stepper"
-        className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)] bg-[var(--page-canvas,var(--gs-surface))] px-4 py-1.5"
+        className="shrink-0 flex items-center gap-1 overflow-x-auto gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-4 pt-1"
       >
         {STAGE_STEPS.map((st, idx) => {
           const active = stageTab === st.id;
@@ -764,7 +774,7 @@ export function GameCreatorStudioView() {
           return (
             <div key={st.id} className="flex shrink-0 items-center gap-1">
               {idx > 0 ? (
-                <span aria-hidden="true" className="px-1 text-[11px] text-[var(--gs-text-subtle)]">
+                <span aria-hidden="true" className="px-1 pb-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                   ·
                 </span>
               ) : null}
@@ -772,13 +782,13 @@ export function GameCreatorStudioView() {
                 type="button"
                 data-testid={`stage-step-${st.id}`}
                 onClick={() => setStageTab(st.id)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-none border-b-2 px-1.5 text-[12px] transition ${
+                className={`inline-flex h-[32px] items-center gap-1.5 rounded-none border-b-2 px-1.5 text-[12px] transition ${
                   active
                     ? "border-[var(--brand,var(--gs-accent))] bg-transparent font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                     : "border-transparent bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground)]"
                 }`}
               >
-                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[11px] tabular-nums">
+                <span className="inline-flex h-4 w-4 items-center justify-center font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
                   {passed && !active ? <StudioIcon name="check" size="xs" /> : st.stepNum}
                 </span>
                 <span>{st.title}</span>
@@ -788,7 +798,7 @@ export function GameCreatorStudioView() {
         })}
       </div>
 
-      <div className="gs-v3-page-scroll space-y-4 p-4 sm:p-5">
+      <div className="gs-v3-page-scroll gs-p5-container space-y-4 p-4 sm:p-5">
 
       {statusBanner && (
         <div className="gs-callout gs-callout-success rounded-xl px-4 py-2.5 text-xs gs-status-text-success font-medium">
@@ -802,14 +812,14 @@ export function GameCreatorStudioView() {
       )}
 
       {/* 核心左右分栏：左聊想法 + 右边动态工作舞台 */}
-      <div className="gs-creator-grid">
+      <div className="gs-p5-creator-grid">
         {/* 左栏：连续对话舱 */}
-        <section className="gs-surface min-w-0 flex flex-col rounded-2xl border overflow-hidden min-h-[560px] max-h-[78vh]">
-          <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-4 py-3">
+        <section className="gs-ring-hairline bg-[var(--surface,var(--gs-surface))] min-w-0 flex flex-col rounded-[12px] overflow-hidden min-h-[560px]">
+          <div className="gs-hairline-b flex items-center justify-between px-4 py-3">
             <div>
-              <h2 className="text-[13px] font-bold">和 AI 聊玩法与修改细节</h2>
-              <p className="text-[11px] gs-text-muted">
-                支持直接发参考图、对某个细节提意见，满意后再更新到方案
+              <h2 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">和 AI 聊玩法与修改细节</h2>
+              <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                支持发参考图、对细节提意见，满意后再更新到方案
               </p>
             </div>
             {isAiRunning && (
@@ -826,7 +836,8 @@ export function GameCreatorStudioView() {
 
           {/* 折叠后的本步能力菜单 */}
           {activeDiscussion && (
-            <div className="border-b border-[var(--gs-hairline)] px-3 py-1.5 flex items-center justify-between gap-2">
+            <div className="gs-hairline-b px-3 py-1.5 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
               <InlineMenu
                 align="start"
                 trigger={(tp) => (
@@ -865,8 +876,9 @@ export function GameCreatorStudioView() {
                   },
                 ]}
               />
+              </div>
               {moreSkillsOpen && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
+                <div className="flex flex-wrap gap-1.5 pt-0.5 pb-1">
                   {skills
                     .filter(
                       (sk) =>
@@ -899,6 +911,15 @@ export function GameCreatorStudioView() {
 
           {/* 对话消息流 */}
           <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-4 space-y-3">
+            {(discussionDetail?.messages ?? []).length === 0 && liveDeltas.length === 0 && (
+              <EmptyState
+                size="sm"
+                icon="sparkles"
+                title="描述你的游戏想法"
+                description="说出核心玩法、画风或参考作品，也可以直接粘贴草图。"
+                className="py-12"
+              />
+            )}
             {(discussionDetail?.messages ?? []).map((msg) => {
               const isHuman = msg.senderKind === "human";
               const isSystem = msg.senderKind === "system";
@@ -921,10 +942,10 @@ export function GameCreatorStudioView() {
                   className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
                 >
                   <div
-                    className={`max-w-[94%] rounded-2xl border p-3.5 space-y-2 ${
+                    className={`max-w-[94%] rounded-[10px] p-3 space-y-2 ${
                       isHuman
-                        ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                        : "gs-surface-subtle"
+                        ? "bg-[var(--brand-soft,var(--gs-accent-soft))]"
+                        : "bg-transparent px-0.5 py-1"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3 text-[11px] gs-text-muted">
@@ -1095,10 +1116,10 @@ export function GameCreatorStudioView() {
             )}
           </div>
 
-          {/* 底部输入框 */}
+          {/* 底部输入框（与右栏底栏水平对齐） */}
           <form
             onSubmit={handleSendChat}
-            className="border-t border-[var(--gs-border)] p-3 space-y-2"
+            className="mt-auto gs-hairline-t px-3.5 py-3 space-y-2"
           >
             {pendingAttachments.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -1112,6 +1133,7 @@ export function GameCreatorStudioView() {
                     </span>
                     <button
                       type="button"
+                      aria-label={`移除附件 ${att.name}`}
                       onClick={() =>
                         setPendingAttachments((prev) =>
                           prev.filter((a) => a.id !== att.id),
@@ -1155,18 +1177,19 @@ export function GameCreatorStudioView() {
                   }
                 }}
                 disabled={!canDiscuss}
-                placeholder="说说你想补充的想法、希望修改的细节，或直接 Ctrl+V 粘贴参考图..."
-                className="gs-surface-subtle flex-1 rounded-xl border px-3 py-2 text-[12px] leading-relaxed placeholder:opacity-60 focus:border-[var(--gs-accent)] focus:outline-none"
+                placeholder="补充想法、修改细节，或 Ctrl+V 粘贴参考图…"
+                className="gs-input gs-p5-no-resize flex-1 rounded-[9px] px-3 py-2 text-[12px] leading-relaxed text-[var(--foreground,var(--gs-text))]"
               />
 
-              <button
+              <Button
                 type="submit"
+                variant="primary"
+                size="md"
+                leadingIcon="send"
                 disabled={!composerText.trim() || sending || !canDiscuss}
-                className="inline-flex items-center gap-1 rounded-xl gs-btn-primary px-3.5 py-2.5 text-[12px] font-semibold disabled:opacity-50"
               >
-                <StudioIcon name="send" size="sm" />
-                <span>发送</span>
-              </button>
+                发送
+              </Button>
             </div>
           </form>
         </section>
@@ -1174,10 +1197,10 @@ export function GameCreatorStudioView() {
         {/* 右栏：五阶段动态创作舞台 */}
         <section
           data-testid="creator-live-stage"
-          className="gs-surface min-w-0 rounded-2xl border p-5 space-y-4 min-h-[560px]"
+          className="gs-ring-hairline bg-[var(--surface,var(--gs-surface))] min-w-0 flex flex-col rounded-[12px] overflow-hidden min-h-[560px]"
         >
           {loadingBlueprint && !blueprint ? (
-            <div className="flex items-center justify-center py-24 text-[12px] gs-text-muted gap-2">
+            <div className="flex flex-1 items-center justify-center py-24 text-[12px] gs-text-muted gap-2">
               <StudioIcon name="loader" size="md" spin />
               <span>正在载入创作蓝图...</span>
             </div>
@@ -1185,14 +1208,14 @@ export function GameCreatorStudioView() {
             <>
               {/* 阶段 1：调研与总概念方案 */}
               {stageTab === "concept" && blueprint && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] pb-3">
+                <div className="flex flex-1 min-h-0 flex-col">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b px-5 py-3.5">
                     <div>
-                      <h2 className="text-base font-bold">
-                        ① 游戏调研与总概念方案
+                      <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                        1. 游戏调研与总概念方案
                       </h2>
-                      <p className="text-[12px] gs-text-muted">
-                        先在左侧和 AI 把玩法主线聊清楚；确认总方案后，一键进入技术/美术/玩法/QA 细化。
+                      <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        先在左侧把玩法主线聊清楚；确认后进入技术 / 美术 / 玩法 / QA 细化。
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1230,14 +1253,16 @@ export function GameCreatorStudioView() {
                   </div>
 
                   {editingDocKey === "concept" ? (
-                    <textarea
-                      rows={15}
-                      value={docDraft}
-                      onChange={(e) => setDocDraft(e.target.value)}
-                      className="gs-surface-subtle w-full rounded-xl border p-3.5 font-mono text-xs leading-relaxed focus:border-[var(--gs-accent)] focus:outline-none"
-                    />
+                    <div className="flex-1 p-4">
+                      <textarea
+                        rows={15}
+                        value={docDraft}
+                        onChange={(e) => setDocDraft(e.target.value)}
+                        className="gs-input gs-p5-no-resize w-full rounded-[10px] p-3.5 font-mono text-xs leading-relaxed"
+                      />
+                    </div>
                   ) : (
-                    <div className="gs-surface-subtle rounded-2xl border p-4 max-h-[420px] overflow-y-auto overflow-x-hidden">
+                    <div className="gs-p5-scroll-fade flex-1 min-h-0 px-5 pt-4 pb-8 max-h-[460px] overflow-y-auto overflow-x-hidden">
                       {blueprint.conceptDocMd ? (
                         <MarkdownContent
                           content={blueprint.conceptDocMd}
@@ -1254,39 +1279,34 @@ export function GameCreatorStudioView() {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--gs-border)]">
-                    <span className="text-[12px] gs-text-muted">
-                      下一步：把总方案细化拆成技术、美术、玩法与 QA 专项文档
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 gs-hairline-t">
+                    <span className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      下一步：细化技术、美术、玩法与 QA 专项文档
                     </span>
-                    <button
-                      type="button"
-                      data-testid="confirm-concept-button"
-                      title="确认总方案，细化技术 / 美术 / 玩法 / QA 方案"
+                    <Button
+                      variant="primary"
+                      size="md"
+                      leadingIcon="check-circle"
+                      trailingIcon="arrow-right"
+                      testId="confirm-concept-button"
                       disabled={busyAction !== null || !canDiscuss}
                       onClick={() =>
                         void handleConfirmConceptAndGenerateSpecs("all")
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2.5 text-[12px] font-semibold disabled:opacity-50"
                     >
-                      <StudioIcon name="check-circle" size="md" />
-                      <span>
-                        {busyAction === "specs"
-                          ? "生成中…"
-                          : "确认细化"}
-                      </span>
-                      <StudioIcon name="arrow-right" size="sm" />
-                    </button>
+                      {busyAction === "specs" ? "生成中…" : "确认细化"}
+                    </Button>
                   </div>
                 </div>
               )}
 
               {/* 阶段 2：专项细化方案 */}
               {stageTab === "specs" && blueprint && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] pb-3">
+                <div className="flex flex-1 min-h-0 flex-col p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b pb-3">
                     <div>
-                      <h2 className="text-base font-bold">
-                        ② 专项设计方案细化
+                      <h2 className="text-[14px] font-semibold">
+                        2. 专项设计方案细化
                       </h2>
                       <p className="text-xs gs-text-muted">
                         检查或微调各模块落地方式，确认无误后自动拆解可执行任务表。
@@ -1372,36 +1392,32 @@ export function GameCreatorStudioView() {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--gs-border)]">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3 gs-hairline-t">
                     <span className="text-xs gs-text-muted">
-                      下一步：把 4 份专项方案拆解成按顺序自动执行的任务表
+                      下一步：将 4 份专项方案拆解为可执行任务表
                     </span>
-                    <button
-                      type="button"
-                      data-testid="confirm-specs-button"
+                    <Button
+                      variant="primary"
+                      size="md"
+                      leadingIcon="check-circle"
+                      trailingIcon="arrow-right"
+                      testId="confirm-specs-button"
                       disabled={busyAction !== null || !canDiscuss}
                       onClick={() => void handleConfirmSpecsAndGenerateTasks()}
-                      className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-4 py-2.5 text-xs font-semibold disabled:opacity-50"
                     >
-                      <StudioIcon name="check-circle" size="md" />
-                      <span>
-                        {busyAction === "tasks"
-                          ? "拆解任务中..."
-                          : "确认专项方案，细化成可执行任务表"}
-                      </span>
-                      <StudioIcon name="arrow-right" size="sm" />
-                    </button>
+                      {busyAction === "tasks" ? "拆解中…" : "生成任务"}
+                    </Button>
                   </div>
                 </div>
               )}
 
               {/* 阶段 3：可编辑任务表 */}
               {stageTab === "tasks" && blueprint && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] pb-3">
+                <div className="flex flex-1 min-h-0 flex-col p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b pb-3">
                     <div>
-                      <h2 className="text-base font-bold">
-                        ③ 可执行任务表 ({blueprint.plannedTasks.length} 项)
+                      <h2 className="text-[14px] font-semibold">
+                        3. 可执行任务表 ({blueprint.plannedTasks.length} 项)
                       </h2>
                       <p className="text-xs gs-text-muted">
                         启动后，Agent 会严格按照这里的顺序和具体要求逐项自动制作。你随时可以增删改。
@@ -1490,9 +1506,16 @@ export function GameCreatorStudioView() {
 
                   <div
                     data-testid="blueprint-task-table"
-                    className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1"
+                    className="space-y-2 max-h-[380px] overflow-y-auto pr-1"
                   >
-                    {blueprint.plannedTasks.map((item, idx) => (
+                    {blueprint.plannedTasks.length === 0 ? (
+                      <EmptyState
+                        size="sm"
+                        icon="layers"
+                        title="暂无拆解任务"
+                        description="请点击上方「让 AI 重新拆解」或手动添加具体任务。"
+                      />
+                    ) : blueprint.plannedTasks.map((item, idx) => (
                       <div
                         key={item.key}
                         className="gs-surface-subtle rounded-2xl border p-3.5 space-y-2"
@@ -1536,19 +1559,17 @@ export function GameCreatorStudioView() {
                               />
                               <span>需我拍板</span>
                             </label>
-                            <button
-                              type="button"
-                              title="删除此任务"
+                            <IconActionButton
+                              icon="trash"
+                              size="sm"
+                              label={`删除任务 ${item.title}`}
                               onClick={() => {
                                 const next = blueprint.plannedTasks.filter(
                                   (t) => t.key !== item.key,
                                 );
                                 void handleUpdateTasksList(next);
                               }}
-                              className="rounded-lg p-1 gs-text-muted hover:text-[var(--gs-danger)]"
-                            >
-                              <StudioIcon name="trash" size="sm" />
-                            </button>
+                            />
                           </div>
                         </div>
                         <p className="text-xs gs-text-muted whitespace-pre-wrap">
@@ -1558,13 +1579,13 @@ export function GameCreatorStudioView() {
                     ))}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--gs-border)]">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3 gs-hairline-t">
                     <span className="text-xs gs-text-muted">
-                      启动后可离开页面或随时在右上角提修改要求，所有任务自动顺序完成
+                      启动后可离开页面或随时在右上角提修改要求
                     </span>
                     <Button
                       variant="primary"
-                      size="lg"
+                      size="md"
                       leadingIcon="rocket"
                       loading={busyAction === "launch"}
                       testId="launch-blueprint-button"
@@ -1575,9 +1596,7 @@ export function GameCreatorStudioView() {
                       }
                       onClick={() => void handleLaunchExecution()}
                     >
-                      {busyAction === "launch"
-                        ? "启动流水线中..."
-                        : "确认任务表，开始让 AI 自动执行"}
+                      {busyAction === "launch" ? "启动中…" : "启动执行"}
                     </Button>
                   </div>
                 </div>
@@ -1585,11 +1604,11 @@ export function GameCreatorStudioView() {
 
               {/* 阶段 4：AI 自动制作执行追踪 */}
               {stageTab === "executing" && blueprint && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] pb-3">
+                <div className="flex flex-1 min-h-0 flex-col p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b pb-3">
                     <div>
-                      <h2 className="text-base font-bold">
-                        ④ AI 正在按任务表自动制作
+                      <h2 className="text-[14px] font-semibold">
+                        4. AI 正在按任务表自动制作
                       </h2>
                       <p className="text-xs gs-text-muted">
                         已完成 {doneCount} / {projectDagTasks.length} 个任务 · 任何时候有新想法都能点击「中途改方案」插队生效
@@ -1658,13 +1677,16 @@ export function GameCreatorStudioView() {
                                 tone={
                                   t.status === "blocked"
                                     ? "danger"
-                                    : t.status === "in_progress"
+                                    : t.status === "done"
                                       ? "success"
-                                      : t.status === "in_review" ||
-                                          t.status === "changes_requested"
-                                        ? "warning"
-                                        : "neutral"
+                                      : t.status === "in_progress"
+                                        ? "accent"
+                                        : t.status === "in_review" ||
+                                            t.status === "changes_requested"
+                                          ? "warning"
+                                          : "neutral"
                                 }
+                                pulse={t.status === "in_progress"}
                                 size={5}
                               />
                               <span>{friendlyTaskStatusText(t.status)}</span>
@@ -1710,11 +1732,11 @@ export function GameCreatorStudioView() {
 
               {/* 阶段 5：效果验收与实时试玩舞台 */}
               {stageTab === "preview" && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] pb-3">
+                <div className="flex flex-1 min-h-0 flex-col p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 gs-hairline-b pb-3">
                     <div>
-                      <h2 className="text-base font-bold">
-                        ⑤ 效果查看与实时试玩
+                      <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                        5. 效果查看与实时试玩
                       </h2>
                       <p className="text-xs gs-text-muted">
                         直接在这里试玩当前版本或验收截图。有任何不满意，点上方「中途改方案」立刻继续打磨。

@@ -474,5 +474,107 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
     expect(screen.queryByTestId("profile-tab-memory")).toBeNull();
     expect(screen.queryByTestId("profile-tab-turns")).toBeNull();
     expect(screen.queryByTestId("profile-tab-revisions")).toBeNull();
+    // P6: human owner role select uses soft locked styling with hidden chevron, and note avoids orphan wrap
+    const roleSelect = screen.getByTestId("profile-role-select");
+    expect(roleSelect).toBeDisabled();
+    expect(roleSelect.className).toContain("[&_.gs-chevron-flip]:!hidden");
+    expect(screen.queryByText(/关系。/)).toBeNull();
+    expect(screen.getByText(/汇报对象。/)).toBeInTheDocument();
+  });
+
+  it("caches /profile across (1/1)->(2/2)->(1/1) pop-back, invalidates on save, and pins sticky footer with dirty state", async () => {
+    const memberA: Member = { ...BASE_MEMBER, id: "m-a", displayName: "甲成员" };
+    const memberB: Member = { ...BASE_MEMBER, id: "m-b", displayName: "乙成员" };
+    const makeProfileRes = (m: Member) => ({
+      member: m,
+      projectMember: {
+        projectId: "p-1",
+        memberId: m.id,
+        orgRole: "member",
+        title: "程序员",
+        reportsToMemberId: null,
+        permissions: {},
+        enabled: true,
+        joinedAt: NOW,
+        displayName: m.displayName,
+        kind: "bot",
+        avatar: m.avatar,
+      },
+      profile: {
+        ...BASE_PROFILE,
+        memberId: m.id,
+        charterMd: "初始章程",
+      },
+      isDirector: false,
+      defaultReadScope: { tier: "R1" },
+    });
+
+    const profileSpy = vi
+      .spyOn(api, "getMemberProfile")
+      .mockImplementation(async (_pid, mid) =>
+        makeProfileRes(mid === "m-b" ? memberB : memberA) as never,
+      );
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members: [],
+      orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
+      effectivePermissions: {
+        edit_charter: true,
+        manage_org: true,
+      },
+    } as never);
+    vi.spyOn(api, "listMemberProfileRevisions").mockResolvedValue({ revisions: [] });
+    vi.spyOn(api, "listMemberBotTurns").mockResolvedValue({ turns: [] });
+    vi.spyOn(api, "listMemberMemoryAudit").mockResolvedValue({ entries: [] });
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, "updateProjectOrgMember").mockResolvedValue({} as never);
+    vi.spyOn(api, "updateMemberProfile").mockImplementation(async (_pid, mid, body) => ({
+      profile: {
+        ...BASE_PROFILE,
+        memberId: mid,
+        profileVersion: 2,
+        charterMd: body.charterMd ?? "初始章程",
+      },
+    }) as never);
+
+    const makeCtx = (mid: string) => ({
+      tab: {
+        id: `t-${mid}`,
+        kind: "member_profile",
+        singletonKey: `member:p-1:${mid}`,
+        title: "成员档案",
+        payload: { projectId: "p-1", memberId: mid, initialTab: "profile" as const },
+        openedAt: NOW,
+      },
+      payload: { projectId: "p-1", memberId: mid, initialTab: "profile" as const },
+      active: true,
+      isActive: true,
+      wide: false,
+      isMobileViewport: true,
+      openPane: () => "t-x",
+      updateTab: vi.fn(),
+      closeTab: vi.fn(),
+      closeDock: vi.fn(),
+      toggleWide: vi.fn(),
+    });
+
+    // (1/1) A -> (2/2) B -> back (1/1) A should call /profile <= 2 times total
+    const viewA1 = render(<MemberProfileRightDockPane {...makeCtx("m-a")} />);
+    await waitFor(() => expect(screen.getByTestId("member-profile-sticky-footer")).toBeInTheDocument());
+    expect(screen.getByTestId("charter-save-btn")).toHaveAttribute("data-dirty", "false");
+    viewA1.unmount();
+
+    const viewB = render(<MemberProfileRightDockPane {...makeCtx("m-b")} />);
+    await waitFor(() => expect(screen.getByTestId("profile-header-display-name")).toHaveTextContent("乙成员"));
+    viewB.unmount();
+
+    render(<MemberProfileRightDockPane {...makeCtx("m-a")} />);
+    await waitFor(() => expect(screen.getByTestId("profile-header-display-name")).toHaveTextContent("甲成员"));
+    expect(profileSpy.mock.calls.length).toBeLessThanOrEqual(2);
+
+    // Dirty toggle & save invalidates cache
+    fireEvent.change(screen.getByTestId("charter-editor-textarea"), { target: { value: "更新后的章程" } });
+    expect(screen.getByTestId("charter-save-btn")).toHaveAttribute("data-dirty", "true");
+    fireEvent.click(screen.getByTestId("charter-save-btn"));
+    await waitFor(() => expect(profileSpy.mock.calls.length).toBe(3));
   });
 });

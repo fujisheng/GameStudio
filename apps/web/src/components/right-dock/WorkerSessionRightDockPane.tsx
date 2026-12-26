@@ -469,7 +469,7 @@ export function WorkerSessionRightDockPane({
         ? {
             id: linkedWorkItem?.id ?? job!.itemId!,
             label: linkedWorkItem
-              ? `#${linkedWorkItem.number} ${linkedWorkItem.title}`
+              ? `WI-${linkedWorkItem.number} ${linkedWorkItem.title}`
               : `工作项 ${job!.itemId!.slice(0, 8)}`,
             status: linkedWorkItem?.status ?? null,
           }

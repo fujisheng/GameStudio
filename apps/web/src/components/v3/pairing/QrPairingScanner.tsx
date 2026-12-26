@@ -188,7 +188,7 @@ export function QrPairingScanner({
   return (
     <div
       data-testid="login-pairing-qr-section"
-      className="relative rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2.5"
+      className="relative gs-squircle gs-ring-hairline rounded-[12px] bg-[var(--surface,var(--gs-surface))] p-3 space-y-2.5"
     >
       <div className="space-y-0.5">
         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--gs-text-strong)]">
@@ -209,7 +209,7 @@ export function QrPairingScanner({
         data-testid="login-pairing-qr-file-input"
         disabled={disabled || decodingFile}
         onChange={(ev) => void handleFileChange(ev)}
-        className="sr-only"
+        className="sr-only top-0 left-0"
       />
       <input
         ref={albumFileRef}
@@ -219,7 +219,7 @@ export function QrPairingScanner({
         data-testid="login-pairing-qr-album-input"
         disabled={disabled || decodingFile}
         onChange={(ev) => void handleFileChange(ev)}
-        className="sr-only"
+        className="sr-only top-0 left-0"
       />
 
       <div className="flex flex-wrap items-center gap-2">
@@ -263,14 +263,14 @@ export function QrPairingScanner({
       {cameraActive ? (
         <div
           data-testid="login-pairing-qr-camera-preview"
-          className="space-y-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2"
+          className="space-y-2 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2"
         >
           <video
             ref={videoRef}
             playsInline
             muted
             autoPlay
-            className="block max-h-[220px] w-full rounded-md border border-[var(--gs-border)] object-cover"
+            className="block max-h-[220px] w-full rounded-[6px] gs-ring-hairline object-cover"
           />
           <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted">
             <span>请将桌面端配对二维码对准取景框</span>

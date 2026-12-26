@@ -20,6 +20,21 @@ import { StudioSelect } from "../ui/StudioSelect";
 import "../../styles/v3/pages.css";
 import "../../styles/v3/preview-team-v2.css";
 
+function formatCompactCount(val: number): string {
+  if (!Number.isFinite(val)) return "0";
+  if (val >= 1000) {
+    const k = val / 1000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
+  return String(val);
+}
+
+function formatCompactUsd(val: number): string {
+  if (!Number.isFinite(val) || val === 0) return "$0.00";
+  if (val > 0 && val < 0.01) return `$${val.toFixed(4)}`;
+  return `$${val.toFixed(2)}`;
+}
+
 interface OrgGraphPanelProps {
   projectId: string;
   canManageOrg?: boolean;
@@ -142,6 +157,14 @@ export function OrgGraphPanel({
   );
 
   const visited = new Set<string>();
+  const activeProfileMemberId =
+    studio.rightDockOpen &&
+    studio.activeRightDockTab?.kind === "member_profile" &&
+    studio.activeRightDockTab.payload &&
+    typeof studio.activeRightDockTab.payload === "object" &&
+    (studio.activeRightDockTab.payload as { projectId?: string }).projectId === projectId
+      ? ((studio.activeRightDockTab.payload as { memberId?: string }).memberId ?? null)
+      : null;
   const renderBranch = (nodeId: string, level: number) => {
     const node = nodeMap.get(nodeId);
     if (!node || visited.has(nodeId)) return null;
@@ -149,15 +172,27 @@ export function OrgGraphPanel({
     const status = BOT_STATUS_STYLE[node.botStatus] ?? BOT_STATUS_STYLE.idle!;
     const isBot = node.kind === "bot" || node.kind === "agent";
     const isTopLevel = !node.reportsToMemberId;
-    const displayTitle = node.title || formatOrgRoleLabel(node.orgRole);
+    const isOwnerNode = node.orgRole === "owner";
+    const isReportingDisabled = !canManageOrg || isOwnerNode || busyId === node.memberId;
+    const isSelected = activeProfileMemberId === node.memberId;
+    const displayTitle =
+      node.orgRole === "owner" && (!node.title || node.title === "Owner")
+        ? "项目拥有者"
+        : node.title || formatOrgRoleLabel(node.orgRole);
     const hasOwnerInTitle = /\bowner\b|拥有者/i.test(displayTitle);
+    const computedDepth =
+      typeof node.depth === "number" && Number.isFinite(node.depth)
+        ? node.depth
+        : level;
     const roleLevelLabel = isTopLevel
-      ? node.orgRole === "owner" && !hasOwnerInTitle
-        ? "顶层 · Owner"
+      ? isOwnerNode && !hasOwnerInTitle
+        ? "顶层 · 拥有者"
         : node.orgRole === "director" && !displayTitle.includes("主管")
           ? "顶层 · 主管"
           : "顶层"
-      : `层级 L${level + 1}`;
+      : computedDepth === 0
+        ? "顶层"
+        : `第 ${computedDepth} 层`;
     const parentOptions = [
       { value: "__none__", label: "无直属上级" },
       ...(graph?.nodes ?? [])
@@ -202,30 +237,32 @@ export function OrgGraphPanel({
     }
 
     return (
-      <div key={node.memberId}>
+      <div key={node.memberId} className="relative">
+        {level > 0 ? (
+          <span
+            aria-hidden="true"
+            style={{ left: `${Math.min(level, 3) * 24 - 6}px` }}
+            className="pointer-events-none absolute top-0 bottom-0 w-px bg-[var(--surface-border,var(--gs-border-strong))]"
+          />
+        ) : null}
         <div
           data-testid={`org-graph-node-${node.memberId}`}
-          style={{ paddingLeft: `${level > 0 ? Math.min(level, 3) * 24 + 8 : 8}px` }}
-          className="relative space-y-2 rounded-lg border-b border-[var(--border,var(--gs-border))] pr-2 py-3 transition-colors last:border-b-0 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/40"
+          data-selected={isSelected ? "true" : "false"}
+          style={{ paddingLeft: `${level > 0 ? Math.min(level, 3) * 24 + 12 : 10}px` }}
+          className={`relative space-y-2 border-b border-[var(--border,var(--gs-border))] py-3.5 pr-2 transition-colors ${
+            isSelected
+              ? "rounded-[8px] bg-[var(--surface-selected,var(--gs-surface-hover))]"
+              : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/45"
+          }`}
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {level > 0 ? (
-                <svg
+                <span
                   aria-hidden="true"
-                  width="14"
-                  height="14"
-                  viewBox="0 0 14 14"
-                  fill="none"
-                  className="shrink-0 text-[var(--border-strong,var(--gs-border-strong))]"
-                >
-                  <path
-                    d="M2 1v7a2 2 0 0 0 2 2h9"
-                    stroke="currentColor"
-                    strokeWidth="1.25"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                  style={{ left: `${Math.min(level, 3) * 24 - 6}px` }}
+                  className="pointer-events-none absolute top-[28px] h-px w-[14px] bg-[var(--surface-border,var(--gs-border-strong))]"
+                />
               ) : null}
               <MemberAvatar
                 kind={node.kind}
@@ -243,22 +280,31 @@ export function OrgGraphPanel({
                 }
               />
               <div className="min-w-0">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="truncate text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text))]">
                     {node.displayName}
                   </span>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium ${status.textCls}`}
-                  >
-                    <StatusDot
-                      tone={status.dotTone}
-                      size={6}
-                      pulse={node.botStatus === "running"}
-                    />
-                    <span>{status.label}</span>
-                  </span>
+                  {isBot ? (
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium ${status.textCls}`}
+                    >
+                      <StatusDot
+                        tone={status.dotTone}
+                        size={6}
+                        pulse={node.botStatus === "running"}
+                      />
+                      <span>{status.label}</span>
+                    </span>
+                  ) : (
+                    <>
+                      <span aria-hidden="true" className="opacity-45 shrink-0 text-[11px]">·</span>
+                      <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {status.label}
+                      </span>
+                    </>
+                  )}
                 </div>
-                <div className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {displayTitle} · {roleLevelLabel}
                   {node.readScopeTier
                     ? ` · ${formatReadScopeLabel(node.readScopeTier, true)}`
@@ -288,7 +334,7 @@ export function OrgGraphPanel({
               <IconActionButton
                 icon="history"
                 label="查看档案与回合"
-                tooltip="档案 / 回合"
+                tooltip="档案与回合"
                 size="md"
                 testId={`org-graph-profile-${node.memberId}`}
                 onClick={() =>
@@ -305,38 +351,49 @@ export function OrgGraphPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
               <span>任务 {node.activeWorkItemsCount} · 工单 {node.activeTicketsCount}</span>
               {isBot && (
-                <span>
-                  今日回合 {node.todayTurns}
-                  {node.dailyTurnsLimit != null && Number.isFinite(node.dailyTurnsLimit)
-                    ? `/${node.dailyTurnsLimit}`
-                    : ""}{" "}
-                  · Tokens {node.todayTokens}
-                  {node.dailyTokensLimit != null && Number.isFinite(node.dailyTokensLimit)
-                    ? `/${node.dailyTokensLimit}`
-                    : ""}{" "}
-                  · ${node.todayCostUsd.toFixed(4)}
-                  {node.dailyUsdLimit != null && Number.isFinite(node.dailyUsdLimit)
-                    ? `/$${node.dailyUsdLimit}`
-                    : ""}
-                </span>
+                <>
+                  <span aria-hidden="true" className="opacity-45 shrink-0">·</span>
+                  <span>
+                    今日回合 {node.todayTurns}
+                    {node.dailyTurnsLimit != null && Number.isFinite(node.dailyTurnsLimit)
+                      ? `/${node.dailyTurnsLimit}`
+                      : ""}
+                    {" · "}Tokens {formatCompactCount(node.todayTokens)}
+                    {node.dailyTokensLimit != null && Number.isFinite(node.dailyTokensLimit)
+                      ? `/${formatCompactCount(node.dailyTokensLimit)}`
+                      : ""}
+                    {" · "}
+                    {formatCompactUsd(node.todayCostUsd)}
+                    {node.dailyUsdLimit != null && Number.isFinite(node.dailyUsdLimit)
+                      ? `/${formatCompactUsd(node.dailyUsdLimit)}`
+                      : ""}
+                  </span>
+                </>
               )}
             </div>
-            <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[180px]">
+            <div className="flex items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
               <span className="shrink-0">汇报给：</span>
-              <div className="flex-1 min-w-0 sm:w-[156px] sm:flex-none">
+              <div className="flex-1 min-w-0 sm:w-auto sm:max-w-[240px] sm:flex-none">
                 <StudioSelect
                   ariaLabel={`${node.displayName} 汇报上级`}
                   testId={`org-graph-reporting-${node.memberId}`}
                   size="sm"
                   preserveUnknownValue={false}
-                  disabled={!canManageOrg || node.orgRole === "owner" || busyId === node.memberId}
+                  disabled={isReportingDisabled}
                   value={node.reportsToMemberId ?? "__none__"}
                   onChange={(val) => void handleReportingChange(node.memberId, val)}
                   options={parentOptions}
+                  className={`w-full sm:w-auto sm:min-w-[128px] sm:max-w-[240px] !rounded-[7px] !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_20%,transparent)] hover:!bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+                    isOwnerNode
+                      ? "gs-v2-org-select-locked"
+                      : isReportingDisabled
+                        ? "gs-v2-org-select-locked-soft"
+                        : ""
+                  }`}
                 />
               </div>
             </div>
@@ -421,7 +478,7 @@ export function OrgGraphPanel({
           ) : null}
         </div>
         {graph && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             <span className="inline-flex items-center gap-1.5">
               <span className="tabular-nums">
                 层级 {graph.limits.currentDepth}/
@@ -443,6 +500,7 @@ export function OrgGraphPanel({
                       { value: "3", label: "上限 3 层" },
                       { value: "4", label: "上限 4 层" },
                     ]}
+                    className="!rounded-[7px] !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_20%,transparent)] hover:!bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   />
                 </div>
               )}

@@ -79,7 +79,41 @@ const EFFORT_OPTIONS = [
   { value: "high", label: "深度（high）" },
 ];
 
+const WORK_ITEM_STATUS_LABELS: Record<string, string> = {
+  planned: "待办",
+  in_progress: "进行中",
+  waiting: "等待外部",
+  needs_you: "待拍板",
+  blocked: "受阻",
+  done: "已完成",
+  canceled: "已取消",
+};
+
 const PERMISSION_KEYS = Object.keys(ORG_PERMISSION_LABELS) as Array<keyof OrgProjectPermissionsMap>;
+
+const MEMBER_PROFILE_CACHE_TTL_MS = 15_000;
+interface MemberProfileCacheEntry {
+  fetchedAt: number;
+  profRes: Awaited<ReturnType<typeof api.getMemberProfile>>;
+  fnRef: typeof api.getMemberProfile;
+  membersVer: number;
+}
+const memberProfileCache = new Map<string, MemberProfileCacheEntry>();
+
+export function invalidateMemberProfileCache(projectId?: string, memberId?: string): void {
+  if (projectId && memberId) {
+    memberProfileCache.delete(`${projectId}::${memberId}`);
+    return;
+  }
+  if (projectId) {
+    const prefix = `${projectId}::`;
+    for (const key of Array.from(memberProfileCache.keys())) {
+      if (key.startsWith(prefix)) memberProfileCache.delete(key);
+    }
+    return;
+  }
+  memberProfileCache.clear();
+}
 
 export function MemberProfileRightDockPane({
   tab: dockTab,
@@ -91,6 +125,7 @@ export function MemberProfileRightDockPane({
   const { projectId, memberId } = payload;
   const studio = useOptionalStudio();
   const bumpOrgMembersVersion = studio?.bumpOrgMembersVersion;
+  const membersVer = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
 
   const updateTabRef = useRef(updateTab);
   updateTabRef.current = updateTab;
@@ -151,11 +186,30 @@ export function MemberProfileRightDockPane({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (opts?: { force?: boolean }) => {
     setError(null);
+    const cacheKey = `${projectId}::${memberId}`;
+    const cached = memberProfileCache.get(cacheKey);
+    const canUseCachedProfile =
+      !opts?.force &&
+      Boolean(cached) &&
+      cached!.fnRef === api.getMemberProfile &&
+      cached!.membersVer === membersVer &&
+      Date.now() - cached!.fetchedAt < MEMBER_PROFILE_CACHE_TTL_MS;
     try {
+      const profilePromise = canUseCachedProfile
+        ? Promise.resolve(cached!.profRes)
+        : api.getMemberProfile(projectId, memberId).then((res) => {
+            memberProfileCache.set(cacheKey, {
+              fetchedAt: Date.now(),
+              profRes: res,
+              fnRef: api.getMemberProfile,
+              membersVer,
+            });
+            return res;
+          });
       const [profRes, memListRes, revRes, turnsRes, audRes, itemsRes] = await Promise.all([
-        api.getMemberProfile(projectId, memberId),
+        profilePromise,
         api.listProjectOrgMembers(projectId),
         api.listMemberProfileRevisions(projectId, memberId).catch(() => ({ revisions: [] })),
         api.listMemberBotTurns(projectId, memberId, 30).catch(() => ({ turns: [] })),
@@ -250,7 +304,7 @@ export function MemberProfileRightDockPane({
     } finally {
       setLoading(false);
     }
-  }, [projectId, memberId]);
+  }, [membersVer, projectId, memberId]);
 
   useEffect(() => {
     setTab(payload.initialTab ?? "profile");
@@ -296,6 +350,34 @@ export function MemberProfileRightDockPane({
     [allMembers, memberId],
   );
 
+  const isProfileDirty = useMemo(() => {
+    if (!member || !projectMember) return false;
+    const identityDirty =
+      displayNameDraft.trim() !== (member.displayName ?? "").trim() ||
+      titleDraft.trim() !== (projectMember.title ?? "").trim() ||
+      orgRoleDraft !== (projectMember.orgRole ?? "member") ||
+      reportsToDraft !== (projectMember.reportsToMemberId ?? "");
+    if (identityDirty) return true;
+    if (!profile) return false;
+    const savedNeverRules = profile.neverRules.join("\n").trim();
+    return (
+      charterDraft !== profile.charterMd ||
+      neverRulesDraft.trim() !== savedNeverRules ||
+      changeReason.trim().length > 0
+    );
+  }, [
+    changeReason,
+    charterDraft,
+    displayNameDraft,
+    member,
+    neverRulesDraft,
+    orgRoleDraft,
+    profile,
+    projectMember,
+    reportsToDraft,
+    titleDraft,
+  ]);
+
   const handleAvatarModalApply = async (next: {
     presetId: V3AvatarPresetId;
     tone: AvatarToneId;
@@ -319,9 +401,10 @@ export function MemberProfileRightDockPane({
         },
       });
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice("已更换头像");
       setShowAvatarPicker(false);
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新头像失败");
     } finally {
@@ -348,8 +431,9 @@ export function MemberProfileRightDockPane({
     try {
       await api.uploadMemberAvatar(projectId, memberId, file);
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice("已上传自定义头像");
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "上传头像失败");
     } finally {
@@ -363,8 +447,9 @@ export function MemberProfileRightDockPane({
     try {
       await api.resetMemberAvatar(projectId, memberId);
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice("已恢复预设头像");
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "重置头像失败");
     } finally {
@@ -408,8 +493,9 @@ export function MemberProfileRightDockPane({
         setChangeReason("");
       }
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice("已保存并即时同步至界面");
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -470,8 +556,9 @@ export function MemberProfileRightDockPane({
         });
       }
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice("已保存模型与权限配置");
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存配置失败");
     } finally {
@@ -491,8 +578,9 @@ export function MemberProfileRightDockPane({
         !profile.isPaused ? "管理员在档案页暂停" : null,
       );
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice(!profile.isPaused ? "已暂停该机器人" : "已恢复该机器人");
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "切换状态失败");
     } finally {
@@ -522,6 +610,7 @@ export function MemberProfileRightDockPane({
         replacementDirectorMemberId: removingLastDirector ? replacementDirectorId : null,
       });
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setRemoveConfirmOpen(false);
       closeTab?.();
     } catch (err) {
@@ -538,8 +627,9 @@ export function MemberProfileRightDockPane({
     try {
       await api.rollbackMemberProfile(projectId, memberId, version, `回滚至 v${version}`);
       bumpOrgMembersVersion?.(projectId);
+      invalidateMemberProfileCache(projectId, memberId);
       setNotice(`已回滚至 v${version}`);
-      await loadAll();
+      await loadAll({ force: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "回滚失败");
     } finally {
@@ -564,7 +654,10 @@ export function MemberProfileRightDockPane({
         closeTab();
       },
     },
-    onRefresh: () => void loadAll(),
+    onRefresh: () => {
+      invalidateMemberProfileCache(projectId, memberId);
+      void loadAll({ force: true });
+    },
     refreshing: loading,
     overflowItems: [
       {
@@ -650,7 +743,7 @@ export function MemberProfileRightDockPane({
       data-testid="member-profile-right-dock-pane"
     >
       {/* Person-like Profile Header */}
-      <div className="border-b border-[var(--gs-hairline)] px-3.5 pt-3 pb-0 space-y-2.5">
+      <div className={`shrink-0 relative z-10 border-b border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 pt-3 space-y-2.5 ${isBot ? "pb-0" : "pb-2"}`}>
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative shrink-0">
             <button
@@ -742,7 +835,7 @@ export function MemberProfileRightDockPane({
           </Suspense>
         )}
 
-        {/* Quiet underline Tabs */}
+        {/* Quiet underline Tabs (hide redundant single-tab underline for human profiles) */}
         <QuietTabs
           variant="underline"
           height="compact"
@@ -750,7 +843,11 @@ export function MemberProfileRightDockPane({
           testId="profile-tabs"
           value={tab}
           onChange={setTab}
-          className="overflow-x-auto"
+          className={
+            isBot
+              ? "overflow-x-auto"
+              : "overflow-x-auto [&_[role=tab]>span[aria-hidden=true]]:hidden [&_[role=tab]]:cursor-default"
+          }
           items={
             isBot
               ? [
@@ -766,7 +863,12 @@ export function MemberProfileRightDockPane({
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane p-3.5 space-y-3.5">
+      <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-pt-4 gs-scroll-pane px-3.5 pb-3.5 space-y-3.5">
+        <div
+          aria-hidden="true"
+          data-testid="member-profile-top-fade"
+          className="sticky top-0 z-[5] -mx-3.5 -mb-2 h-3.5 pointer-events-none bg-gradient-to-b from-[var(--page-canvas,var(--gs-surface))] to-transparent"
+        />
         {error && (
           <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--gs-danger)]">
             {error}
@@ -780,10 +882,10 @@ export function MemberProfileRightDockPane({
 
         {tab === "profile" && (
           <div className="space-y-3.5">
-            {/* Identity fields */}
+            {/* Identity fields (uniform stacked 2x2 grid) */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   显示名称
                 </span>
                 <input
@@ -792,11 +894,11 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={displayNameDraft}
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base disabled:opacity-60 sm:text-xs"
+                  className="gs-input h-[42px] w-full rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+              <label className="block space-y-1">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   岗位头衔
                 </span>
                 <input
@@ -805,11 +907,11 @@ export function MemberProfileRightDockPane({
                   disabled={!canManageOrg || saving}
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base disabled:opacity-60 sm:text-xs"
+                  className="gs-input h-[42px] w-full rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] disabled:opacity-70 sm:h-8 sm:text-[13px] sm:leading-[18px]"
                 />
               </label>
               <div className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   项目角色
                 </span>
                 <StudioSelect
@@ -817,6 +919,11 @@ export function MemberProfileRightDockPane({
                   onChange={setOrgRoleDraft}
                   disabled={!canManageOrg || projectMember?.orgRole === "owner" || saving}
                   size="sm"
+                  className={
+                    projectMember?.orgRole === "owner"
+                      ? "w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--page-canvas,var(--gs-bg))] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] !text-[var(--muted-foreground,var(--gs-text-muted))] !opacity-90 !cursor-default [&_.gs-chevron-flip]:!hidden"
+                      : "w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] hover:!bg-[var(--gs-surface-hover)] focus-visible:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))]"
+                  }
                   options={[
                     ...(projectMember?.orgRole === "owner"
                       ? [{ value: "owner", label: "项目拥有者" }]
@@ -831,7 +938,7 @@ export function MemberProfileRightDockPane({
                 />
               </div>
               <div className="space-y-1">
-                <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   汇报给
                 </span>
                 <StudioSelect
@@ -839,6 +946,7 @@ export function MemberProfileRightDockPane({
                   onChange={setReportsToDraft}
                   disabled={!canManageOrg || saving}
                   size="sm"
+                  className="w-full !h-[42px] sm:!h-8 !text-[16px] !leading-[22px] sm:!text-[13px] sm:!leading-[18px] !rounded-[7px] !bg-[var(--gs-surface-subtle)] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] hover:!bg-[var(--gs-surface-hover)] focus-visible:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))]"
                   options={reportsToOptions}
                   testId="profile-reports-to-select"
                 />
@@ -847,32 +955,38 @@ export function MemberProfileRightDockPane({
 
             {profile ? (
               <>
-                <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[11px] text-[var(--gs-text-secondary)] space-y-1">
-                  <div>
-                    协作风格：<strong className="text-[var(--gs-text)]">{formatBehaviorProfileLabel(profile.behaviorProfile)}</strong>{" "}
-                    · 自治级别：<strong className="text-[var(--gs-text)]">{formatAutonomyLabel(profile.autonomy)}</strong>{" "}
-                    · 阅读范围：<strong className="text-[var(--gs-text)]">{formatReadScopeLabel(profile.readScope.tier, true)}</strong>
+                <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))] space-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="whitespace-nowrap">
+                      协作风格：<strong className="text-[var(--foreground,var(--gs-text))]">{formatBehaviorProfileLabel(profile.behaviorProfile)}</strong>
+                    </span>
+                    <span className="whitespace-nowrap">
+                      自治级别：<strong className="text-[var(--foreground,var(--gs-text))]">{formatAutonomyLabel(profile.autonomy)}</strong>
+                    </span>
+                    <span className="whitespace-nowrap">
+                      阅读范围：<strong className="text-[var(--foreground,var(--gs-text))]">{formatReadScopeLabel(profile.readScope.tier, true)}</strong>
+                    </span>
                   </div>
-                  <div className="text-[var(--gs-text-muted)]">
-                    安全边界：只读上下文与任务调度，修改代码会派发独立 Worker 执行。
+                  <div className="text-pretty text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    安全边界：仅读上下文与调度任务，改代码另派独立 Worker。
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                    人设与章程（SOUL）
+                  <label className="block text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
+                    人设与章程
                   </label>
                   <textarea
-                    rows={6}
+                    rows={4}
                     data-testid="charter-editor-textarea"
                     disabled={!canEditCharter || saving}
                     value={charterDraft}
                     onChange={(e) => setCharterDraft(e.target.value)}
                     placeholder="描述这位伙伴的职责、沟通语气、判断原则与汇报方式…"
-                    className="gs-input w-full rounded-xl p-2.5 text-base leading-relaxed disabled:opacity-60 sm:text-xs"
+                    className="gs-input w-full resize-none rounded-[8px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                  <label className="block text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
                     行为红线清单（每行一条）
                   </label>
                   <textarea
@@ -881,68 +995,30 @@ export function MemberProfileRightDockPane({
                     value={neverRulesDraft}
                     onChange={(e) => setNeverRulesDraft(e.target.value)}
                     placeholder="例如：不要跳过测试直接标记完成"
-                    className="gs-input w-full rounded-xl p-2.5 text-base disabled:opacity-60 sm:text-xs"
+                    className="gs-input w-full resize-none rounded-[8px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] p-2.5 text-[16px] leading-[22px] disabled:opacity-60 sm:text-[13px] sm:leading-[18px]"
                   />
                 </div>
-                {canEditCharter || canManageOrg ? (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <input
-                      type="text"
-                      value={changeReason}
-                      onChange={(e) => setChangeReason(e.target.value)}
-                      placeholder="变更说明（可选）"
-                      className="gs-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="md"
-                      testId="profile-reset-draft-btn"
-                      disabled={saving}
-                      onClick={handleResetDrafts}
-                    >
-                      重置
-                    </Button>
-                    <button
-                      type="button"
-                      data-testid="charter-save-btn"
-                      disabled={saving}
-                      onClick={() => void handleSaveIdentityAndCharter()}
-                      className="gs-btn-primary min-h-[36px] shrink-0 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
-                    >
-                      {saving ? "保存中…" : "保存资料与人设"}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-[var(--gs-text-muted)]">
+                {!(canEditCharter || canManageOrg) ? (
+                  <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     当前账号仅可只读查看该成员档案。
                   </div>
-                )}
+                ) : null}
               </>
             ) : (
               <div className="space-y-2.5">
-                <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-3.5 text-[11px] text-[var(--gs-text-muted)]">
-                  人类成员无需机器人人设章程；你可以在上方更新其岗位头衔与汇报关系。
+                <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  人类成员无需配置人设章程，可在上方调整头衔与汇报对象。
                 </div>
-                {canManageOrg && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleSaveIdentityAndCharter()}
-                    className="gs-btn-primary min-h-[34px] rounded-lg px-3.5 text-xs font-semibold"
-                  >
-                    保存资料
-                  </button>
-                )}
               </div>
             )}
 
             {/* Assigned active work items */}
-            <div className="space-y-1.5 border-t border-[var(--gs-hairline)] pt-3">
-              <div className="text-[11px] font-semibold text-[var(--gs-text)]">
+            <div className="space-y-1.5 border-t border-[var(--border,var(--gs-hairline))] pt-3">
+              <div className="text-[11px] font-semibold text-[var(--foreground,var(--gs-text))]">
                 当前负责的进行中任务（{assignedItems.length}）
               </div>
               {assignedItems.length === 0 ? (
-                <div className="text-[11px] text-[var(--gs-text-muted)]">暂无指派任务。</div>
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无指派任务。</div>
               ) : (
                 <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {assignedItems.map((wi) => (
@@ -958,8 +1034,10 @@ export function MemberProfileRightDockPane({
                       }
                       className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
-                      <span className="truncate font-medium text-[var(--gs-text)]">{wi.title}</span>
-                      <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">{wi.status}</span>
+                      <span className="truncate font-medium text-[var(--foreground,var(--gs-text))]">{wi.title}</span>
+                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {WORK_ITEM_STATUS_LABELS[wi.status] ?? wi.status}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -972,8 +1050,8 @@ export function MemberProfileRightDockPane({
           <div className="space-y-4">
             {profile && (
               <>
-                <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+                <div className="space-y-2.5 border-t border-[var(--border,var(--gs-hairline))] pt-3.5 first:border-t-0 first:pt-0">
+                  <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     模型与调度偏好
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1065,8 +1143,8 @@ export function MemberProfileRightDockPane({
                   </div>
                 </div>
 
-                <div className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                  <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+                <div className="space-y-2.5 border-t border-[var(--border,var(--gs-hairline))] pt-3.5">
+                  <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     协作风格、权限范围与预算护栏
                   </div>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1109,7 +1187,7 @@ export function MemberProfileRightDockPane({
                         value={dailyTurnsLimitDraft}
                         onChange={(e) => setDailyTurnsLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1">
@@ -1122,7 +1200,7 @@ export function MemberProfileRightDockPane({
                         value={dailyUsdLimitDraft}
                         onChange={(e) => setDailyUsdLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1 sm:col-span-2">
@@ -1135,7 +1213,7 @@ export function MemberProfileRightDockPane({
                         value={dailyTokensLimitDraft}
                         onChange={(e) => setDailyTokensLimitDraft(e.target.value)}
                         placeholder="随全局"
-                        className="gs-input w-full rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
+                        className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                   </div>
@@ -1144,8 +1222,8 @@ export function MemberProfileRightDockPane({
             )}
 
             {projectMember && (
-              <div className="space-y-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
-                <div className="text-[12px] font-semibold text-[var(--gs-text-strong)]">
+              <div className="space-y-2 border-t border-[var(--border,var(--gs-hairline))] pt-3.5">
+                <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   项目权限
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1172,20 +1250,6 @@ export function MemberProfileRightDockPane({
                 </div>
               </div>
             )}
-
-            {(canEditCharter || canManageOrg) && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  data-testid="profile-config-save-btn"
-                  disabled={saving}
-                  onClick={() => void handleSaveConfig()}
-                  className="gs-btn-primary min-h-[36px] rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
-                >
-                  {saving ? "保存中…" : "保存配置"}
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -1195,7 +1259,10 @@ export function MemberProfileRightDockPane({
             memberId={memberId}
             canReview={canMemoryReview}
             canAdmin={canMemoryAdmin}
-            onChanged={() => void loadAll()}
+            onChanged={() => {
+              invalidateMemberProfileCache(projectId, memberId);
+              void loadAll({ force: true });
+            }}
           />
         )}
 
@@ -1252,7 +1319,7 @@ export function MemberProfileRightDockPane({
                   revisions.map((rev) => (
                     <div
                       key={rev.id}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
+                      className="border-t border-[var(--border,var(--gs-hairline))] pt-2.5 first:border-t-0 first:pt-0 space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-[var(--gs-text)]">
@@ -1287,7 +1354,7 @@ export function MemberProfileRightDockPane({
                 audit.slice(0, 40).map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px]"
+                    className="flex items-start justify-between gap-2 border-t border-[var(--border,var(--gs-hairline))] py-1.5 first:border-t-0 text-[11px]"
                   >
                     <span className="font-medium text-[var(--gs-text)]">
                       {formatMemoryAuditActionLabel(entry.action)}
@@ -1303,6 +1370,83 @@ export function MemberProfileRightDockPane({
           </div>
         )}
       </div>
+
+      {/* Sticky save footer so mobile 390x844 keeps actions visible */}
+      {(tab === "profile" || tab === "config") && (canEditCharter || canManageOrg) ? (
+        <div
+          data-testid="member-profile-sticky-footer"
+          className="shrink-0 sticky bottom-0 z-10 border-t border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]"
+        >
+          {tab === "profile" ? (
+            profile ? (
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="text"
+                  data-testid="profile-change-reason-input"
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="变更说明（可选）"
+                  className="gs-input h-[42px] w-full min-w-0 shrink-0 rounded-[7px] !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 text-[16px] leading-[22px] sm:h-8 sm:w-auto sm:flex-1 sm:shrink sm:text-[13px] sm:leading-[18px]"
+                />
+                <div className="flex items-center justify-end gap-2 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="md"
+                    testId="profile-reset-draft-btn"
+                    disabled={saving}
+                    onClick={handleResetDrafts}
+                  >
+                    重置
+                  </Button>
+                  <button
+                    type="button"
+                    data-testid="charter-save-btn"
+                    data-dirty={isProfileDirty ? "true" : "false"}
+                    disabled={saving}
+                    onClick={() => void handleSaveIdentityAndCharter()}
+                    className={`min-h-[36px] shrink-0 rounded-[7px] px-3.5 text-[12px] font-semibold transition-colors disabled:opacity-50 sm:min-h-[32px] ${
+                      isProfileDirty
+                        ? "gs-btn-primary"
+                        : "border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))] shadow-[inset_0_0_0_var(--gs-ring-w,1px)_var(--border,var(--gs-border))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                    }`}
+                  >
+                    {saving ? "保存中…" : "保存资料"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="charter-save-btn"
+                  data-dirty={isProfileDirty ? "true" : "false"}
+                  disabled={saving}
+                  onClick={() => void handleSaveIdentityAndCharter()}
+                  className={`min-h-[36px] shrink-0 rounded-[7px] px-3.5 text-[12px] font-semibold transition-colors disabled:opacity-50 sm:min-h-[32px] ${
+                    isProfileDirty
+                      ? "gs-btn-primary"
+                      : "border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))] shadow-[inset_0_0_0_var(--gs-ring-w,1px)_var(--border,var(--gs-border))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                  }`}
+                >
+                  {saving ? "保存中…" : "保存资料"}
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid="profile-config-save-btn"
+                disabled={saving}
+                onClick={() => void handleSaveConfig()}
+                className="gs-btn-primary min-h-[36px] rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
+              >
+                {saving ? "保存中…" : "保存配置"}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {/* Confirm Remove Dialog */}
       <Dialog

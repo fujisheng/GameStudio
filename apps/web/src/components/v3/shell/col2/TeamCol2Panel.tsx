@@ -134,7 +134,7 @@ const PROJECT_CONFIG_ITEMS: ReadonlyArray<RootNavItem> = [
     label: "项目设置与目录体检",
     icon: "settings",
     testId: "col2-team-project-settings",
-    meta: "就地配置，不跳出项目",
+    meta: "目录规范、模式与危险操作",
     keywords: "设置 目录 体检 规范 单人 团队 删除项目",
   },
 ];
@@ -566,7 +566,7 @@ export function TeamCol2Panel({
       testId="col2-team-panel"
       title="团队与能力"
       onCollapse={onCollapse}
-      searchPlaceholder="搜索成员、能力包或项目配置..."
+      searchPlaceholder="搜索成员、能力或配置"
       searchValue={rootQuery}
       onSearchChange={setRootQuery}
       headerActions={headerActions}
@@ -633,7 +633,7 @@ export function TeamCol2Panel({
             title="项目能力库"
             meta={
               projectOnlyCount > 0
-                ? `项目专属 ${projectOnlyCount} · 按分类钻取`
+                ? `项目专属 ${projectOnlyCount} · 按分类浏览`
                 : "按分类浏览"
             }
             trailing={

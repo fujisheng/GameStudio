@@ -1,64 +1,57 @@
+import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
+import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
-import { Card } from "../../ui/Card";
 
 export interface GroupEmptyStateProps {
   onCreateGroup: () => void;
 }
 
 /**
- * UI v3 群聊默认空态视图（对齐 core-comm-groups-empty.svg）。
+ * UI v7 群聊默认空态视图（统一 48px UnifiedChatHeader + 无边框沉静居中空态）。
  */
 export function GroupEmptyState({ onCreateGroup }: GroupEmptyStateProps) {
   return (
     <div
       data-testid="comm-group-empty-state"
-      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--gs-surface)]"
+      className="flex h-full min-h-0 flex-1 flex-col bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      <div
-        data-v3-title-row="true"
-        className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-[var(--gs-border)] px-5"
-      >
-        <h2 className="text-[15px] font-semibold text-[var(--gs-text-strong)]">
-          群聊
-        </h2>
-        <span className="truncate text-[11px] text-[var(--gs-text-muted)]">
-          默认无群聊 · 按需创建协作讨论组
-        </span>
-      </div>
+      <UnifiedChatHeader
+        testId="group-empty-header"
+        title="群聊"
+        subtitle="协作讨论组"
+      />
 
-      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <Card
-          padding="lg"
-          className="flex w-full max-w-[490px] flex-col items-center rounded-[12px] px-8 py-9 text-center"
-        >
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10">
+        <div className="flex w-full max-w-[440px] flex-col items-center text-center">
           <div
             aria-hidden="true"
-            className="flex h-[54px] w-[54px] items-center justify-center rounded-[14px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[22px] font-medium text-[var(--gs-text-muted)]"
+            className="flex h-12 w-12 items-center justify-center rounded-[12px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
-            #
+            <StudioIcon name="message-square-plus" size="lg" />
           </div>
-          <h3 className="mt-4 text-[16px] font-semibold text-[var(--gs-text-strong)]">
+          <h3 className="mt-4 text-[16px] font-semibold leading-[24px] text-[var(--foreground,var(--gs-text-strong))]">
             还没有创建群聊
           </h3>
-          <p className="mt-2 max-w-[380px] text-[12px] leading-5 text-[var(--gs-text-muted)]">
-            GameStudio 默认不自动建群，避免无意义消息打扰。需要多人与 AI 成员联合讨论某专题时，随时创建一个群。
+          <p className="mt-2 max-w-[380px] text-[13px] leading-[20px] text-balance text-[var(--muted-foreground,var(--gs-text-muted))]">
+            按专题创建群聊，与多位成员和 AI 协作讨论。
+            <br />
+            Solo 项目可直接在左侧发起 1v1 会话。
           </p>
-          <div className="mt-5">
+          <div className="mt-6">
             <Button
               variant="primary"
               size="lg"
               testId="comm-empty-create-group-btn"
+              className="h-[32px] px-4"
               onClick={onCreateGroup}
             >
-              + 新建群聊
+              新建群聊
             </Button>
           </div>
-          <div className="my-5 h-px w-full bg-[var(--gs-border)]" />
-          <div className="space-y-1.5 text-[11px] text-[var(--gs-text-subtle)]">
-            <div>常用群聊建议：M2 核心战斗协作 · 出包前验收 · 数值评审</div>
-            <div>Solo 项目无需建群，直接在左侧与单个成员 1v1 沟通即可</div>
-          </div>
-        </Card>
+          <p className="mt-5 text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            支持仅 @ 提及触发 Bot 回复，避免无意义刷屏。
+          </p>
+        </div>
       </div>
     </div>
   );

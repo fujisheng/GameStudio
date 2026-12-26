@@ -11,6 +11,7 @@ import {
 } from "../../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
 import { useOptionalStudio } from "../../../../lib/store";
+import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import {
   clearAllBoardFilters,
@@ -55,13 +56,13 @@ const WEEK_MS = 7 * 86_400_000;
 const STATUS_GROUP_META: ReadonlyArray<{
   key: WorkStatusGroupKey;
   label: string;
-  dotTone: "accent" | "warning" | "neutral" | "danger" | "success";
+  dotTone: "accent" | "info" | "warning" | "neutral" | "danger" | "success";
   defaultOpen: boolean;
 }> = [
-  { key: "in_progress", label: "进行中", dotTone: "accent", defaultOpen: true },
-  { key: "needs_you", label: "待验收", dotTone: "warning", defaultOpen: true },
   { key: "planned", label: "待办", dotTone: "neutral", defaultOpen: true },
-  { key: "blocked", label: "阻塞", dotTone: "danger", defaultOpen: true },
+  { key: "in_progress", label: "进行中", dotTone: "info", defaultOpen: true },
+  { key: "needs_you", label: "待我拍板", dotTone: "warning", defaultOpen: true },
+  { key: "blocked", label: "阻塞/等待", dotTone: "danger", defaultOpen: true },
   { key: "done", label: "已完成", dotTone: "success", defaultOpen: false },
 ];
 
@@ -130,6 +131,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [assigneeMenuOpen, setAssigneeMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [doneGroupOpen, setDoneGroupOpen] = useState(false);
 
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const assigneeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -469,7 +471,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         title="工作项"
         count={filteredWorkItems.length}
         onCollapse={onCollapse}
-        searchPlaceholder="搜索标题、编号或执行人..."
+        searchPlaceholder="搜索标题、编号或执行人…"
         searchValue={filterState.searchQuery}
         onSearchChange={(next) => {
           if (safeProjectId) setBoardSearchQuery(safeProjectId, next);
@@ -555,9 +557,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
             />
           </>
         }
+        subStripClassName="py-1"
         subStripSlot={
           <div className="flex flex-col gap-1.5">
-            {/* Compact milestone progress strip + expandLinkedTickets icon toggle */}
+            {/* Compact milestone progress strip + expandLinkedTickets chevron toggle */}
             <div data-testid="col2-work-milestone-strip" className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -566,17 +569,20 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {overview.milestone.doneCount}/{overview.milestone.totalCount} ·{" "}
+                  <span
+                    title={`里程碑下已完成 ${overview.milestone.doneCount}/${overview.milestone.totalCount} 项，各子项加权均进度 ${overview.milestone.progressPct}%（页头计数含全部工作项）`}
+                    className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                  >
+                    {overview.milestone.doneCount}/{overview.milestone.totalCount} 完成 · 均进度{" "}
                     {overview.milestone.progressPct}%
                   </span>
                   <IconActionButton
-                    icon="terminal"
+                    icon={filterState.expandLinkedTickets ? "chevron-down" : "chevron-right"}
                     size="sm"
-                    label="展开底层执行工单"
+                    label={filterState.expandLinkedTickets ? "收起底层执行工单" : "展开底层执行工单"}
                     tooltip={
                       filterState.expandLinkedTickets
-                        ? "已展开底层执行工单（点击折叠）"
+                        ? "已展开底层执行工单（点击收起）"
                         : "展开底层执行工单"
                     }
                     tooltipPlacement="bottom"
@@ -610,7 +616,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
               </div>
             </div>
 
-            {/* 6 quick focus filters (zero pill wall, frameless soft neutral fill on active) */}
+            {/* 6 quick focus filters (compact, zero pill wall, hide 0 counts) */}
             <div
               data-testid="col2-work-focus-filters"
               role="group"
@@ -697,9 +703,115 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
           </MasterListGroup>
         ) : null}
 
-        {/* 5 status groups (已完成 collapsed by default) */}
+        {/* 5 status groups (已完成 collapsed by default, unified check-circle icon) */}
         {STATUS_GROUP_META.map((group) => {
           const items = grouped[group.key];
+          const renderItems = () =>
+            items.length === 0 ? (
+              <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                暂无条目
+              </div>
+            ) : (
+              items.map((item) => {
+                const isActive = selectedWorkItemId === item.id;
+                const prio = getPriorityMeta(item.priority);
+                const assigneeShort = resolveAssigneeShortName(item);
+                const linkedStats = linkedTicketStatsByItemId.get(item.id);
+                const subTotal =
+                  (item.checklistTotal ?? 0) > 0
+                    ? (item.checklistTotal ?? 0)
+                    : (linkedStats?.total ?? 0) > 0
+                      ? (linkedStats?.total ?? 0)
+                      : (item.childCount ?? 0);
+                const subDone =
+                  (item.checklistTotal ?? 0) > 0
+                    ? (item.checklistDone ?? 0)
+                    : (linkedStats?.total ?? 0) > 0
+                      ? (linkedStats?.done ?? 0)
+                      : 0;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`col2-work-item-${item.id}`}
+                    data-active={isActive ? "true" : "false"}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => handleSelectWorkItem(item.id)}
+                    className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                  >
+                    <span className="line-clamp-2 block text-[13px] leading-[18px] break-words">
+                      {item.title}
+                    </span>
+                    <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
+                          {prio.label}
+                        </span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          {formatWorkItemKey(item)}
+                        </span>
+                        {item.isMilestone ? (
+                          <span
+                            title="里程碑"
+                            className="shrink-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent-text))]"
+                          >
+                            ◆
+                          </span>
+                        ) : null}
+                        <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {assigneeShort}
+                        </span>
+                      </span>
+                      {subTotal > 0 ? (
+                        <span
+                          data-testid={`col2-work-item-subcount-${item.id}`}
+                          className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                        >
+                          <StudioIcon name="git-branch" size="xs" aria-hidden />
+                          <span>
+                            {subDone}/{subTotal}
+                          </span>
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })
+            );
+
+          if (group.key === "done") {
+            return (
+              <section key={group.key} data-testid="col2-work-group-done" className="flex flex-col gap-0.5">
+                <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
+                  <button
+                    type="button"
+                    aria-expanded={doneGroupOpen}
+                    onClick={() => setDoneGroupOpen((v) => !v)}
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
+                  >
+                    <StudioIcon
+                      name={doneGroupOpen ? "chevron-down" : "chevron-right"}
+                      size="xs"
+                      className="shrink-0 text-[var(--faint-foreground)]"
+                    />
+                    <StudioIcon
+                      name="check-circle"
+                      size="xs"
+                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      aria-hidden
+                    />
+                    <span className="truncate">{group.label}</span>
+                    <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
+                      {items.length}
+                    </span>
+                  </button>
+                </div>
+                {doneGroupOpen ? <div className="flex flex-col gap-0.5">{renderItems()}</div> : null}
+              </section>
+            );
+          }
+
           return (
             <MasterListGroup
               key={group.key}
@@ -709,70 +821,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
               defaultOpen={group.defaultOpen}
               testId={`col2-work-group-${group.key}`}
             >
-              {items.length === 0 ? (
-                <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                  暂无条目
-                </div>
-              ) : (
-                items.map((item) => {
-                  const isActive = selectedWorkItemId === item.id;
-                  const prio = getPriorityMeta(item.priority);
-                  const assigneeShort = resolveAssigneeShortName(item);
-                  const linkedStats = linkedTicketStatsByItemId.get(item.id);
-                  const subTotal =
-                    (item.checklistTotal ?? 0) > 0
-                      ? (item.checklistTotal ?? 0)
-                      : (linkedStats?.total ?? 0) > 0
-                        ? (linkedStats?.total ?? 0)
-                        : (item.childCount ?? 0);
-                  const subDone =
-                    (item.checklistTotal ?? 0) > 0
-                      ? (item.checklistDone ?? 0)
-                      : (linkedStats?.total ?? 0) > 0
-                        ? (linkedStats?.done ?? 0)
-                        : 0;
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid={`col2-work-item-${item.id}`}
-                      data-active={isActive ? "true" : "false"}
-                      aria-current={isActive ? "page" : undefined}
-                      onClick={() => handleSelectWorkItem(item.id)}
-                      className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
-                    >
-                      <span className="line-clamp-2 block text-[13px] leading-[18px] break-words">
-                        {item.title}
-                      </span>
-                      <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
-                            {prio.label}
-                          </span>
-                          <span className="shrink-0 font-mono tabular-nums">
-                            #{item.number}
-                          </span>
-                          <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            {assigneeShort}
-                          </span>
-                        </span>
-                        {subTotal > 0 ? (
-                          <span
-                            data-testid={`col2-work-item-subcount-${item.id}`}
-                            className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                          >
-                            <StudioIcon name="git-branch" size="xs" aria-hidden />
-                            <span>
-                              {subDone}/{subTotal}
-                            </span>
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
+              {renderItems()}
             </MasterListGroup>
           );
         })}

@@ -751,7 +751,7 @@ export function UpdateDistributionSettingsCard({
                 : "服务端更新可单独热重启（客户端保持打开并自动重连，进行中任务自动续跑）；仅客户端更新可单独刷新 UI，不触碰服务端。"}
             </span>
           }
-          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
+          className="flex flex-col sm:flex-row sm:!items-center"
         >
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -790,7 +790,7 @@ export function UpdateDistributionSettingsCard({
             )}
             {canRestartServer && (
               <Button
-                variant={serverNeedsRestart ? "primary" : "ghost"}
+                variant={serverNeedsRestart ? "secondary" : "ghost"}
                 size="sm"
                 leadingIcon="refresh"
                 loading={restartingServer}
@@ -844,7 +844,7 @@ export function UpdateDistributionSettingsCard({
             {checkOutcome.mobilePlan?.action === "native_apk_required" && (
               <div
                 data-testid="update-native-apk-required-banner"
-                className="mt-1.5 rounded-lg border border-[var(--gs-warning)]/35 bg-[var(--gs-warning-soft,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] text-[var(--gs-text)]"
+                className="mt-1.5 rounded-[8px] gs-ring-hairline bg-[var(--warning-soft,var(--gs-warning-soft))] px-2.5 py-1.5 text-[11px] text-[var(--foreground,var(--gs-text))]"
               >
                 当前原生壳版本低于最低热更新要求（v
                 {checkOutcome.mobilePlan.webBundle?.minNativeVersion ?? "0.5.0"}
@@ -866,27 +866,29 @@ export function UpdateDistributionSettingsCard({
           label="更新通道"
           help={UI_HELP_COPY.updateChannel}
         >
-          <QuietTabs
-            variant="subtle"
-            ariaLabel="更新通道"
-            value={prefs.channel}
-            onChange={(ch) => {
-              const next = saveUpdatePreferences({ ...prefs, channel: ch });
-              setPrefs(next);
-            }}
-            items={[
-              {
-                value: "stable",
-                label: "稳定版 (stable)",
-                testId: "update-channel-stable",
-              },
-              {
-                value: "lan-dev",
-                label: "局域网开发 (lan-dev)",
-                testId: "update-channel-lan-dev",
-              },
-            ]}
-          />
+          <div className="gs-v3-settings-segmented">
+            <QuietTabs
+              variant="subtle"
+              ariaLabel="更新通道"
+              value={prefs.channel}
+              onChange={(ch) => {
+                const next = saveUpdatePreferences({ ...prefs, channel: ch });
+                setPrefs(next);
+              }}
+              items={[
+                {
+                  value: "stable",
+                  label: "稳定版 (stable)",
+                  testId: "update-channel-stable",
+                },
+                {
+                  value: "lan-dev",
+                  label: "局域网开发 (lan-dev)",
+                  testId: "update-channel-lan-dev",
+                },
+              ]}
+            />
+          </div>
         </SettingsRow>
 
         <SettingsRow label="启动时后台自动检查更新">
@@ -923,7 +925,6 @@ export function UpdateDistributionSettingsCard({
       <SettingsSection
         testId="settings-updates-sources-card"
         title="更新源与版本回滚"
-        highlighted={highlighted}
         right={
           <span
             data-testid="update-prefs-autosave-status"
@@ -950,7 +951,6 @@ export function UpdateDistributionSettingsCard({
       >
         <SettingsRow
           label="自有 HTTPS 镜像地址"
-          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
         >
           <input
             type="url"
@@ -971,13 +971,12 @@ export function UpdateDistributionSettingsCard({
               }
             }}
             placeholder="https://updates.your-domain.com"
-            className="gs-input h-8 w-full sm:w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+            className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono"
           />
         </SettingsRow>
 
         <SettingsRow
           label="GitHub Releases 仓库"
-          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
           hint={
             serverStatus?.githubSync ? (
               <span
@@ -1009,7 +1008,7 @@ export function UpdateDistributionSettingsCard({
               }
             }}
             placeholder="fujisheng/GameStudio"
-            className="gs-input h-8 w-full sm:w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+            className="gs-input h-8 w-full sm:w-[220px] max-w-full rounded-[7px] px-2.5 text-base sm:text-xs font-mono"
           />
         </SettingsRow>
 
@@ -1022,12 +1021,12 @@ export function UpdateDistributionSettingsCard({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
+        {(canManage || isMobile || blacklisted.length > 0) && (
+          <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 text-xs">
             {canManage && (
               <Button
-                variant="ghost"
-                size="md"
+                variant="secondary"
+                size="sm"
                 leadingIcon="refresh"
                 loading={syncingGithub}
                 testId="update-sync-github-button"
@@ -1040,7 +1039,7 @@ export function UpdateDistributionSettingsCard({
               <div className="inline-flex items-center gap-1">
                 <Button
                   variant="ghost"
-                  size="md"
+                  size="sm"
                   leadingIcon="retry"
                   disabled={rollingBack}
                   testId="update-mobile-rollback-button"
@@ -1057,7 +1056,7 @@ export function UpdateDistributionSettingsCard({
             {blacklisted.length > 0 && (
               <Button
                 variant="ghost"
-                size="md"
+                size="sm"
                 onClick={() => {
                   clearBlacklistedUpdateVersions();
                   setBlacklisted([]);
@@ -1068,7 +1067,7 @@ export function UpdateDistributionSettingsCard({
               </Button>
             )}
           </div>
-        </div>
+        )}
 
         {canManage &&
           serverStatus &&
@@ -1087,7 +1086,7 @@ export function UpdateDistributionSettingsCard({
                   value: item.releaseId,
                   label: `${item.releaseId} (v${item.version} · ${item.kind})`,
                 }))}
-                className="min-w-[200px] font-mono text-[11px]"
+                className="min-w-[200px] max-w-full font-mono text-[11px]"
               />
               <Button
                 variant="ghost"

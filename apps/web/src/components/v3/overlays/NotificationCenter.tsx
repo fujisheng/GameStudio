@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalStudio } from "../../../lib/store";
 import {
@@ -7,7 +7,6 @@ import {
   mergeNotificationEntries,
   useNotificationsStore,
   type NotificationEntry,
-  type NotificationTone,
 } from "../../../lib/v3/notifications";
 import {
   getNativeNotificationPermission,
@@ -21,26 +20,19 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { StatusDot } from "../../ui/StatusDot";
+import { StudioTooltip } from "../../ui/StudioTooltip";
 import { useIsCompactViewport } from "../../ui/Sheet";
-
-const TONE_DOT: Record<NotificationTone, StatusDotTone> = {
-  neutral: "neutral",
-  info: "accent",
-  success: "success",
-  warning: "warning",
-  danger: "danger",
-};
 
 function formatRelativeTime(ts: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return "刚刚";
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m 前`;
+  if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour}h 前`;
+  if (diffHour < 24) return `${diffHour} 小时前`;
   const diffDay = Math.floor(diffHour / 24);
-  return `${diffDay}d 前`;
+  return `${diffDay} 天前`;
 }
 
 export interface NotificationPushBanner {
@@ -88,6 +80,45 @@ export function NotificationCenter({
   const [nativeStatusNote, setNativeStatusNote] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<CSSProperties | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    if (!open || isCompact) {
+      setPopoverStyle(undefined);
+      return;
+    }
+    const syncPos = () => {
+      const el = anchorRef?.current;
+      if (!el || typeof window === "undefined") {
+        setPopoverStyle(undefined);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setPopoverStyle(undefined);
+        return;
+      }
+      const vw = window.innerWidth || 1440;
+      const vh = window.innerHeight || 900;
+      const popW = Math.min(384, vw - 24);
+      if (rect.left < vw / 2) {
+        setPopoverStyle({
+          left: Math.max(12, Math.min(rect.right + 10, vw - popW - 12)),
+          right: "auto",
+          bottom: Math.max(12, vh - rect.bottom),
+        });
+      } else {
+        setPopoverStyle({
+          right: Math.max(12, vw - rect.right),
+          left: "auto",
+          bottom: Math.max(12, vh - rect.top + 8),
+        });
+      }
+    };
+    syncPos();
+    window.addEventListener("resize", syncPos);
+    return () => window.removeEventListener("resize", syncPos);
+  }, [anchorRef, isCompact, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -175,7 +206,7 @@ export function NotificationCenter({
       }
       writeNativeNotificationsEnabled(true);
       await syncNativeNotifications(mergedItems, { enabled: true });
-      setNativeStatusNote("已开启本地通知（仅应用运行时提醒，不含远程 APNs/FCM 推送）。");
+      setNativeStatusNote("已开启本地通知（仅应用运行时提醒，不含远程推送）。");
     } catch {
       writeNativeNotificationsEnabled(false);
       setNativeStatusNote("开启系统通知失败，已降级为应用内通知。");
@@ -244,8 +275,9 @@ export function NotificationCenter({
       data-testid="notification-center-popover"
       data-presentation={isCompact ? "sheet" : "popover"}
       data-gs-overlay="true"
+      style={isCompact ? undefined : popoverStyle}
       onClick={(e) => e.stopPropagation()}
-      className="gs-v3-notif-popover"
+      className="gs-v3-notif-popover !border-0 gs-ring-hairline-menu !bg-[var(--surface-raised,var(--gs-surface-elevated))]"
     >
       {isCompact ? (
         <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 mb-1 shrink-0" />
@@ -309,8 +341,16 @@ export function NotificationCenter({
               icon="inbox"
               size="md"
               label="前往收件箱"
-              tooltip="前往收件箱"
-              dotTone={(v3?.needsYouCount ?? 0) > 0 ? "warning" : null}
+              tooltip={
+                (v3?.needsYouCount ?? 0) > 0
+                  ? `前往收件箱（${v3?.needsYouCount} 项待拍板）`
+                  : "前往收件箱"
+              }
+              dotTone={
+                visibleItems.length > 0 && (v3?.needsYouCount ?? 0) > 0
+                  ? "warning"
+                  : null
+              }
               testId="notification-center-open-needs-you"
               onClick={handleJumpToInbox}
             />
@@ -335,7 +375,7 @@ export function NotificationCenter({
       </div>
 
       {/* Filter bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3.5 py-1.5 bg-[var(--muted-fill,var(--gs-surface-subtle))]">
+      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b bg-transparent px-3.5 py-1.5">
         <div className="inline-flex items-center gap-1">
           <button
             type="button"
@@ -353,85 +393,19 @@ export function NotificationCenter({
             type="button"
             data-testid="notification-center-filter-unread"
             onClick={() => setFilter("unread")}
-            className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
+            className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] tabular-nums transition-colors ${
               filter === "unread"
                 ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-semibold"
                 : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
-            未读
+            未读{unreadItems.length > 0 ? ` ${unreadItems.length}` : ""}
           </button>
         </div>
       </div>
 
-      {/* Native local notification bar (G-14, no APNs/FCM remote push) */}
-      <div
-        data-testid="notification-center-native-bar"
-        className="shrink-0 gs-hairline-b bg-[var(--surface,var(--gs-surface))] px-3.5 py-2"
-      >
-        {nativeSupported ? (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                  系统本地通知
-                </div>
-                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  {nativeEnabled && nativePermission === "granted"
-                    ? "已开启 · 仅应用运行时本地提醒（不含远程推送）"
-                    : "点击开关授权并同步未读通知（不含 APNs/FCM 远程推送）"}
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={nativeEnabled && nativePermission === "granted"}
-                aria-label="开启系统本地通知"
-                data-testid="notification-center-native-toggle"
-                disabled={nativeToggleBusy}
-                onClick={() => void handleToggleNativeNotifications()}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-0 transition-colors disabled:opacity-50 ${
-                  nativeEnabled && nativePermission === "granted"
-                    ? "bg-[var(--brand,var(--gs-accent))]"
-                    : "bg-[var(--muted-fill,var(--gs-surface-hover))]"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                    nativeEnabled && nativePermission === "granted"
-                      ? "translate-x-[18px] bg-[var(--primary-foreground,var(--gs-accent-fg))]"
-                      : "translate-x-[3px] bg-[var(--muted-foreground,var(--gs-text-muted))]"
-                  }`}
-                />
-              </button>
-            </div>
-            {nativeStatusNote ? (
-              <div
-                data-testid="notification-center-native-status"
-                role="status"
-                className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-              >
-                {nativeStatusNote}
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <div
-            data-testid="notification-center-native-unsupported"
-            className="flex flex-col gap-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[var(--foreground,var(--gs-text))]">系统本地通知</span>
-              <span>当前环境使用应用内通知</span>
-            </div>
-            <span>移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。</span>
-          </div>
-        )}
-      </div>
-
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane divide-y divide-[var(--border,var(--gs-border))]">
+      <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane divide-y divide-[var(--border,var(--gs-border))] pb-1.5">
         {visibleItems.length === 0 ? (
           <div
             data-testid="notification-center-empty"
@@ -454,33 +428,42 @@ export function NotificationCenter({
               data-read={item.read ? "true" : "false"}
               onClick={() => handleItemClick(item)}
               className={`flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
-                item.read ? "opacity-75" : "bg-[var(--surface,var(--gs-surface))]"
+                item.read ? "bg-transparent" : "bg-[var(--surface-hover,var(--gs-surface-hover))]/40"
               }`}
             >
               <span className="mt-[6px] inline-flex w-2 shrink-0 justify-center">
-                {!item.read ? <StatusDot tone={TONE_DOT[item.tone]} size={6} /> : null}
+                {!item.read ? <StatusDot tone="accent" size={6} /> : null}
               </span>
               <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    className={`truncate text-[12px] leading-[17px] ${
+                      item.read
+                        ? "font-normal text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        : "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    }`}
+                  >
                     {item.title}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                     {formatRelativeTime(item.createdAt)}
                   </span>
                 </div>
                 {item.description ? (
-                  <p className="line-clamp-1 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="line-clamp-1 text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {item.description}
                   </p>
                 ) : null}
                 {(item.projectName || item.actionLabel) ? (
-                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {item.projectName ? (
                       <span className="truncate max-w-[160px]">{item.projectName}</span>
                     ) : null}
+                    {item.projectName && item.actionLabel ? (
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                    ) : null}
                     {item.actionLabel ? (
-                      <span className="font-medium text-[var(--brand,var(--gs-accent))]">
+                      <span className="gs-comm-link">
                         {item.actionLabel}
                       </span>
                     ) : null}
@@ -489,6 +472,99 @@ export function NotificationCenter({
               </div>
             </button>
           ))
+        )}
+      </div>
+
+      {/* Native local notification bar moved to compact footer (G-14, no APNs/FCM remote push) */}
+      <div
+        data-testid="notification-center-native-bar"
+        className="shrink-0 gs-hairline-t bg-transparent px-3.5 py-2.5"
+      >
+        {nativeSupported ? (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                  <span>系统本地通知</span>
+                  <StudioTooltip
+                    placement="top"
+                    content="仅在应用运行时触发系统本地提醒，暂不含 APNs/FCM 远程推送。"
+                  >
+                    <button
+                      type="button"
+                      data-testid="notification-center-native-info"
+                      aria-label="系统本地通知说明"
+                      title="仅在应用运行时触发系统本地提醒，暂不含 APNs/FCM 远程推送。"
+                      className="gs-icon-btn inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    >
+                      <StudioIcon name="info" size="xs" />
+                    </button>
+                  </StudioTooltip>
+                </div>
+                <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  {nativeEnabled && nativePermission === "granted"
+                    ? "已开启 · 仅应用运行时本地提醒"
+                    : "点击开关授权并同步未读通知"}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={nativeEnabled && nativePermission === "granted"}
+                aria-label="开启系统本地通知"
+                data-testid="notification-center-native-toggle"
+                disabled={nativeToggleBusy}
+                onClick={() => void handleToggleNativeNotifications()}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-0 transition-colors disabled:opacity-50 ${
+                  nativeEnabled && nativePermission === "granted"
+                    ? "bg-[var(--brand,var(--gs-accent))]"
+                    : "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                    nativeEnabled && nativePermission === "granted"
+                      ? "translate-x-[18px] bg-[var(--primary-foreground,var(--gs-accent-fg))]"
+                      : "translate-x-[3px] bg-[var(--muted-foreground,var(--gs-text-muted))]"
+                  }`}
+                />
+              </button>
+            </div>
+            {nativeStatusNote ? (
+              <div
+                data-testid="notification-center-native-status"
+                role="status"
+                className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+              >
+                {nativeStatusNote}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            data-testid="notification-center-native-unsupported"
+            className="flex items-center justify-between gap-2 text-[11px] leading-[16px] text-[var(--foreground,var(--gs-text))]/80"
+          >
+            <div className="inline-flex min-w-0 items-center gap-1">
+              <span className="font-medium text-[var(--foreground,var(--gs-text-strong))]">系统本地通知</span>
+              <StudioTooltip
+                placement="top"
+                content="移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。"
+              >
+                <button
+                  type="button"
+                  data-testid="notification-center-native-info"
+                  aria-label="系统本地通知说明"
+                  title="移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。"
+                  className="gs-icon-btn inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="info" size="xs" />
+                </button>
+              </StudioTooltip>
+            </div>
+            <span className="shrink-0">当前使用应用内提醒</span>
+          </div>
         )}
       </div>
     </div>
