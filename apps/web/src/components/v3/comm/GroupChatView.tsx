@@ -895,7 +895,7 @@ export function GroupChatView({
         testId="group-edit-dialog"
         footer={
           <>
-            <Button variant="secondary" disabled={editBusy} onClick={() => setEditOpen(false)}>
+            <Button variant="ghost" disabled={editBusy} onClick={() => setEditOpen(false)}>
               取消
             </Button>
             <Button variant="primary" loading={editBusy} onClick={() => void handleSaveEdit()}>

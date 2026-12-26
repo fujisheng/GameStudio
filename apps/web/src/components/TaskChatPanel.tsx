@@ -623,7 +623,7 @@ export function TaskChatPanel({
               {taskTitle ?? `任务 ${taskId}`}
             </h3>
             {taskStatus && (
-              <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0.5 text-[11px]">
+              <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {TASK_STATUS_LABELS[taskStatus]}
               </span>
             )}
@@ -692,7 +692,7 @@ export function TaskChatPanel({
               type="button"
               disabled={loadingMore}
               onClick={() => void handleLoadMore()}
-              className="gs-btn-ghost rounded-full border px-3 py-1 text-[11px] disabled:opacity-50"
+              className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2.5 text-[11px] font-medium disabled:opacity-50"
             >
               {loadingMore
                 ? "加载中..."
@@ -732,7 +732,7 @@ export function TaskChatPanel({
                 key={msg.id}
                 data-task-message-id={msg.id}
                 data-testid={`tool-block-${msg.id}`}
-                className="gs-surface-subtle rounded-xl border text-xs"
+                className="rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] text-xs"
               >
                 <button
                   type="button"
@@ -788,7 +788,7 @@ export function TaskChatPanel({
                 className={`max-w-[88%] rounded-[14px] px-3.5 py-2 space-y-1.5 ${
                   isHuman
                     ? "gs-unified-user-bubble gs-user-bubble rounded-br-[4px]"
-                    : "gs-surface-subtle border text-[var(--gs-text)]"
+                    : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-3 text-[11px] gs-text-muted">
@@ -859,7 +859,7 @@ export function TaskChatPanel({
                 return (
                   <div
                     key={block.key}
-                    className="gs-surface-subtle rounded-xl border px-3 py-2 text-[11px] italic gs-text-muted whitespace-pre-wrap"
+                    className="rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px] italic gs-text-muted whitespace-pre-wrap"
                   >
                     思考摘要：{block.text}
                   </div>
@@ -869,7 +869,7 @@ export function TaskChatPanel({
                 return (
                   <div
                     key={block.key}
-                    className="gs-editorial-card gs-editorial-card-info rounded-2xl px-3.5 py-2 pl-4 text-[var(--gs-text)] whitespace-pre-wrap"
+                    className="rounded-[12px] bg-[var(--info-soft,var(--gs-info-soft))] px-3.5 py-2.5 text-[var(--foreground,var(--gs-text))] whitespace-pre-wrap"
                   >
                     <div className="mb-1 flex items-center gap-1.5 text-[11px] gs-status-text-success font-medium">
                       <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
@@ -892,7 +892,7 @@ export function TaskChatPanel({
                   <div
                     key={block.key}
                     data-testid={`live-tool-block-${block.entry.seq}`}
-                    className="gs-surface-subtle rounded-xl border text-xs"
+                    className="rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] text-xs"
                   >
                     <button
                       type="button"

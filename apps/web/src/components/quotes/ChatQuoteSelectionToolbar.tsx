@@ -144,7 +144,7 @@ export function ChatQuoteSelectionToolbar({
         left: `${floating.left}px`,
         zIndex: 85,
       }}
-      className="gs-annotation-selection-bar rounded-full border p-1 flex items-center gap-1"
+      className="gs-annotation-selection-bar gs-ring-hairline-menu rounded-[10px] p-1 flex items-center gap-1"
     >
       <button
         type="button"
@@ -156,7 +156,7 @@ export function ChatQuoteSelectionToolbar({
           clearSelection();
           onQuoteSelection(picked);
         }}
-        className="gs-btn-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+        className="gs-btn-primary inline-flex h-[24px] items-center gap-1.5 rounded-[6px] px-3 text-[11px] font-semibold"
       >
         <StudioIcon name="quote" size="xs" />
         <span>引用</span>
@@ -172,7 +172,7 @@ export function ChatQuoteSelectionToolbar({
           clearSelection();
           onAnnotateSelection(picked);
         }}
-        className="gs-btn-ghost inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+        className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]"
       >
         <StudioIcon name="edit" size="xs" />
         <span>批注</span>

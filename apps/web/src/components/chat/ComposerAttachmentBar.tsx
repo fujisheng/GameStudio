@@ -139,7 +139,7 @@ export function ComposerAttachmentBar({
                   key={entry.id}
                   data-testid={`pending-attachment-${entry.id}`}
                   data-status={entry.status}
-                  className="gs-ring-hairline inline-flex max-w-[240px] items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] py-1 pl-2 pr-1 text-[11px] leading-[15px] text-[var(--foreground,var(--gs-text))]"
+                  className="inline-flex max-w-[240px] items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] py-1 pl-2 pr-1 text-[11px] leading-[15px] text-[var(--foreground,var(--gs-text))]"
                 >
                   {entry.status === "uploading" ? (
                     <StudioIcon name="loader" size="xs" spin className="shrink-0 text-[var(--muted-foreground)]" />
@@ -185,7 +185,7 @@ export function ComposerAttachmentBar({
                 className={`group relative flex items-center gap-2 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-1.5 pr-6 text-[11px] leading-[15px] ${
                   entry.status === "error"
                     ? "ring-1 ring-[var(--destructive,var(--gs-danger))]"
-                    : "gs-ring-hairline"
+                    : ""
                 }`}
               >
                 <button
@@ -199,7 +199,7 @@ export function ComposerAttachmentBar({
                     onPreview(readyGalleryItems, idx >= 0 ? idx : 0);
                   }}
                   title={entry.thumbSrc ? `点击放大预览：${entry.name}` : entry.name}
-                  className="gs-ring-hairline relative h-10 w-10 shrink-0 overflow-hidden rounded-[6px] bg-[var(--surface,var(--gs-surface))] disabled:cursor-default"
+                  className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[6px] bg-[var(--surface,var(--gs-surface))] disabled:cursor-default"
                 >
                   {entry.thumbSrc ? (
                     <img
@@ -252,7 +252,7 @@ export function ComposerAttachmentBar({
                     data-testid="remove-pending-attachment"
                     aria-label={`移除附件 ${entry.name}`}
                     onClick={entry.onRemove}
-                    className="gs-ring-hairline absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)]"
+                    className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground)] transition hover:text-[var(--foreground)]"
                   >
                     <StudioIcon name="close" size="xs" />
                   </button>

@@ -83,6 +83,7 @@ import {
   type NativeNotificationTapPayload,
 } from "../lib/v3/native-notifications";
 import { ConnectionBanner } from "./v3/shell/ConnectionBanner";
+import { IconActionButton } from "./ui/IconActionButton";
 import { ToastStackPortal } from "./ui/Toast";
 
 const CommandPalette = lazy(() =>
@@ -1821,11 +1822,13 @@ export function AppShell() {
                       <span>增量续跑</span>
                     </button>
                   ) : null}
-                  <button
-                    type="button"
+                  <IconActionButton
+                    icon="panel-right-open"
+                    size="md"
+                    label="停靠右侧栏"
+                    tooltip="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                    testId="worker-canvas-dock-right"
                     data-tauri-drag-region="false"
-                    data-testid="worker-canvas-dock-right"
-                    aria-label="停靠右侧栏"
                     onClick={() => {
                       if (
                         activeWorkerSessionHeader?.actionsRef.current.onDockRight
@@ -1840,16 +1843,7 @@ export function AppShell() {
                         );
                       }
                     }}
-                    title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
-                      executionDrawerOpen
-                        ? "w-[28px] justify-center px-0"
-                        : "px-2"
-                    }`}
-                  >
-                    <StudioIcon name="panel-right-open" size="xs" />
-                    {!executionDrawerOpen && <span>停靠右侧栏</span>}
-                  </button>
+                  />
                 </div>
               ) : outletMeta.showCreateAction ? (
                 <button
@@ -2009,11 +2003,13 @@ export function AppShell() {
                       <span>增量续跑</span>
                     </button>
                   ) : null}
-                  <button
-                    type="button"
+                  <IconActionButton
+                    icon="panel-right-open"
+                    size="md"
+                    label="停靠右侧栏"
+                    tooltip="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                    testId="worker-canvas-dock-right"
                     data-tauri-drag-region="false"
-                    data-testid="worker-canvas-dock-right"
-                    aria-label="停靠右侧栏"
                     onClick={() => {
                       if (
                         activeWorkerSessionHeader?.actionsRef.current.onDockRight
@@ -2028,16 +2024,7 @@ export function AppShell() {
                         );
                       }
                     }}
-                    title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
-                    className={`gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-lg border text-[11px] font-medium ${
-                      executionDrawerOpen
-                        ? "w-[28px] justify-center px-0"
-                        : "px-2"
-                    }`}
-                  >
-                    <StudioIcon name="panel-right-open" size="xs" />
-                    {!executionDrawerOpen && <span>停靠右侧栏</span>}
-                  </button>
+                  />
                 </div>
               ) : outletMeta.showCreateAction ? (
                 <button

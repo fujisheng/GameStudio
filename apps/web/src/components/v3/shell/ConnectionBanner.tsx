@@ -92,16 +92,22 @@ export function ConnectionBanner({
           </Button>
         ) : null}
         {!isReconnected ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            leadingIcon="retry"
-            loading={syncStatus === "syncing"}
-            testId="connection-sync-retry-button"
+          <button
+            type="button"
+            data-testid="connection-sync-retry-button"
+            disabled={syncStatus === "syncing"}
+            aria-busy={syncStatus === "syncing" ? true : undefined}
             onClick={onRetry}
+            className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text,var(--gs-accent)))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:underline disabled:cursor-not-allowed disabled:opacity-60"
           >
-            立即重连
-          </Button>
+            <StudioIcon
+              name={syncStatus === "syncing" ? "loader" : "retry"}
+              size="xs"
+              spin={syncStatus === "syncing"}
+              aria-hidden
+            />
+            <span>立即重连</span>
+          </button>
         ) : null}
       </div>
     </div>

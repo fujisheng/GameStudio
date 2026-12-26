@@ -115,12 +115,12 @@ function MemberRowItem({
         }}
         role="button"
         tabIndex={0}
-        className={`gs-comm-member-row group relative flex h-12 w-full cursor-pointer items-center gap-2 rounded-[8px] border px-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--gs-ring)] ${
+        className={`gs-comm-member-row group relative flex h-12 w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
           isMemberSelected && !selectedThreadId
-            ? "border-[var(--gs-border)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))]"
+            ? "bg-[var(--surface-selected,var(--gs-sidebar-active,var(--gs-surface-active)))]"
             : isMemberSelected
-              ? "border-transparent bg-[var(--gs-surface-hover)]"
-              : "border-transparent hover:bg-[var(--gs-surface-hover)]"
+              ? "bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         }`}
       >
         <button
@@ -186,7 +186,7 @@ function MemberRowItem({
               data-testid={`comm-member-more-${member.memberId}`}
               aria-label={`${member.displayName} 更多操作`}
               {...menuTrigger.moreButtonProps}
-              className="gs-comm-member-more inline-flex h-5 w-5 items-center justify-center rounded-[5px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+              className="gs-comm-member-more inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name="more-horizontal" size="xs" />
             </button>
@@ -228,10 +228,10 @@ function MemberRowItem({
                   data-testid={`comm-session-row-${session.id}`}
                   data-active={isSessionActive ? "true" : undefined}
                   onClick={() => onSelectMember(member.memberId, session.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] border px-2 py-1.5 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors ${
                     isSessionActive
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text-strong)]"
-                      : "border-transparent text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -316,7 +316,7 @@ export function MemberSessionList({
     return (
       <div
         data-testid="comm-member-list-empty"
-        className="rounded-[8px] border border-[var(--gs-border)] px-3 py-3 text-center text-[11px] text-[var(--gs-text-subtle)]"
+        className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-3 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))]"
       >
         暂无其他成员，可点击「+ 添加」邀请
       </div>

@@ -225,16 +225,16 @@ export function TurnExecutionStatusCard({
         : "text-[var(--gs-text-secondary)]";
 
   const cardSurfaceClass = isError
-    ? "gs-editorial-card gs-editorial-card-danger"
+    ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]"
     : isTimeout || isNeedsYou
-      ? "gs-editorial-card gs-editorial-card-warning"
-      : "gs-card";
+      ? "bg-[var(--warning-soft,var(--gs-warning-soft))]"
+      : "bg-[var(--muted-fill,var(--gs-surface-subtle))]";
 
-  const badgeClass = isError
-    ? "gs-badge gs-badge-danger"
+  const stageTextClass = isError
+    ? "text-[var(--destructive,var(--gs-danger))]"
     : isTimeout || isNeedsYou
-      ? "gs-badge gs-badge-warning"
-      : "gs-badge gs-badge-neutral";
+      ? "text-[var(--warning,var(--gs-warning))]"
+      : "text-[var(--muted-foreground,var(--gs-text-secondary))]";
 
   const deterministicProgressPct =
     status.stage === "working" && status.totalWorkersCount > 0
@@ -305,7 +305,7 @@ export function TurnExecutionStatusCard({
           if (!onSelectStatusCard || shouldIgnoreCardSelectClick(e)) return;
           onSelectStatusCard();
         }}
-        className={`gs-quote-card-selectable min-w-0 flex-1 overflow-hidden rounded-xl border ${cardSurfaceClass} ${cardQuoteStateClass} ${
+        className={`gs-quote-card-selectable min-w-0 flex-1 overflow-hidden rounded-[12px] ${cardSurfaceClass} ${cardQuoteStateClass} ${
           selected ? "gs-quote-card-selected" : ""
         }`}
       >
@@ -324,12 +324,11 @@ export function TurnExecutionStatusCard({
         <div className="gs-stack-tight px-3.5 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span
-                className={`px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
-              >
+              <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${stageTextClass}`}>
                 {status.stageLabel}
               </span>
-              <span className="text-xs font-semibold text-[var(--gs-text)]">
+              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+              <span className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
                 {status.headline}
               </span>
             </div>
@@ -349,7 +348,7 @@ export function TurnExecutionStatusCard({
                     data-testid="turn-status-open-trace"
                     onClick={onOpenTrace}
                     title="在右侧检查栏查看协作轨迹与执行步骤"
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-full border border-[var(--gs-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                    className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium"
                   >
                     <StudioIcon name="network" size="xs" />
                     <span>协作轨迹</span>
@@ -405,7 +404,7 @@ export function TurnExecutionStatusCard({
             })}
           </div>
 
-          <p className="text-xs gs-text-secondary leading-relaxed break-words">
+          <p className="text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))] break-words">
             {status.detail}
           </p>
 
@@ -414,7 +413,7 @@ export function TurnExecutionStatusCard({
             (recentCostSparkline && recentCostSparkline.length > 0)) && (
             <div
               data-testid="turn-status-cost-strip"
-              className="flex flex-wrap items-center gap-3 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-muted tabular-nums"
+              className="flex flex-wrap items-center gap-3 rounded-lg bg-[var(--surface,var(--gs-surface))] px-2.5 py-1.5 text-[11px] gs-text-muted tabular-nums"
             >
               {typeof totalTokens === "number" && Number.isFinite(totalTokens) && (
                 <span>Token {totalTokens.toLocaleString()}</span>
@@ -442,7 +441,7 @@ export function TurnExecutionStatusCard({
           {isActive && pendingSwitch && (
             <div
               data-testid="coordinator-pending-model-switch"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] gs-text-muted"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--surface,var(--gs-surface))] px-2.5 py-1 text-[11px] gs-text-muted"
             >
               <StudioIcon name="clock" size="xs" tone="muted" />
               <span>
@@ -495,7 +494,7 @@ export function TurnExecutionStatusCard({
                       e.stopPropagation();
                       onContextMenuWorkerChip(e, w);
                     }}
-                    className={`gs-quote-card-selectable inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)] ${
+                    className={`gs-quote-card-selectable inline-flex max-w-full items-stretch overflow-hidden rounded-lg bg-[var(--surface,var(--gs-surface))] text-[11px] text-[var(--foreground,var(--gs-text))] transition-colors ${
                       selectedWorkerId === w.id ? "gs-quote-card-selected" : ""
                     }`}
                   >
@@ -664,7 +663,7 @@ export function TurnExecutionStatusCard({
                   type="button"
                   data-testid="restore-failed-draft-button"
                   onClick={onRestoreDraft}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium"
                 >
                   <span>恢复到输入框</span>
                 </button>

@@ -62,7 +62,7 @@ export function ComposerPendingQuotesBar({
             key={quote.id}
             data-testid="pending-quote-item"
             data-quote-item-id={quote.id}
-            className="gs-quote-pending-chip group relative flex items-start justify-between gap-2 rounded-xl border py-1.5 pl-2.5 pr-1.5 text-[11px] min-w-0"
+            className="group relative flex items-start justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] min-w-0"
           >
             <div className="min-w-0 flex-1 flex flex-col gap-0.5">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -85,7 +85,11 @@ export function ComposerPendingQuotesBar({
                       intent: cycleChatQuoteIntent(quote.intent ?? "default"),
                     })
                   }
-                  className="gs-quote-intent-btn inline-flex items-center rounded-full border px-1.5 py-0 text-[11px] font-medium shrink-0 transition"
+                  className={`inline-flex h-[20px] items-center rounded-[4px] px-1.5 text-[11px] font-medium shrink-0 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+                    (quote.intent ?? "default") === "task"
+                      ? "text-[var(--warning,var(--gs-warning))]"
+                      : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
+                  }`}
                 >
                   {intentMeta.shortLabel}
                 </button>
@@ -110,7 +114,7 @@ export function ComposerPendingQuotesBar({
                   aria-label={`定位引用来源 ${headerText}`}
                   title="定位到原文位置"
                   onClick={() => onLocateSource(quote)}
-                  className="gs-icon-btn inline-flex h-5 w-5 items-center justify-center rounded text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                  className="gs-icon-btn inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                 >
                   <StudioIcon name="arrow-up-right" size="xs" />
                 </button>
@@ -121,7 +125,7 @@ export function ComposerPendingQuotesBar({
                 aria-label={`移除引用 ${headerText}`}
                 title="移除引用"
                 onClick={() => onRemoveQuote(quote.id)}
-                className="gs-icon-btn inline-flex h-5 w-5 items-center justify-center rounded text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                className="gs-icon-btn inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
               >
                 <StudioIcon name="close" size="xs" />
               </button>
