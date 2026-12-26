@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import type { Project, ProjectOrgMember, User, UserPermission } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { SettingsSection as SettingsSectionId } from "../../../lib/settings-catalog";
 import {
   readAutomationProjectId,
@@ -86,7 +87,8 @@ export function SettingsProjectAutomationsSection({
   active,
   highlighted = false,
 }: SettingsProjectAutomationsSectionProps) {
-  const { projects, selectedProjectId, user, can } = useStudio();
+  const { projects, selectedProjectId, user, can, openProjectView } = useStudio();
+  const v3 = useOptionalWorkspaceV3();
 
   const nonArchivedProjects = useMemo(
     () => (projects ?? []).filter((p) => p.status !== "archived"),
@@ -128,6 +130,15 @@ export function SettingsProjectAutomationsSection({
     setSelectedAutomationProjectId(nextId);
     writeAutomationProjectId(nextId);
   }, []);
+
+  const handleOpenInProjectConfig = useCallback(() => {
+    if (!effectiveProject) return;
+    if (v3?.setTeamSubView && v3?.setActiveDomain) {
+      v3.setTeamSubView("project_settings");
+      v3.setActiveDomain("team", { projectId: effectiveProject.id });
+    }
+    openProjectView(effectiveProject.id, "team", { navigationMode: "peer" });
+  }, [effectiveProject, openProjectView, v3]);
 
   const [membersState, setMembersState] = useState<{
     projectId: string;
@@ -201,12 +212,25 @@ export function SettingsProjectAutomationsSection({
       title="项目级自动化与成本护栏 · 选择项目"
       bare
       highlighted={highlighted}
+      right={
+        effectiveProject ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            trailingIcon="arrow-up-right"
+            testId="settings-jump-project-config"
+            onClick={handleOpenInProjectConfig}
+          >
+            前往「{effectiveProject.name}」团队 → 项目配置
+          </Button>
+        ) : undefined
+      }
     >
       <p
         data-testid="settings-org-automations-scope-note"
         className="px-0.5 text-[11px] leading-snug gs-text-muted"
       >
-        以下自动化规则、运行历史与成本护栏均按所选单个项目生效（当前不提供跨项目自动化规则引擎）。
+        设置中心管理跨项目全局默认调度策略；以下项目级自动化与成本护栏按所选单个项目生效，建议优先在项目的「团队 → 项目配置」内就地管理，避免跨处重复配置。
       </p>
 
       {nonArchivedProjects.length === 0 ? (

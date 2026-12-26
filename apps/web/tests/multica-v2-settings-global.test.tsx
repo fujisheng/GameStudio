@@ -9,7 +9,6 @@ import { SubscriptionQuotaEntry } from "../src/components/SubscriptionQuotaEntry
 import { ToastProvider } from "../src/components/ui/Toast";
 import { api } from "../src/lib/api";
 import { formatSidebarFooterQuotaLabel } from "../src/lib/subscription-usage-ui";
-import { AUTOMATION_PROJECT_KEY } from "../src/lib/v3/workspace-state";
 
 const NOW = 1_766_500_000_000;
 const WEB_ROOT = path.resolve(__dirname, "..");
@@ -156,6 +155,10 @@ function installTrackCMockFetch(usage: SubscriptionUsageSummary = makeUsageSumma
           mergeAutoL0: true,
           mergeStrategy: "no_ff",
           taskRouting: {},
+          orgSettings: {
+            orgMode: "solo",
+            autoCreateItemForL1Tickets: false,
+          },
           updatedAt: NOW,
         },
       });
@@ -269,7 +272,10 @@ function installTrackCMockFetch(usage: SubscriptionUsageSummary = makeUsageSumma
       });
     }
     if (pathname.endsWith("/org/members")) {
-      return jsonResponse({ members: [] });
+      return jsonResponse({
+        members: [],
+        orgSettings: { orgMode: "solo", autoCreateItemForL1Tickets: false },
+      });
     }
     if (pathname.endsWith("/org/threads")) {
       return jsonResponse({ threads: [] });
@@ -417,15 +423,20 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(kpis).toHaveAttribute("data-kpi-count", "4");
     expect(kpis.querySelectorAll(".gs-v3-global-kpi-card")).toHaveLength(4);
 
-    // Studio tools menu trigger replaces bottom 7-pill bar
-    const toolsTrigger = within(overview).getByTestId("global-studio-tools-trigger");
-    fireEvent.click(toolsTrigger);
-    const toolsMenu = await screen.findByTestId("global-studio-tools-menu");
-    expect(within(toolsMenu).getByText("全局调度")).toBeInTheDocument();
-    expect(within(toolsMenu).getByText("方案讨论室")).toBeInTheDocument();
-    expect(within(toolsMenu).getByText("工作流编排")).toBeInTheDocument();
-    expect(within(toolsMenu).getByText("创作工作室")).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
+    // Buried 工作室工具 dropdown removed from GlobalOverviewView header; all 9 tools live in Col 2 工作室中心
+    expect(within(overview).queryByTestId("global-studio-tools-trigger")).toBeNull();
+    const studioCol2 = await screen.findByTestId("col2-studio-panel");
+    expect(within(studioCol2).getByTestId("col2-studio-group-collab")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-group-platform")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-overview")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-studio")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-discussions")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-workflows")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-capabilities")).toHaveTextContent("通用能力库");
+    expect(within(studioCol2).getByTestId("col2-studio-tool-member_templates")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-nodes")).toBeInTheDocument();
+    expect(within(studioCol2).getByTestId("col2-studio-tool-users")).toBeInTheDocument();
 
     // Zero cold-start RightDock popup
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -434,15 +445,29 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     const cardB = await within(overview).findByTestId(`project-pulse-card-${PROJECT_B.id}`);
     fireEvent.click(within(cardB).getByRole("button", { name: "进入沟通" }));
     await waitFor(() => {
-      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
+      const trigger = screen.getByTestId("project-switcher-trigger");
+      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("深渊棋局"));
+      expect(trigger).toHaveAttribute("title", expect.stringContaining("深渊棋局"));
+      expect(trigger.querySelector("[data-initial]")).toHaveAttribute("data-initial", "深");
     });
 
-    // Return to global overview, click pulse card body -> sync-switches top switcher and enters board
+    // Expanding Col 1 (52px -> 180px) reveals full project name text inside trigger
+    fireEvent.click(screen.getByTestId("rail-expand-toggle"));
+    await waitFor(() => {
+      expect(screen.getByTestId("primary-icon-rail")).toHaveAttribute("data-col1-mode", "expanded");
+      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
+    });
+    fireEvent.click(screen.getByTestId("rail-expand-toggle"));
+
+    // Return to global overview, click pulse card body -> sync-switches switcher and enters board
     fireEvent.click(screen.getByTestId("v1-nav-all-projects"));
     const cardA = await screen.findByTestId(`project-pulse-card-${PROJECT_A.id}`);
     fireEvent.click(cardA);
     await waitFor(() => {
-      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("星际幸存者");
+      const trigger = screen.getByTestId("project-switcher-trigger");
+      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("星际幸存者"));
+      expect(trigger).toHaveAttribute("title", expect.stringContaining("星际幸存者"));
+      expect(trigger.querySelector("[data-initial]")).toHaveAttribute("data-initial", "星");
       expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
   });
@@ -456,6 +481,7 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     fireEvent.click(screen.getByTestId("v1-footer-settings-btn"));
 
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
+    expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
     expect(within(settingsSidebar).getByTestId("settings-back-to-workspace")).toBeInTheDocument();
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
@@ -467,7 +493,7 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     });
   });
 
-  it("routes 项目设置 from V1Sidebar & ProjectSwitcherPopover to project-scoped dispatch settings and wires DeleteProjectConfirmDialog", async () => {
+  it("keeps 项目设置 in-project via ProjectSwitcherPopover and links global dispatch settings back with DeleteProjectConfirmDialog", async () => {
     const user = userEvent.setup();
     const deleteSpy = vi.spyOn(api, "deleteProject").mockResolvedValue({ ok: true } as never);
     installTrackCMockFetch();
@@ -477,57 +503,53 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId(`project-switcher-item-${PROJECT_B.id}`));
     await waitFor(() => {
-      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
+      const trigger = screen.getByTestId("project-switcher-trigger");
+      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("深渊棋局"));
+      expect(trigger).toHaveAttribute("title", expect.stringContaining("深渊棋局"));
     });
 
-    // Open project settings from V1Sidebar menu
-    await user.click(screen.getByTestId("project-sidebar-menu-trigger"));
-    await user.click(await screen.findByTestId("sidebar-project-settings"));
+    // ProjectSwitcherPopover 项目设置 stays inside the active project's 团队 → 项目配置 (no kick-out to global settings)
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-project-settings"));
+    await waitFor(() => {
+      expect(screen.getByTestId("col2-team-panel")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-team-project-settings")).toHaveAttribute("data-active", "true");
+      expect(screen.queryByTestId("v1-settings-sidebar")).toBeNull();
+    });
 
+    // Open global settings -> dispatch -> verify scope clarification + 1-click jump back to in-project config
+    await user.click(screen.getByTestId("v1-footer-settings-btn"));
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
-    expect(window.localStorage.getItem(AUTOMATION_PROJECT_KEY)).toBe(PROJECT_B.id);
+    expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
+    await user.click(within(settingsSidebar).getByTestId("settings-nav-dispatch"));
     expect(within(settingsSidebar).getByTestId("settings-nav-dispatch")).toHaveAttribute(
       "data-active",
       "true",
     );
-    expect(within(settingsSidebar).getByTestId("settings-nav-general")).toHaveAttribute(
-      "data-active",
-      "false",
-    );
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    expect(await screen.findByTestId("settings-jump-project-config")).toBeInTheDocument();
 
-    // Settings project danger zone opens DeleteProjectConfirmDialog requiring exact name
+    // Jump link returns straight to active project's 团队 → 项目配置
+    await user.click(screen.getByTestId("settings-jump-project-config"));
+    await waitFor(() => {
+      expect(screen.getByTestId("col2-team-panel")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-team-project-settings")).toHaveAttribute("data-active", "true");
+    });
+
+    // Return to global dispatch settings and confirm DeleteProjectConfirmDialog requires exact project name
+    await user.click(screen.getByTestId("v1-footer-settings-btn"));
+    await user.click(await screen.findByTestId("settings-nav-dispatch"));
     const settingsDeleteBtn = await screen.findByTestId("settings-project-delete-btn");
     await user.click(settingsDeleteBtn);
     const settingsDialog = await screen.findByTestId("delete-project-confirm-dialog");
     expect(settingsDialog).toHaveAttribute("role", "dialog");
-    const confirmBtn1 = screen.getByTestId(
+    const confirmBtn = screen.getByTestId(
       "delete-project-confirm-dialog-confirm",
     ) as HTMLButtonElement;
-    expect(confirmBtn1.disabled).toBe(true);
-    await user.click(within(settingsDialog).getByRole("button", { name: "取消" }));
-
-    // Return to workspace and open 项目设置 from ProjectSwitcherPopover
-    await user.click(within(settingsSidebar).getByTestId("settings-back-to-workspace"));
-    await user.click(await screen.findByTestId("project-switcher-trigger"));
-    await user.click(await screen.findByTestId("project-switcher-project-settings"));
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-nav-dispatch")).toHaveAttribute("data-active", "true");
-    });
-    await user.click(screen.getByTestId("settings-back-to-workspace"));
-
-    // Open DeleteProjectConfirmDialog from V1Sidebar project menu and confirm delete
-    await user.click(await screen.findByTestId("project-sidebar-menu-trigger"));
-    await user.click(await screen.findByTestId("project-sidebar-delete-action"));
-    const menuDialog = await screen.findByTestId("delete-project-confirm-dialog");
-    expect(menuDialog).toHaveAttribute("role", "dialog");
-    const confirmBtn2 = screen.getByTestId(
-      "delete-project-confirm-dialog-confirm",
-    ) as HTMLButtonElement;
-    expect(confirmBtn2.disabled).toBe(true);
-    await user.type(within(menuDialog).getByRole("textbox"), "深渊棋局");
-    expect(confirmBtn2.disabled).toBe(false);
-    await user.click(confirmBtn2);
+    expect(confirmBtn.disabled).toBe(true);
+    await user.type(within(settingsDialog).getByRole("textbox"), "深渊棋局");
+    expect(confirmBtn.disabled).toBe(false);
+    await user.click(confirmBtn);
 
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith(PROJECT_B.id);
@@ -604,6 +626,9 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
       "src/components/v3/global/GlobalOverviewView.tsx",
       "src/components/v3/global/ProjectPulseCard.tsx",
       "src/components/v3/shell/V1SettingsSidebar.tsx",
+      "src/components/v3/shell/col2/StudioCenterCol2Panel.tsx",
+      "src/components/v3/shell/col2/SettingsCol2Panel.tsx",
+      "src/lib/v3/studio-col2-store.ts",
       "src/components/v3/shell/ProjectSwitcherPopover.tsx",
       "src/components/v3/settings/SettingsProjectAutomationsSection.tsx",
       "src/components/SubscriptionQuotaEntry.tsx",

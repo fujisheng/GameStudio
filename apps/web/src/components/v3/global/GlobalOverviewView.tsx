@@ -13,7 +13,7 @@ import { InlineMenu } from "../pages/PageHeader";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
-import { StudioIcon, type StudioIconName } from "../../icons";
+import { StudioIcon } from "../../icons";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { ProjectPulseCard } from "./ProjectPulseCard";
 
@@ -82,7 +82,7 @@ export function GlobalOverviewView() {
       >
         <header
           data-testid="global-page-header"
-          className="gs-v2-page-header hidden lg:flex"
+          className="gs-v2-page-header hidden lg:flex h-[48px]"
         >
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -144,72 +144,6 @@ export function GlobalOverviewView() {
         : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
     }`;
 
-  const studioTools: ReadonlyArray<{
-    id: string;
-    label: string;
-    icon: StudioIconName;
-    testId: string;
-    visible: boolean;
-    onClick: () => void;
-  }> = [
-    {
-      id: "global_chat",
-      label: "全局调度",
-      icon: "message",
-      testId: "global-tool-global-chat",
-      visible: true,
-      onClick: () => studio?.setActiveTab("global_chat", { navigationMode: "drill" }),
-    },
-    {
-      id: "discussions",
-      label: "方案讨论室",
-      icon: "chat-outline",
-      testId: "global-tool-discussions",
-      visible: true,
-      onClick: () => studio?.setActiveTab("discussions", { navigationMode: "drill" }),
-    },
-    {
-      id: "workflows",
-      label: "工作流编排",
-      icon: "git-branch",
-      testId: "global-tool-workflows",
-      visible: true,
-      onClick: () => studio?.setActiveTab("workflows", { navigationMode: "drill" }),
-    },
-    {
-      id: "studio",
-      label: "创作工作室",
-      icon: "sparkles",
-      testId: "global-tool-studio",
-      visible: true,
-      onClick: () => studio?.setActiveTab("studio", { navigationMode: "drill" }),
-    },
-    {
-      id: "member_templates",
-      label: "角色模板",
-      icon: "blocks",
-      testId: "global-tool-templates",
-      visible: studio?.orgFeatureFlags?.org_member_templates_v1 !== false,
-      onClick: () => studio?.setActiveTab("member_templates", { navigationMode: "drill" }),
-    },
-    {
-      id: "users",
-      label: "用户与权限",
-      icon: "shield",
-      testId: "global-tool-users",
-      visible: Boolean(studio?.can?.("user_manage")),
-      onClick: () => studio?.setActiveTab("users", { navigationMode: "drill" }),
-    },
-    {
-      id: "nodes",
-      label: "节点与治理",
-      icon: "server",
-      testId: "global-tool-nodes",
-      visible: true,
-      onClick: () => studio?.setActiveTab("nodes", { navigationMode: "drill" }),
-    },
-  ];
-
   const activeFilterLabel =
     FILTER_OPTIONS.find((o) => o.value === filter)?.label ?? "全部";
 
@@ -248,27 +182,6 @@ export function GlobalOverviewView() {
           />
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <InlineMenu
-            align="end"
-            testId="global-studio-tools-menu"
-            trigger={(tp) => (
-              <FilterTrigger
-                {...tp}
-                icon="wrench"
-                label="工作室工具"
-                testId="global-studio-tools-trigger"
-              />
-            )}
-            items={studioTools
-              .filter((t) => t.visible)
-              .map((tool) => ({
-                id: tool.id,
-                label: tool.label,
-                icon: tool.icon,
-                testId: tool.testId,
-                onSelect: tool.onClick,
-              }))}
-          />
           <IconActionButton
             icon="zap"
             label="全局执行队列"
