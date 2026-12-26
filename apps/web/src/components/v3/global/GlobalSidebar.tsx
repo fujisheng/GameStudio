@@ -12,6 +12,7 @@ interface NavRowProps {
   active?: boolean;
   count?: number;
   countTone?: "accent" | "warning" | "neutral";
+  badge?: boolean;
   testId?: string;
   onClick: () => void;
 }
@@ -22,6 +23,7 @@ function NavRow({
   active = false,
   count,
   countTone = "neutral",
+  badge = false,
   testId,
   onClick,
 }: NavRowProps) {
@@ -31,20 +33,26 @@ function NavRow({
       data-testid={testId}
       data-active={active ? "true" : undefined}
       onClick={onClick}
-      className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors ${
+      className={`flex h-8 w-full items-center gap-2 rounded-md border-0 px-2 text-left text-[13px] transition-colors ${
         active
-          ? "bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
-          : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+          ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+          : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
       }`}
     >
       <StudioIcon
         name={icon}
         size="sm"
-        className={active ? "shrink-0 text-[var(--gs-accent-text,var(--gs-accent))]" : "shrink-0 text-[var(--gs-text-muted)]"}
+        className={active ? "shrink-0 text-[var(--foreground,var(--gs-text-strong))]" : "shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"}
       />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {count !== undefined && count > 0 ? (
-        <CountBadge count={count} tone={countTone} size="sm" />
+        badge ? (
+          <CountBadge count={count} tone={countTone} size="sm" />
+        ) : (
+          <span className="text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+            {count}
+          </span>
+        )
       ) : null}
     </button>
   );
@@ -142,6 +150,7 @@ export function GlobalSidebar() {
           active={activeTab === "triage" || activeTab === "inbox"}
           count={v3?.needsYouCount ?? totals?.needsYou ?? 0}
           countTone="warning"
+          badge
           testId="global-sidebar-needs-you"
           onClick={() => {
             studio.openRightDockPane({
@@ -270,7 +279,7 @@ export function GlobalSidebar() {
       </section>
 
       {/* Bottom supervisor summary card */}
-      <div className="mt-auto rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5">
+      <div className="mt-auto rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-2.5">
         <div className="flex items-center gap-2">
           <StatusDot
             tone={studio.wsStatus === "connected" ? "success" : "warning"}
