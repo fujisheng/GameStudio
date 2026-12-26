@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalStudio } from "../../../lib/store";
 import {
@@ -7,7 +7,6 @@ import {
   mergeNotificationEntries,
   useNotificationsStore,
   type NotificationEntry,
-  type NotificationTone,
 } from "../../../lib/v3/notifications";
 import {
   getNativeNotificationPermission,
@@ -21,26 +20,18 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { StatusDot } from "../../ui/StatusDot";
 import { useIsCompactViewport } from "../../ui/Sheet";
-
-const TONE_DOT: Record<NotificationTone, StatusDotTone> = {
-  neutral: "neutral",
-  info: "accent",
-  success: "success",
-  warning: "warning",
-  danger: "danger",
-};
 
 function formatRelativeTime(ts: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return "刚刚";
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m 前`;
+  if (diffMin < 60) return `${diffMin} 分钟前`;
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour}h 前`;
+  if (diffHour < 24) return `${diffHour} 小时前`;
   const diffDay = Math.floor(diffHour / 24);
-  return `${diffDay}d 前`;
+  return `${diffDay} 天前`;
 }
 
 export interface NotificationPushBanner {
@@ -88,6 +79,45 @@ export function NotificationCenter({
   const [nativeStatusNote, setNativeStatusNote] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<CSSProperties | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    if (!open || isCompact) {
+      setPopoverStyle(undefined);
+      return;
+    }
+    const syncPos = () => {
+      const el = anchorRef?.current;
+      if (!el || typeof window === "undefined") {
+        setPopoverStyle(undefined);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setPopoverStyle(undefined);
+        return;
+      }
+      const vw = window.innerWidth || 1440;
+      const vh = window.innerHeight || 900;
+      const popW = Math.min(384, vw - 24);
+      if (rect.left < vw / 2) {
+        setPopoverStyle({
+          left: Math.max(12, Math.min(rect.right + 10, vw - popW - 12)),
+          right: "auto",
+          bottom: Math.max(12, vh - rect.bottom),
+        });
+      } else {
+        setPopoverStyle({
+          right: Math.max(12, vw - rect.right),
+          left: "auto",
+          bottom: Math.max(12, vh - rect.top + 8),
+        });
+      }
+    };
+    syncPos();
+    window.addEventListener("resize", syncPos);
+    return () => window.removeEventListener("resize", syncPos);
+  }, [anchorRef, isCompact, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -244,8 +274,9 @@ export function NotificationCenter({
       data-testid="notification-center-popover"
       data-presentation={isCompact ? "sheet" : "popover"}
       data-gs-overlay="true"
+      style={isCompact ? undefined : popoverStyle}
       onClick={(e) => e.stopPropagation()}
-      className="gs-v3-notif-popover"
+      className="gs-v3-notif-popover !border-0 gs-ring-hairline-menu !bg-[var(--surface-raised,var(--gs-surface-elevated))]"
     >
       {isCompact ? (
         <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 mb-1 shrink-0" />
@@ -309,7 +340,11 @@ export function NotificationCenter({
               icon="inbox"
               size="md"
               label="前往收件箱"
-              tooltip="前往收件箱"
+              tooltip={
+                (v3?.needsYouCount ?? 0) > 0
+                  ? `前往收件箱（${v3?.needsYouCount} 项待拍板）`
+                  : "前往收件箱"
+              }
               dotTone={(v3?.needsYouCount ?? 0) > 0 ? "warning" : null}
               testId="notification-center-open-needs-you"
               onClick={handleJumpToInbox}
@@ -335,7 +370,7 @@ export function NotificationCenter({
       </div>
 
       {/* Filter bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3.5 py-1.5 bg-[var(--muted-fill,var(--gs-surface-subtle))]">
+      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3.5 py-1.5 bg-[var(--surface,var(--gs-surface))]">
         <div className="inline-flex items-center gap-1">
           <button
             type="button"
@@ -353,21 +388,92 @@ export function NotificationCenter({
             type="button"
             data-testid="notification-center-filter-unread"
             onClick={() => setFilter("unread")}
-            className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
+            className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] tabular-nums transition-colors ${
               filter === "unread"
                 ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))] font-semibold"
                 : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
-            未读
+            未读{unreadItems.length > 0 ? ` ${unreadItems.length}` : ""}
           </button>
         </div>
       </div>
 
-      {/* Native local notification bar (G-14, no APNs/FCM remote push) */}
+      {/* Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane divide-y divide-[var(--border,var(--gs-border))] pb-1.5">
+        {visibleItems.length === 0 ? (
+          <div
+            data-testid="notification-center-empty"
+            className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center"
+          >
+            <StudioIcon name="check-circle" size="md" tone="muted" />
+            <div className="text-[12px] font-medium text-[var(--foreground,var(--gs-text))]">
+              {filter === "unread" ? "暂无未读通知" : "暂无通知记录"}
+            </div>
+            <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              系统提醒、@ 提及与配对请求会汇集在此处。
+            </p>
+          </div>
+        ) : (
+          visibleItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`notification-item-${item.id}`}
+              data-read={item.read ? "true" : "false"}
+              onClick={() => handleItemClick(item)}
+              className={`flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+                item.read ? "bg-transparent" : "bg-[var(--surface-raised,var(--gs-surface))]"
+              }`}
+            >
+              <span className="mt-[6px] inline-flex w-2 shrink-0 justify-center">
+                {!item.read ? <StatusDot tone="accent" size={6} /> : null}
+              </span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    className={`truncate text-[12px] leading-[17px] ${
+                      item.read
+                        ? "font-normal text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        : "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    }`}
+                  >
+                    {item.title}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                    {formatRelativeTime(item.createdAt)}
+                  </span>
+                </div>
+                {item.description ? (
+                  <p className="line-clamp-1 text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {item.description}
+                  </p>
+                ) : null}
+                {(item.projectName || item.actionLabel) ? (
+                  <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {item.projectName ? (
+                      <span className="truncate max-w-[160px]">{item.projectName}</span>
+                    ) : null}
+                    {item.projectName && item.actionLabel ? (
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                    ) : null}
+                    {item.actionLabel ? (
+                      <span className="gs-comm-link">
+                        {item.actionLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </button>
+          ))
+        )}
+      </div>
+
+      {/* Native local notification bar moved to compact footer (G-14, no APNs/FCM remote push) */}
       <div
         data-testid="notification-center-native-bar"
-        className="shrink-0 gs-hairline-b bg-[var(--surface,var(--gs-surface))] px-3.5 py-2"
+        className="shrink-0 gs-hairline-t bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2"
       >
         {nativeSupported ? (
           <div className="space-y-1">
@@ -393,7 +499,7 @@ export function NotificationCenter({
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-0 transition-colors disabled:opacity-50 ${
                   nativeEnabled && nativePermission === "granted"
                     ? "bg-[var(--brand,var(--gs-accent))]"
-                    : "bg-[var(--muted-fill,var(--gs-surface-hover))]"
+                    : "bg-[var(--surface-selected,var(--gs-surface-hover))]"
                 }`}
               >
                 <span
@@ -419,7 +525,7 @@ export function NotificationCenter({
         ) : (
           <div
             data-testid="notification-center-native-unsupported"
-            className="flex flex-col gap-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            className="flex flex-col gap-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[var(--foreground,var(--gs-text))]">系统本地通知</span>
@@ -427,68 +533,6 @@ export function NotificationCenter({
             </div>
             <span>移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。</span>
           </div>
-        )}
-      </div>
-
-      {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane divide-y divide-[var(--border,var(--gs-border))]">
-        {visibleItems.length === 0 ? (
-          <div
-            data-testid="notification-center-empty"
-            className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center"
-          >
-            <StudioIcon name="check-circle" size="md" tone="muted" />
-            <div className="text-[12px] font-medium text-[var(--foreground,var(--gs-text))]">
-              {filter === "unread" ? "暂无未读通知" : "暂无通知记录"}
-            </div>
-            <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              系统提醒、@ 提及与配对请求会汇集在此处。
-            </p>
-          </div>
-        ) : (
-          visibleItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`notification-item-${item.id}`}
-              data-read={item.read ? "true" : "false"}
-              onClick={() => handleItemClick(item)}
-              className={`flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
-                item.read ? "opacity-75" : "bg-[var(--surface,var(--gs-surface))]"
-              }`}
-            >
-              <span className="mt-[6px] inline-flex w-2 shrink-0 justify-center">
-                {!item.read ? <StatusDot tone={TONE_DOT[item.tone]} size={6} /> : null}
-              </span>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                    {item.title}
-                  </span>
-                  <span className="shrink-0 font-mono text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums">
-                    {formatRelativeTime(item.createdAt)}
-                  </span>
-                </div>
-                {item.description ? (
-                  <p className="line-clamp-1 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {item.description}
-                  </p>
-                ) : null}
-                {(item.projectName || item.actionLabel) ? (
-                  <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {item.projectName ? (
-                      <span className="truncate max-w-[160px]">{item.projectName}</span>
-                    ) : null}
-                    {item.actionLabel ? (
-                      <span className="font-medium text-[var(--brand,var(--gs-accent))]">
-                        {item.actionLabel}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            </button>
-          ))
         )}
       </div>
     </div>

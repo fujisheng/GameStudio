@@ -32,6 +32,20 @@ import { ErrorState } from "../../ui/ErrorState";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 
+const WORK_ITEM_STATUS_ZH: Record<string, string> = {
+  backlog: "待整理",
+  planned: "已规划",
+  ready: "就绪",
+  queued: "排队中",
+  in_progress: "进行中",
+  needs_you: "待拍板",
+  in_review: "待验收",
+  blocked: "阻塞中",
+  changes_requested: "待修改",
+  done: "已完成",
+  cancelled: "已取消",
+};
+
 /**
  * UI v3 右栏话题线程与群关联任务面板（right-dock kind="org_thread"）。
  * 统一 --page-canvas 底色、UnifiedChatComposer(compact)、可点击 Diff 与成员资料超链。
@@ -548,7 +562,7 @@ export function ThreadRepliesPane({
                   </span>
                 </div>
                 <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  {wi.status}
+                  {WORK_ITEM_STATUS_ZH[wi.status] ?? wi.status}
                 </span>
               </button>
             ))

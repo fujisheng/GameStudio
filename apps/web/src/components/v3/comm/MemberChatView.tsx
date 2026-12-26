@@ -38,7 +38,6 @@ import {
 import { ComposerPendingLinksBar } from "../../composer/ComposerPendingLinksBar";
 import { StudioIcon } from "../../icons";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
-import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
@@ -288,7 +287,7 @@ export function MemberChatView({
         actions={
           <>
             <IconActionButton
-              icon="plus"
+              icon="message-square-plus"
               size="md"
               label="新建会话"
               loading={creatingSession}
@@ -315,19 +314,23 @@ export function MemberChatView({
         }
         belowHeader={
           searchOpen ? (
-            <div className="gs-hairline-b flex shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-2">
+            <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
               <StudioIcon name="search" size="xs" tone="muted" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索私聊消息…"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-subtle))]"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
               />
               {searchQuery ? (
-                <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
-                  清除
-                </Button>
+                <IconActionButton
+                  icon="close"
+                  size="sm"
+                  label="清空搜索"
+                  tooltip="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                />
               ) : null}
             </div>
           ) : null
@@ -379,7 +382,7 @@ export function MemberChatView({
                     <ChatAutolinkText text={msg.bodyMd} />
                     <OrgMessageCard projectId={projectId} message={msg} />
                   </div>
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                     {formatCommTime(msg.createdAt)}
                   </span>
                 </div>
@@ -415,7 +418,7 @@ export function MemberChatView({
                     >
                       {member.displayName}
                     </button>
-                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                       {formatCommTime(msg.createdAt)}
                     </span>
                     {botTurnId ? (
@@ -457,7 +460,7 @@ export function MemberChatView({
         sendButtonTestId="member-chat-send-btn"
         value={draft}
         onChange={updateDraft}
-        placeholder={`发消息给 ${member.displayName}${activeThread ? `（当前会话：${activeThread.title}）` : ""}…`}
+        placeholder={`给「${member.displayName}」发消息…`}
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,

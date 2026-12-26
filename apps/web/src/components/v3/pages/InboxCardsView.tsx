@@ -317,8 +317,8 @@ export function InboxCardsView({
                         [blocker.id]: e.target.value,
                       }))
                     }
-                    placeholder="告诉 AI 你的决定..."
-                    className="gs-input flex-1 rounded-lg border px-3 py-1.5 text-[12px]"
+                    placeholder="告诉 AI 你的决定…"
+                    className="gs-input gs-ring-hairline flex-1 rounded-lg border-0 px-3 py-1.5 text-[12px]"
                   />
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
@@ -453,8 +453,8 @@ export function InboxCardsView({
                         [gate.id]: e.target.value,
                       }))
                     }
-                    placeholder="觉得哪里还不够好？写下你的修改意见..."
-                    className="gs-input flex-1 rounded-lg border px-3 py-1.5 text-[12px]"
+                    placeholder="觉得哪里还不够好？写下你的修改意见…"
+                    className="gs-input gs-ring-hairline flex-1 rounded-lg border-0 px-3 py-1.5 text-[12px]"
                   />
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
