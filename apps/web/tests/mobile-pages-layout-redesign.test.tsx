@@ -454,6 +454,10 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
 
   it("2. ProjectKnowledgeBaseView: uses horizontal pill rail on mobile, hides duplicate header, and removes reader dead-space", async () => {
     const user = userEvent.setup();
+    resetStudioMock({
+      knowledgeMobilePane: undefined,
+      setKnowledgeMobilePane: undefined,
+    });
     vi.spyOn(api, "getProjectKnowledge").mockResolvedValue({
       workspaceRoot: "/repo/star-chronicle",
       counts: { all: 1, design: 1, tech: 0, art: 0, qa: 0, general: 0 },
@@ -503,7 +507,8 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     const mainEl = root.querySelector("main")!;
     const article = mainEl.querySelector("article")!;
     expect(article.className).toContain("pr-0");
-    expect(article.className).toContain("lg:pr-10");
+    expect(article.className).toContain("gs-report-annotation-scope");
+    expect(article.className).toContain("max-w-[760px]");
     expect(article.className).not.toContain("pr-9");
 
     const h2 = within(article).getByRole("heading", { level: 2, name: "核心玩法策划案" });

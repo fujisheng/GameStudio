@@ -202,15 +202,15 @@ function getKindIconName(kind: string): StudioIconName {
   return "file-text";
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function formatCompactTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -1057,7 +1057,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
       title="文档"
       onCollapse={onCollapse}
       subStripClassName="py-1"
-      listClassName="gap-1 py-1"
+      listClassName="gap-1 pt-1 pb-4"
       searchPlaceholder="搜索报告、Wiki 或账本..."
       searchValue={docsState.searchQuery}
       onSearchChange={(next) => {
@@ -1261,7 +1261,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   title={rep.title}
                   onClick={() => handleSelectReport(rep)}
                   onContextMenu={(e) => openReportRowContextMenu(e, rep)}
-                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1 text-left transition-colors"
+                  className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
                 >
                   <span className="flex w-full min-w-0 items-start gap-2">
                     <StudioIcon
@@ -1370,7 +1370,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                 aria-current={selected ? "page" : undefined}
                 title={plan.title}
                 onClick={() => handleSelectCreativePlan(plan)}
-                className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                className="gs-v5-master-row gs-v5-docs-report-row flex w-full min-w-0 max-w-full shrink-0 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
               >
                 <span className="flex w-full min-w-0 items-start gap-2">
                   <StudioIcon
@@ -1493,7 +1493,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                           : formatCompactTime(doc.updatedAt),
                       ]
                         .filter(Boolean)
-                        .join(" ");
+                        .join(" · ");
                       return (
                         <button
                           key={doc.path}
@@ -1752,12 +1752,14 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
       >
         <div
           data-testid="wiki-governance-panel"
-          className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto gs-scroll-pane min-w-0"
+          className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto gs-scroll-pane min-w-0 p-1"
         >
-          <div className="flex items-center justify-end pb-1 border-b border-[var(--gs-wiki-hairline)]">
-            <button
-              type="button"
-              data-testid="wiki-goto-task-reports"
+          <div className="flex items-center justify-end pb-2.5 border-b border-[var(--border,var(--gs-wiki-hairline))]">
+            <Button
+              variant="ghost"
+              size="sm"
+              trailingIcon="arrow-up-right"
+              testId="wiki-goto-task-reports"
               onClick={() => {
                 setGovernanceOpen(false);
                 if (projectId) {
@@ -1766,10 +1768,9 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                   openReportsCenter();
                 }
               }}
-              className="border-0 bg-transparent px-1.5 py-0.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
-              前往任务报告 ↗
-            </button>
+              前往任务报告
+            </Button>
           </div>
           {governanceItems.length === 0 ? (
             <div className="py-8 text-center text-[12px] text-[var(--faint-foreground)]">
@@ -1789,7 +1790,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                     >
                       {ex.title}
                     </span>
-                    <span className="shrink-0 text-[11px] gs-text-muted">
+                    <span className="shrink-0 rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {EXCLUSION_REASON_LABELS[ex.exclusionReason]}
                     </span>
                   </div>
@@ -1802,7 +1803,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
                 </div>
                 {ex.kind === "markdown" ? (
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
                     testId="wiki-promote-doc-btn"
                     disabled={updatingAdmissionPath === ex.path}

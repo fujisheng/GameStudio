@@ -54,15 +54,15 @@ export interface ReportAnnotationsPanelProps {
 
 type StatusFilter = "all" | ReportAnnotationStatus;
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function formatShortTime(ts: number): string {
   try {
-    return new Date(ts).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   } catch {
     return "";
   }
@@ -510,7 +510,7 @@ export function ReportAnnotationsPanel({
                       )}
                     </div>
                     {ann.anchor.quoteText && (
-                      <div className="italic break-words [overflow-wrap:anywhere] line-clamp-2">
+                      <div className="not-italic break-words [overflow-wrap:anywhere] line-clamp-2">
                         「{ann.anchor.quoteText}」
                       </div>
                     )}
@@ -801,7 +801,7 @@ export function ReportAnnotationsPanel({
       <div
         className={`flex flex-col gap-2.5 min-w-0 ${
           effectivePlacement === "left"
-            ? "px-4 pt-4 pb-3 border-b border-[var(--gs-wiki-hairline)] shrink-0"
+            ? "px-3.5 pt-3.5 pb-3 border-b border-[var(--gs-wiki-hairline)] shrink-0"
             : "pb-2 border-b border-[var(--gs-wiki-hairline)]"
         }`}
       >

@@ -19,9 +19,9 @@ function renderNodeGeometry(
   h: number,
   isHighlighted: boolean,
 ) {
-  const stroke = isHighlighted ? "var(--gs-accent)" : "var(--gs-border-strong)";
-  const fill = isHighlighted ? "var(--gs-accent-soft)" : "var(--gs-surface)";
-  const strokeWidth = isHighlighted ? 1.8 : 1.2;
+  const stroke = isHighlighted ? "var(--brand, var(--gs-accent))" : "var(--input-border, var(--gs-border-strong))";
+  const fill = isHighlighted ? "var(--brand-soft, var(--gs-accent-soft))" : "var(--surface-raised, var(--gs-surface))";
+  const strokeWidth = isHighlighted ? 1.8 : 1.25;
 
   if (node.shape === "start") {
     return (
@@ -161,14 +161,14 @@ function SequenceSvg({
   fitWidth?: boolean;
 }) {
   const { participants, steps, frames } = diagram;
-  const colSpacing = 170;
-  const leftPad = 48;
-  const topPad = 24;
-  const boxH = 38;
-  const stepGap = 54;
-  const headerBottom = topPad + boxH + 22;
+  const colSpacing = 166;
+  const leftPad = 36;
+  const topPad = 18;
+  const boxH = 36;
+  const stepGap = 48;
+  const headerBottom = topPad + boxH + 18;
   const width = Math.max(360, leftPad * 2 + Math.max(0, participants.length - 1) * colSpacing + 140);
-  const height = headerBottom + steps.length * stepGap + 62;
+  const height = headerBottom + steps.length * stepGap + 28;
 
   const colX = new Map<string, number>();
   participants.forEach((p, idx) => {
@@ -229,9 +229,9 @@ function SequenceSvg({
             <text
               x={34}
               y={y1 + 15}
-              fontSize={11}
+              fontSize={12}
               fontWeight={600}
-              fill="var(--gs-text-secondary)"
+              fill="var(--muted-foreground, var(--gs-text-secondary))"
             >
               {frame.label}
             </text>
@@ -248,10 +248,10 @@ function SequenceSvg({
               x1={cx}
               y1={topPad + boxH}
               x2={cx}
-              y2={height - 20}
-              stroke="var(--gs-border-strong)"
+              y2={height - 14}
+              stroke="var(--input-border, var(--gs-border-strong))"
               strokeDasharray="4 4"
-              strokeWidth={1.2}
+              strokeWidth={1.25}
             />
             <rect
               x={cx - boxW / 2}
@@ -259,15 +259,15 @@ function SequenceSvg({
               width={boxW}
               height={boxH}
               rx={9}
-              fill="var(--gs-surface)"
-              stroke="var(--gs-border-strong)"
-              strokeWidth={1.2}
+              fill="var(--surface-raised, var(--gs-surface))"
+              stroke="var(--input-border, var(--gs-border-strong))"
+              strokeWidth={1.25}
             />
             <text
               x={cx}
               y={topPad + boxH / 2 + 4}
               textAnchor="middle"
-              fontSize={12}
+              fontSize={13}
               fontWeight={600}
               fill="var(--foreground, var(--gs-text-strong))"
             >
@@ -294,20 +294,20 @@ function SequenceSvg({
             <g key={`step-${idx}`}>
               <rect
                 x={cx - nw / 2}
-                y={y - 16}
+                y={y - 17}
                 width={nw}
-                height={28}
+                height={30}
                 rx={7}
-                fill="var(--gs-surface-subtle)"
-                stroke="var(--gs-border-strong)"
+                fill="var(--surface-raised, var(--gs-surface-subtle))"
+                stroke="var(--input-border, var(--gs-border-strong))"
                 strokeWidth={1}
               />
               <text
                 x={cx}
                 y={y + 2}
                 textAnchor="middle"
-                fontSize={11}
-                fill="var(--gs-text-secondary)"
+                fontSize={12}
+                fill="var(--foreground, var(--gs-text-secondary))"
               >
                 {step.label}
               </text>
@@ -329,7 +329,7 @@ function SequenceSvg({
               <text
                 x={x1 + 60}
                 y={y + 8}
-                fontSize={11}
+                fontSize={12}
                 fill="var(--foreground, var(--gs-text-strong))"
               >
                 {step.label}
@@ -342,7 +342,7 @@ function SequenceSvg({
         const lx1 = goRight ? x1 + 4 : x1 - 4;
         const lx2 = goRight ? x2 - 6 : x2 + 6;
         const midX = (lx1 + lx2) / 2;
-        const pillW = Math.max(40, Math.round(estimateTextUnits(step.label) * 6.4 + 16));
+        const pillW = Math.max(44, Math.round(estimateTextUnits(step.label) * 6.9 + 18));
         return (
           <g key={`step-${idx}`}>
             <line
@@ -350,8 +350,8 @@ function SequenceSvg({
               y1={y}
               x2={lx2}
               y2={y}
-              stroke="var(--gs-accent)"
-              strokeWidth={1.45}
+              stroke="var(--brand, var(--gs-accent))"
+              strokeWidth={1.5}
               strokeDasharray={step.dashed ? "5 4" : undefined}
               markerEnd={`url(#${markerId}-seq-arrow)`}
             />
@@ -359,17 +359,19 @@ function SequenceSvg({
               <>
                 <rect
                   x={midX - pillW / 2}
-                  y={y - 22}
+                  y={y - 26}
                   width={pillW}
-                  height={18}
+                  height={20}
                   rx={5}
-                  fill="var(--gs-surface)"
+                  fill="var(--surface-raised, var(--gs-surface))"
+                  stroke="var(--surface-border, var(--gs-border))"
+                  strokeWidth={0.8}
                 />
                 <text
                   x={midX}
-                  y={y - 9}
+                  y={y - 12}
                   textAnchor="middle"
-                  fontSize={11}
+                  fontSize={12}
                   fill="var(--foreground, var(--gs-text-strong))"
                 >
                   {step.label}
@@ -460,9 +462,9 @@ function LayeredSvg({
           <text
             x={grp.x + 12}
             y={grp.y + 20}
-            fontSize={11}
+            fontSize={12}
             fontWeight={600}
-            fill="var(--gs-text-secondary)"
+            fill="var(--muted-foreground, var(--gs-text-secondary))"
           >
             {grp.group.label}
           </text>
@@ -485,7 +487,7 @@ function LayeredSvg({
           ? `url(#${markerId}-${isActive ? "arrow-active" : "arrow"})`
           : undefined;
         const labelW = item.edge.label
-          ? Math.max(36, Math.round(estimateTextUnits(item.edge.label) * 6.4 + 14))
+          ? Math.max(40, Math.round(estimateTextUnits(item.edge.label) * 6.9 + 16))
           : 0;
 
         return (
@@ -503,20 +505,20 @@ function LayeredSvg({
               <g>
                 <rect
                   x={item.labelX - labelW / 2}
-                  y={item.labelY - 10}
+                  y={item.labelY - 11}
                   width={labelW}
-                  height={20}
+                  height={22}
                   rx={6}
-                  fill="var(--gs-surface)"
-                  stroke="var(--gs-border)"
+                  fill="var(--surface-raised, var(--gs-surface))"
+                  stroke="var(--surface-border, var(--gs-border))"
                   strokeWidth={0.9}
                 />
                 <text
                   x={item.labelX}
-                  y={item.labelY + 3.5}
+                  y={item.labelY + 4}
                   textAnchor="middle"
-                  fontSize={11}
-                  fill="var(--gs-text-secondary)"
+                  fontSize={12}
+                  fill="var(--foreground, var(--gs-text-secondary))"
                 >
                   {item.edge.label}
                 </text>
@@ -571,7 +573,7 @@ function LayeredSvg({
                     x={x + w / 2}
                     y={textStartY + node.lines.length * 16 + 2}
                     textAnchor="middle"
-                    fontSize={11}
+                    fontSize={12}
                     fill="var(--muted-foreground, var(--gs-text-secondary))"
                   >
                     {node.subtitle}
@@ -592,7 +594,7 @@ function LayeredSvg({
                         key={mi}
                         x={x + 12}
                         y={y + headerAreaH + 15 + mi * 16}
-                        fontSize={11}
+                        fontSize={12}
                         fontFamily="monospace"
                         fill="var(--foreground, var(--gs-text-secondary))"
                       >
@@ -675,7 +677,7 @@ function DiagramCard({
           <button
             type="button"
             onClick={handleCopy}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
+            className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-md border-0 px-2 text-[11px]"
           >
             <StudioIcon name={copied ? "check" : "copy"} size="xs" />
             <span>{copied ? "已复制" : "复制"}</span>
@@ -717,8 +719,8 @@ function DiagramCard({
         maxHeightClassName={zoom > 1 ? "max-h-[440px]" : undefined}
         measureKey={`${zoom}-${viewMode}`}
         ariaLabel="图表画布"
-        className="bg-[var(--gs-bg)]/45"
-        viewportClassName="p-4"
+        className="bg-[var(--page-canvas,var(--gs-bg))]"
+        viewportClassName="p-3"
       >
         <div
           className={
@@ -751,9 +753,9 @@ function DiagramCard({
       <div
         data-testid="markdown-diagram-card"
         data-diagram-marker={markerId}
-        className="gs-md-diagram my-3 overflow-hidden rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+        className="gs-md-diagram my-3.5 overflow-hidden rounded-[12px] border-0 gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/70 px-3 py-1.5 text-[11px]">
+        <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 border-b border-[var(--border,var(--gs-hairline))] bg-[var(--muted-fill,var(--gs-surface-subtle))]/50 px-3 py-1 text-[11px]">
           <div className="flex items-center gap-2 min-w-0">
             <StudioIcon name="network" size="xs" tone="muted" />
             <span className="font-semibold text-[var(--gs-text)]">
@@ -764,7 +766,7 @@ function DiagramCard({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-0.5 sm:gap-1">
             <div
               role="tablist"
               aria-label="切换图表与源码视图"
@@ -775,7 +777,7 @@ function DiagramCard({
                 role="tab"
                 aria-selected={viewMode === "diagram"}
                 onClick={() => setViewMode("diagram")}
-                className={`rounded-[5px] border-0 px-2 py-0.5 text-[11px] transition-colors ${
+                className={`rounded-[5px] border-0 px-1.5 sm:px-2 py-0.5 text-[11px] transition-colors ${
                   viewMode === "diagram"
                     ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                     : "bg-transparent font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -788,7 +790,7 @@ function DiagramCard({
                 role="tab"
                 aria-selected={viewMode === "source"}
                 onClick={() => setViewMode("source")}
-                className={`rounded-[5px] border-0 px-2 py-0.5 text-[11px] transition-colors ${
+                className={`rounded-[5px] border-0 px-1.5 sm:px-2 py-0.5 text-[11px] transition-colors ${
                   viewMode === "source"
                     ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                     : "bg-transparent font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -804,7 +806,7 @@ function DiagramCard({
                   type="button"
                   title="缩小"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] tabular-nums"
+                  className="gs-btn-ghost inline-flex h-[24px] w-[20px] sm:w-[24px] items-center justify-center rounded-md border-0 text-[11px] tabular-nums"
                 >
                   -
                 </button>
@@ -812,7 +814,7 @@ function DiagramCard({
                   type="button"
                   title="重置缩放"
                   onClick={() => setZoom(1)}
-                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] tabular-nums"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-md border-0 px-1 sm:px-1.5 text-[11px] tabular-nums"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
@@ -820,7 +822,7 @@ function DiagramCard({
                   type="button"
                   title="放大"
                   onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] tabular-nums"
+                  className="gs-btn-ghost inline-flex h-[24px] w-[20px] sm:w-[24px] items-center justify-center rounded-md border-0 text-[11px] tabular-nums"
                 >
                   +
                 </button>
@@ -828,7 +830,7 @@ function DiagramCard({
                   type="button"
                   title="全屏放大查看"
                   onClick={() => setFullscreen(true)}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-0.5 sm:gap-1 rounded-md border-0 px-1 sm:px-1.5 text-[11px]"
                 >
                   <StudioIcon name="maximize" size="xs" />
                   <span>放大</span>
@@ -837,7 +839,7 @@ function DiagramCard({
                   type="button"
                   title="导出 SVG"
                   onClick={handleExportSvg}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-0.5 sm:gap-1 rounded-md border-0 px-1 sm:px-1.5 text-[11px]"
                 >
                   <StudioIcon name="download" size="xs" />
                   <span>SVG</span>
@@ -848,7 +850,7 @@ function DiagramCard({
             <button
               type="button"
               onClick={handleCopy}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px]"
+              className="gs-btn-ghost inline-flex h-[24px] items-center gap-0.5 sm:gap-1 rounded-md border-0 px-1 sm:px-1.5 text-[11px]"
             >
               <StudioIcon name={copied ? "check" : "copy"} size="xs" />
               <span>{copied ? "已复制" : "复制"}</span>
