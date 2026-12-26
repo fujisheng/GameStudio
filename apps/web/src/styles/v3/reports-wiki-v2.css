@@ -522,8 +522,8 @@
 }
 
 .gs-v3-annotation-cluster-btn[data-inset="true"] {
-  background-color: var(--page-canvas, var(--gs-surface));
-  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  box-shadow: none;
 }
 
 .gs-report-annotation-scope[data-annotations-inset="true"] {

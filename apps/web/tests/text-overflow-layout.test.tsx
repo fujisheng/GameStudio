@@ -662,7 +662,9 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
     expect(reportBtn.className).toContain("min-w-0");
     expect(reportBtn.className).toContain("max-w-full");
     expect(reportBtn.className).toContain("overflow-hidden");
-    expect(within(reportBtn).getByText(LONG_TITLE).className).toContain("truncate");
+    const reportTitleEl = within(reportBtn).getByText(LONG_TITLE);
+    expect(reportTitleEl.className).toContain("line-clamp-2");
+    expect(reportTitleEl.className).toContain("break-words");
 
     const legacySection = await screen.findByTestId("task-reports-legacy-artifacts");
     const legacyBtn = legacySection.querySelector("button");

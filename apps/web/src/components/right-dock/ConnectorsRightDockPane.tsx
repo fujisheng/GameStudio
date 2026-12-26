@@ -204,7 +204,7 @@ export function ConnectorsRightDockPane({
         </span>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather p-3.5 pt-1 space-y-3.5 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather p-3.5 pt-1 space-y-3.5 text-[12px]">
         {error && (
           <div
             data-testid="connectors-error"
@@ -225,7 +225,7 @@ export function ConnectorsRightDockPane({
         {loading && !refreshing && studioPlugins.length === 0 && !runtimeStatus ? (
           <div
             data-testid="connectors-loading"
-            className="flex items-center justify-center gap-2 py-12 text-xs gs-text-muted"
+            className="flex items-center justify-center gap-2 py-12 text-[12px] gs-text-muted"
           >
             <StudioIcon name="loader" size="sm" spin />
             <span>正在检查连接器状态…</span>

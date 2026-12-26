@@ -1798,7 +1798,7 @@ function BrowserWorkspaceDesktop({
                 data-testid="browser-launch-btn"
                 disabled={busyAction === "launch"}
                 onClick={() => void handleLaunch()}
-                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-50"
               >
                 <StudioIcon name="globe" size="xs" />
                 <span>重新启动</span>
@@ -1811,7 +1811,7 @@ function BrowserWorkspaceDesktop({
             className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
           >
             <div className="max-w-xs w-full space-y-3">
-              <div className="inline-flex items-center justify-center gap-2 text-xs font-medium text-[var(--gs-text)]">
+              <div className="inline-flex items-center justify-center gap-2 text-[12px] font-medium text-[var(--gs-text)]">
                 <StudioIcon name="loader" size="sm" spin />
                 <span>
                   {isProvisioning

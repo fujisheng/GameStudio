@@ -681,8 +681,10 @@ export const SCREEN_RECIPES = {
   "ext-global-discussions": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-bar"]',
+    ready: '[data-testid="global-studio-tools-trigger"]',
     steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-discussions"]' },
       { click: '[data-testid="global-tool-discussions"]' },
       { waitFor: '[data-testid="discussions-view"]' },
       { sleep: 400 },
@@ -692,8 +694,10 @@ export const SCREEN_RECIPES = {
   "ext-global-workflows": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-bar"]',
+    ready: '[data-testid="global-studio-tools-trigger"]',
     steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-workflows"]' },
       { click: '[data-testid="global-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
       { sleep: 400 },
@@ -703,11 +707,14 @@ export const SCREEN_RECIPES = {
   "ext-global-workflow-launch": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-bar"]',
+    ready: '[data-testid="global-studio-tools-trigger"]',
     steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-workflows"]' },
       { click: '[data-testid="global-tool-workflows"]' },
       { waitFor: '[data-testid="workflows-view"]' },
-      { clickText: "一键启动" },
+      { click: '[data-testid^="workflow-template-"] button[aria-label="启动工作流"]' },
+      { waitFor: '[data-testid="launch-workflow-modal"]' },
       { waitFor: '[data-testid="workflow-launch-submit-btn"]' },
       { click: '[data-testid="workflow-launch-submit-btn"]' },
       { waitFor: '[data-testid="workflow-launch-validation-error"]' },
@@ -718,8 +725,10 @@ export const SCREEN_RECIPES = {
   "ext-global-creator-studio": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-bar"]',
+    ready: '[data-testid="global-studio-tools-trigger"]',
     steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-studio"]' },
       { click: '[data-testid="global-tool-studio"]' },
       { waitFor: '[data-testid="game-creator-studio"]' },
       { sleep: 450 },
@@ -729,8 +738,10 @@ export const SCREEN_RECIPES = {
   "ext-global-nodes": {
     path: "/",
     localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="global-studio-tools-bar"]',
+    ready: '[data-testid="global-studio-tools-trigger"]',
     steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-nodes"]' },
       { click: '[data-testid="global-tool-nodes"]' },
       { waitFor: '[data-testid="nodes-governance-view"]' },
       { sleep: 400 },
@@ -1456,7 +1467,7 @@ export const SCREEN_RECIPES = {
       ready: '[data-testid="project-task-kanban-board"]',
       steps: [
         { waitFor: '[data-testid="board-dependency-view"]' },
-        { waitFor: '[data-testid="dependency-critical-toggle"]' },
+        { waitFor: '[data-testid="board-header-filter-trigger"]' },
         { sleep: 300 },
       ],
     }),
@@ -1993,7 +2004,7 @@ export const SCREEN_RECIPES = {
         { click: '[data-testid="mobile-tab-more"]' },
         { waitFor: '[data-testid="mobile-more-popover"]' },
         { click: '[data-testid="mobile-more-item-settings"]' },
-        { waitFor: '[data-testid="studio-settings-view"]' },
+        { waitFor: '[data-testid="mobile-settings-home"]' },
         { sleep: 350 },
       ],
       geometry: true,
@@ -2008,6 +2019,8 @@ export const SCREEN_RECIPES = {
         { click: '[data-testid="mobile-tab-more"]' },
         { waitFor: '[data-testid="mobile-more-popover"]' },
         { click: '[data-testid="mobile-more-item-settings"]' },
+        { waitFor: '[data-testid="mobile-settings-home"]' },
+        { click: `[data-testid="mobile-me-settings-${sectionId}"]` },
         { waitFor: '[data-testid="studio-settings-view"]' },
         { sleep: 400 },
         ...extra,
@@ -2089,6 +2102,8 @@ export const SCREEN_RECIPES = {
           { click: '[data-testid="mobile-tab-more"]' },
           { waitFor: '[data-testid="mobile-more-popover"]' },
           { click: '[data-testid="mobile-more-item-settings"]' },
+          { waitFor: '[data-testid="mobile-settings-home"]' },
+          { click: '[data-testid="mobile-me-settings-account"]' },
           { waitFor: '[data-testid="studio-settings-view"]' },
           { sleep: 350 },
         ],
@@ -2315,6 +2330,53 @@ export const SCREEN_RECIPES = {
       "ext-m-connectors": mGallery("ext-m-connectors"),
     };
   })(),
+  "popover-board-filter": (ctx) =>
+    boardRecipe(ctx, "dependency", {
+      ready: '[data-testid="board-header-filter-trigger"]',
+      steps: [
+        { waitFor: '[data-testid="board-dependency-view"]' },
+        { click: '[data-testid="board-header-filter-trigger"]' },
+        { waitFor: '[data-testid="board-filter-popover"]' },
+        { waitFor: '[data-testid="dependency-critical-toggle"]' },
+        { sleep: 250 },
+      ],
+      geometry: false,
+    }),
+  "popover-wiki-filter": (ctx) => ({
+    path: "/",
+    localStorage: {
+      gamestudio_v3_startup: "last_location",
+      gamestudio_active_tab: "chat",
+      gamestudio_project_view: "knowledge",
+      ...(ctx.projectIdBySlug["uiv3-star-survivor"]
+        ? { gamestudio_selected_project_id: ctx.projectIdBySlug["uiv3-star-survivor"] }
+        : {}),
+    },
+    ready: '[data-testid="wiki-filters-toggle"]',
+    steps: [
+      { click: '[data-testid="wiki-filters-toggle"]' },
+      { waitFor: '[data-testid="wiki-filter-popover"]' },
+      { sleep: 250 },
+    ],
+    geometry: false,
+    settleMs: 500,
+  }),
+  "modal-launch-workflow": {
+    path: "/",
+    localStorage: { gamestudio_v3_startup: "global_overview" },
+    ready: '[data-testid="global-studio-tools-trigger"]',
+    steps: [
+      { click: '[data-testid="global-studio-tools-trigger"]' },
+      { waitFor: '[data-testid="global-tool-workflows"]' },
+      { click: '[data-testid="global-tool-workflows"]' },
+      { waitFor: '[data-testid="workflows-view"]' },
+      { click: '[data-testid^="workflow-template-"] button[aria-label="启动工作流"]' },
+      { waitFor: '[data-testid="launch-workflow-modal"]' },
+      { sleep: 250 },
+    ],
+    geometry: false,
+    settleMs: 500,
+  },
 };
 
 export function resolveRecipe(screen, ctx) {
@@ -2745,6 +2807,8 @@ function pageAudit(cfg) {
     '[role="tab"]',
     '[role="menuitem"]',
     '[role="option"]',
+    ".gs-select-trigger",
+    '[data-testid^="settings-nav-"]',
     '[data-testid="mobile-project-pill"]',
     '[data-testid="project-switcher-trigger"]',
     '[data-testid^="comm-"]',
@@ -2916,12 +2980,12 @@ function pageAudit(cfg) {
 
   // Gate 6c: unified chat composer geometry hook
   const composerShell = firstVisible(
-    '[data-testid="unified-chat-composer"], [data-testid="chat-composer-shell"], .gs-unified-chat-composer',
+    '.gs-unified-composer, [data-testid="unified-chat-composer"], [data-testid$="-composer-shell"], .gs-unified-chat-composer',
   ).el;
   if (composerShell) {
     const sr = composerShell.getBoundingClientRect();
     const scs = getComputedStyle(composerShell);
-    const bar = composerShell.querySelector('[data-testid="composer-action-bar"], .gs-composer-action-bar');
+    const bar = composerShell.querySelector('[data-testid="composer-action-bar"], [data-testid$="-composer-bar"], .gs-composer-action-bar');
     const sendBtn = composerShell.querySelector('button[data-testid$="-send"], button[data-testid$="-send-btn"], [data-testid="composer-send-btn"]');
     const ta = composerShell.querySelector("textarea");
     out.composerMetrics = {
@@ -4205,9 +4269,25 @@ export function loadCoverage() {
 export function selectScreens(coverage, { phase, screens, all }) {
   if (all) return coverage.screens;
   if (screens?.length) {
-    const set = new Set(screens);
-    const picked = coverage.screens.filter((s) => set.has(s.id));
-    const unknown = screens.filter((id) => !coverage.screens.some((s) => s.id === id));
+    const byId = new Map(coverage.screens.map((s) => [s.id, s]));
+    const picked = [];
+    const unknown = [];
+    for (const id of screens) {
+      if (byId.has(id)) {
+        picked.push(byId.get(id));
+      } else if (Object.prototype.hasOwnProperty.call(SCREEN_RECIPES, id)) {
+        picked.push({
+          id,
+          title: id,
+          phase: "custom",
+          platform: id.includes("mobile") || id.startsWith("ext-m-") ? "mobile" : "desktop",
+          theme: id.endsWith("-light") ? "light" : "dark",
+          file: null,
+        });
+      } else {
+        unknown.push(id);
+      }
+    }
     if (unknown.length) throw new Error(`Unknown screen ids: ${unknown.join(", ")}`);
     return picked;
   }

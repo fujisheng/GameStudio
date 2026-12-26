@@ -1443,12 +1443,13 @@ export function V1Sidebar({
                             type="button"
                             data-testid={`v1-nav-group-${group.id}`}
                             data-active={groupActive ? "true" : "false"}
+                            aria-current={groupActive ? "page" : undefined}
                             onClick={() => handleOpenGroup(group.id)}
                             className="gs-v2-sb-item"
                           >
                             <span
                               aria-hidden="true"
-                              className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center text-[13px] font-medium text-[var(--faint-foreground)]"
+                              className="gs-v2-sb-item-icon inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center text-[13px] font-medium"
                             >
                               #
                             </span>

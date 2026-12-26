@@ -123,12 +123,12 @@ export function LaunchWorkflowModal() {
             loading={launching}
             testId="workflow-launch-submit-btn"
           >
-            {launching ? "实例化并派发中..." : "立即启动流水线"}
+            {launching ? "实例化并派发中..." : "立即启动"}
           </Button>
         </>
       }
     >
-      <form id="launch-workflow-form" onSubmit={handleLaunch} noValidate className="space-y-4 text-xs">
+      <form id="launch-workflow-form" onSubmit={handleLaunch} noValidate className="space-y-4 text-[12px]">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <span className="text-[11px] gs-text-muted">目标项目 *</span>
@@ -436,12 +436,12 @@ export function WorkflowsView() {
       <div className="gs-v3-page-scroll space-y-5 p-4 sm:p-6">
 
       {banner && (
-        <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
+        <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-[12px] gs-status-text-success">
           {banner}
         </div>
       )}
       {errorMsg && !editorOpen && (
-        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger">
+        <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[12px] gs-status-text-danger">
           {errorMsg}
         </div>
       )}
@@ -459,7 +459,7 @@ export function WorkflowsView() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span title={tpl.name} className="min-w-0 truncate text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
+                    <span title={tpl.name} className="min-w-0 truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text))]">
                       {tpl.name}
                     </span>
                     {tpl.isBuiltin && (
@@ -468,7 +468,7 @@ export function WorkflowsView() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <p className="mt-0.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {tpl.description}
                   </p>
                 </div>
@@ -583,14 +583,14 @@ export function WorkflowsView() {
       {workflowTab === "runs" && (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
+          <h2 className="text-[14px] font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
             <StudioIcon name="git-branch" size="md" className="text-[var(--gs-accent)]" />
             <span>最近运行的流水线 ({visibleRuns.length})</span>
           </h2>
         </div>
 
         {visibleRuns.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-6 text-center text-xs gs-text-muted">
+          <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-6 text-center text-[12px] gs-text-muted">
             还没有启动过工作流，点击上方任一模板的「一键启动」即可自动拆解 DAG 并派发执行。
           </div>
         ) : (
@@ -602,7 +602,7 @@ export function WorkflowsView() {
               return (
                 <div
                   key={run.id}
-                  className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 flex items-center justify-between gap-3 text-xs"
+                  className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 flex items-center justify-between gap-3 text-[12px]"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
@@ -696,7 +696,7 @@ export function WorkflowsView() {
           </>
         }
       >
-        <form id="workflow-template-editor-form" onSubmit={handleSaveTemplate} className="space-y-4 text-xs">
+        <form id="workflow-template-editor-form" onSubmit={handleSaveTemplate} className="space-y-4 text-[12px]">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
                   <span className="text-[11px] gs-text-muted">模板名称 *</span>

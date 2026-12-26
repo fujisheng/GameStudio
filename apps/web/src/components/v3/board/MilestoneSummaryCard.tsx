@@ -84,7 +84,7 @@ export function MilestoneSummaryCard({
               disabled={!clickable}
               data-testid={`milestone-status-${tile.key}`}
               onClick={() => onSelectStatus?.(tile.key)}
-              className={`gs-squircle flex min-w-0 flex-col gap-1 rounded-[var(--radius-board-card,8px)] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3 py-2.5 text-left shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+              className={`gs-squircle flex min-w-0 flex-col items-stretch overflow-hidden gap-1 rounded-[var(--radius-board-card,8px)] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3 py-2.5 text-left shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
                 clickable
                   ? "cursor-pointer hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   : "cursor-default"

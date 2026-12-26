@@ -4,8 +4,8 @@
 
 ## 已锁定的规则与约束
 
-### 1. UI 布局与交互硬约束（Unified UI v3 · 设计规范 v6.0，基于 Multica UI v2）
-> 说明：旧 v4.0 五件套外壳（`TitleBar 32px`、`ProjectRail 56px`、`ProjectSidebar 268px`、`P-B 50/50` 分段器、`UtilityRail 40px`、`BottomStatusBar 26px`、冷启动自动强弹右栏、主管 `max-h-[46%]` 巨型顶卡、旧移动 `358×32` 分段条与「总览 / 项目 / 拍板 / 我的」4-Tab）以及更早的 v2/v3.1/v5.0 局部约束均已 `superseded`（已废弃/升级），以现行 [docs/art/ui-design-system.md](../art/ui-design-system.md)（v6.0）与 [Unified UI v3 Master Spec](../superpowers/specs/2026-12-26-gamestudio-unified-ui-v3-redesign.md) 为准。
+### 1. UI 布局与交互硬约束（Unified UI v3 · 设计规范 v6.1 / Style Unification v4，基于 Multica UI v2）
+> 说明：旧 v4.0 五件套外壳（`TitleBar 32px`、`ProjectRail 56px`、`ProjectSidebar 268px`、`P-B 50/50` 分段器、`UtilityRail 40px`、`BottomStatusBar 26px`、冷启动自动强弹右栏、主管 `max-h-[46%]` 巨型顶卡、旧移动 `358×32` 分段条与「总览 / 项目 / 拍板 / 我的」4-Tab）以及更早的 v2/v3.1/v5.0/v6.0 局部约束均已 `superseded`（已废弃/升级），以现行 [docs/art/ui-design-system.md](../art/ui-design-system.md)（v6.1）与 [Unified UI v3 Master Spec](../superpowers/specs/2026-12-26-gamestudio-unified-ui-v3-redesign.md) 为准。
 
 - **桌面端外壳几何（`1440×900` 基准）**：
   - 外层安静底框（`--app-shell`）：Web 与 macOS 无全宽顶栏；macOS Electron 在 `V1Sidebar` 顶部内收 `36px` 原生红绿灯安全留白（`mac-traffic-light-inset`）；Windows/Linux 非 macOS Electron 保留最小顶拖拽条 `windows-titlebar`（高 `32px`），并对无右栏主画布 `PageHeader` / 工具簇回退槽及展开态 `RightDock` 顶栏应用 **`--gs-nonmac-electron-inset-r`** 右上角窗口控制安全内收。
@@ -21,17 +21,18 @@
 - **核心视图与设置中心（0 功能删减）**：
   - **Turn-Based 四段收件箱**：统一归并 7 类 `NeedsYouSource` 为 `轮到你 / 推进中 / 新交付 / 稍后`，提供 `全部项目 | 仅当前项目` Scope 切换与 2.5s 可撤销 Toast。
   - **主管汇报瘦身**：`SupervisorReportView` 改用 **1 行可折叠紧凑进度条**（约 `36px`），严禁恢复旧静态巨型顶卡。
-  - **看板 / 报告 / Wiki / 预览 / 团队**：看板 `48px` `PageHeader` 承载 `概览 | 看板 | 列表 | 甘特 | 依赖`（容器 `<960px` 收起进度文本、`<860px` 紧凑内边距防与 `[🌐][▶][⊞]` 重叠）；**`WorkItemCard` 废除 Linear 信号条，统一无框等宽 `P0/P1/P2/P3` 优先级与 4 行布局（执行人姓名防截断）**；任务报告与 Wiki 采用 **IssueStudio 纯文本筛选/排序行、无框柔底激活列表行、琥珀虚下划线 + 段落右侧 `💬 N` 批注指示**；Wiki 支持 `PUT/DELETE /api/projects/:id/knowledge/file` 就地编辑与受保护删除（禁删三账本），`WikiFilterPopover` 全 6 `docType` 与排序在 `900px` 视口无裁剪完整展示；团队桌面收敛为 **6 个无框下划线子 Tab**（`skills` 经左栏/菜单同步）。
+  - **看板 / 报告 / Wiki / 预览 / 团队**：看板 `48px` `PageHeader` 承载 `概览 | 看板 | 列表 | 甘特 | 依赖`（容器 `<960px` 收起进度文本、`<860px` 紧凑内边距防与 `[🌐][▶][⊞]` 重叠）；**`WorkItemCard` 废除 Linear 信号条，统一无框等宽 `P0/P1/P2/P3` 优先级与 4 行布局（执行人姓名防截断）**；任务报告与 Wiki 采用 **IssueStudio 纯文本筛选/排序行、无框柔底激活列表行、琥珀虚下划线 + 段落右侧 `💬 N` 批注指示**（报告升级双行标题、改动文件默认折叠 5 项 + `展开其余 N 个文件`、无左竖条激活文件行、无左轨道 QA 摘要与移动端零多余中点）；Wiki 支持 `PUT/DELETE /api/projects/:id/knowledge/file` 就地编辑与受保护删除（禁删三账本），`WikiFilterPopover` 全 6 `docType` 与排序在 `900px` 视口无裁剪完整展示；团队桌面收敛为 **6 个无框下划线子 Tab**（`skills` 经左栏/菜单同步，`OrgGraphPanel` 0 胶囊 / 0 带框钮）；`ProjectCapabilitiesView` 与 6 老工具页统一显式 `h-[48px]` `PageHeader`。
   - **单层 `V1SettingsSidebar`（4 组 12 分类）**：设置态原地替换 `V1Sidebar`（严禁双层侧栏），保留偏好/智能体（含 v3.1 模型能力矩阵）/连接（低频）/工作室；项目级设置必须直达项目作用域，不得误跳全局 `general`。
   - **平台感知快捷键（`lib/platform-shortcuts.ts`）**：Windows / Linux 显示 `Ctrl+...` 与 `Alt+←`，严禁硬编码 `⌘`。
 - **移动端布局（`390×844` 基准）**：
   - 顶栏 **`44px`**（`MobileProjectHeader`）：`[徽标 当前项目名 ▾]` 胶囊弹 **Bottom-Sheet 项目切换器** + `[🔍]` + 上下文 `[+]` + 右栏栈深度 `[◧N]`。
   - 底栏 **`MobileTabBar`**：贴底 5 等分（零横向溢出，单项高 `≥ 44px`），含 **4 个直达 Tab（`收件箱`［唯一数字角标］/ `看板` / `会话` / `预览`）+ 右侧 3 分组 `更多` 锚定浮层菜单（`MobileMorePopover`）**（当前项目：报告/Wiki/团队与能力；工具：内置浏览器/协作轨迹/连接器/通知中心；全局与账户：全部项目总览/`MobileStudioPagesList`/`MobileSettingsHome`）。
   - 全 19+ Pane 统一收口于全屏 **`MobileHyperlinkSheet`** LIFO 栈（`←` 出栈、`×` 关全部、`id="execution-inspector-drawer"` 保持无障碍关联）；内置浏览器取消一刀切 `desktopOnly`，支持移动端全屏 Sheet；`<1024px` 下 `Dialog` 转 `Sheet`；保持零新增原生插件与 Mobile OTA `minNativeVersion=0.5.0`。
-- **Multica OKLCH 令牌、细线排版、6 大自动化门禁与防黑屏不变量**：
+- **Multica OKLCH 令牌、Style v4 三铁律、扩展自动化门禁与防黑屏不变量**：
   - 仅消费 `apps/web/src/styles/multica-tokens.css` 与 `apps/web/src/lib/themes.ts`（`STUDIO_THEME_VERSION = 4`，34 套主题键对齐，默认 `studio-quiet-light` / `studio-quiet-dark` 直出精确 Multica Light/Dark OKLCH）；Retina `0.5px` 细线统一使用 `.gs-ring-hairline*` / `.gs-hairline-*`；渐进连续圆角使用 `.gs-squircle`；CJK 启用 `font-synthesis: style` 与 `text-autospace: ideograph-alpha ideograph-numeric`；全站 **`apps/web/src/`** 严格收口至 10 级整数阶梯 `.gs-type-*`（**零半像素字号、零 `<11px` 字号、零 `backdrop-filter`、零 `BANNED_HEXES` 样式字面量**）。
+  - **Style Unification v4 永久三铁律**：① **零左竖条 / 弯角标签栏**——永久禁用 `border-l-2+`、`border-left >= 1.5px`（仅 `.gs-checkbox:checked::after` 豁免）、`box-shadow: inset >=1.5px 0 0 ...`，激活/选中态一律改用整面柔底（`--surface-selected` / `--sidebar-accent`）+ 字重 `600`；② **零杂散带框按钮**——所有非主按钮统一 L1–L4 无框语法（`border: 0`、静默透明、悬停 `--surface-hover`、激活柔底无框线/无 ring 描边），仅实心 `--primary` CTA 与 `ConfirmDialog` 最终确认/危险主按钮保留实心填充（表单 `input`/`select`/`switch` 保留控件描边）；③ **单一统一去胶囊化语法**——行内元信息统一纯文本 / `StatusDot` + `tabular-nums`（`OrgGraphPanel` 0 胶囊 / 0 带框钮、`PluginStoreSection` 0 胶囊）。
   - 禁用文案 `团队与机器人`、`143/144` 式计数芯片及标题行 `项目总管`/`添加` 芯片严禁复现；必须保留 `1fe9316` CSS 不变量（`html, body, #root { overflow: hidden; }`、`.gs-main-canvas { position: relative; }`、`.gs-switch-control { position: relative; }`）。
-  - **6 大静态/DOM 视觉门禁**：`scripts/verify-ui-v3-visual.mjs --static-gates` + 实机 DOM 门禁（无半像素/`<11px`/`backdrop-filter`/禁色；顶栏钮高 `⊆ {24,28,32,48}` 且中心 Y 极差 `≤4px`；无 `>4` 汉字 L4 带框钮；4 会话 `0px` 误差；`AppShellCard ≥78%` 与冷启动右栏关闭；`v1-nav-inbox-badge` 为唯一数字角标）。
+  - **静态（7 项）+ DOM 自动化视觉门禁**：`scripts/verify-ui-v3-visual.mjs --static-gates`（无半像素/`<11px`/`backdrop-filter`/禁色 + 新增 3 条左竖条规则：`style:no-left-accent-border-tw`、`style:no-left-accent-border-css`［豁免 `.gs-checkbox:checked::after`］、`style:no-left-inset-bar`）+ 实机 DOM 门禁（顶栏钮高 `⊆ {24,28,32,48}` 且中心 Y 极差 `≤4px`；无 `>4` 汉字 L4 带框钮；4 会话 `0px` 误差；`AppShellCard ≥78%` 与冷启动右栏关闭；`v1-nav-inbox-badge` 为唯一数字角标 + 新增 2 条 DOM 规则：**`style:no-left-accent-bar`** 与 **`button:no-stray-boxed-controls`**）。
 
 ### 2. 协议、知识库与文件系统约束
 - **macOS 大小写去重保护**：`apps/server/src/services/project-knowledge-service.ts` 扫描知识库时必须保持 `(stat.dev, stat.ino)` 与大小写无关路径双重去重，防止 APFS 下 `docs/` 与 `Docs/` 重复入库。

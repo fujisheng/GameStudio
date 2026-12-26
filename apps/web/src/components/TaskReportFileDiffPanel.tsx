@@ -445,7 +445,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-error"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="alert-triangle" size="sm" tone="danger" />
                 <span>读取文件 Diff 失败</span>
@@ -610,7 +610,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-permission-denied"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-4 space-y-1.5 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-4 space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="lock" size="sm" tone="danger" />
                 <span>无权访问或路径受限</span>
@@ -626,7 +626,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unavailable"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="info" size="sm" tone="muted" />
                 <span>暂无可用 Git Diff</span>
@@ -642,7 +642,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-error"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="alert-triangle" size="sm" tone="danger" />
                 <span>读取文件 Diff 失败</span>
@@ -666,7 +666,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unchanged"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon
                   name={diffData.status === "renamed" ? "git-branch" : "info"}

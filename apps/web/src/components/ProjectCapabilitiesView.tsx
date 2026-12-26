@@ -1453,14 +1453,14 @@ export function ProjectCapabilitiesView({
               <StudioIcon name={isEmptyProjectOnly ? "sliders" : "blocks"} size="md" />
             </span>
             <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-[var(--gs-text)]">
+              <div className="text-[14px] font-semibold text-[var(--gs-text)]">
                 {isEmptyProjectOnly
                   ? "当前项目暂无专属能力包"
                   : scopedSkills.length === 0
                     ? "当前还没有可用能力包"
                     : "没有匹配当前筛选条件的能力包"}
               </div>
-              <p className="text-xs gs-text-muted leading-relaxed">
+              <p className="text-[12px] gs-text-muted leading-relaxed">
                 {isEmptyProjectOnly
                   ? `工作室已配备 ${studioSharedCount} 个通用能力包，归属在左侧「工作室通用 · 通用能力库」并会对本项目自动生效。你可以在此同步本项目的 .agents/skills，或新建仅适用于本项目的专属规范。`
                   : scopedSkills.length === 0
@@ -1479,7 +1479,7 @@ export function ProjectCapabilitiesView({
                       setActiveTab("capabilities", { navigationMode: "drill" })
                     }
                   >
-                    {`前往通用能力库 (${studioSharedCount})`}
+                    {`通用能力 (${studioSharedCount})`}
                   </Button>
                   <Button
                     variant="ghost"

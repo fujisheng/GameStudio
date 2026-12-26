@@ -320,7 +320,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             className="gs-v2-btn-pri h-[28px] px-2.5 text-[12px]"
           >
             <StudioIcon name="plus" size="xs" />
-            <span>添加</span>
+            <span>邀请成员</span>
           </button>
           <RightDockUtilityCluster showDivider />
         </div>

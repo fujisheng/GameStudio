@@ -193,5 +193,5 @@ export function getFlatButtonClass(variant: FlatButtonVariant): string {
 export function getFlatControlSizeClass(size: "sm" | "md" = "md"): string {
   return size === "sm"
     ? "h-[28px] rounded-lg px-2 text-[12px]"
-    : "h-[32px] rounded-lg px-2.5 text-xs";
+    : "h-[32px] rounded-lg px-2.5 text-[12px]";
 }

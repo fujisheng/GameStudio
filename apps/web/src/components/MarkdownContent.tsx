@@ -618,7 +618,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
       ariaLabel="数据表格"
       className="my-3 border-y border-[var(--gs-hairline)]"
     >
-      <table className="min-w-full border-collapse text-left text-xs">
+      <table className="min-w-full border-collapse text-left text-[12px]">
         {children}
       </table>
     </EmbeddedScrollRegion>
@@ -650,7 +650,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
       {...rest}
       className={
         secClass?.includes("footnotes")
-          ? "gs-md-footnotes mt-5 border-t border-[var(--gs-hairline)] pt-3 text-xs gs-text-secondary"
+          ? "gs-md-footnotes mt-5 border-t border-[var(--gs-hairline)] pt-3 text-[12px] gs-text-secondary"
           : secClass
       }
     >

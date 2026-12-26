@@ -496,7 +496,7 @@ export function BoardDependencyView({
                 data-critical={isCritical ? "true" : "false"}
                 data-blocked={isBlocked ? "true" : "false"}
                 onClick={() => onOpenWorkItem(item.id)}
-                className={`gs-squircle absolute flex w-[212px] flex-col gap-1 rounded-[var(--radius-board-card,8px)] border-0 px-3 py-2.5 text-left text-[var(--foreground,var(--gs-text))] shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+                className={`gs-squircle absolute flex w-[212px] flex-col items-stretch overflow-hidden gap-1 rounded-[var(--radius-board-card,8px)] border-0 px-3 py-2.5 text-left text-[var(--foreground,var(--gs-text))] shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
                   isBlocked
                     ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                     : isCritical

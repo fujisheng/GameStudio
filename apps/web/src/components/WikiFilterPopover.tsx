@@ -416,6 +416,8 @@ export function WikiFilterPopover({
               <button
                 key={opt.key}
                 type="button"
+                role="option"
+                aria-selected={active}
                 data-testid={`wiki-sort-${opt.key}`}
                 data-active={active ? "true" : "false"}
                 onClick={() => onUpdateFilter("sortBy", opt.key)}

@@ -511,8 +511,11 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   color: var(--faint-foreground, var(--gs-text-subtle));
 }
 
+.gs-v2-sb-item[data-active="true"] .gs-v2-sb-item-icon {
+  color: var(--sidebar-accent-foreground, var(--foreground, var(--gs-text-strong)));
+}
+
 .gs-v2-sb-item:hover .gs-v2-sb-item-icon,
-.gs-v2-sb-item[data-active="true"] .gs-v2-sb-item-icon,
 .gs-v2-sb-item[data-parent-active="true"]:not([data-active="true"]) .gs-v2-sb-item-icon {
   color: var(--foreground, var(--gs-text-strong));
 }

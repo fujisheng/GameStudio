@@ -774,7 +774,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                             e.stopPropagation();
                             handleCloseTab(tab.id);
                           }}
-                          className="inline-flex h-4 w-0 shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-transparent text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-4 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-4 group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
+                          className="inline-flex h-[24px] w-0 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 pointer-events-none transition-all group-hover:w-[24px] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[24px] group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-[var(--surface-hover,var(--gs-accent-soft))] hover:text-[var(--foreground,var(--gs-text))]"
                         >
                           <StudioIcon name="close" size="xs" strokeWidth={1.6} />
                         </button>
