@@ -157,6 +157,14 @@ export function OrgGraphPanel({
   );
 
   const visited = new Set<string>();
+  const activeProfileMemberId =
+    studio.rightDockOpen &&
+    studio.activeRightDockTab?.kind === "member_profile" &&
+    studio.activeRightDockTab.payload &&
+    typeof studio.activeRightDockTab.payload === "object" &&
+    (studio.activeRightDockTab.payload as { projectId?: string }).projectId === projectId
+      ? ((studio.activeRightDockTab.payload as { memberId?: string }).memberId ?? null)
+      : null;
   const renderBranch = (nodeId: string, level: number) => {
     const node = nodeMap.get(nodeId);
     if (!node || visited.has(nodeId)) return null;
@@ -166,18 +174,25 @@ export function OrgGraphPanel({
     const isTopLevel = !node.reportsToMemberId;
     const isOwnerNode = node.orgRole === "owner";
     const isReportingDisabled = !canManageOrg || isOwnerNode || busyId === node.memberId;
+    const isSelected = activeProfileMemberId === node.memberId;
     const displayTitle =
       node.orgRole === "owner" && (!node.title || node.title === "Owner")
         ? "项目拥有者"
         : node.title || formatOrgRoleLabel(node.orgRole);
     const hasOwnerInTitle = /\bowner\b|拥有者/i.test(displayTitle);
+    const computedDepth =
+      typeof node.depth === "number" && Number.isFinite(node.depth)
+        ? node.depth
+        : level;
     const roleLevelLabel = isTopLevel
       ? isOwnerNode && !hasOwnerInTitle
         ? "顶层 · 拥有者"
         : node.orgRole === "director" && !displayTitle.includes("主管")
           ? "顶层 · 主管"
           : "顶层"
-      : `第 ${level + 1} 层`;
+      : computedDepth === 0
+        ? "顶层"
+        : `第 ${computedDepth} 层`;
     const parentOptions = [
       { value: "__none__", label: "无直属上级" },
       ...(graph?.nodes ?? [])
@@ -232,8 +247,13 @@ export function OrgGraphPanel({
         ) : null}
         <div
           data-testid={`org-graph-node-${node.memberId}`}
+          data-selected={isSelected ? "true" : "false"}
           style={{ paddingLeft: `${level > 0 ? Math.min(level, 3) * 24 + 12 : 10}px` }}
-          className="relative space-y-2 border-b border-[var(--border,var(--gs-border))] py-3.5 pr-2 transition-colors last:border-b-0 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/45"
+          className={`relative space-y-2 border-b border-[var(--border,var(--gs-border))] py-3.5 pr-2 transition-colors ${
+            isSelected
+              ? "rounded-[8px] bg-[var(--surface-selected,var(--gs-surface-hover))]"
+              : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]/45"
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -357,7 +377,7 @@ export function OrgGraphPanel({
             </div>
             <div className="flex items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
               <span className="shrink-0">汇报给：</span>
-              <div className="flex-1 min-w-0 sm:w-[212px] sm:flex-none">
+              <div className="flex-1 min-w-0 sm:w-auto sm:max-w-[240px] sm:flex-none">
                 <StudioSelect
                   ariaLabel={`${node.displayName} 汇报上级`}
                   testId={`org-graph-reporting-${node.memberId}`}
@@ -367,7 +387,7 @@ export function OrgGraphPanel({
                   value={node.reportsToMemberId ?? "__none__"}
                   onChange={(val) => void handleReportingChange(node.memberId, val)}
                   options={parentOptions}
-                  className={`w-full ${
+                  className={`w-full sm:w-auto sm:min-w-[128px] sm:max-w-[240px] !rounded-[7px] !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_20%,transparent)] hover:!bg-[var(--surface-hover,var(--gs-surface-hover))] ${
                     isOwnerNode
                       ? "gs-v2-org-select-locked"
                       : isReportingDisabled
@@ -480,6 +500,7 @@ export function OrgGraphPanel({
                       { value: "3", label: "上限 3 层" },
                       { value: "4", label: "上限 4 层" },
                     ]}
+                    className="!rounded-[7px] !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_20%,transparent)] hover:!bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   />
                 </div>
               )}

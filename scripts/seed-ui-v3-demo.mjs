@@ -38,11 +38,11 @@ const DAY_MS = 24 * 3600 * 1000;
 /** 设计稿 CAST（core/_src/avatars.py）→ 旧版 Bot 预设 bot-N（P0-B 会映射为 bNN）。 */
 export const DEMO_CAST = Object.freeze({
   director: { displayName: "星领", title: "项目主管", preset: "b01" },
-  dev: { displayName: "周程序", title: "主程序 Bot", preset: "b02", avatarId: "bot-2" },
-  art: { displayName: "陈美术", title: "主美 Bot", preset: "b03", avatarId: "bot-3" },
-  qa: { displayName: "陆测试", title: "QA 评审 Bot", preset: "b04", avatarId: "bot-4" },
-  design: { displayName: "苏策划", title: "系统策划 Bot", preset: "b05", avatarId: "bot-5" },
-  human_lin: { displayName: "林策", title: "协作成员", preset: "h03", kind: "human" },
+  dev: { displayName: "周程序", title: "主程序", preset: "b02", avatarId: "bot-2" },
+  art: { displayName: "陈美术", title: "主美", preset: "b03", avatarId: "bot-3" },
+  qa: { displayName: "陆测试", title: "QA 评审", preset: "b04", avatarId: "bot-4" },
+  design: { displayName: "苏策划", title: "系统策划", preset: "b05", avatarId: "bot-5" },
+  human_lin: { displayName: "林策", title: "协作成员", preset: "h03", avatarId: "h03", kind: "human" },
 });
 
 /**
@@ -109,19 +109,22 @@ export const DEMO_PROJECTS = Object.freeze([
         kind: "channel",
         title: "M2 核心战斗协作",
         participants: ["director", "dev", "qa", "human_lin"],
-        messages: ["本群用于 M2 核心战斗闭环的跨岗位协作（UI v3 演示数据）。", "周程序：WI-211 压测进度 68%，对象池已覆盖 3 类敌兵。"],
+        messages: [
+          "本群用于 M2 核心战斗闭环的跨岗位协作。",
+          { author: "dev", bodyMd: "WI-211 压测进度 68%，对象池已覆盖 3 类敌兵。" },
+        ],
       },
       {
         kind: "dm",
         title: "周程序 · 压测会话",
         participants: ["dev"],
-        messages: ["压测基线：600 单位 58fps，目标 60fps（演示消息）。"],
+        messages: [{ author: "dev", bodyMd: "压测基线：600 单位 58fps，目标 60fps。" }],
       },
       {
         kind: "dm",
         title: "WI-198 冲刺无敌帧修复",
         participants: ["dev"],
-        messages: ["冲刺无敌帧回归全绿，已关单（演示消息）。"],
+        messages: [{ author: "dev", bodyMd: "冲刺无敌帧回归全绿，已关单。" }],
       },
     ],
   },
@@ -143,7 +146,7 @@ export const DEMO_PROJECTS = Object.freeze([
         kind: "dm",
         title: "苏策划 · 线索树",
         participants: ["design"],
-        messages: ["码头酒保分支无出口，建议补接「旧灯塔钥匙」条件（演示消息）。"],
+        messages: [{ author: "design", bodyMd: "码头酒保分支无出口，建议补接「旧灯塔钥匙」条件。" }],
       },
     ],
   },
@@ -347,7 +350,26 @@ async function ensureMembers(api, projectId, spec, log, warnings) {
     const cast = DEMO_CAST[role];
     const found = members.find((m) => m.displayName === cast.displayName);
     if (found) {
-      byRole[role] = memberKey(found);
+      const mId = memberKey(found);
+      const patch = {};
+      if (cast.preset && found.avatar?.v3PresetId !== cast.preset) {
+        patch.avatar = {
+          presetId: cast.preset,
+          v3PresetId: cast.preset,
+          avatarId: cast.avatarId ?? cast.preset,
+        };
+      }
+      if (found.title === `${cast.title} Bot`) {
+        patch.title = cast.title;
+      }
+      if (Object.keys(patch).length > 0) {
+        try {
+          await api("PATCH", `/api/projects/${projectId}/org/members/${mId}`, patch);
+        } catch (err) {
+          warnings.push(`${spec.name}: patch member ${cast.displayName} failed: ${err.message}`);
+        }
+      }
+      byRole[role] = mId;
       continue;
     }
     const kind = cast.kind ?? "bot";
@@ -355,12 +377,12 @@ async function ensureMembers(api, projectId, spec, log, warnings) {
       kind,
       displayName: cast.displayName,
       title: cast.title,
-      ...(kind === "bot"
+      ...(cast.preset
         ? {
             avatar: {
               presetId: cast.preset,
               v3PresetId: cast.preset,
-              avatarId: cast.avatarId,
+              avatarId: cast.avatarId ?? cast.preset,
             },
           }
         : {}),
@@ -497,12 +519,13 @@ async function ensureDependencies(api, projectId, spec, byRef, log, warnings) {
   return added;
 }
 
-async function ensureThreads(api, projectId, spec, byRole, log, warnings) {
+async function ensureThreads(api, projectId, spec, byRole, dataDir, log, warnings) {
   const out = [];
   if (spec.threads.length === 0) return out;
   const listThreads = async () =>
     (((await api("GET", `/api/projects/${projectId}/org/threads`)) ?? {}).threads ?? []);
   let threads = await listThreads();
+  const authorUpdates = [];
   for (const t of spec.threads) {
     const participants = t.participants.map((r) => byRole[r]).filter(Boolean);
     let thread = threads.find((x) => x.kind === t.kind && x.title === t.title);
@@ -529,19 +552,51 @@ async function ensureThreads(api, projectId, spec, byRole, log, warnings) {
     try {
       const msgs = await api("GET", `/api/projects/${projectId}/org/threads/${thread.id}/messages`);
       const list = msgs?.messages ?? [];
-      for (const [i, bodyMd] of t.messages.entries()) {
+      for (const [i, entry] of t.messages.entries()) {
+        const bodyMd = typeof entry === "string" ? entry : entry.bodyMd;
+        const authorRole = typeof entry === "string" ? null : entry.author ?? null;
+        const targetAuthorId = authorRole ? byRole[authorRole] ?? null : null;
         const key = `uiv3-demo:${spec.slug}:${t.title}:${i}`;
-        if (list.some((m) => m.bodyMd === bodyMd)) continue;
-        await api("POST", `/api/projects/${projectId}/org/threads/${thread.id}/messages`, {
-          msgType: "status",
-          bodyMd,
-          idempotencyKey: key,
-        });
+        let msg = list.find((m) => m.bodyMd === bodyMd);
+        if (!msg) {
+          const posted = await api("POST", `/api/projects/${projectId}/org/threads/${thread.id}/messages`, {
+            msgType: "status",
+            bodyMd,
+            idempotencyKey: key,
+          });
+          msg = posted?.message ?? posted ?? null;
+        }
+        if (targetAuthorId && msg?.id && (msg.authorMemberId !== targetAuthorId || msg.authorUserId != null)) {
+          authorUpdates.push({ messageId: msg.id, authorMemberId: targetAuthorId });
+        }
       }
     } catch (err) {
       warnings.push(`${spec.name}: post messages to ${t.title} failed: ${err.message}`);
     }
     out.push({ id: thread.id, kind: t.kind, title: t.title });
+  }
+  if (authorUpdates.length > 0 && dataDir) {
+    let db = null;
+    try {
+      const { default: Database } = await import("better-sqlite3");
+      const dbPath = path.join(dataDir, "gamestudio.db");
+      db = new Database(dbPath);
+      db.pragma("busy_timeout = 5000");
+      const stmt = db.prepare(
+        "UPDATE org_messages SET author_member_id = ?, author_user_id = NULL WHERE id = ? AND project_id = ?",
+      );
+      for (const upd of authorUpdates) {
+        stmt.run(upd.authorMemberId, upd.messageId, projectId);
+      }
+    } catch (err) {
+      warnings.push(`${spec.name}: patch seed message authors failed: ${err.message}`);
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore close errors
+      }
+    }
   }
   return out;
 }
@@ -895,7 +950,7 @@ export async function seedUiV3Demo({
     const byRole = await ensureMembers(api, project.id, spec, log, warnings);
     const byRef = await ensureWorkItems(api, project.id, spec, byRole, log, warnings);
     const depsAdded = await ensureDependencies(api, project.id, spec, byRef, log, warnings);
-    const threads = await ensureThreads(api, project.id, spec, byRole, log, warnings);
+    const threads = await ensureThreads(api, project.id, spec, byRole, dataDir, log, warnings);
     await ensureDemoWorkspaceAndRichDocs(api, project.id, spec, dataDir, log, warnings);
     summary.projects[spec.slug] = {
       id: project.id,

@@ -703,14 +703,11 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     const zoneB = within(rail).getByTestId("primary-rail-zone-b");
     expect(zoneB.querySelectorAll("button[data-rail-domain]")).toHaveLength(6);
 
-    // Sole numeric badge on Inbox; bell has 6px dot only with empty textContent
+    // Sole numeric badge on Inbox; bell dot stays off when only needsYou items exist (no real notifications)
     await waitFor(() => {
       expect(within(rail).getByTestId("v1-nav-inbox-badge")).toHaveTextContent("1");
-      expect(within(rail).getByTestId("v1-footer-notifications-dot")).toHaveAttribute(
-        "data-dot-tone",
-        "brand",
-      );
     });
+    expect(within(rail).queryByTestId("v1-footer-notifications-dot")).toBeNull();
     expect(within(rail).getByTestId("v1-footer-notifications-btn").textContent?.trim()).toBe("");
     expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
 

@@ -402,12 +402,14 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <IconActionButton
-            icon="message"
-            label="进入沟通模式"
-            testId="team-goto-comm-btn"
-            onClick={handleGotoComm}
-          />
+          {section !== "project_settings" ? (
+            <IconActionButton
+              icon="message"
+              label="进入沟通模式"
+              testId="team-goto-comm-btn"
+              onClick={handleGotoComm}
+            />
+          ) : null}
           <InlineMenu
             align="end"
             trigger={(tp) => (
@@ -456,19 +458,21 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               },
             ]}
           />
-          <button
-            type="button"
-            data-testid="team-open-add-member-btn"
-            onClick={() => setAddModalOpen(true)}
-            className={
-              section === "members"
-                ? "gs-v2-btn-pri h-[28px] px-2.5 text-[12px]"
-                : "gs-v2-btn-ghost h-[28px] px-2 text-[12px]"
-            }
-          >
-            <StudioIcon name="plus" size="xs" />
-            <span>邀请成员</span>
-          </button>
+          {section !== "project_settings" ? (
+            <button
+              type="button"
+              data-testid="team-open-add-member-btn"
+              onClick={() => setAddModalOpen(true)}
+              className={
+                section === "members"
+                  ? "gs-v2-btn-pri h-[28px] px-2.5 text-[12px]"
+                  : "gs-v2-btn-ghost h-[28px] px-2 text-[12px]"
+              }
+            >
+              <StudioIcon name="plus" size="xs" />
+              <span>邀请成员</span>
+            </button>
+          ) : null}
           <RightDockUtilityCluster showDivider />
         </div>
       </header>

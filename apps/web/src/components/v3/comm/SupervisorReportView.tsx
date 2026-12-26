@@ -118,7 +118,7 @@ export function SupervisorReportView({
               />
               {directorMember ? (
                 <IconActionButton
-                  icon="user-cog"
+                  icon="user"
                   size="md"
                   label="成员档案"
                   tooltip="成员档案"

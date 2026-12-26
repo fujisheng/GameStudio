@@ -406,7 +406,10 @@ export function InboxCol2Panel({
               {COMPACT_SOURCE_LABELS[item.sourceKind] ?? item.sourceLabel}
             </span>
             {inboxStore.scope === "all" && item.projectName ? (
-              <span className="min-w-0 truncate">{item.projectName}</span>
+              <>
+                <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                <span className="min-w-0 truncate">{item.projectName}</span>
+              </>
             ) : null}
             {item.timestamp > 0 ? (
               <span className="ml-auto shrink-0 font-mono tabular-nums">
@@ -517,6 +520,7 @@ export function InboxCol2Panel({
           <>
             <FilterTrigger
               ref={scopeBtnRef}
+              icon="layers"
               label={inboxStore.scope === "all" ? "全部项目" : "仅当前项目"}
               active={false}
               open={scopeMenuOpen}

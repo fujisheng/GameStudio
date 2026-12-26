@@ -449,7 +449,14 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
       />,
     );
     expect(screen.getByTestId("mobile-hyperlink-sheet-stack-pill")).toHaveTextContent("(1/1)");
-    await user.click(screen.getByTestId("mobile-hyperlink-sheet-open-main"));
+    // Verify 44x44 touch targets and no bare ↗ icon outside More menu
+    expect(screen.getByTestId("mobile-hyperlink-sheet-back").className).toContain("!h-[44px]");
+    expect(screen.getByTestId("mobile-hyperlink-sheet-more").className).toContain("!h-[44px]");
+    expect(screen.getByTestId("mobile-hyperlink-sheet-close-all").className).toContain("!h-[44px]");
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-open-main")).toBeNull();
+    await user.click(screen.getByTestId("mobile-hyperlink-sheet-more"));
+    const promoteMenu = await screen.findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(within(promoteMenu).getByTestId("mobile-hyperlink-sheet-open-main"));
     expect(openInMainSpy).toHaveBeenCalledTimes(1);
     expect(popSpy).toHaveBeenCalledWith("t-1");
 

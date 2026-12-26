@@ -422,8 +422,9 @@ export function ExecutionTraceNetworkView({
     if (nodes.length === 0) {
       return {
         positions: new Map<string, PositionedNode>(),
-        width: 356,
+        width: 300,
         height: 168,
+        maxCols: 1,
       };
     }
 
@@ -484,7 +485,7 @@ export function ExecutionTraceNetworkView({
       ...sortedLayers.map((layer) => byLayer.get(layer)?.length ?? 0),
     );
     const width = Math.max(
-      356,
+      300,
       PAD * 2 + maxCols * NODE_W + Math.max(0, maxCols - 1) * COL_GAP,
     );
     const height = Math.max(
@@ -512,7 +513,7 @@ export function ExecutionTraceNetworkView({
       });
     });
 
-    return { positions, width, height };
+    return { positions, width, height, maxCols };
   }, [effectiveTrace?.nodes]);
 
   const edgeRenderItems = useMemo(() => {
@@ -976,15 +977,22 @@ export function ExecutionTraceNetworkView({
         {graphView === "svg" ? (
           <div
             data-testid="trace-collaboration-network"
-            className="gs-trace-canvas rounded-[10px] gs-ring-hairline p-2.5 space-y-2.5 overflow-x-auto"
+            className={`gs-trace-canvas rounded-[10px] gs-ring-hairline p-2.5 space-y-2.5 ${
+              layout.maxCols <= 1 ? "overflow-x-hidden" : "overflow-x-auto"
+            }`}
           >
             <svg
               role="img"
               aria-label="总控与子代理协作关系网"
-              width={layout.width}
-              height={layout.height}
+              {...(layout.maxCols > 1
+                ? { width: layout.width, height: layout.height }
+                : {})}
               viewBox={`0 0 ${layout.width} ${layout.height}`}
-              className="block min-w-full"
+              className={
+                layout.maxCols <= 1
+                  ? "block w-full max-w-full h-auto"
+                  : "block min-w-full"
+              }
             >
               <defs>
                 <marker
@@ -1085,6 +1093,58 @@ export function ExecutionTraceNetworkView({
                 );
               })}
 
+              {/* 0 步空态轻量虚线待机连线 */}
+              {edgeRenderItems.length === 0 && layout.positions.size >= 2
+                ? (() => {
+                    const ordered = Array.from(layout.positions.values()).sort(
+                      (a, b) => a.layer - b.layer || a.x - b.x,
+                    );
+                    const fromPos = ordered[0]!;
+                    const toPos = ordered[1]!;
+                    const sameLayer = Math.abs(toPos.y - fromPos.y) < NODE_H * 0.5;
+                    const x1 = sameLayer ? fromPos.x + NODE_W : fromPos.x + NODE_W / 2;
+                    const y1 = sameLayer ? fromPos.y + NODE_H / 2 : fromPos.y + NODE_H;
+                    const x2 = sameLayer ? toPos.x : toPos.x + NODE_W / 2;
+                    const y2 = sameLayer ? toPos.y + NODE_H / 2 : toPos.y;
+                    const midX = (x1 + x2) / 2;
+                    const midY = (y1 + y2) / 2;
+                    return (
+                      <g data-testid="trace-standby-edge">
+                        <line
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          stroke="var(--gs-border-strong)"
+                          strokeWidth={1.25}
+                          strokeDasharray="4 4"
+                          markerEnd="url(#trace-arrow-muted)"
+                        />
+                        <rect
+                          x={midX - 30}
+                          y={midY - 9.5}
+                          width={60}
+                          height={19}
+                          rx={9.5}
+                          fill="var(--gs-surface)"
+                          stroke="var(--gs-border-strong)"
+                          strokeWidth={0.9}
+                        />
+                        <text
+                          x={midX}
+                          y={midY + 3.5}
+                          textAnchor="middle"
+                          fill="var(--gs-text-muted)"
+                          fontSize={11}
+                          fontWeight={500}
+                        >
+                          待机就绪
+                        </text>
+                      </g>
+                    );
+                  })()
+                : null}
+
               {/* 协作节点 */}
               {Array.from(layout.positions.values()).map(({ node, x, y }) => {
                 const selected = selectedNodeId === node.id;
@@ -1184,7 +1244,7 @@ export function ExecutionTraceNetworkView({
               })}
             </svg>
 
-            <div className="flex flex-wrap items-center gap-3 px-1.5 pt-1 border-t border-[var(--gs-hairline)] text-[11px] gs-text-muted">
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 px-1.5 pt-2.5 pb-0.5 border-t border-[var(--gs-hairline)] text-[11px] gs-text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-0.5 w-3 rounded-full bg-[var(--gs-accent)]" />
                 <span>派发</span>

@@ -1009,8 +1009,9 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                 </>
               ) : null}
               <IconActionButton
-                icon="close"
-                label="关闭右侧栏"
+                icon="panel-right-close"
+                label="收起右侧栏"
+                tooltip="收起右侧栏"
                 shortcut="Esc"
                 testId={hasTabs ? "right-dock-close-btn" : "right-dock-empty-close"}
                 onClick={() => {

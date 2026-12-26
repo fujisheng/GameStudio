@@ -21,6 +21,7 @@ import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot } from "../../ui/StatusDot";
+import { StudioTooltip } from "../../ui/StudioTooltip";
 import { useIsCompactViewport } from "../../ui/Sheet";
 
 function formatRelativeTime(ts: number): string {
@@ -205,7 +206,7 @@ export function NotificationCenter({
       }
       writeNativeNotificationsEnabled(true);
       await syncNativeNotifications(mergedItems, { enabled: true });
-      setNativeStatusNote("已开启本地通知（仅应用运行时提醒，不含远程 APNs/FCM 推送）。");
+      setNativeStatusNote("已开启本地通知（仅应用运行时提醒，不含远程推送）。");
     } catch {
       writeNativeNotificationsEnabled(false);
       setNativeStatusNote("开启系统通知失败，已降级为应用内通知。");
@@ -370,7 +371,7 @@ export function NotificationCenter({
       </div>
 
       {/* Filter bar */}
-      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3.5 py-1.5 bg-[var(--surface,var(--gs-surface))]">
+      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b bg-transparent px-3.5 py-1.5">
         <div className="inline-flex items-center gap-1">
           <button
             type="button"
@@ -423,7 +424,7 @@ export function NotificationCenter({
               data-read={item.read ? "true" : "false"}
               onClick={() => handleItemClick(item)}
               className={`flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
-                item.read ? "bg-transparent" : "bg-[var(--surface-raised,var(--gs-surface))]"
+                item.read ? "bg-transparent" : "bg-[var(--surface-hover,var(--gs-surface-hover))]/40"
               }`}
             >
               <span className="mt-[6px] inline-flex w-2 shrink-0 justify-center">
@@ -473,19 +474,33 @@ export function NotificationCenter({
       {/* Native local notification bar moved to compact footer (G-14, no APNs/FCM remote push) */}
       <div
         data-testid="notification-center-native-bar"
-        className="shrink-0 gs-hairline-t bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2"
+        className="shrink-0 gs-hairline-t bg-transparent px-3.5 py-2.5"
       >
         {nativeSupported ? (
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                  系统本地通知
+                <div className="flex items-center gap-1 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                  <span>系统本地通知</span>
+                  <StudioTooltip
+                    placement="top"
+                    content="仅在应用运行时触发系统本地提醒，暂不含 APNs/FCM 远程推送。"
+                  >
+                    <button
+                      type="button"
+                      data-testid="notification-center-native-info"
+                      aria-label="系统本地通知说明"
+                      title="仅在应用运行时触发系统本地提醒，暂不含 APNs/FCM 远程推送。"
+                      className="gs-icon-btn inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    >
+                      <StudioIcon name="info" size="xs" />
+                    </button>
+                  </StudioTooltip>
                 </div>
-                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   {nativeEnabled && nativePermission === "granted"
-                    ? "已开启 · 仅应用运行时本地提醒（不含远程推送）"
-                    : "点击开关授权并同步未读通知（不含 APNs/FCM 远程推送）"}
+                    ? "已开启 · 仅应用运行时本地提醒"
+                    : "点击开关授权并同步未读通知"}
                 </div>
               </div>
               <button
@@ -516,7 +531,7 @@ export function NotificationCenter({
               <div
                 data-testid="notification-center-native-status"
                 role="status"
-                className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
               >
                 {nativeStatusNote}
               </div>
@@ -525,13 +540,26 @@ export function NotificationCenter({
         ) : (
           <div
             data-testid="notification-center-native-unsupported"
-            className="flex flex-col gap-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            className="flex items-center justify-between gap-2 text-[11px] leading-[16px] text-[var(--foreground,var(--gs-text))]/80"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[var(--foreground,var(--gs-text))]">系统本地通知</span>
-              <span>当前环境使用应用内通知</span>
+            <div className="inline-flex min-w-0 items-center gap-1">
+              <span className="font-medium text-[var(--foreground,var(--gs-text-strong))]">系统本地通知</span>
+              <StudioTooltip
+                placement="top"
+                content="移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。"
+              >
+                <button
+                  type="button"
+                  data-testid="notification-center-native-info"
+                  aria-label="系统本地通知说明"
+                  title="移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。"
+                  className="gs-icon-btn inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="info" size="xs" />
+                </button>
+              </StudioTooltip>
             </div>
-            <span>移动端 App 支持原生本地通知（暂不含 APNs/FCM 远程推送）。</span>
+            <span className="shrink-0">当前使用应用内提醒</span>
           </div>
         )}
       </div>

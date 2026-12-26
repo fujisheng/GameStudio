@@ -29,7 +29,6 @@ import type { CommMemberPrefs } from "../../../../lib/v3/workspace-state";
 import { MemberAvatar } from "../../../MemberAvatar";
 import { StudioIcon } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
-import { IconActionButton } from "../../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 import {
@@ -127,7 +126,6 @@ export function ChatCol2Panel({
   const [activeOnly, setActiveOnly] = useState(false);
   const [sortMode, setSortMode] = useState<ChatSort>("recent");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [filterMenuAnchor, setFilterMenuAnchor] = useState<"header" | "slot">("header");
   const [workersGroupManualOpen, setWorkersGroupManualOpen] = useState<boolean | null>(null);
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [threads, setThreads] = useState<OrgThreadV3[]>([]);
@@ -139,7 +137,6 @@ export function ChatCol2Panel({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
 
-  const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const membersVersion = projectId
@@ -606,47 +603,27 @@ export function ChatCol2Panel({
             onClick: handleCreateGroupClick,
           },
         ]}
-        headerActionsExtra={
+        filterSlot={
           <>
-            <IconActionButton
-              ref={filterBtnRef}
-              icon="list-filter"
-              size="md"
-              label="筛选会话"
-              tooltip="筛选会话"
+            <FilterTrigger
+              ref={filterTriggerRef}
+              label={filterLabel}
               active={filter !== "all" || activeOnly}
-              dotTone={filter !== "all" || activeOnly ? "brand" : null}
-              testId="col2-chat-filter-btn"
-              tooltipPlacement="bottom"
-              onClick={() => {
-                setFilterMenuAnchor("header");
-                setFilterMenuOpen((v) => (filterMenuAnchor === "header" ? !v : true));
-              }}
+              open={filterMenuOpen}
+              testId="col2-chat-filter-toggle"
+              onClick={() => setFilterMenuOpen((v) => !v)}
             />
             <Menu
               open={filterMenuOpen}
               items={filterMenuItems}
-              anchorRef={filterMenuAnchor === "slot" ? filterTriggerRef : filterBtnRef}
-              ignoreOutsideRefs={[filterBtnRef, filterTriggerRef]}
-              align={filterMenuAnchor === "slot" ? "start" : "end"}
+              anchorRef={filterTriggerRef}
+              ignoreOutsideRefs={[filterTriggerRef]}
+              align="start"
               ariaLabel="筛选会话列表"
               testId="col2-chat-filter-menu"
               onClose={() => setFilterMenuOpen(false)}
             />
           </>
-        }
-        filterSlot={
-          <FilterTrigger
-            ref={filterTriggerRef}
-            label={filterLabel}
-            active={filter !== "all" || activeOnly}
-            open={filterMenuOpen && filterMenuAnchor === "slot"}
-            testId="col2-chat-filter-toggle"
-            onClick={() => {
-              setFilterMenuAnchor("slot");
-              setFilterMenuOpen((v) => (filterMenuAnchor === "slot" ? !v : true));
-            }}
-          />
         }
         sortSlot={
           <button
@@ -671,14 +648,14 @@ export function ChatCol2Panel({
                     kind={directorMember.kind}
                     avatar={directorMember.avatar}
                     displayName={directorMember.displayName}
-                    size="xs"
+                    size="md"
                   />
                 ) : (
                   <MemberAvatar
                     kind="bot"
                     avatarId="b01"
                     displayName="主管"
-                    size="xs"
+                    size="md"
                   />
                 )
               }

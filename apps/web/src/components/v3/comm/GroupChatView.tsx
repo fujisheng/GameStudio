@@ -76,7 +76,7 @@ const MSG_TYPE_OPTIONS: ReadonlyArray<{
 }> = [
   { value: "chat", label: "对话", shortLabel: "对话", description: "默认协作交流", icon: "message" },
   { value: "question", label: "提问", shortLabel: "提问", description: "仅针对问题答疑", icon: "lightbulb" },
-  { value: "status", label: "进度（不唤醒 Bot）", shortLabel: "进度", description: "同步进展不触发回复", icon: "activity" },
+  { value: "status", label: "进度（不唤醒机器人）", shortLabel: "进度", description: "同步进展不触发回复", icon: "activity" },
   { value: "handoff", label: "移交", shortLabel: "移交", description: "转交负责岗位推进", icon: "zap" },
 ];
 
@@ -497,7 +497,7 @@ export function GroupChatView({
             description={
               searchQuery
                 ? "尝试更换搜索关键词。"
-                : "输入 @ 提及成员或 Bot 发起协作讨论。"
+                : "输入 @ 提及成员或机器人发起协作讨论。"
             }
           />
         ) : (
@@ -603,7 +603,7 @@ export function GroupChatView({
                     </button>
                     {isBot ? (
                       <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] text-[var(--muted-foreground)]">
-                        Bot
+                        机器人
                       </span>
                     ) : null}
                     {msg.hopCount > 0 ? (
@@ -703,7 +703,7 @@ export function GroupChatView({
         textareaRef={textareaRef}
         value={draft}
         onChange={updateDraft}
-        placeholder={`发消息到 #${thread.title}，@ 成员触发 AI 回复…`}
+        placeholder={`发消息到 # ${thread.title}，@ 成员触发 AI 回复…`}
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,

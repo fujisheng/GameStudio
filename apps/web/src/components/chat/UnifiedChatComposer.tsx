@@ -562,7 +562,7 @@ export function UnifiedChatComposer({
               }
               disabled={Boolean(action.disabled || action.sending || !action.canSubmit)}
               onClick={onSend}
-              className={`gs-unified-send-btn gs-btn-primary ${
+              className={`gs-unified-send-btn gs-btn-primary disabled:!opacity-100 disabled:!bg-[color-mix(in_oklab,var(--foreground,var(--gs-text))_14%,var(--surface,var(--gs-surface)))] disabled:!text-[color-mix(in_oklab,var(--foreground,var(--gs-text))_72%,transparent)] disabled:!shadow-[inset_0_0_0_var(--gs-ring-w,1px)_var(--input-border,var(--gs-border-strong))] ${
                 action.justSentPulse ? "gs-send-feedback-pulse" : ""
               }`.trim()}
             >

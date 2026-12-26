@@ -53,6 +53,29 @@ const GRADE_META: Readonly<
   },
 };
 
+const CHECK_STATUS_META: Readonly<
+  Record<
+    "pass" | "warn" | "missing",
+    { label: string; tone: "success" | "warning" | "danger"; textCls: string }
+  >
+> = {
+  pass: {
+    label: "已通过",
+    tone: "success",
+    textCls: "text-[var(--success,var(--gs-success))]",
+  },
+  warn: {
+    label: "部分通过",
+    tone: "warning",
+    textCls: "text-[var(--warning,var(--gs-warning))]",
+  },
+  missing: {
+    label: "缺失",
+    tone: "danger",
+    textCls: "text-[var(--destructive,var(--gs-danger))]",
+  },
+};
+
 function formatTime(ts: number): string {
   try {
     return new Date(ts).toLocaleString("zh-CN", {
@@ -372,7 +395,7 @@ export function ProjectStructureStandardizationPanel({
                       className={`h-2 w-2 shrink-0 rounded-full ${
                         mode === "non_destructive"
                           ? "bg-[var(--foreground,var(--gs-text-strong))]"
-                          : "bg-transparent shadow-[0_0_0_1px_var(--input-border,var(--gs-border-strong))]"
+                          : "bg-transparent shadow-[0_0_0_1px_color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)]"
                       }`}
                     />
                   </div>
@@ -398,7 +421,7 @@ export function ProjectStructureStandardizationPanel({
                       className={`h-2 w-2 shrink-0 rounded-full ${
                         mode === "organize_docs"
                           ? "bg-[var(--foreground,var(--gs-text-strong))]"
-                          : "bg-transparent shadow-[0_0_0_1px_var(--input-border,var(--gs-border-strong))]"
+                          : "bg-transparent shadow-[0_0_0_1px_color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)]"
                       }`}
                     />
                   </div>
@@ -418,7 +441,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureLedgers}
                     onChange={(e) => setEnsureLedgers(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>补齐三账本</span>
                 </label>
@@ -427,7 +450,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureStandardDirs}
                     onChange={(e) => setEnsureStandardDirs(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>补齐四域目录</span>
                 </label>
@@ -436,7 +459,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureAgentsMd}
                     onChange={(e) => setEnsureAgentsMd(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>缺失时生成根目录 AGENTS.md</span>
                 </label>
@@ -445,7 +468,7 @@ export function ProjectStructureStandardizationPanel({
                     type="checkbox"
                     checked={ensureGateConfig}
                     onChange={(e) => setEnsureGateConfig(e.target.checked)}
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>缺失时生成门禁配置</span>
                 </label>
@@ -456,7 +479,7 @@ export function ProjectStructureStandardizationPanel({
                     onChange={(e) =>
                       setQuarantineLegacyProcessDocs(e.target.checked)
                     }
-                    className="gs-checkbox"
+                    className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                   />
                   <span>隔离过程/未规范文档出 Wiki</span>
                 </label>
@@ -467,7 +490,7 @@ export function ProjectStructureStandardizationPanel({
                         type="checkbox"
                         checked={annotateFrontmatter}
                         onChange={(e) => setAnnotateFrontmatter(e.target.checked)}
-                        className="gs-checkbox"
+                        className="gs-checkbox !border-[color-mix(in_oklab,var(--foreground,var(--gs-text))_38%,transparent)] hover:!border-[var(--foreground,var(--gs-text-strong))]"
                       />
                       <span>为无头文档补写 Frontmatter</span>
                     </label>
@@ -502,33 +525,35 @@ export function ProjectStructureStandardizationPanel({
                 {audit.checks.length} 通过）
               </h3>
               <div className="divide-y divide-[var(--border,var(--gs-border))]">
-                {audit.checks.map((chk) => (
-                  <div
-                    key={chk.id}
-                    className="flex items-start gap-2.5 py-2.5"
-                  >
-                    <span className="mt-[5px] shrink-0">
-                      <StatusDot
-                        tone={
-                          chk.status === "pass"
-                            ? "success"
-                            : chk.status === "warn"
-                              ? "warning"
-                              : "danger"
-                        }
-                        size={6}
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-[var(--foreground,var(--gs-text))]">
-                        {chk.title}
+                {audit.checks.map((chk) => {
+                  const statusMeta = CHECK_STATUS_META[chk.status];
+                  return (
+                    <div
+                      key={chk.id}
+                      data-testid={`structure-check-${chk.id}`}
+                      data-status={chk.status}
+                      className="flex items-start gap-2.5 py-2.5"
+                    >
+                      <span className="mt-[6px] flex h-[6px] w-[6px] shrink-0 items-center justify-center">
+                        <StatusDot tone={statusMeta.tone} size={6} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium leading-[18px] text-[var(--foreground,var(--gs-text))]">
+                          {chk.title}
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {chk.detail}
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {chk.detail}
-                      </div>
+                      <span
+                        data-testid={`structure-check-status-${chk.id}`}
+                        className={`shrink-0 text-[11px] font-medium leading-[18px] tabular-nums ${statusMeta.textCls}`}
+                      >
+                        {statusMeta.label}
+                      </span>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
