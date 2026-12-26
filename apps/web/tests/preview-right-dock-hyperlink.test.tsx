@@ -486,7 +486,7 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
 
     expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
     const railPreview = await screen.findByTestId("v1-nav-preview");
-    expect(railPreview).toHaveTextContent("游戏预览");
+    expect(railPreview).toHaveAttribute("aria-label", "游戏预览");
     expect(railPreview).not.toHaveAttribute("data-dock-open");
 
     // Wait for inline RightDockUtilityCluster inside ProjectDispatcherChatView (shell-fallback unmounts)

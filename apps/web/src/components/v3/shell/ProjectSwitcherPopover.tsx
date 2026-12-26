@@ -3,6 +3,8 @@ import type { Project } from "@gamestudio/protocol";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
 import type { ProjectAttentionSummary } from "../../../lib/v3/needs-you";
+import { useOptionalStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 
 const ENGINE_LABELS: Record<string, string> = {
   unity: "Unity",
@@ -66,6 +68,8 @@ export function ProjectSwitcherPopover({
   onClose,
   anchorRef,
 }: ProjectSwitcherPopoverProps) {
+  const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const [query, setQuery] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -248,13 +252,21 @@ export function ProjectSwitcherPopover({
         <StudioIcon name="grid-overview" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
         <span>全部项目总览</span>
       </button>
-      {activeProjectId && onOpenProjectSettings ? (
+      {activeProjectId && (onOpenProjectSettings || (v3?.setActiveDomain && v3?.setTeamSubView)) ? (
         <button
           type="button"
           role="menuitem"
           data-testid="project-switcher-project-settings"
           onClick={() => {
-            onOpenProjectSettings(activeProjectId);
+            if (v3?.setActiveDomain && v3?.setTeamSubView) {
+              v3.setActiveDomain("team", { projectId: activeProjectId });
+              v3.setTeamSubView("project_settings");
+              studio?.openProjectView?.(activeProjectId, "team", {
+                navigationMode: "peer",
+              });
+            } else if (onOpenProjectSettings) {
+              onOpenProjectSettings(activeProjectId);
+            }
             onClose();
           }}
           className="gs-v2-switcher-action"
