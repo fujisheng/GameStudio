@@ -132,6 +132,8 @@ interface ProjectTaskKanbanBoardProps {
   onOpenCreateWorkItem?: () => void;
   onRefreshWorkItems?: () => Promise<void> | void;
   onOpenWorkItem?: (itemId: string) => void;
+  onQuickDispatchWorkItem?: (item: WorkItem) => void;
+  onOpenWorkItemDiscussion?: (item: WorkItem) => void;
   archivedJobsCount?: number;
   threadStatus: DispatchThreadStatus;
   loading: boolean;
@@ -397,6 +399,8 @@ export function ProjectTaskKanbanBoard({
   onOpenCreateWorkItem,
   onRefreshWorkItems,
   onOpenWorkItem,
+  onQuickDispatchWorkItem,
+  onOpenWorkItemDiscussion,
   archivedJobsCount = 0,
   threadStatus,
   loading,
@@ -2833,6 +2837,8 @@ export function ProjectTaskKanbanBoard({
                               currentMemberId={currentMemberId}
                               searchQuery={searchQuery}
                               onOpen={(id) => onOpenWorkItem?.(id)}
+                              onQuickDispatch={onQuickDispatchWorkItem}
+                              onOpenDiscussion={onOpenWorkItemDiscussion}
                               onOpenJob={(job) => onSelectJob(job.id)}
                             />
                           ))}
@@ -2955,6 +2961,8 @@ export function ProjectTaskKanbanBoard({
                               currentMemberId={currentMemberId}
                               searchQuery={searchQuery}
                               onOpen={(id) => onOpenWorkItem?.(id)}
+                              onQuickDispatch={onQuickDispatchWorkItem}
+                              onOpenDiscussion={onOpenWorkItemDiscussion}
                               onStatusChange={(item, next) =>
                                 void handleWorkItemStatusChange(item, next)
                               }
@@ -3025,6 +3033,8 @@ export function ProjectTaskKanbanBoard({
                         currentMemberId={currentMemberId}
                         searchQuery={searchQuery}
                         onOpen={(id) => onOpenWorkItem?.(id)}
+                        onQuickDispatch={onQuickDispatchWorkItem}
+                        onOpenDiscussion={onOpenWorkItemDiscussion}
                         onClaim={(item) => void handleClaimWorkItem(item)}
                         onComplete={(item) => void handleCompleteWorkItem(item)}
                         onStatusChange={(item, next) =>

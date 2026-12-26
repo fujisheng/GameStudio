@@ -17,6 +17,7 @@ import { MemberAvatar } from "../MemberAvatar";
 import { HighlightedText } from "../ui/HighlightedText";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StudioTooltip } from "../ui/StudioTooltip";
+import "../../styles/work-detail-v5.css";
 
 export interface WorkItemCardProps {
   item: WorkItem;
@@ -29,6 +30,8 @@ export interface WorkItemCardProps {
   onArchive?: (item: WorkItem) => void;
   onStatusChange?: (item: WorkItem, nextStatus: WorkItemStatus) => void;
   onOpenJob?: (job: WorkerJob) => void;
+  onQuickDispatch?: (item: WorkItem) => void;
+  onOpenDiscussion?: (item: WorkItem) => void;
   draggable?: boolean;
   onDragStart?: (e: React.DragEvent, item: WorkItem) => void;
 }
@@ -209,6 +212,8 @@ export function WorkItemCard({
   onArchive,
   onStatusChange,
   onOpenJob,
+  onQuickDispatch,
+  onOpenDiscussion,
   draggable = false,
   onDragStart,
 }: WorkItemCardProps) {
@@ -330,33 +335,82 @@ export function WorkItemCard({
       tabIndex={0}
       className="gs-v2-board-card gs-squircle group relative flex cursor-pointer flex-col gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
     >
-      {/* L1: Borderless P0/P1 + WI-# + <=1 quiet semantic text + hover 22×22 [⋯] */}
+      {/* L1: Borderless monospace P0..P3 + WI-# + <=1 quiet semantic text; hover actions are absolute-positioned (0 layout shift) */}
       <div className="flex min-h-[20px] items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <PriorityMicroText priority={item.priority} omitNormal />
+          <PriorityMicroText priority={item.priority} />
           <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {formatWorkItemKey(item)}
           </span>
           {semanticText}
         </div>
+      </div>
 
-        <button
-          ref={menuBtnRef}
-          type="button"
-          data-testid={`work-item-menu-trigger-${item.id}`}
-          aria-label="任务操作菜单"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(e) => {
-            e.stopPropagation();
-            setMenuOpen((v) => !v);
-          }}
-          className={`inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] text-[var(--faint-foreground,var(--gs-text-muted))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] ${
-            menuOpen ? "opacity-100 bg-[var(--surface-selected,var(--gs-surface-hover))]" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-          }`}
-        >
-          <StudioIcon name="more-horizontal" size="xs" strokeWidth={1.6} aria-hidden />
-        </button>
+      {/* Hover-revealed absolute 24x24 L1 icon actions (zero layout shift, zero left bars) */}
+      <div
+        data-testid={`work-item-hover-actions-${item.id}`}
+        data-open={menuOpen ? "true" : "false"}
+        className="gs-work-card-hover-actions"
+      >
+        <StudioTooltip content="快速派发 / 续跑" placement="top">
+          <button
+            type="button"
+            data-testid={`work-item-quick-run-${item.id}`}
+            aria-label="快速派发或续跑"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onQuickDispatch) {
+                onQuickDispatch(item);
+              } else if (linkedJobs[0] && onOpenJob) {
+                onOpenJob(linkedJobs[0]);
+              } else {
+                onOpen(item.id);
+              }
+            }}
+            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-selected,var(--gs-sidebar-active))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name="play" size="xs" strokeWidth={1.6} aria-hidden />
+          </button>
+        </StudioTooltip>
+
+        <StudioTooltip content="打开任务讨论" placement="top">
+          <button
+            type="button"
+            data-testid={`work-item-quick-chat-${item.id}`}
+            aria-label="打开任务讨论"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onOpenDiscussion) {
+                onOpenDiscussion(item);
+              } else {
+                onOpen(item.id);
+              }
+            }}
+            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-selected,var(--gs-sidebar-active))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name="message" size="xs" strokeWidth={1.6} aria-hidden />
+          </button>
+        </StudioTooltip>
+
+        <StudioTooltip content="更多操作" placement="top">
+          <button
+            ref={menuBtnRef}
+            type="button"
+            data-testid={`work-item-menu-trigger-${item.id}`}
+            aria-label="任务操作菜单"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((v) => !v);
+            }}
+            className={`inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-selected,var(--gs-sidebar-active))] hover:text-[var(--foreground,var(--gs-text-strong))] ${
+              menuOpen ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] text-[var(--foreground,var(--gs-text-strong))]" : "bg-transparent"
+            }`}
+          >
+            <StudioIcon name="more-horizontal" size="xs" strokeWidth={1.6} aria-hidden />
+          </button>
+        </StudioTooltip>
 
         <Menu
           open={menuOpen}
@@ -425,10 +479,24 @@ export function WorkItemCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
+        <div className="flex shrink-0 items-center gap-1 text-[11px] leading-[15px] font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
           {checklistTotal > 0 ? (
-            <span>
-              ✓ {checklistDone}/{checklistTotal}
+            <span
+              data-testid={`work-item-subcount-${item.id}`}
+              className="inline-flex items-center gap-0.5"
+            >
+              <StudioIcon name="git-branch" size="xs" aria-hidden />
+              <span>
+                {checklistDone}/{checklistTotal}
+              </span>
+            </span>
+          ) : (item.childCount ?? 0) > 0 ? (
+            <span
+              data-testid={`work-item-subcount-${item.id}`}
+              className="inline-flex items-center gap-0.5"
+            >
+              <StudioIcon name="git-branch" size="xs" aria-hidden />
+              <span>{item.childCount}</span>
             </span>
           ) : dueLabel ? (
             <span

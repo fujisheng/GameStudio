@@ -1,0 +1,268 @@
+/* GameStudio 3+1 Work Domain v5 (Col 2 Work List, IssueStudio 5-Sub-Tab Task Detail, Iconized Board Switcher & Card Hover Actions)
+ * Strictly consumes Multica OKLCH semantic tokens with --gs-* fallbacks.
+ * Style v4 iron laws: zero left accent bars, zero stray boxed buttons, zero blur filters,
+ * zero banned hexes, integer font sizes >= 11px.
+ */
+
+/* =====================================================================
+ * 1. Container-responsive iconized 5-view switcher (ProjectBoardHome)
+ * ===================================================================== */
+
+.gs-board-view-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gs-board-view-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 10px;
+  border: 0;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-board-view-tab:hover {
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-board-view-tab[data-active="true"] {
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-board-view-tab-underline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: var(--foreground, var(--gs-text-strong));
+  pointer-events: none;
+}
+
+@container (max-width: 960px) {
+  .gs-board-view-switcher {
+    gap: 2px;
+  }
+
+  .gs-board-view-tab {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 6px;
+  }
+
+  .gs-board-view-tab:hover {
+    background-color: var(--surface-hover, var(--gs-surface-hover));
+  }
+
+  .gs-board-view-tab[data-active="true"] {
+    background-color: var(--surface-selected, var(--gs-sidebar-active));
+    color: var(--foreground, var(--gs-text-strong));
+  }
+
+  .gs-board-view-tab-label {
+    display: none;
+  }
+
+  .gs-board-view-tab-underline {
+    display: none;
+  }
+}
+
+/* =====================================================================
+ * 2. WorkCol2Panel milestone strip & focus filter buttons
+ * ===================================================================== */
+
+.gs-work-col2-focus-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-work-col2-focus-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-work-col2-focus-btn[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-work-col2-milestone-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 9999px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  overflow: hidden;
+}
+
+.gs-work-col2-milestone-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--brand, var(--gs-accent));
+  transition: width 160ms ease;
+}
+
+/* =====================================================================
+ * 3. WorkItemDetailCanvas Row 2 (36px) entity sub-tabs & review bar
+ * ===================================================================== */
+
+.gs-work-detail-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 18px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-work-detail-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-work-detail-subtab:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-work-detail-subtab[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+  box-shadow: none;
+}
+
+/* =====================================================================
+ * 4. Amber dashed annotation styling + quiet 💬 N button
+ * ===================================================================== */
+
+.gs-work-annotation-scope .gs-annotation-underline-rect,
+.gs-work-amber-underline {
+  border-radius: 0;
+  background-color: transparent;
+  border-bottom: 2px dashed color-mix(in oklab, var(--warning, var(--gs-warning)) 76%, transparent);
+}
+
+.gs-work-annotation-scope .gs-annotation-underline-rect[data-active="true"],
+.gs-work-amber-underline[data-active="true"] {
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 12%, transparent);
+  border-bottom: 2px dashed var(--warning, var(--gs-warning));
+}
+
+.gs-work-annotation-scope .gs-annotation-underline-rect[data-status="resolved"] {
+  border-bottom: 1px dotted color-mix(in oklab, var(--border, var(--gs-border)) 85%, transparent);
+}
+
+.gs-work-annotation-count-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 36px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-work-annotation-count-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-work-annotation-count-btn[data-has-open="true"] {
+  color: var(--warning, var(--gs-warning));
+  background-color: color-mix(in oklab, var(--warning, var(--gs-warning)) 12%, transparent);
+}
+
+.gs-work-annotation-count-btn[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+/* =====================================================================
+ * 5. WorkItemCard hover-revealed absolute 24x24 icon cluster (0 layout shift)
+ * ===================================================================== */
+
+.gs-work-card-hover-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background-color: var(--surface-hover, var(--surface, var(--gs-surface)));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.group:hover .gs-work-card-hover-actions,
+.group:focus-within .gs-work-card-hover-actions,
+.gs-work-card-hover-actions[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}

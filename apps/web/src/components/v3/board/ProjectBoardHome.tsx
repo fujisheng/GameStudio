@@ -49,22 +49,65 @@ import type {
   BoardDeleteOptions,
   BoardRestorePayload,
 } from "../../ProjectTaskKanbanBoard";
-import { StudioIcon } from "../../icons";
+import { StudioIcon, type StudioIconName } from "../../icons";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { FilterTrigger } from "../../ui/FilterTrigger";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { QuietTabs, type QuietTabItem } from "../../ui/QuietTabs";
+import { StudioTooltip } from "../../ui/StudioTooltip";
+import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
+import {
+  setWorkCol2SelectedItemId,
+  useWorkCol2State,
+} from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
+import { WorkItemDetailCanvas } from "./WorkItemDetailCanvas";
+import "../../../styles/work-detail-v5.css";
 
-const BOARD_VIEW_TABS: ReadonlyArray<QuietTabItem<BoardView>> = [
-  { value: "overview", label: "概览", testId: "board-view-switcher-overview" },
-  { value: "kanban", label: "看板", testId: "board-view-switcher-kanban" },
-  { value: "list", label: "列表", testId: "board-view-switcher-list" },
-  { value: "gantt", label: "甘特", testId: "board-view-switcher-gantt" },
-  { value: "dependency", label: "依赖", testId: "board-view-switcher-dependency" },
+const BOARD_VIEW_TABS: ReadonlyArray<{
+  value: BoardView;
+  label: string;
+  icon: StudioIconName;
+  tooltip: string;
+  testId: string;
+}> = [
+  {
+    value: "overview",
+    label: "概览",
+    icon: "grid-overview",
+    tooltip: "概览 · 项目进度与关键任务",
+    testId: "board-view-switcher-overview",
+  },
+  {
+    value: "kanban",
+    label: "看板",
+    icon: "kanban",
+    tooltip: "看板 · 5 列任务流转",
+    testId: "board-view-switcher-kanban",
+  },
+  {
+    value: "list",
+    label: "列表",
+    icon: "table",
+    tooltip: "列表 · 紧凑表格明细",
+    testId: "board-view-switcher-list",
+  },
+  {
+    value: "gantt",
+    label: "甘特",
+    icon: "gantt-chart",
+    tooltip: "甘特 · 排期与里程碑",
+    testId: "board-view-switcher-gantt",
+  },
+  {
+    value: "dependency",
+    label: "依赖",
+    icon: "network",
+    tooltip: "依赖 · DAG 与关键路径",
+    testId: "board-view-switcher-dependency",
+  },
 ];
 
 const WEEK_MS = 7 * 86_400_000;
@@ -134,8 +177,12 @@ export function ProjectBoardHome() {
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const workersBtnRef = useRef<HTMLButtonElement | null>(null);
   const workersPanelRef = useRef<HTMLDivElement | null>(null);
+  const desktopTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const prevProjectIdRef = useRef<string>("");
 
   const projectId = project?.id ?? "";
+  const workCol2State = useWorkCol2State(projectId);
+  const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
   const dispatchVersion = studio?.dispatchVersionByProject?.[projectId] ?? 0;
   const workItemsVersion = studio?.workItemsVersionByProject?.[projectId] ?? 0;
   const orgMembersVersion = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
@@ -299,6 +346,22 @@ export function ProjectBoardHome() {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    const prevId = prevProjectIdRef.current;
+    prevProjectIdRef.current = projectId;
+    if (prevId && prevId !== projectId) {
+      v3?.setSelectedWorkItemId?.(null);
+      setWorkCol2SelectedItemId(prevId, null);
+    }
+  }, [projectId, v3]);
+
+  const handleBackToBoard = useCallback(() => {
+    v3?.setSelectedWorkItemId?.(null);
+    if (projectId) {
+      setWorkCol2SelectedItemId(projectId, null);
+    }
+  }, [projectId, v3]);
+
   const handleOpenWorkItem = useCallback(
     (itemId: string) => {
       if (!project) return;
@@ -403,6 +466,68 @@ export function ProjectBoardHome() {
         };
       }),
     [rawJobs, liveWorkerActivityByTicketId],
+  );
+
+  const handleQuickDispatchWorkItem = useCallback(
+    (item: WorkItem) => {
+      if (!project) return;
+      const linked = jobs.find(
+        (j) =>
+          j.itemId === item.id &&
+          (j.status === "running" || j.status === "starting" || j.status === "needs_input"),
+      );
+      if (linked) {
+        rightDockActions?.openRightDockPane({
+          kind: "worker_session",
+          payload: { projectId: project.id, jobId: linked.id },
+        });
+        return;
+      }
+      if (typeof api.dispatchTicketFromWorkItem === "function") {
+        void api
+          .dispatchTicketFromWorkItem(project.id, item.id, {
+            title: item.title,
+            mandate: item.descriptionMd || item.title,
+          })
+          .then((res) => {
+            studio?.bumpWorkItemsVersion?.(project.id);
+            void loadData();
+            rightDockActions?.openRightDockPane({
+              kind: "worker_session",
+              payload: { projectId: project.id, jobId: res.ticketId },
+            });
+          })
+          .catch(() => {
+            rightDockActions?.openRightDockPane({
+              kind: "work_item",
+              payload: { projectId: project.id, itemId: item.id },
+            });
+          });
+        return;
+      }
+      rightDockActions?.openRightDockPane({
+        kind: "work_item",
+        payload: { projectId: project.id, itemId: item.id },
+      });
+    },
+    [jobs, loadData, project, rightDockActions, studio],
+  );
+
+  const handleOpenWorkItemDiscussion = useCallback(
+    (item: WorkItem) => {
+      if (!project) return;
+      if (v3?.enterProjectComm) {
+        v3.enterProjectComm(project.id, {
+          navigationMode: "peer",
+          selection: item.assigneeMemberId
+            ? { kind: "member", memberId: item.assigneeMemberId }
+            : { kind: "supervisor" },
+        });
+        return;
+      }
+      studio?.openProjectView?.(project.id, "comm", { navigationMode: "peer" });
+    },
+    [project, studio, v3],
   );
 
   const activeWorkItems = useMemo(
@@ -672,6 +797,20 @@ export function ProjectBoardHome() {
     );
   }
 
+  if (selectedWorkItemId) {
+    return (
+      <WorkItemDetailCanvas
+        project={project}
+        itemId={selectedWorkItemId}
+        workItems={workItems}
+        jobs={jobs}
+        projectMembers={projectMembers}
+        onBackToBoard={handleBackToBoard}
+        onRefreshBoard={loadData}
+      />
+    );
+  }
+
   const handleSelectBoardView = (nextView: BoardView) => {
     if (nextView === "overview") {
       v3?.setBoardView("overview");
@@ -843,18 +982,64 @@ export function ProjectBoardHome() {
       <header
         data-testid="board-page-header"
         data-v2-page-header="true"
-        className="gs-v2-page-header hidden lg:flex"
+        className="gs-v2-page-header gs-v5-col3-header hidden lg:flex"
       >
-        <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto">
-          <QuietTabs
-            items={BOARD_VIEW_TABS}
-            value={effectiveBoardView}
-            onChange={handleSelectBoardView}
-            ariaLabel="看板视图切换"
-            variant="underline"
-            height="header"
-            testId="desktop-board-view-switcher"
-          />
+        <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          <div
+            role="tablist"
+            aria-label="看板视图切换"
+            data-testid="desktop-board-view-switcher"
+            data-variant="underline"
+            onKeyDown={(ev) => {
+              const currentIdx = BOARD_VIEW_TABS.findIndex((t) => t.value === effectiveBoardView);
+              let targetIdx: number | null = null;
+              if (ev.key === "ArrowRight") targetIdx = (currentIdx + 1) % BOARD_VIEW_TABS.length;
+              else if (ev.key === "ArrowLeft")
+                targetIdx = (currentIdx - 1 + BOARD_VIEW_TABS.length) % BOARD_VIEW_TABS.length;
+              else if (ev.key === "Home") targetIdx = 0;
+              else if (ev.key === "End") targetIdx = BOARD_VIEW_TABS.length - 1;
+              if (targetIdx === null) return;
+              ev.preventDefault();
+              const target = BOARD_VIEW_TABS[targetIdx];
+              if (!target) return;
+              handleSelectBoardView(target.value);
+              desktopTabRefs.current[targetIdx]?.focus();
+            }}
+            className="gs-board-view-switcher"
+          >
+            {BOARD_VIEW_TABS.map((tab, idx) => {
+              const active = effectiveBoardView === tab.value;
+              return (
+                <StudioTooltip key={tab.value} content={tab.tooltip} placement="bottom">
+                  <button
+                    ref={(el) => {
+                      desktopTabRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={tab.label}
+                    tabIndex={active ? 0 : -1}
+                    data-active={active ? "true" : "false"}
+                    data-testid={tab.testId}
+                    onClick={() => {
+                      if (tab.value !== effectiveBoardView) {
+                        handleSelectBoardView(tab.value);
+                      }
+                    }}
+                    className="gs-board-view-tab outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                  >
+                    <StudioIcon name={tab.icon} size="sm" strokeWidth={1.6} aria-hidden />
+                    <span className="gs-board-view-tab-label">{tab.label}</span>
+                    {active ? (
+                      <span className="gs-board-view-tab-underline" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                </StudioTooltip>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -1093,6 +1278,8 @@ export function ProjectBoardHome() {
                   return loadData();
                 }}
                 onOpenWorkItem={handleOpenWorkItem}
+                onQuickDispatchWorkItem={handleQuickDispatchWorkItem}
+                onOpenWorkItemDiscussion={handleOpenWorkItemDiscussion}
                 archivedJobsCount={archivedTotalCount}
                 threadStatus={dispatchState?.thread?.status ?? "idle"}
                 loading={loading}
